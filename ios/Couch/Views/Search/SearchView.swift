@@ -38,6 +38,7 @@ struct SearchView: View {
         }
         .background(Theme.bg)
         .navigationTitle("Search")
+        .topFade()
         .searchable(text: $query, prompt: "Movies and series")
         .autocorrectionDisabled()
         .overlay { if searching && results.isEmpty { ProgressView() } }

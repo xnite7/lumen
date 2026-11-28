@@ -16,6 +16,7 @@ struct HomeView: View {
     @State private var failed = false
     @State private var lib = Library.shared
     @State private var scrolled = false
+    @State private var bar = true
     @State private var sources = Sources.shared
     @State private var router = Router.shared
     @State private var adding = false
@@ -93,20 +94,34 @@ struct HomeView: View {
             }
             .padding(.bottom, 30)
         }
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 300 } action: { _, v in scrolled = v }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, y in
+            scrolled = y > 300
+            // the switch gets out of the way going down, comes back going up
+            if y < 120 { if !bar { bar = true } } else if y > old + 8 { if bar { bar = false } } else if y < old - 8 { if !bar { bar = true } }
+        }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }
+        .overlay(alignment: .top) { TopBlur(height: 70).opacity(scrolled ? 1 : 0).animation(.easeInOut(duration: 0.25), value: scrolled) }
+        .overlay(alignment: .top) {
+            // floating: no bar behind it
+            HStack(spacing: 8) {
+                ForEach(Filter.allCases, id: \.self) { f in
+                    Button { withAnimation(.snappy) { filter = f } } label: {
+                        Text(f.rawValue).font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .foregroundStyle(filter == f ? Color.black : Color.white)
+                            .background { if filter == f { Capsule().fill(.white) } else { Capsule().fill(.ultraThinMaterial) } }
+                    }
+                    .buttonStyle(PressScale())
+                    .accessibilityAddTraits(filter == f ? .isSelected : [])
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 240)
             }
+            .padding(.top, 6)
+            .opacity(bar ? 1 : 0)
+            .offset(y: bar ? 0 : -50)
+            .animation(.snappy, value: bar)
         }
-        .toolbarBackground(scrolled ? .visible : .hidden, for: .navigationBar)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
         .refreshable { await load() }
     }

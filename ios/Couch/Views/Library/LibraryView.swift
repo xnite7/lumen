@@ -89,6 +89,7 @@ struct LibraryView: View {
         }
         .background(Theme.bg)
         .navigationTitle("My couch")
+        .topFade()
         .navigationDestination(isPresented: $month) { MonthView() }
         .task {
             await crew.refresh()

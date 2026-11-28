@@ -123,6 +123,8 @@ final class CouchMPVPlayer: UIViewController {
     private let finalePanel = UIView()
     private let finaleRow = UIStackView()
     private var finaleShown = false
+    /// seconds the skip buttons jump (Settings)
+    private var skipBy: Int { config["skip"] as? Int ?? 10 }
     private var finaleItems: [[String: Any]] { (config["watchNext"] as? [[String: Any]]) ?? [] }
     private let episodesTable = UITableView(frame: .zero, style: .plain)
     private var episodesTrailing: NSLayoutConstraint?
@@ -288,6 +290,7 @@ final class CouchMPVPlayer: UIViewController {
         set("audio-channels", "7.1,5.1,stereo") // keep surround for Spatial Audio; stereo outputs get a downmix
         if let s = config["subLangs"] as? [String], !s.isEmpty { set("slang", s.joined(separator: ",")) }
         if let a = config["audioLangs"] as? [String], !a.isEmpty { set("alang", a.joined(separator: ",")) }
+        if config["subsOff"] as? Bool == true { set("sub-visibility", "no") }
         if let h = config["headers"] as? [String: String], !h.isEmpty {
             set("http-header-fields", h.map { "\($0.key): \($0.value.replacingOccurrences(of: ",", with: "\\,"))" }.joined(separator: ","))
         }
@@ -449,13 +452,13 @@ final class CouchMPVPlayer: UIViewController {
 
     @objc private func skipBack() {
         haptic(.light)
-        command(["seek", "-10", "relative"])
+        command(["seek", "-\(skipBy)", "relative"])
         scheduleHide()
     }
 
     @objc private func skipForward() {
         haptic(.light)
-        command(["seek", "10", "relative"])
+        command(["seek", "\(skipBy)", "relative"])
         scheduleHide()
     }
 
@@ -856,15 +859,15 @@ final class CouchMPVPlayer: UIViewController {
         rc.togglePlayPauseCommand.addTarget { [weak self] _ in self?.togglePause(); return .success }
         rc.skipForwardCommand.preferredIntervals = [10]
         rc.skipBackwardCommand.preferredIntervals = [10]
-        rc.skipForwardCommand.addTarget { [weak self] _ in self?.command(["seek", "10", "relative"]); return .success }
-        rc.skipBackwardCommand.addTarget { [weak self] _ in self?.command(["seek", "-10", "relative"]); return .success }
+        rc.skipForwardCommand.addTarget { [weak self] _ in self?.command(["seek", "\(skipBy)", "relative"]); return .success }
+        rc.skipBackwardCommand.addTarget { [weak self] _ in self?.command(["seek", "-\(skipBy)", "relative"]); return .success }
         // AirPods stem: double press = next episode (or +10 s), triple = back 10 s
         rc.nextTrackCommand.addTarget { [weak self] _ in
             guard let self else { return .commandFailed }
-            if self.config["hasNext"] as? Bool == true { self.nextTapped() } else { self.command(["seek", "10", "relative"]) }
+            if self.config["hasNext"] as? Bool == true { self.nextTapped() } else { self.command(["seek", "\(skipBy)", "relative"]) }
             return .success
         }
-        rc.previousTrackCommand.addTarget { [weak self] _ in self?.command(["seek", "-10", "relative"]); return .success }
+        rc.previousTrackCommand.addTarget { [weak self] _ in self?.command(["seek", "-\(skipBy)", "relative"]); return .success }
         rc.changePlaybackPositionCommand.addTarget { [weak self] e in
             guard let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             self?.command(["seek", String(e.positionTime), "absolute"])
@@ -1031,9 +1034,9 @@ final class CouchMPVPlayer: UIViewController {
         brightnessBox.addSubview(brightness)
 
         // centre: back 10 · play/pause · forward 10 (plain glyphs, no discs)
-        iconButton(backButton, "gobackward.10", point: 34, action: #selector(skipBack))
+        iconButton(backButton, "gobackward.\(skipBy)", point: 34, action: #selector(skipBack))
         iconButton(playButton, "pause.fill", point: 52, action: #selector(togglePause))
-        iconButton(fwdButton, "goforward.10", point: 34, action: #selector(skipForward))
+        iconButton(fwdButton, "goforward.\(skipBy)", point: 34, action: #selector(skipForward))
         for b in [backButton, fwdButton] {
             b.widthAnchor.constraint(equalToConstant: 72).isActive = true
             b.heightAnchor.constraint(equalToConstant: 72).isActive = true

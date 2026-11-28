@@ -13,6 +13,14 @@ struct SettingsView: View {
     @State private var linking = false
     @State private var naming = false
     @State private var deleting = false
+    @AppStorage("pref.autoplayNext") private var autoplayNext = true
+    @AppStorage("pref.skip") private var skip = 10
+    @AppStorage("pref.audio") private var audio = ""
+    @AppStorage("pref.subs") private var subs = ""
+    @AppStorage("pref.subsOn") private var subsOn = true
+    @AppStorage("pref.previews") private var previews = true
+    @AppStorage("pref.maxQuality") private var maxQuality = "any"
+    @State private var cleared = false
 
     var body: some View {
         List {
@@ -28,6 +36,43 @@ struct SettingsView: View {
                 }
             } footer: {
                 Text("couch plays from servers you add. It doesn't come with any.")
+            }
+
+            Section {
+                Toggle("Play the next episode by itself", isOn: $autoplayNext)
+                Picker("Skip buttons jump", selection: $skip) {
+                    Text("10 seconds").tag(10)
+                    Text("15 seconds").tag(15)
+                    Text("30 seconds").tag(30)
+                }
+                Picker("Best quality to pick", selection: $maxQuality) {
+                    Text("The best there is").tag("any")
+                    Text("Up to 1080p").tag("1080")
+                    Text("Up to 720p").tag("720")
+                }
+            } header: {
+                Text("Playback")
+            } footer: {
+                Text("A lower quality starts faster and uses less data. If nothing fits, couch plays what there is.")
+            }
+
+            Section("Languages") {
+                Picker("Audio", selection: $audio) {
+                    ForEach(Prefs.languages, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Toggle("Subtitles on", isOn: $subsOn)
+                Picker("Subtitles", selection: $subs) {
+                    ForEach(Prefs.languages, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                .disabled(!subsOn)
+            }
+
+            Section {
+                Toggle("Scene previews", isOn: $previews)
+            } header: {
+                Text("Browsing")
+            } footer: {
+                Text("A famous scene plays behind a title's artwork (couch Pro). Off: artwork only.")
             }
 
             Section("couch Pro") {
@@ -168,6 +213,11 @@ struct SettingsView: View {
             Section {
                 Link(destination: URL(string: "\(crewURL)/privacy")!) { Label("Privacy Policy", systemImage: "hand.raised") }
                 Link(destination: URL(string: "\(crewURL)/terms")!) { Label("Terms", systemImage: "doc.text") }
+                Button(cleared ? "Cleared" : "Clear cached pictures and data") {
+                    URLCache.shared.removeAllCachedResponses()
+                    cleared = true
+                }
+                .disabled(cleared)
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             }
         }
