@@ -24,6 +24,8 @@ final class Playback {
     /// the player is on screen
     var isOpen: Bool { !observers.isEmpty }
     private var lastSaved = Date.distantPast
+    /// offered at the credits of a film (or the last episode out)
+    private var nextUp: [MetaPreview] = []
 
     private init() {}
 
@@ -52,7 +54,21 @@ final class Playback {
         meta = m
         episode = ep
         stream = s
+        nextUp = await suggestions(after: m)
         present(config(m, ep, s, resume: true))
+    }
+
+    /// What to offer when this ends: more like it when your sources can play
+    /// anything, else what's waiting in your own library.
+    private func suggestions(after m: MetaDetail) async -> [MetaPreview] {
+        let lib = Library.shared
+        var out: [MetaPreview] = []
+        var seen: Set<String> = [m.id]
+        for x in lib.continueWatching.map(\.meta) + lib.myList where seen.insert(x.id).inserted { out.append(x) }
+        if Sources.shared.openEnded {
+            for x in await Cinemeta.shared.similar(m) where seen.insert(x.id).inserted { out.append(x) }
+        }
+        return Array(out.prefix(10))
     }
 
     /// Where a series picks up: the episode in progress, else the one after
@@ -89,6 +105,10 @@ final class Playback {
         let langs = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier(.alpha3) }
         c["audioLangs"] = langs + ["eng"]
         c["subLangs"] = langs + ["eng"]
+        // nothing follows (a film, or the last episode out): "watch next" at the credits
+        if ep.map({ m.after($0.id) == nil }) ?? true, !nextUp.isEmpty {
+            c["watchNext"] = nextUp.map { ["id": $0.id, "type": $0.type.rawValue, "title": $0.name, "poster": $0.posterURL?.absoluteString ?? ""] }
+        }
         if let ep, let season = ep.season {
             c["hasNext"] = m.after(ep.id) != nil
             c["episodes"] = m.episodes(season).map { e -> [String: Any] in
@@ -164,6 +184,23 @@ final class Playback {
             guard let self, let id = u["id"] as? String, let e = self.meta?.videos?.first(where: { $0.id == id }) else { return }
             self.save()
             Task { await self.switchTo(e) }
+        }
+        on("couch.player.pick") { [weak self] u in
+            guard let self, let id = u["id"] as? String else { return }
+            self.save()
+            let type = Kind(rawValue: u["type"] as? String ?? "movie") ?? .movie
+            Task {
+                guard let m = try? await Cinemeta.shared.meta(type, id) else {
+                    NotificationCenter.default.post(name: .init("couch.player.failed"), object: nil, userInfo: ["message": "couldn't load that title"])
+                    return
+                }
+                await self.play(m)
+                // (no stream for it: say so in the player, where they are)
+                if let p = self.problem {
+                    self.problem = nil
+                    NotificationCenter.default.post(name: .init("couch.player.failed"), object: nil, userInfo: ["message": p])
+                }
+            }
         }
         on("couch.player.next") { [weak self] _ in
             guard let self, let m = self.meta, let ep = self.episode, let n = m.after(ep.id) else { return }

@@ -31,6 +31,8 @@ private enum Note {
     static let next = Notification.Name("couch.player.next")
     static let load = Notification.Name("couch.player.load")
     static let control = Notification.Name("couch.player.control")
+    /// { id, type }: a title picked from "watch next" at the credits
+    static let pick = Notification.Name("couch.player.pick")
 }
 
 /// couch's colours (match the app's tokens)
@@ -117,6 +119,11 @@ final class CouchMPVPlayer: UIViewController {
     private let spinner = UIActivityIndicatorView(style: .large)
     private let errorLabel = UILabel()
     private let episodesPanel = UIView()
+    /// "watch next", at the credits of a film or the last episode out
+    private let finalePanel = UIView()
+    private let finaleRow = UIStackView()
+    private var finaleShown = false
+    private var finaleItems: [[String: Any]] { (config["watchNext"] as? [[String: Any]]) ?? [] }
     private let episodesTable = UITableView(frame: .zero, style: .plain)
     private var episodesTrailing: NSLayoutConstraint?
     private var landscapeRate: [NSLayoutConstraint] = []
@@ -141,6 +148,7 @@ final class CouchMPVPlayer: UIViewController {
         view.layer.addSublayer(metalLayer)
 
         buildUI()
+        buildFinale()
         startAudioSession()
         setupMpv()
         setupRemoteCommands()
@@ -416,6 +424,8 @@ final class CouchMPVPlayer: UIViewController {
     private func report(force: Bool) {
         if !force && abs(pos - lastReport) < 1 { return }
         lastReport = pos
+        // the credits: offer what to watch next (once; not when another episode follows)
+        if !finaleShown, duration > 300, pos >= duration * 0.955, !finaleItems.isEmpty, config["hasNext"] as? Bool != true { showFinale() }
         NotificationCenter.default.post(name: Note.progress, object: nil, userInfo: ["pos": pos, "duration": duration, "paused": paused])
         if force { updateNowPlaying() }
     }
@@ -460,6 +470,104 @@ final class CouchMPVPlayer: UIViewController {
         dismiss(animated: true) {
             NotificationCenter.default.post(name: Note.closed, object: nil, userInfo: data)
         }
+    }
+
+    // MARK: watch next (at the credits)
+
+    private func buildFinale() {
+        finalePanel.translatesAutoresizingMaskIntoConstraints = false
+        finalePanel.backgroundColor = UIColor.black.withAlphaComponent(0.72)
+        finalePanel.layer.cornerRadius = 20
+        finalePanel.layer.cornerCurve = .continuous
+        finalePanel.alpha = 0
+        finalePanel.isHidden = true
+        let title = UILabel()
+        title.text = "Watch next"
+        title.font = .preferredFont(forTextStyle: .headline)
+        title.textColor = .white
+        let x = UIButton(type: .system)
+        x.setImage(UIImage(systemName: "xmark"), for: .normal)
+        x.tintColor = .white
+        x.accessibilityLabel = "Close"
+        x.addTarget(self, action: #selector(dismissFinale), for: .touchUpInside)
+        let head = UIStackView(arrangedSubviews: [title, UIView(), x])
+        head.axis = .horizontal
+        let scroll = UIScrollView()
+        scroll.showsHorizontalScrollIndicator = false
+        finaleRow.axis = .horizontal
+        finaleRow.spacing = 10
+        finaleRow.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(finaleRow)
+        let col = UIStackView(arrangedSubviews: [head, scroll])
+        col.axis = .vertical
+        col.spacing = 10
+        col.translatesAutoresizingMaskIntoConstraints = false
+        finalePanel.addSubview(col)
+        view.addSubview(finalePanel)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            finalePanel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            finalePanel.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            finalePanel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
+            col.leadingAnchor.constraint(equalTo: finalePanel.leadingAnchor, constant: 14),
+            col.trailingAnchor.constraint(equalTo: finalePanel.trailingAnchor, constant: -14),
+            col.topAnchor.constraint(equalTo: finalePanel.topAnchor, constant: 12),
+            col.bottomAnchor.constraint(equalTo: finalePanel.bottomAnchor, constant: -12),
+            scroll.heightAnchor.constraint(equalToConstant: 150),
+            finaleRow.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            finaleRow.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            finaleRow.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            finaleRow.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            finaleRow.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+        ])
+    }
+
+    private func showFinale() {
+        finaleShown = true
+        finaleRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, it) in finaleItems.prefix(10).enumerated() {
+            let b = UIButton(type: .custom)
+            b.tag = i
+            b.backgroundColor = UIColor(white: 0.16, alpha: 1)
+            b.layer.cornerRadius = 8
+            b.layer.cornerCurve = .continuous
+            b.clipsToBounds = true
+            b.imageView?.contentMode = .scaleAspectFill
+            b.contentHorizontalAlignment = .fill
+            b.contentVerticalAlignment = .fill
+            b.accessibilityLabel = it["title"] as? String
+            b.addTarget(self, action: #selector(pickedFinale(_:)), for: .touchUpInside)
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 100).isActive = true
+            finaleRow.addArrangedSubview(b)
+            if let p = it["poster"] as? String, let u = URL(string: p) {
+                URLSession.shared.dataTask(with: u) { [weak b] d, _, _ in
+                    guard let d, let img = UIImage(data: d) else { return }
+                    DispatchQueue.main.async { b?.setImage(img, for: .normal) }
+                }.resume()
+            }
+        }
+        finalePanel.isHidden = false
+        UIView.animate(withDuration: 0.35) { self.finalePanel.alpha = 1 }
+    }
+
+    private func hideFinale() {
+        guard !finalePanel.isHidden else { return }
+        UIView.animate(withDuration: 0.25) { self.finalePanel.alpha = 0 } completion: { _ in self.finalePanel.isHidden = true }
+    }
+
+    @objc private func dismissFinale() {
+        haptic(.light)
+        hideFinale()
+    }
+
+    @objc private func pickedFinale(_ b: UIButton) {
+        let items = finaleItems
+        guard b.tag < items.count, let id = items[b.tag]["id"] as? String else { return }
+        haptic(.light)
+        hideFinale()
+        report(force: true)
+        NotificationCenter.default.post(name: Note.pick, object: nil, userInfo: ["id": id, "type": items[b.tag]["type"] as? String ?? "movie"])
     }
 
     @objc private func toggleFill() {
@@ -517,6 +625,8 @@ final class CouchMPVPlayer: UIViewController {
         rating = cfg["rating"] as? Int ?? 0
         updateRating()
         nextButton.isHidden = !(cfg["hasNext"] as? Bool ?? false)
+        hideFinale()
+        finaleShown = false
         episodesButton.isHidden = episodes.isEmpty
         episodesTable.reloadData()
         errorLabel.isHidden = true
