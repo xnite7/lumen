@@ -309,7 +309,8 @@ final class Simkl: NSObject {
                     list.append(MetaPreview(id: imdb, type: film ? .movie : .series, name: title, releaseInfo: (m["year"] as? Int).map(String.init)))
                 }
                 if film {
-                    if st == "completed" { done.insert(imdb) }
+                    // finished, or rated (you don't rate what you haven't seen)
+                    if st == "completed" || ((it["user_rating"] as? NSNumber)?.intValue ?? 0) > 0 { done.insert(imdb) }
                 } else if bucket == "shows" {
                     // (anime counts episodes its own way: left alone)
                     for s in (it["seasons"] as? [[String: Any]]) ?? [] {

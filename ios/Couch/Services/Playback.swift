@@ -103,8 +103,10 @@ final class Playback {
         }
         if let h = s.behaviorHints?.proxyHeaders?.request, !h.isEmpty { c["headers"] = h }
         let langs = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier(.alpha3) }
-        c["audioLangs"] = langs + ["eng"]
-        c["subLangs"] = langs + ["eng"]
+        c["audioLangs"] = (Prefs.audio.isEmpty ? [] : [Prefs.audio]) + langs + ["eng"]
+        c["subLangs"] = (Prefs.subs.isEmpty ? [] : [Prefs.subs]) + langs + ["eng"]
+        if !Prefs.subsOn { c["subsOff"] = true }
+        c["skip"] = Prefs.skip
         // nothing follows (a film, or the last episode out): "watch next" at the credits
         if ep.map({ m.after($0.id) == nil }) ?? true, !nextUp.isEmpty {
             c["watchNext"] = nextUp.map { ["id": $0.id, "type": $0.type.rawValue, "title": $0.name, "poster": $0.posterURL?.absoluteString ?? ""] }
@@ -168,7 +170,7 @@ final class Playback {
             guard let self else { return }
             self.lastPos = self.lastDur
             self.save()
-            if let m = self.meta, let ep = self.episode, let n = m.after(ep.id) { Task { await self.switchTo(n) } }
+            if Prefs.autoplayNext, let m = self.meta, let ep = self.episode, let n = m.after(ep.id) { Task { await self.switchTo(n) } }
         }
         on("couch.player.closed") { [weak self] u in
             guard let self else { return }

@@ -16,12 +16,14 @@ struct Shelf<Content: View>: View {
                 if let subtitle { Text(subtitle).font(.meta).foregroundStyle(Theme.faint) }
             }
             .padding(.horizontal, Theme.pad)
+            // (rows don't clip: a lifted poster can rise out of its row)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 10) { content }
                     .padding(.horizontal, Theme.pad)
                     .scrollTargetLayout()
             }
             .scrollTargetBehavior(.viewAligned)
+            .scrollClipDisabled()
         }
     }
 }
@@ -38,8 +40,10 @@ struct PosterCard: View {
                 .frame(width: w, height: w * 1.5)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                 .contextMenu { TitleMenu(meta: meta) } preview: {
-                    Art(url: meta.backdropURL).frame(width: 340, height: 191)
+                    // the poster itself, bigger (not a different picture)
+                    Art(url: meta.posterURL).frame(width: 260, height: 390)
                 }
         }
         .buttonStyle(PressScale())
@@ -52,12 +56,39 @@ struct PosterCard: View {
 struct TitleMenu: View {
     let meta: MetaPreview
     @State private var lib = Library.shared
+    @State private var account = Account.shared
 
     var body: some View {
+        Button {
+            Task { if let m = try? await Cinemeta.shared.meta(meta.type, meta.id) { await Playback.shared.play(m) } }
+        } label: { Label(lib.resume(meta.id) != nil ? "Resume" : "Play", systemImage: "play.fill") }
         Button {
             lib.toggleList(meta)
         } label: {
             lib.inList(meta.id) ? Label("Remove from My List", systemImage: "checkmark") : Label("Add to My List", systemImage: "plus")
+        }
+        if meta.type == .movie {
+            Button {
+                lib.setWatched(meta, !lib.isWatched(meta.id))
+            } label: {
+                lib.isWatched(meta.id) ? Label("Mark as unwatched", systemImage: "eye.slash") : Label("Mark as watched", systemImage: "eye")
+            }
+        }
+        if account.isPerson, meta.id.hasPrefix("tt") {
+            Menu {
+                ForEach((1...5).reversed(), id: \.self) { n in
+                    Button(String(repeating: "★", count: n)) {
+                        Task {
+                            let r = Reviews(meta)
+                            await r.load()
+                            _ = await r.post(rating: n * 2, text: r.mine?.text ?? "")
+                        }
+                    }
+                }
+            } label: { Label("Rate", systemImage: "star") }
+        }
+        if account.crew {
+            Button { Router.shared.party = meta } label: { Label("Throw a watch party", systemImage: "party.popper") }
         }
         ShareLink(item: URL(string: "\(crewURL)/t/\(meta.type.rawValue)/\(meta.id)")!) { Label("Share", systemImage: "square.and.arrow.up") }
         if lib.resume(meta.id) != nil {

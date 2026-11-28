@@ -10,7 +10,7 @@ actor Clips {
 
     /// A playable clip for this title, or nil (not Pro, none found, or out of clips today).
     func url(for m: MetaPreview) async -> URL? {
-        guard await Account.shared.pro, m.id.hasPrefix("tt") else { return nil }
+        guard Prefs.previews, await Account.shared.pro, m.id.hasPrefix("tt") else { return nil }
         if known[m.id] == false { return nil }
         guard let tok = await Account.shared.token() else { return nil }
         var q = URLComponents()

@@ -108,6 +108,18 @@ final class Crew {
                           mine: me.flatMap { rsvp[$0]?["yes"] as? Bool })
     }
 
+    /// Throw a watch party for the whole crew. Returns what went wrong, or nil.
+    func host(_ m: MetaPreview, at: Date, note: String) async -> String? {
+        var t: [String: Any] = ["id": m.id, "type": m.type.rawValue, "name": m.name, "year": m.year]
+        if let p = m.posterURL?.absoluteString { t["poster"] = p }
+        if let b = m.backdropURL?.absoluteString { t["background"] = b }
+        guard await request("POST", "/v1/party", ["title": t, "at": at.timeIntervalSince1970 * 1000, "invite": "all", "note": note]) != nil else {
+            return "couldn't send the invite"
+        }
+        await refresh(force: true)
+        return nil
+    }
+
     /// "I'm in" / "can't make it"
     func rsvp(_ party: WatchParty, _ yes: Bool) async {
         let me = Account.shared.discord?.id

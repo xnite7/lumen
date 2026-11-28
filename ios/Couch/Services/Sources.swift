@@ -141,7 +141,13 @@ final class Sources {
         for await (s, r) in streams(type, id) {
             if case .success(let l) = r { bySource[s.id] = l }
         }
-        let ordered = active.flatMap { bySource[$0.id] ?? [] }
+        var ordered = active.flatMap { bySource[$0.id] ?? [] }
+        // the most you asked for (Settings); if nothing fits under it, anything goes
+        let over: Set<String> = Prefs.maxQuality == "720" ? ["4K", "1080p"] : Prefs.maxQuality == "1080" ? ["4K"] : []
+        if !over.isEmpty {
+            let fits = ordered.filter { !over.contains($0.quality ?? "") }
+            if !fits.isEmpty { ordered = fits }
+        }
         // same release group as the last episode keeps quality/audio steady
         if let g = previous?.behaviorHints?.bingeGroup, let m = ordered.first(where: { $0.behaviorHints?.bingeGroup == g }) { return m }
         return ordered.max { $0.rank < $1.rank }

@@ -166,6 +166,19 @@ final class Library {
         save()
     }
 
+    /// A film marked watched (or not) by hand; told to Simkl when it's a yes.
+    func setWatched(_ m: MetaPreview, _ on: Bool) {
+        guard m.type == .movie, watched.contains(m.id) != on else { return }
+        if on {
+            watched.insert(m.id)
+            progress[m.id] = nil
+            Simkl.shared.watched(Progress(meta: m, videoId: m.id, season: nil, episode: nil, episodeTitle: nil, position: 1, duration: 1, updated: .now))
+        } else {
+            watched.remove(m.id)
+        }
+        save()
+    }
+
     func markWatched(_ videoId: String, _ on: Bool) {
         if on { watched.insert(videoId) } else { watched.remove(videoId) }
         save()

@@ -29,6 +29,10 @@ final class Router {
     var search = NavigationPath()
     var library = NavigationPath()
     var paywall = false
+    /// "throw a watch party" for this title (from a title's long-press menu)
+    var party: MetaPreview?
+    /// couch://source?url=…: a source someone sent you, waiting for your yes
+    var offeredSource: String?
     /// the scenes game is switched on (the couch server says; remembered)
     var scenes = UserDefaults.standard.object(forKey: "config.scenes") as? Bool ?? false
 
@@ -66,6 +70,10 @@ final class Router {
             }
         case "pro":
             paywall = true
+        case "source":
+            // a link to add a source (a friend sends it; nothing is added without asking)
+            if let u = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value,
+               u.hasPrefix("https://") || u.hasPrefix("http://") { offeredSource = u }
         case "play":
             wantsPlay = true
             autoStart = parts.first ?? "daily"
@@ -140,6 +148,16 @@ struct RootView: View {
             if let i = a.firstIndex(of: "-open"), i + 1 < a.count, let u = URL(string: a[i + 1]) { router.handle(u) }
         }
         .sheet(isPresented: $router.paywall) { ProView() }
+        .sheet(item: $router.party) { PartySheet(meta: $0) }
+        .alert("Add this source?", isPresented: Binding(get: { router.offeredSource != nil }, set: { if !$0 { router.offeredSource = nil } })) {
+            Button("Add") {
+                if let u = router.offeredSource { Task { _ = try? await Sources.shared.add(u) } }
+                router.offeredSource = nil
+            }
+            Button("Cancel", role: .cancel) { router.offeredSource = nil }
+        } message: {
+            Text("couch will show and play what this server has:\n\(URL(string: router.offeredSource ?? "")?.host ?? "")\nOnly add sources you trust.")
+        }
         .alert("couch", isPresented: Binding(get: { playback.problem != nil }, set: { if !$0 { playback.problem = nil } })) {
             if !Sources.shared.any {
                 Button("Add a source") {

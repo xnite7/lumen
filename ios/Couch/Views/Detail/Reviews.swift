@@ -70,6 +70,8 @@ final class Reviews {
     func post(rating: Int, text: String) async -> String? {
         let (code, v) = await call("POST", path, ["rating": rating, "text": text, "title": ["type": meta.type.rawValue, "name": meta.name, "poster": meta.posterURL?.absoluteString ?? ""]])
         if code == 200 {
+            // rated it = watched it
+            if rating > 0 { Library.shared.setWatched(meta, true) }
             await load()
             return nil
         }
