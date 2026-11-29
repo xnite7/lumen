@@ -85,6 +85,7 @@ jobs:
             -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1
           grep -q "BUILD SUCCEEDED" sim.log || { echo "COUCH-ERRORS-BEGIN"; grep -E ": error:|error: |ld: |Undefined symbols" sim.log | cut -c1-400 | sort -u | head -40; echo "COUCH-ERRORS-END"; exit 0; }
           APP=$(find simbuild/Build/Products -name "Couch.app" -maxdepth 3 | head -1)
+          ls "$APP" | grep -i "beam" || echo "COUCH-NOTE: beam.mp4 is not in the app"
           DEV=$(xcrun simctl list devices available | grep -E "iPhone 1[6-9]|iPhone Air" | grep -v -i "plus\|max\|e)" | head -1 | grep -oE "[0-9A-F-]{36}")
           echo "simulator: $DEV"
           xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b

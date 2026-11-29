@@ -8,66 +8,12 @@ struct LibraryView: View {
     @State private var coming = ComingUp.shared
     @State private var friends = Friends.shared
     @State private var account = Account.shared
-    @State private var month = false
-    @State private var wrapped = false
     @State private var people: [CrewPerson] = []
     private let cols = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                if account.isPerson {
-                    NavigationLink { FriendsView() } label: {
-                        HStack {
-                            Label("Friends", systemImage: "person.2.fill").font(.headline)
-                            Spacer()
-                            if !friends.incoming.isEmpty {
-                                Text("\(friends.incoming.count) new").font(.footnote.weight(.bold)).foregroundStyle(.black)
-                                    .padding(.horizontal, 8).padding(.vertical, 3).background(GameTint.green, in: Capsule())
-                            } else if !friends.friends.isEmpty {
-                                Text("\(friends.friends.count)").font(.subheadline).foregroundStyle(Theme.dim)
-                            }
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint)
-                        }
-                        .padding(14)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    .buttonStyle(PressScale())
-                    .padding(.horizontal, Theme.pad)
-                }
-                Button {
-                    if account.pro { month = true } else { Router.shared.paywall = true }
-                } label: {
-                    HStack {
-                        Label("Your month", systemImage: "calendar").font(.headline)
-                        Spacer()
-                        if !account.pro { Label("Pro", systemImage: "lock.fill").font(.footnote.weight(.bold)).foregroundStyle(GameTint.gold) }
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint)
-                    }
-                    .padding(14)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(PressScale())
-                .foregroundStyle(.white)
-                .padding(.horizontal, Theme.pad)
-                Button {
-                    if account.pro { wrapped = true } else { Router.shared.paywall = true }
-                } label: {
-                    HStack {
-                        Label("Your \(String(Calendar.current.component(.year, from: .now))) wrapped", systemImage: "sparkles").font(.headline)
-                        Spacer()
-                        if !account.pro { Label("Pro", systemImage: "lock.fill").font(.footnote.weight(.bold)).foregroundStyle(GameTint.gold) }
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint)
-                    }
-                    .padding(14)
-                    .background {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card)
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LinearGradient(colors: [GameTint.violet.opacity(0.25), GameTint.gold.opacity(0.12)], startPoint: .leading, endPoint: .trailing))
-                    }
-                }
-                .buttonStyle(PressScale())
-                .foregroundStyle(.white)
-                .padding(.horizontal, Theme.pad)
                 // friends who aren't already in the crew row
                 let fw = friends.watching.filter { f in !crew.watching.contains { $0.id == f.id } }
                 if !fw.isEmpty { WatchingNowRow(members: fw, title: "Friends watching now") }
@@ -104,16 +50,6 @@ struct LibraryView: View {
                         ForEach(lib.continueWatching, id: \.meta.id) { ContinueCard(p: $0) }
                     }
                 }
-                if !lib.lists.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Your lists").font(.rowTitle)
-                        ForEach(lib.lists) { l in
-                            NavigationLink { ListPage(listId: l.id) } label: { ListCard(name: l.name, items: l.items, shared: l.shared) }
-                                .buttonStyle(PressScale())
-                        }
-                    }
-                    .padding(.horizontal, Theme.pad)
-                }
                 if !coming.items.isEmpty { ComingUpSection(items: coming.items) }
                 if !lib.myList.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
@@ -138,8 +74,7 @@ struct LibraryView: View {
         .background(Theme.bg)
         .navigationTitle("My couch")
         .topFade()
-        .navigationDestination(isPresented: $month) { MonthView() }
-        .fullScreenCover(isPresented: $wrapped) { WrappedView() }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
         .task {
             await crew.refresh()
             await friends.refresh()

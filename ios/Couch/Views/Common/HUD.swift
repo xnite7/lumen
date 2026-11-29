@@ -106,3 +106,29 @@ struct ProjectorBeam: View {
         .accessibilityHidden(true)
     }
 }
+
+/// The projector's beam as a looping film (made for couch), laid over the
+/// page so only its light shows; the drawn beam stands in if the film isn't there.
+struct BeamLoop: View {
+    var strength: Double
+    @State private var playing = false
+    @Environment(\.accessibilityReduceMotion) private var still
+    private static let film = Bundle.main.url(forResource: "beam", withExtension: "mp4")
+
+    var body: some View {
+        Group {
+            if let u = Self.film, !still {
+                // (kept alive at zero so it's already rolling when you pull)
+                LoopingVideo(url: u, active: strength > 0.01, playing: $playing)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .blendMode(.screen)
+                    .opacity(playing ? strength : 0)
+            } else {
+                ProjectorBeam(strength: strength)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}

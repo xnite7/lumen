@@ -240,25 +240,36 @@ struct WriteReview: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 10) {
-                        Spacer()
+                    HStack(spacing: 6) {
+                        Button { score = max(0, score - 1) } label: { Image(systemName: "minus.circle.fill").font(.title2) }
+                            .buttonStyle(.plain).foregroundStyle(score > 0 ? Theme.dim : Theme.faint).disabled(score == 0)
+                            .accessibilityLabel("Half a star less")
+                        Spacer(minLength: 0)
                         ForEach(1...5, id: \.self) { i in
-                            // tap for a whole star; tap the same one again for a half, once more to clear
-                            Button { score = score == i * 2 ? i * 2 - 1 : score == i * 2 - 1 ? 0 : i * 2 } label: {
-                                Image(systemName: score >= i * 2 ? "star.fill" : score == i * 2 - 1 ? "star.leadinghalf.filled" : "star")
-                                    .font(.title).foregroundStyle(score >= i * 2 - 1 ? GameTint.gold : Theme.faint)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(i) star\(i == 1 ? "" : "s")")
+                            // the left half of a star is a half, the right half the whole
+                            Image(systemName: score >= i * 2 ? "star.fill" : score == i * 2 - 1 ? "star.leadinghalf.filled" : "star")
+                                .font(.title).foregroundStyle(score >= i * 2 - 1 ? GameTint.gold : Theme.faint)
+                                .frame(width: 40, height: 44)
+                                .contentShape(Rectangle())
+                                .onTapGesture { at in
+                                    let v = at.x < 20 ? i * 2 - 1 : i * 2
+                                    score = score == v ? 0 : v
+                                }
+                                .accessibilityLabel("\(i) star\(i == 1 ? "" : "s")")
+                                .accessibilityAddTraits(.isButton)
                         }
-                        Spacer()
+                        Spacer(minLength: 0)
+                        Button { score = min(10, score + 1) } label: { Image(systemName: "plus.circle.fill").font(.title2) }
+                            .buttonStyle(.plain).foregroundStyle(score < 10 ? Theme.dim : Theme.faint).disabled(score == 10)
+                            .accessibilityLabel("Half a star more")
                     }
+                    .sensoryFeedback(.selection, trigger: score)
                     .padding(.vertical, 4)
                 }
                 Section {
                     TextField("What did you think?", text: $text, axis: .vertical).lineLimit(4...10)
                 } footer: {
-                    Text(error ?? "Tap a star again for a half. Everyone can read this. Be decent: reviews can be reported and removed.").foregroundStyle(error == nil ? Theme.dim : GameTint.red)
+                    Text(error ?? "\(score == 0 ? "No score" : String(format: "%.1f stars", Double(score) / 2)). Everyone can read this. Be decent: reviews can be reported and removed.").foregroundStyle(error == nil ? Theme.dim : GameTint.red)
                 }
             }
             .navigationTitle(reviews.meta.name)

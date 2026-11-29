@@ -18,7 +18,7 @@ struct CouchApp: App {
     }
 }
 
-enum AppTab: Hashable { case home, search, play, library, settings }
+enum AppTab: Hashable { case home, me, play, library, settings }
 
 /// Where the app is: the tab and each tab's stack (deep links push here).
 @MainActor @Observable
@@ -27,6 +27,9 @@ final class Router {
     var tab: AppTab = .home
     var home = NavigationPath()
     var search = NavigationPath()
+    var me = NavigationPath()
+    /// Search is open (from the button at the top right, or a long pull on Home)
+    var searching = false
     var library = NavigationPath()
     var paywall = false
     /// "throw a watch party" for this title (from a title's long-press menu)
@@ -55,8 +58,9 @@ final class Router {
     }
 
     func open(_ m: MetaPreview) {
+        if searching { search.append(m); return }
         switch tab {
-        case .search: search.append(m)
+        case .me: me.append(m)
         case .library: library.append(m)
         default:
             tab = .home
@@ -88,7 +92,7 @@ final class Router {
             if scenes { tab = .play }
         case "tab":
             switch parts.first {
-            case "search": tab = .search
+            case "search": searching = true
             case "play": wantsPlay = true; if scenes { tab = .play }
             case "library": tab = .library
             case "settings": tab = .settings
@@ -122,9 +126,9 @@ struct RootView: View {
             Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) {
                 NavigationStack { SettingsView() }
             }
-            // the system's search tab (its own spot in the tab bar)
-            Tab(value: AppTab.search, role: .search) {
-                NavigationStack(path: $router.search) { SearchView().withDestinations() }
+            // your own page, in the spot off to the side
+            Tab("Me", systemImage: "person.crop.circle.fill", value: AppTab.me, role: .search) {
+                NavigationStack(path: $router.me) { MyPage().withDestinations() }
             }
         }
         .overlay(alignment: .bottom) {
@@ -158,6 +162,16 @@ struct RootView: View {
         }
         .sheet(isPresented: $router.paywall) { ProView() }
         .sheet(item: $router.party) { PartySheet(meta: $0) }
+        .fullScreenCover(isPresented: $router.searching, onDismiss: { router.search = NavigationPath() }) {
+            NavigationStack(path: $router.search) {
+                SearchView()
+                    .withDestinations()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { router.searching = false } } }
+            }
+            .preferredColorScheme(.dark)
+            .tint(.white)
+            .overlay { HUDOverlay() }
+        }
         .sheet(item: $router.sharedList) { r in NavigationStack { SharedListView(id: r.id).withDestinations() } }
         .overlay { HUDOverlay() }
         .alert("New list", isPresented: Binding(get: { router.newListFor != nil }, set: { if !$0 { router.newListFor = nil; listName = "" } })) {

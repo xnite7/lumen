@@ -42,6 +42,7 @@ struct GameHomeView: View {
         .background(Theme.bg)
         .navigationTitle("Games")
         .topFade()
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
         .task {
             await load()
             // opened by a link (couch://play/daily): straight into the game

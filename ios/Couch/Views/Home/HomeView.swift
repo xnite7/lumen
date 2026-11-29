@@ -29,10 +29,8 @@ struct HomeView: View {
     @State private var under = false
     /// how far Home is pulled down past its top (points)
     @State private var pull: CGFloat = 0
-    @State private var reloading = false
-    private let refreshAt: CGFloat = 44
-    private let searchAt: CGFloat = 100
-    private var pullStage: Int { pull >= searchAt ? 2 : pull >= refreshAt ? 1 : 0 }
+    private let searchAt: CGFloat = 78
+    private var pullStage: Int { pull >= searchAt ? 1 : 0 }
     @State private var sources = Sources.shared
     @State private var router = Router.shared
     @State private var adding = false
@@ -130,30 +128,21 @@ struct HomeView: View {
             // the switch gets out of the way going down, comes back going up
             if y < 120 { if !bar { bar = true } } else if y > old + 8 { if bar { bar = false } } else if y < old - 8 { if !bar { bar = true } }
         }
-        // let go: a short pull reloads, a longer one opens Search
+        // let go past the mark: Search opens (Home loads by itself; there's nothing to "refresh")
         .onScrollPhaseChange { old, new in
-            guard old == .interacting, new != .interacting else { return }
-            if pullStage == 2 {
-                router.tab = .search
-            } else if pullStage == 1, !reloading {
-                reloading = true
-                Task {
-                    await load()
-                    reloading = false
-                }
-            }
+            guard old == .interacting, new != .interacting, pullStage == 1 else { return }
+            router.searching = true
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         // pulled down: the projector's beam falls on the page
         .overlay(alignment: .top) {
-            ProjectorBeam(strength: min(1, Double(pull) / 80))
-                .frame(height: 460)
-                .opacity(pull > 2 ? 1 : 0)
+            BeamLoop(strength: min(1, Double(pull) / 70))
+                .frame(height: 520)
                 .ignoresSafeArea(edges: .top)
         }
         .overlay(alignment: .top) {
-            PullPill(pull: pull, refreshAt: refreshAt, searchAt: searchAt, busy: reloading)
+            PullPill(pull: pull, searchAt: searchAt)
                 .padding(.top, 52)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: pullStage)
@@ -173,6 +162,18 @@ struct HomeView: View {
                 }
             }
             .padding(.top, 6)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                Button { router.searching = true } label: {
+                    Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .semibold))
+                        .frame(width: 36, height: 36).background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(PressScale())
+                .foregroundStyle(.white)
+                .accessibilityLabel("Search")
+                .padding(.trailing, 16)
+                .padding(.top, 6)
+            }
             .opacity(bar ? 1 : 0)
             .offset(y: bar ? 0 : -50)
             .animation(.snappy, value: bar)
@@ -310,46 +311,42 @@ struct Billboard: View {
     }
 }
 
-/// What a pull on Home will do when you let go: a ring that fills to
-/// "reload", then on to a blue "Search" pill.
+/// What a pull on Home will do when you let go: a ring fills around the
+/// magnifying glass, then it becomes a blue "Search" pill.
 struct PullPill: View {
     let pull: CGFloat
-    let refreshAt: CGFloat
     let searchAt: CGFloat
-    var busy = false
 
     var body: some View {
-        let stage = pull >= searchAt ? 2 : pull >= refreshAt ? 1 : 0
-        let toRefresh = min(1, max(0, pull / refreshAt))
-        let toSearch = min(1, max(0, (pull - refreshAt) / (searchAt - refreshAt)))
+        let ready = pull >= searchAt
+        let p = min(1, max(0, pull / searchAt))
         HStack(spacing: 8) {
             ZStack {
-                if stage < 2 {
+                if !ready {
                     Circle().stroke(.white.opacity(0.18), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: stage == 0 ? toRefresh : 1).stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
-                    if stage == 1 {
-                        Circle().trim(from: 0, to: toSearch).stroke(Color.blue, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
-                    }
+                    Circle().trim(from: 0, to: p).stroke(Color.blue, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
                 }
-                Image(systemName: stage == 0 ? "arrow.clockwise" : "magnifyingglass")
-                    .font(.system(size: 14, weight: .bold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .rotationEffect(.degrees(stage == 0 ? Double(toRefresh) * 180 : 0))
+                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .bold))
             }
             .frame(width: 34, height: 34)
-            if stage == 2 { Text("Search").font(.subheadline.weight(.semibold)).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading))) }
+            if ready { Text("Search").font(.subheadline.weight(.semibold)).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading))) }
         }
-        .padding(.horizontal, stage == 2 ? 14 : 4)
+        .padding(.horizontal, ready ? 14 : 4)
         .padding(.vertical, 4)
         .foregroundStyle(.white)
-        .background {
-            if stage == 2 { Capsule().fill(Color.blue) } else { Capsule().fill(.ultraThinMaterial) }
-        }
+        .background { if ready { Capsule().fill(Color.blue) } else { Capsule().fill(.ultraThinMaterial) } }
         .scaleEffect(0.6 + 0.4 * min(1, pull / 30))
-        .opacity(busy ? 1 : min(1, Double(pull) / 18))
-        .overlay { if busy, pull < 4 { ProgressView().tint(.white) } }
-        .animation(.spring(duration: 0.3, bounce: 0.3), value: stage)
+        .opacity(min(1, Double(pull) / 18))
+        .animation(.spring(duration: 0.3, bounce: 0.3), value: ready)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The magnifying glass at the top right of a screen: opens Search.
+struct SearchButton: View {
+    var body: some View {
+        Button { Router.shared.searching = true } label: { Image(systemName: "magnifyingglass") }
+            .accessibilityLabel("Search")
     }
 }
