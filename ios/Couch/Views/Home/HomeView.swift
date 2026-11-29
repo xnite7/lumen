@@ -164,6 +164,15 @@ struct HomeView: View {
             for k in kinds {
                 if let best = try? await c.catalog(k, "imdbRating") { out.append(Row(title: "Best Rated \(k.label)", items: best)) }
             }
+            // this year's (and, early in a year, last year's)
+            let y = Calendar.current.component(.year, from: .now)
+            for k in kinds {
+                if let fresh = try? await c.catalog(k, "year", genre: String(y)), fresh.count >= 6 {
+                    out.insert(Row(title: "New \(k.label) of \(y)", items: fresh), at: min(out.count, mine.count + 1))
+                } else if let last = try? await c.catalog(k, "year", genre: String(y - 1)), !last.isEmpty {
+                    out.insert(Row(title: "\(k.label) of \(y - 1)", items: last), at: min(out.count, mine.count + 1))
+                }
+            }
             rows = out
             let genres = ["Action", "Comedy", "Thriller", "Animation", "Sci-Fi", "Horror", "Romance", "Documentary"]
             for g in genres {

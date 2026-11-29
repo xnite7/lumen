@@ -163,7 +163,7 @@ struct GameHomeView: View {
             }
             if !h.ranked {
                 Button { router.tab = .settings } label: {
-                    Label("Sign in with Discord to get on the leaderboard", systemImage: "person.crop.circle.badge.plus")
+                    Label("Sign in to get on the leaderboard", systemImage: "person.crop.circle.badge.plus")
                         .font(.footnote.weight(.semibold))
                 }
                 .padding(.top, 4)

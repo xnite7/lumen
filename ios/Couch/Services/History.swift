@@ -52,6 +52,14 @@ final class History {
         if Date().timeIntervalSince(lastSave) > 60 { save() }
     }
 
+    /// Everything watched in a year, oldest first.
+    func year(_ y: Int) -> [WatchedTitle] {
+        let cal = Calendar.current
+        var by: [String: WatchedTitle] = [:]
+        for w in Array(here.values) + simkl where cal.component(.year, from: w.at) == y { by[w.id] = w }
+        return by.values.sorted { $0.at < $1.at }
+    }
+
     /// Everything watched in a month (Simkl's word first, this device's for the rest), newest first.
     func month(_ m: Date) -> [WatchedTitle] {
         let cal = Calendar.current

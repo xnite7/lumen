@@ -9,6 +9,7 @@ struct LibraryView: View {
     @State private var friends = Friends.shared
     @State private var account = Account.shared
     @State private var month = false
+    @State private var wrapped = false
     private let cols = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)]
 
     var body: some View {
@@ -44,6 +45,24 @@ struct LibraryView: View {
                     }
                     .padding(14)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(PressScale())
+                .foregroundStyle(.white)
+                .padding(.horizontal, Theme.pad)
+                Button {
+                    if account.pro { wrapped = true } else { Router.shared.paywall = true }
+                } label: {
+                    HStack {
+                        Label("Your \(String(Calendar.current.component(.year, from: .now))) wrapped", systemImage: "sparkles").font(.headline)
+                        Spacer()
+                        if !account.pro { Label("Pro", systemImage: "lock.fill").font(.footnote.weight(.bold)).foregroundStyle(GameTint.gold) }
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint)
+                    }
+                    .padding(14)
+                    .background {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LinearGradient(colors: [GameTint.violet.opacity(0.25), GameTint.gold.opacity(0.12)], startPoint: .leading, endPoint: .trailing))
+                    }
                 }
                 .buttonStyle(PressScale())
                 .foregroundStyle(.white)
@@ -91,6 +110,7 @@ struct LibraryView: View {
         .navigationTitle("My couch")
         .topFade()
         .navigationDestination(isPresented: $month) { MonthView() }
+        .fullScreenCover(isPresented: $wrapped) { WrappedView() }
         .task {
             await crew.refresh()
             await friends.refresh()
