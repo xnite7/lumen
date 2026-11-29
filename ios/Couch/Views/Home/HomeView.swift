@@ -12,6 +12,15 @@ struct HomeView: View {
     struct Row: Identifiable { let title: String; let items: [MetaPreview]; var id: String { title } }
     @State private var rows: [Row] = []
     @State private var top: [MetaPreview] = []
+    /// from the couch server: trending, the Top 10 where you are, what's on each service
+    struct ServerRow: Decodable, Identifiable {
+        let key: String
+        let title: String
+        let kind: String
+        let items: [MetaPreview]
+        var id: String { key }
+    }
+    @State private var extra: [ServerRow] = []
     @State private var loading = true
     @State private var failed = false
     @State private var lib = Library.shared
@@ -76,7 +85,18 @@ struct HomeView: View {
                 if !mine.isEmpty {
                     Shelf(title: "My List") { ForEach(mine) { PosterCard(meta: $0) } }
                 }
-                if !top.isEmpty {
+                ForEach(extra) { r in
+                    let items = r.items.filter(matches)
+                    if r.kind == "top10", items.count >= 6 {
+                        Shelf(title: r.title) {
+                            ForEach(Array(items.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
+                        }
+                    } else if r.kind != "top10", items.count >= 4 {
+                        Shelf(title: r.title) { ForEach(items) { PosterCard(meta: $0) } }
+                    }
+                }
+                // (the catalogue's own Top 10 only when the server has none for where you are)
+                if !top.isEmpty, !extra.contains(where: { $0.kind == "top10" }) {
                     Shelf(title: "Top 10 \(filter == .series ? "Series" : "Movies") Today") {
                         ForEach(Array(top.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
                     }
@@ -126,6 +146,17 @@ struct HomeView: View {
         .refreshable { await load() }
     }
 
+    /// The server builds these a bit at a time: ask again while it's still filling.
+    private func loadServerRows() async {
+        struct R: Decodable { let rows: [ServerRow]; let filling: Bool? }
+        for attempt in 0..<7 {
+            guard let r = try? await Net.json(URL(string: crewURL + "/rows")!, as: R.self, fresh: attempt > 0) else { return }
+            if r.rows.count >= extra.count { extra = r.rows }
+            guard r.filling == true else { return }
+            try? await Task.sleep(for: .seconds(4))
+        }
+    }
+
     private func matches(_ m: MetaPreview) -> Bool {
         switch filter {
         case .all: true
@@ -144,11 +175,13 @@ struct HomeView: View {
         // source can play any title
         let mine = await sources.listed().map { Row(title: $0.title, items: $0.items.filter(matches)) }.filter { !$0.items.isEmpty }
         guard sources.openEnded else {
+            extra = []
             top = []
             rows = mine
             if featured == nil || !mine.contains(where: { $0.items.contains(featured!) }) { featured = mine.first?.items.randomElement() }
             return
         }
+        Task { await loadServerRows() }
         do {
             async let topMovies = c.catalog(.movie)
             async let topSeries = c.catalog(.series)

@@ -1,0 +1,130 @@
+// Home's "cool rows", from TMDB: what's trending, the Top 10 where you are,
+// and what's on each streaming service there. Titles are handed out by IMDb
+// id (what the apps open), so each TMDB title is looked up once and kept.
+//
+// Built a bit at a time: one call may only fetch and look up so much (the
+// platform caps outgoing requests), so a first call returns what's ready
+// and later ones fill in the rest. Lists are refreshed twice a day.
+// Needs the TMDB_KEY secret; without it there are no rows.
+
+type Storage = DurableObjectStorage;
+type Raw = { t: "movie" | "tv"; id: number; name: string; poster?: string; backdrop?: string; year?: string };
+type List = { key: string; title: string; kind: "row" | "top10" | "service"; service?: string; items: Raw[]; at: number };
+
+const API = "https://api.themoviedb.org/3";
+const IMG = "https://image.tmdb.org/t/p";
+const FRESH = 12 * 3600_000;
+/// outgoing requests one call may make (well under the platform's cap)
+const BUDGET = 38;
+
+const SERVICES: [number, string][] = [
+  [8, "Netflix"], [337, "Disney+"], [119, "Prime Video"], [350, "Apple TV+"], [1899, "Max"], [283, "Crunchyroll"], [531, "Paramount+"], [15, "Hulu"],
+];
+
+export class Rows {
+  constructor(private storage: Storage, private key: string | undefined) {}
+
+  private left = 0;
+  private async tmdb(path: string, params = ""): Promise<any | null> {
+    if (this.left <= 0) return null;
+    this.left--;
+    try {
+      const r = await fetch(`${API}${path}?api_key=${this.key}${params}`, { headers: { accept: "application/json" } });
+      return r.ok ? await r.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private raw(v: any, t?: "movie" | "tv"): Raw[] {
+    const out: Raw[] = [];
+    for (const x of Array.isArray(v?.results) ? v.results : []) {
+      const type = t ?? (x.media_type === "tv" ? "tv" : x.media_type === "movie" ? "movie" : null);
+      const name = x.title ?? x.name;
+      if (!type || typeof x.id !== "number" || !name || !x.poster_path || x.adult) continue;
+      out.push({ t: type, id: x.id, name: String(name).slice(0, 200), poster: x.poster_path, backdrop: x.backdrop_path ?? undefined, year: String(x.release_date ?? x.first_air_date ?? "").slice(0, 4) || undefined });
+    }
+    return out;
+  }
+
+  /** the lists for a country: kept ones while fresh, the rest fetched as far as the budget goes */
+  private async lists(cc: string, region: string): Promise<List[]> {
+    const k = `rows:${cc}`;
+    const have = ((await this.storage.get<List[]>(k)) ?? []).filter((l) => l && Array.isArray(l.items));
+    const by = new Map(have.map((l) => [l.key, l]));
+    const want: { key: string; title: string; kind: List["kind"]; service?: string; get: () => Promise<Raw[] | null> }[] = [
+      { key: "trend", title: "Trending This Week", kind: "row", get: async () => { const v = await this.tmdb("/trending/all/week"); return v && this.raw(v); } },
+      { key: "topm", title: `Top 10 Movies in ${region}`, kind: "top10", get: async () => { const v = await this.tmdb("/movie/popular", `&region=${cc}`); return v && this.raw(v, "movie").slice(0, 10); } },
+      { key: "tops", title: `Top 10 Series in ${region}`, kind: "top10", get: async () => {
+        const v = await this.tmdb("/discover/tv", `&watch_region=${cc}&with_watch_monetization_types=flatrate&sort_by=popularity.desc`);
+        return v && this.raw(v, "tv").slice(0, 10);
+      } },
+      ...SERVICES.map(([id, name]) => ({
+        key: `svc${id}`, title: `On ${name}`, kind: "service" as const, service: name,
+        get: async () => {
+          const q = `&with_watch_providers=${id}&watch_region=${cc}&sort_by=popularity.desc`;
+          const [m, s] = [await this.tmdb("/discover/movie", q), await this.tmdb("/discover/tv", q)];
+          if (!m && !s) return null;
+          // films and shows, turn about
+          const a = this.raw(m, "movie").slice(0, 12), b = this.raw(s, "tv").slice(0, 12);
+          const mix: Raw[] = [];
+          for (let i = 0; i < 12; i++) { if (a[i]) mix.push(a[i]); if (b[i]) mix.push(b[i]); }
+          return mix;
+        },
+      })),
+    ];
+    let changed = false;
+    const out: List[] = [];
+    for (const w of want) {
+      const old = by.get(w.key);
+      if (old && Date.now() - old.at < FRESH) { out.push(old); continue; }
+      const items = this.left >= 2 ? await w.get() : null;
+      if (items) { out.push({ key: w.key, title: w.title, kind: w.kind, service: w.service, items, at: Date.now() }); changed = true; }
+      else if (old) out.push(old); // couldn't refresh now: yesterday's is better than nothing
+    }
+    if (changed) await this.storage.put(k, out);
+    return out;
+  }
+
+  /** TMDB id → IMDb id ("" = it has none); looked up once, kept for good */
+  private async imdb(items: Raw[]): Promise<Map<string, string>> {
+    const keys = [...new Set(items.map((x) => `tmid:${x.t}:${x.id}`))];
+    const known = new Map<string, string>();
+    for (let i = 0; i < keys.length; i += 120) {
+      for (const [k, v] of await this.storage.get<string>(keys.slice(i, i + 120))) known.set(k, v);
+    }
+    const puts: Record<string, string> = {};
+    for (const x of items) {
+      const k = `tmid:${x.t}:${x.id}`;
+      if (known.has(k) || this.left <= 0) continue;
+      const v = await this.tmdb(`/${x.t}/${x.id}/external_ids`);
+      if (!v) continue; // (try again another time)
+      const id = typeof v.imdb_id === "string" && /^tt\d+$/.test(v.imdb_id) ? v.imdb_id : "";
+      known.set(k, id);
+      puts[k] = id;
+    }
+    if (Object.keys(puts).length) await this.storage.put(puts);
+    return known;
+  }
+
+  async get(country: string): Promise<{ rows: any[]; filling: boolean }> {
+    if (!this.key) return { rows: [], filling: false };
+    const cc = /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : "US";
+    let region = cc;
+    try { region = new Intl.DisplayNames(["en"], { type: "region" }).of(cc) ?? cc; } catch { /* the code will do */ }
+    this.left = BUDGET;
+    const lists = await this.lists(cc, region === "United Arab Emirates" ? "the UAE" : region);
+    const ids = await this.imdb(lists.flatMap((l) => l.items));
+    let filling = lists.length < 3 + SERVICES.length && this.left <= 0;
+    const rows: any[] = [];
+    for (const l of lists) {
+      const items = l.items
+        .map((x) => ({ x, id: ids.get(`tmid:${x.t}:${x.id}`) }))
+        .filter((p) => { if (p.id === undefined) filling = true; return !!p.id; })
+        .map(({ x, id }) => ({ id, type: x.t === "tv" ? "series" : "movie", name: x.name, poster: `${IMG}/w342${x.poster}`, background: x.backdrop ? `${IMG}/w780${x.backdrop}` : undefined, releaseInfo: x.year }));
+      // a row worth showing (a service that isn't in this country comes back empty)
+      if (items.length >= (l.kind === "top10" ? 6 : 5)) rows.push({ key: l.key, title: l.title, kind: l.kind, service: l.service, items });
+    }
+    return { rows, filling };
+  }
+}

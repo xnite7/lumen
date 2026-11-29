@@ -24,6 +24,7 @@ import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
 import { Social, appleSubject, cleanName } from "./social";
 import { appleExchange, appleRevoke } from "./applesiwa";
+import { Rows } from "./rows";
 import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
@@ -36,6 +37,8 @@ export interface Env {
   APPLE_TEAM_ID?: string;
   APPLE_SIWA_KEY_ID?: string;
   APPLE_SIWA_P8?: string;
+  /** TMDB: Home's rows (trending, Top 10 where you are, streaming services) */
+  TMDB_KEY?: string;
   /** signing key for sessions */
   CREW_CODE: string;
   /** the Discord server couch is for */
@@ -542,6 +545,14 @@ export default {
     if (url.pathname === "/v1/invite") return serverInvite(env);
     // what's switched on (the apps hide what isn't)
     if (url.pathname === "/config") return json({ scenes: !env.CLIPS_PAUSED, clips: !env.CLIPS_PAUSED }, 200, { "cache-control": "public, max-age=300" });
+    // Home's rows for where the asker is (public, the same for everyone in a country)
+    if (url.pathname === "/rows") {
+      const cc = url.searchParams.get("country") || String((req as any).cf?.country ?? "US");
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/rows?cc=${encodeURIComponent(cc)}`));
+      const v: any = await r.json().catch(() => ({ rows: [] }));
+      // (kept by the edge only once it's whole)
+      return json(v, 200, { "cache-control": v.filling ? "no-store" : "public, max-age=1800" });
+    }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);
     if (req.method === "POST" && url.pathname === "/v1/auth") return auth(req, env);
@@ -1457,6 +1468,7 @@ export class Crew {
       const a = b.op === "token" && typeof b.token === "string" ? await this.accounts.byToken(b.token) : null;
       return a ? json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar }) : json({ error: "gone" }, 404);
     }
+    if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
     if (url.pathname === "/internal/game-clip") {
       const c = await this.game.clipOf(url.searchParams.get("g") ?? "", Number(url.searchParams.get("n")), url.searchParams.get("u") ?? "");
       return c ? json(c) : json({ error: "gone" }, 404);
