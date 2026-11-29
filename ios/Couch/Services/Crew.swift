@@ -67,6 +67,9 @@ final class Crew {
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
     }
 
+    /// (for the pieces of this file that live in extensions)
+    func requestPublic(_ method: String, _ path: String) async -> [String: Any]? { await request(method, path) }
+
     /// Who's watching and the parties. Quiet when you're not a coucher, and
     /// keeps what it had when the server can't be reached.
     func refresh(force: Bool = false) async {
@@ -196,5 +199,60 @@ final class ComingUp {
         }
         items = out.sorted { $0.date < $1.date }
         loaded = .now
+    }
+}
+
+/// Someone in the crew, and their page.
+struct CrewPerson: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var avatar: String?
+}
+
+struct MemberPage {
+    var name: String
+    var avatar: String?
+    var watching: [MetaPreview] = []
+    var recent: [(MetaPreview, Int?)] = []
+    var plan: [MetaPreview] = []
+    var favs: [MetaPreview] = []
+    /// what they said lately: (title, score out of ten, words)
+    var said: [(MetaPreview, Int?, String?)] = []
+    var stats: [(String, Int)] = []
+}
+
+extension Crew {
+    /// Everyone who's been on the couch (couchers only).
+    func people() async -> [CrewPerson] {
+        guard let v = await requestPublic("GET", "/v1/people"), let rows = v["people"] as? [[String: Any]] else { return [] }
+        let me = Account.shared.discord?.id
+        return rows.compactMap { p in
+            guard let id = p["id"] as? String, id != me else { return nil }
+            return CrewPerson(id: id, name: p["name"] as? String ?? "someone", avatar: p["avatar"] as? String)
+        }
+    }
+
+    func page(_ person: CrewPerson) async -> MemberPage? {
+        guard let v = await requestPublic("GET", "/v1/profile/\(person.id)") else { return nil }
+        func title(_ t: [String: Any]) -> MetaPreview? {
+            guard let id = t["id"] as? String, id.hasPrefix("tt"), let name = t["name"] as? String else { return nil }
+            let s = { (k: String) in (t[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            return MetaPreview(id: id.components(separatedBy: ":")[0], type: Kind(rawValue: t["type"] as? String ?? "movie") ?? .movie, name: name, poster: s("poster"), background: s("background"))
+        }
+        var m = MemberPage(name: v["name"] as? String ?? person.name, avatar: v["avatar"] as? String ?? person.avatar)
+        let prof = v["profile"] as? [String: Any] ?? [:]
+        let list = { (k: String) in ((prof[k] as? [[String: Any]]) ?? []) }
+        m.watching = list("watching").compactMap(title)
+        m.recent = list("recent").compactMap { t in title(t).map { ($0, (t["rating"] as? NSNumber)?.intValue) } }
+        m.plan = list("plan").compactMap(title)
+        m.favs = ((v["favs"] as? [[String: Any]]) ?? []).compactMap(title)
+        m.said = ((v["activity"] as? [[String: Any]]) ?? []).compactMap { a in
+            guard let t = (a["title"] as? [String: Any]).flatMap(title) else { return nil }
+            let text = (a["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let rating = (a["rating"] as? NSNumber)?.intValue
+            return text == nil && rating == nil ? nil : (t, rating, text)
+        }
+        m.stats = ((prof["stats"] as? [String: Any]) ?? [:]).compactMap { k, x in (x as? NSNumber).map { (k, $0.intValue) } }.sorted { $0.1 > $1.1 }
+        return m
     }
 }

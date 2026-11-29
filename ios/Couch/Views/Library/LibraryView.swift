@@ -10,6 +10,7 @@ struct LibraryView: View {
     @State private var account = Account.shared
     @State private var month = false
     @State private var wrapped = false
+    @State private var people: [CrewPerson] = []
     private let cols = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)]
 
     var body: some View {
@@ -72,6 +73,24 @@ struct LibraryView: View {
                 if !fw.isEmpty { WatchingNowRow(members: fw, title: "Friends watching now") }
                 if !crew.watching.isEmpty { WatchingNowRow(members: crew.watching) }
                 if !crew.parties.isEmpty { PartiesSection(parties: crew.parties) }
+                if !people.isEmpty {
+                    Shelf(title: "The crew") {
+                        ForEach(people) { p in
+                            NavigationLink { MemberView(person: p) } label: {
+                                VStack(spacing: 6) {
+                                    AsyncImage(url: p.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
+                                        Circle().fill(Color(white: 0.2)).overlay(Text(String(p.name.prefix(1)).uppercased()).font(.title3.weight(.bold)))
+                                    }
+                                    .frame(width: 64, height: 64).clipShape(Circle())
+                                    .overlay { if crew.watching.contains(where: { $0.id == p.id }) { Circle().strokeBorder(GameTint.green, lineWidth: 2.5) } }
+                                    Text(p.name).font(.caption.weight(.semibold)).lineLimit(1).frame(width: 76)
+                                }
+                            }
+                            .buttonStyle(PressScale())
+                            .foregroundStyle(.white)
+                        }
+                    }
+                }
                 if lib.continueWatching.isEmpty && lib.myList.isEmpty && crew.watching.isEmpty && crew.parties.isEmpty && !account.isPerson {
                     ContentUnavailableView {
                         Label("Nothing here yet", systemImage: "sofa")
@@ -138,6 +157,7 @@ struct LibraryView: View {
         .task {
             await crew.refresh()
             await friends.refresh()
+            if account.crew, people.isEmpty { people = await crew.people() }
             await coming.refresh()
         }
         .refreshable {
