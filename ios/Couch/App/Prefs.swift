@@ -47,6 +47,16 @@ struct TopBlur: View {
     }
 }
 
+/// Behind the clock, the battery and the island on every screen: what
+/// scrolls up there blurs and fades instead of running into them.
+struct StatusBlur: View {
+    var body: some View {
+        GeometryReader { g in TopBlur(height: g.safeAreaInsets.top + 14) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 extension View {
     func topFade() -> some View { modifier(TopFade()) }
 }

@@ -139,3 +139,55 @@ extension View {
         }
     }
 }
+
+// MARK: glass
+
+extension View {
+    /// Liquid Glass on iOS 26 (it bends what's behind it and reacts to touch);
+    /// a frosted fill before that.
+    @ViewBuilder func glass<S: Shape>(_ shape: S, tint: Color? = nil) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+        } else {
+            self.background { if let tint { shape.fill(tint) } else { shape.fill(.ultraThinMaterial) } }
+        }
+    }
+}
+
+/// Lays its children out in lines, wrapping like words, each line centred.
+struct Flow: Layout {
+    var spacing: CGFloat = 8
+
+    private func lines(_ subviews: Subviews, width: CGFloat) -> [[(Int, CGSize)]] {
+        var out: [[(Int, CGSize)]] = [[]]
+        var x: CGFloat = 0
+        for (i, v) in subviews.enumerated() {
+            let z = v.sizeThatFits(.unspecified)
+            if x + z.width > width, !(out.last?.isEmpty ?? true) { out.append([]); x = 0 }
+            out[out.count - 1].append((i, z))
+            x += z.width + spacing
+        }
+        return out
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? 320
+        let ls = lines(subviews, width: w)
+        let h = ls.reduce(CGFloat(0)) { $0 + ($1.map { $0.1.height }.max() ?? 0) } + spacing * CGFloat(max(0, ls.count - 1))
+        return CGSize(width: w, height: h)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in lines(subviews, width: bounds.width) {
+            let w = line.reduce(CGFloat(0)) { $0 + $1.1.width } + spacing * CGFloat(max(0, line.count - 1))
+            let h = line.map { $0.1.height }.max() ?? 0
+            var x = bounds.minX + (bounds.width - w) / 2
+            for (i, z) in line {
+                subviews[i].place(at: CGPoint(x: x, y: y + (h - z.height) / 2), proposal: ProposedViewSize(z))
+                x += z.width + spacing
+            }
+            y += h + spacing
+        }
+    }
+}

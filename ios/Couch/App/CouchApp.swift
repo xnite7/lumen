@@ -131,6 +131,7 @@ struct RootView: View {
                 NavigationStack(path: $router.me) { MyPage().withDestinations() }
             }
         }
+        .overlay(alignment: .top) { StatusBlur() }
         .overlay(alignment: .bottom) {
             // above the tab bar: what your other device is playing
             if let d = devices.playingElsewhere {

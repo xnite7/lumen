@@ -77,7 +77,7 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if let f = featured {
-                    Billboard(meta: f, active: !scrolled)
+                    Billboard(meta: f, active: !scrolled, pull: pull)
                 } else if loading {
                     Theme.card.frame(height: 520).overlay(ProgressView())
                 }
@@ -135,51 +135,72 @@ struct HomeView: View {
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
-        // pulled down: the projector's beam falls on the page
-        .overlay(alignment: .top) {
-            BeamLoop(strength: min(1, Double(pull) / 70))
-                .frame(height: 520)
-                .ignoresSafeArea(edges: .top)
-        }
-        .overlay(alignment: .top) {
-            PullPill(pull: pull, searchAt: searchAt)
-                .padding(.top, 52)
-        }
-        .sensoryFeedback(.impact(weight: .light), trigger: pullStage)
-        .overlay(alignment: .top) { TopBlur(height: 70).opacity(under ? 1 : 0).animation(.easeInOut(duration: 0.25), value: under) }
-        .overlay(alignment: .top) {
-            // floating: no bar behind it
-            HStack(spacing: 8) {
-                ForEach(Filter.allCases, id: \.self) { f in
-                    Button { withAnimation(.snappy) { filter = f } } label: {
-                        Text(f.rawValue).font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 7)
-                            .foregroundStyle(filter == f ? Color.black : Color.white)
-                            .background { if filter == f { Capsule().fill(.white) } else { Capsule().fill(.ultraThinMaterial) } }
+        .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)
+        .overlay(alignment: .top) { TopBlur(height: 124).opacity(under ? 1 : 0).animation(.easeInOut(duration: 0.25), value: under) }
+        .overlay(alignment: .top) { topBar }
+        .toolbar(.hidden, for: .navigationBar)
+        .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
+    }
+
+    /// Floating glass at the top: the All / Movies / Series switch, and Search.
+    /// Pulling Home down pulls that same Search button open into a search
+    /// bar across the top; let go once it's full and Search opens.
+    private var topBar: some View {
+        let p = min(1, max(0, pull / searchAt))
+        let ready = pull >= searchAt
+        // (eases in: slow to start, then it opens out)
+        let e = p * p * (3 - 2 * p)
+        return GeometryReader { g in
+            let full = max(36, g.size.width - 32)
+            ZStack(alignment: .topTrailing) {
+                HStack(spacing: 8) {
+                    ForEach(Filter.allCases, id: \.self) { f in
+                        Button { withAnimation(.snappy) { filter = f } } label: {
+                            Text(f.rawValue).font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .foregroundStyle(filter == f ? Color.black : Color.white)
+                                .glass(Capsule(), tint: filter == f ? .white.opacity(0.92) : nil)
+                        }
+                        .buttonStyle(PressScale())
+                        .accessibilityAddTraits(filter == f ? .isSelected : [])
                     }
-                    .buttonStyle(PressScale())
-                    .accessibilityAddTraits(filter == f ? .isSelected : [])
                 }
-            }
-            .padding(.top, 6)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) {
+                .frame(maxWidth: .infinity)
+                .opacity(1 - min(1, Double(p) * 2.2))
+                .scaleEffect(1 - 0.08 * e)
+                .allowsHitTesting(p < 0.1)
+
                 Button { router.searching = true } label: {
-                    Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .semibold))
-                        .frame(width: 36, height: 36).background(.ultraThinMaterial, in: Circle())
+                    HStack(spacing: 9) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .semibold))
+                            .frame(width: 16)
+                            .symbolEffect(.bounce, value: ready)
+                        if p > 0.3 {
+                            Text(ready ? "Let go to search" : "Search movies, series, people")
+                                .font(.subheadline.weight(ready ? .semibold : .regular))
+                                .lineLimit(1)
+                                .opacity(ready ? 1 : Double((p - 0.3) / 0.7) * 0.75)
+                                .contentTransition(.opacity)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .padding(.horizontal, 10 + 4 * e)
+                    .frame(width: 36 + (full - 36) * e, height: 36 + 8 * e, alignment: .leading)
+                    .clipped()
+                    .glass(Capsule(), tint: ready ? .white.opacity(0.22) : nil)
+                    .animation(.snappy(duration: 0.2), value: ready)
                 }
                 .buttonStyle(PressScale())
                 .foregroundStyle(.white)
                 .accessibilityLabel("Search")
                 .padding(.trailing, 16)
-                .padding(.top, 6)
             }
-            .opacity(bar ? 1 : 0)
-            .offset(y: bar ? 0 : -50)
-            .animation(.snappy, value: bar)
+            .padding(.top, 6)
         }
-        .toolbar(.hidden, for: .navigationBar)
-        .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
+        .frame(height: 56)
+        .opacity(bar ? 1 : 0)
+        .offset(y: bar ? 0 : -50)
+        .animation(.snappy, value: bar)
     }
 
     /// The server builds these a bit at a time: ask again while it's still filling.
@@ -261,6 +282,8 @@ struct HomeView: View {
 struct Billboard: View {
     let meta: MetaPreview
     var active = true
+    /// how far Home is pulled down: the artwork stays at the top and grows, dimming a little
+    var pull: CGFloat = 0
     @State private var lib = Library.shared
     @State private var playback = Playback.shared
     @Environment(\.horizontalSizeClass) private var size
@@ -272,10 +295,14 @@ struct Billboard: View {
             Color.clear
                 .frame(maxWidth: .infinity)
                 .frame(height: h)
-                .overlay { ClipBackdrop(meta: meta, active: active) }
-                .clipped()
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.1), .init(color: .black, location: 0.18)],
-                                     startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .bottom) {
+                    ClipBackdrop(meta: meta, active: active)
+                        .frame(height: h + pull)
+                        .clipped()
+                        .overlay(Color.black.opacity(0.4 * min(1, Double(pull) / 78)))
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.1), .init(color: .black, location: 0.18)],
+                                             startPoint: .top, endPoint: .bottom))
+                }
                 .bottomFade(0.55)
                 .overlay(LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)))
             VStack(spacing: 14) {
@@ -308,38 +335,6 @@ struct Billboard: View {
             .padding(.bottom, 8)
         }
         .frame(height: h)
-    }
-}
-
-/// What a pull on Home will do when you let go: a ring fills around the
-/// magnifying glass, then it becomes a blue "Search" pill.
-struct PullPill: View {
-    let pull: CGFloat
-    let searchAt: CGFloat
-
-    var body: some View {
-        let ready = pull >= searchAt
-        let p = min(1, max(0, pull / searchAt))
-        HStack(spacing: 8) {
-            ZStack {
-                if !ready {
-                    Circle().stroke(.white.opacity(0.18), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: p).stroke(Color.blue, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
-                }
-                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .bold))
-            }
-            .frame(width: 34, height: 34)
-            if ready { Text("Search").font(.subheadline.weight(.semibold)).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading))) }
-        }
-        .padding(.horizontal, ready ? 14 : 4)
-        .padding(.vertical, 4)
-        .foregroundStyle(.white)
-        .background { if ready { Capsule().fill(Color.blue) } else { Capsule().fill(.ultraThinMaterial) } }
-        .scaleEffect(0.6 + 0.4 * min(1, pull / 30))
-        .opacity(min(1, Double(pull) / 18))
-        .animation(.spring(duration: 0.3, bounce: 0.3), value: ready)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 

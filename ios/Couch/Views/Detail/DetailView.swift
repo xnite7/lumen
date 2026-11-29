@@ -16,6 +16,9 @@ struct DetailView: View {
     @State private var lib = Library.shared
     @State private var playback = Playback.shared
     @State private var scrolled = false
+    /// the one-liner and the mood, from the couch server
+    struct Extras: Decodable { let tagline: String?; let mood: [String]? }
+    @State private var extras: Extras?
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
@@ -79,6 +82,16 @@ struct DetailView: View {
     private func content(_ m: MetaDetail) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             facts(m).frame(maxWidth: .infinity)
+            if let t = extras?.tagline, !t.isEmpty {
+                // the poster's one-liner, set like a line on the poster
+                Text("\u{201C}\(t)\u{201D}")
+                    .font(.system(.title3, design: .serif).italic())
+                    .foregroundStyle(.white.opacity(0.92))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 8)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
+            }
             actions(m)
             if let d = m.description, !d.isEmpty {
                 Text(d)
@@ -88,7 +101,9 @@ struct DetailView: View {
                     .onTapGesture { withAnimation(.snappy) { moreText.toggle() } }
             }
             people(m)
+            if let mood = extras?.mood, !mood.isEmpty { MoodCloud(words: mood) }
         }
+        .animation(.easeOut(duration: 0.35), value: extras?.tagline)
         .padding(.horizontal, Theme.pad)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
@@ -157,6 +172,16 @@ struct DetailView: View {
                 if let yt = m.trailerStreams?.compactMap(\.ytId).first {
                     Button { trailer = yt } label: { StackedAction(symbol: "film", title: "Trailer") }
                 }
+                if m.type == .movie {
+                    let seen = lib.isWatched(m.id)
+                    Button {
+                        withAnimation(.snappy) { lib.setWatched(m.preview, !seen) }
+                        HUD.show(seen ? "eye.slash" : "eye.fill", seen ? "Not watched" : "Marked \(m.name) watched")
+                    } label: {
+                        StackedAction(symbol: seen ? "eye.fill" : "eye", title: seen ? "Watched" : "Mark watched")
+                    }
+                    .sensoryFeedback(.success, trigger: seen)
+                }
                 Button { showStreams = StreamTarget(meta: m, episode: next) } label: { StackedAction(symbol: "list.bullet", title: "Streams") }
                 ShareLink(item: URL(string: "\(crewURL)/t/\(m.type.rawValue)/\(m.id)")!) {
                     StackedAction(symbol: "square.and.arrow.up", title: "Share")
@@ -190,10 +215,45 @@ struct DetailView: View {
             if m.type == .series {
                 season = playback.upNext(m)?.season ?? m.seasons.first ?? 1
             }
+            if m.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(m.id)&type=\(m.type.rawValue)") {
+                Task { extras = try? await Net.json(u, as: Extras.self) }
+            }
             similar = Sources.shared.openEnded ? await Cinemeta.shared.similar(m) : []
         } catch {
             failed = true
         }
+    }
+}
+
+/// A title's mood: its keywords as a loose cloud of glass chips, the first
+/// ones larger, drifting in one after another.
+struct MoodCloud: View {
+    let words: [String]
+    @State private var shown = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Label("the mood", systemImage: "sparkles")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.faint)
+            Flow(spacing: 7) {
+                ForEach(Array(words.prefix(10).enumerated()), id: \.offset) { i, w in
+                    Text(w)
+                        .font(i < 2 ? .subheadline.weight(.semibold) : i < 5 ? .footnote.weight(.medium) : .caption)
+                        .foregroundStyle(.white.opacity(i < 2 ? 0.95 : i < 5 ? 0.8 : 0.62))
+                        .padding(.horizontal, i < 2 ? 13 : 10).padding(.vertical, i < 2 ? 7 : 5)
+                        .glass(Capsule())
+                        .opacity(shown ? 1 : 0)
+                        .scaleEffect(shown ? 1 : 0.85)
+                        .animation(.spring(duration: 0.45, bounce: 0.3).delay(Double(i) * 0.05), value: shown)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+        .onAppear { shown = true }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("The mood: " + words.prefix(10).joined(separator: ", "))
     }
 }
 
