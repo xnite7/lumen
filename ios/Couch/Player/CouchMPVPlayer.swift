@@ -857,17 +857,17 @@ final class CouchMPVPlayer: UIViewController {
         rc.playCommand.addTarget { [weak self] _ in self?.setFlag("pause", false); return .success }
         rc.pauseCommand.addTarget { [weak self] _ in self?.setFlag("pause", true); return .success }
         rc.togglePlayPauseCommand.addTarget { [weak self] _ in self?.togglePause(); return .success }
-        rc.skipForwardCommand.preferredIntervals = [10]
-        rc.skipBackwardCommand.preferredIntervals = [10]
-        rc.skipForwardCommand.addTarget { [weak self] _ in self?.command(["seek", "\(skipBy)", "relative"]); return .success }
-        rc.skipBackwardCommand.addTarget { [weak self] _ in self?.command(["seek", "-\(skipBy)", "relative"]); return .success }
+        rc.skipForwardCommand.preferredIntervals = [NSNumber(value: skipBy)]
+        rc.skipBackwardCommand.preferredIntervals = [NSNumber(value: skipBy)]
+        rc.skipForwardCommand.addTarget { [weak self] _ in self?.command(["seek", "\(self?.skipBy ?? 10)", "relative"]); return .success }
+        rc.skipBackwardCommand.addTarget { [weak self] _ in self?.command(["seek", "-\(self?.skipBy ?? 10)", "relative"]); return .success }
         // AirPods stem: double press = next episode (or +10 s), triple = back 10 s
         rc.nextTrackCommand.addTarget { [weak self] _ in
             guard let self else { return .commandFailed }
-            if self.config["hasNext"] as? Bool == true { self.nextTapped() } else { self.command(["seek", "\(skipBy)", "relative"]) }
+            if self.config["hasNext"] as? Bool == true { self.nextTapped() } else { self.command(["seek", "\(self.skipBy)", "relative"]) }
             return .success
         }
-        rc.previousTrackCommand.addTarget { [weak self] _ in self?.command(["seek", "-\(skipBy)", "relative"]); return .success }
+        rc.previousTrackCommand.addTarget { [weak self] _ in self?.command(["seek", "-\(self?.skipBy ?? 10)", "relative"]); return .success }
         rc.changePlaybackPositionCommand.addTarget { [weak self] e in
             guard let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             self?.command(["seek", String(e.positionTime), "absolute"])
