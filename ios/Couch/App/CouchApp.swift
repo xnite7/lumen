@@ -218,5 +218,25 @@ struct RootView: View {
 extension View {
     func withDestinations() -> some View {
         navigationDestination(for: MetaPreview.self) { DetailView(preview: $0) }
+            .navigationDestination(for: Page.self) { p in
+                switch p {
+                case .member(let who): MemberView(person: who)
+                case .friends: FriendsView()
+                case .list(let id): ListPage(listId: id)
+                case .shared(let id): SharedListView(id: id)
+                case .month: MonthView()
+                }
+            }
     }
+}
+
+/// The pages you can go into besides a title's. They're pushed by value, like
+/// titles are: a page pushed any other way sits apart from the stack's path,
+/// and a title opened from inside it would slide in underneath it.
+enum Page: Hashable {
+    case member(CrewPerson)
+    case friends
+    case list(String)
+    case shared(String)
+    case month
 }

@@ -300,10 +300,10 @@ struct Billboard: View {
                         .frame(height: h + pull)
                         .clipped()
                         .overlay(Color.black.opacity(0.4 * min(1, Double(pull) / 78)))
+                        .footBlur(0.42)
                         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.1), .init(color: .black, location: 0.18)],
                                              startPoint: .top, endPoint: .bottom))
                 }
-                .bottomFade(0.55)
                 .overlay(LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)))
             VStack(spacing: 14) {
                 NavigationLink(value: meta) {

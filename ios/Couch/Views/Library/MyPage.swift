@@ -9,7 +9,6 @@ struct MyPage: View {
     @State private var lib = Library.shared
     @State private var history = History.shared
     @State private var naming = false
-    @State private var month = false
     @State private var wrapped = false
     @State private var newList = false
     @State private var listName = ""
@@ -56,12 +55,12 @@ struct MyPage: View {
 
                 VStack(spacing: 10) {
                     if account.isPerson {
-                        NavigationLink { FriendsView() } label: {
+                        NavigationLink(value: Page.friends) {
                             row("Friends", "person.2.fill", badge: friends.incoming.isEmpty ? nil : "\(friends.incoming.count) new")
                         }
                         .buttonStyle(PressScale())
                     }
-                    Button { if account.pro { month = true } else { Router.shared.paywall = true } } label: { row("Your month", "calendar", locked: !account.pro) }
+                    Button { if account.pro { Router.shared.me.append(Page.month) } else { Router.shared.paywall = true } } label: { row("Your month", "calendar", locked: !account.pro) }
                         .buttonStyle(PressScale())
                     Button { if account.pro { wrapped = true } else { Router.shared.paywall = true } } label: {
                         row("Your \(String(year)) wrapped", "sparkles", locked: !account.pro, glow: true)
@@ -81,7 +80,7 @@ struct MyPage: View {
                             .font(.footnote).foregroundStyle(Theme.dim)
                     }
                     ForEach(lib.lists) { l in
-                        NavigationLink { ListPage(listId: l.id) } label: { ListCard(name: l.name, items: l.items, shared: l.shared) }
+                        NavigationLink(value: Page.list(l.id)) { ListCard(name: l.name, items: l.items, shared: l.shared) }
                             .buttonStyle(PressScale())
                     }
                 }
@@ -98,7 +97,6 @@ struct MyPage: View {
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
         .task { await friends.refresh() }
         .sheet(isPresented: $naming) { NameSheet().task { await friends.refresh(force: true) } }
-        .navigationDestination(isPresented: $month) { MonthView() }
         .fullScreenCover(isPresented: $wrapped) { WrappedView() }
         .alert("New list", isPresented: $newList) {
             TextField("Halloween, with dad…", text: $listName)

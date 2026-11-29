@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage("pref.previews") private var previews = true
     @AppStorage("pref.maxQuality") private var maxQuality = "any"
     @State private var cleared = false
+    @AppStorage("pref.banner") private var banner = "discord"
 
     var body: some View {
         List {
@@ -143,6 +144,15 @@ struct SettingsView: View {
                     }
                     if d.coucher {
                         Toggle("Show the crew what I'm watching", isOn: Binding(get: { Crew.shared.share }, set: { Crew.shared.share = $0 }))
+                    }
+                    if d.coucher {
+                        Picker("Banner on my page", selection: $banner) {
+                            Text("Discord banner").tag("discord")
+                            Text("My top-rated title").tag("top")
+                        }
+                        .onChange(of: banner) { _, v in
+                            Task { if await Crew.shared.setBanner(v) { HUD.show("photo.fill", v == "top" ? "Your top-rated title is your banner" : "Your Discord banner is your banner") } else { HUD.show("wifi.slash", "couldn't save that") } }
+                        }
                     }
                     Button("Check my role again") { Task { await account.refresh() } }
                     Button("Sign out", role: .destructive) { account.signOut() }

@@ -191,3 +191,28 @@ struct Flow: Layout {
         }
     }
 }
+
+extension View {
+    /// Apple Music's look for the foot of a big artwork: the picture blurs
+    /// more and more toward the bottom (and darkens into the page), so the
+    /// buttons sit on a soft wash of the artwork's own colours.
+    func footBlur(_ part: CGFloat = 0.5) -> some View {
+        overlay {
+            Rectangle().fill(.ultraThinMaterial)
+                .environment(\.colorScheme, .dark)
+                .mask(LinearGradient(stops: [
+                    .init(color: .clear, location: 1 - part),
+                    .init(color: .black.opacity(0.9), location: 1 - part * 0.55),
+                    .init(color: .black, location: 1),
+                ], startPoint: .top, endPoint: .bottom))
+        }
+        .overlay {
+            LinearGradient(stops: [
+                .init(color: .clear, location: 1 - part * 0.6),
+                .init(color: Theme.bg.opacity(0.55), location: 1 - part * 0.22),
+                .init(color: Theme.bg, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+        }
+        .allowsHitTesting(false)
+    }
+}

@@ -22,7 +22,7 @@ struct LibraryView: View {
                 if !people.isEmpty {
                     Shelf(title: "The crew") {
                         ForEach(people) { p in
-                            NavigationLink { MemberView(person: p) } label: {
+                            NavigationLink(value: Page.member(p)) {
                                 VStack(spacing: 6) {
                                     AsyncImage(url: p.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
                                         Circle().fill(Color(white: 0.2)).overlay(Text(String(p.name.prefix(1)).uppercased()).font(.title3.weight(.bold)))

@@ -219,6 +219,53 @@ struct MemberPage {
     /// what they said lately: (title, score out of ten, words)
     var said: [(MetaPreview, Int?, String?)] = []
     var stats: [(String, Int)] = []
+    /// their Discord banner, and which they chose to top their page ("discord" or "top")
+    var banner: String?
+    var bannerPick: String?
+    var taste = Taste()
+}
+
+/// What someone has watched and how they scored it (out of ten), for the taste match.
+struct Taste {
+    var ids: Set<String> = []
+    var ratings: [String: Double] = [:]
+    var loved: [MetaPreview] = []
+
+    /// The title they scored highest (of the ones they loved).
+    var top: MetaPreview? { loved.max { (ratings[$0.id] ?? 0) < (ratings[$1.id] ?? 0) } ?? loved.first }
+
+    struct Match {
+        let pct: Int
+        let both: Int
+        let bothLoved: [MetaPreview]
+        let forYou: [MetaPreview]
+        var word: String {
+            switch pct {
+            case 85...: "taste twins"
+            case 70...: "same couch energy"
+            case 50...: "pretty in sync"
+            case 30...: "some overlap"
+            default: "opposites attract"
+            }
+        }
+    }
+
+    /// How alike two people's taste is: watching the same things counts,
+    /// agreeing on scores counts more (the same sum the desktop app does).
+    func match(_ them: Taste) -> Match? {
+        guard !ids.isEmpty, !them.ids.isEmpty else { return nil }
+        let both = ids.intersection(them.ids).count
+        let union = ids.count + them.ids.count - both
+        let overlap = min(1, (Double(both) / Double(max(1, union))).squareRoot() * 1.7)
+        var diff = 0.0, rated = 0
+        for (id, r) in ratings { if let o = them.ratings[id] { diff += abs(r - o); rated += 1 } }
+        let agree = rated > 0 ? 1 - diff / Double(rated) / 9 : 0
+        let score = rated >= 3 ? 0.55 * agree + 0.45 * overlap : overlap
+        let mineLoved = Set(ratings.filter { $0.value >= 8 }.keys)
+        return Match(pct: min(99, max(1, Int((score * 100).rounded()))), both: both,
+                     bothLoved: Array(them.loved.filter { mineLoved.contains($0.id) }.prefix(20)),
+                     forYou: Array(them.loved.filter { !ids.contains($0.id) }.prefix(20)))
+    }
 }
 
 extension Crew {
@@ -230,6 +277,17 @@ extension Crew {
             guard let id = p["id"] as? String, id != me else { return nil }
             return CrewPerson(id: id, name: p["name"] as? String ?? "someone", avatar: p["avatar"] as? String)
         }
+    }
+
+    /// My own taste, as my page has it (the desktop app keeps it current).
+    func myTaste() async -> Taste? {
+        guard let d = Account.shared.discord else { return nil }
+        return await page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar))?.taste
+    }
+
+    /// What tops my page: my Discord banner, or my top-rated title's art.
+    func setBanner(_ pick: String) async -> Bool {
+        await request("PUT", "/v1/profile/style", ["banner": pick]) != nil
     }
 
     func page(_ person: CrewPerson) async -> MemberPage? {
@@ -252,6 +310,14 @@ extension Crew {
             let text = (a["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let rating = (a["rating"] as? NSNumber)?.intValue
             return text == nil && rating == nil ? nil : (t, rating, text)
+        }
+        m.banner = ((v["look"] as? [String: Any])?["banner"] as? String).flatMap { $0.hasPrefix("https://") ? $0 : nil }
+        m.bannerPick = (v["style"] as? [String: Any])?["banner"] as? String
+        if let t = prof["taste"] as? [String: Any] {
+            let short = { (id: String) in id.components(separatedBy: ":")[0] }
+            m.taste.ids = Set(((t["ids"] as? [String]) ?? []).map(short))
+            for (k, x) in (t["ratings"] as? [String: Any]) ?? [:] { if let n = x as? NSNumber { m.taste.ratings[short(k)] = n.doubleValue } }
+            m.taste.loved = ((t["loved"] as? [[String: Any]]) ?? []).compactMap(title)
         }
         m.stats = ((prof["stats"] as? [String: Any]) ?? [:]).compactMap { k, x in (x as? NSNumber).map { (k, $0.intValue) } }.sorted { $0.1 > $1.1 }
         return m

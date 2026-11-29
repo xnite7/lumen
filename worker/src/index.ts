@@ -408,7 +408,7 @@ type Follow = { kind: "person" | "studio"; id: number; name: string; img?: strin
 type Taste = { ids: string[]; ratings: Record<string, number>; loved: PItem[] };
 type Profile = { watching: PItem[]; recent: PItem[]; plan: PItem[]; follows?: Follow[]; taste?: Taste; stats: Record<string, number>; source: "simkl" | "couch"; at: number };
 /** the bits of their page they pick themselves */
-type Style = { accent?: string; glow?: boolean };
+type Style = { accent?: string; glow?: boolean; /** what tops their page: their Discord banner, or the art of their top-rated title */ banner?: "discord" | "top" };
 /** a watch party: a title, a time, who's invited and who's coming */
 type Party = {
   id: string;
@@ -1257,8 +1257,17 @@ export class Crew {
       return json({ ok: true });
     }
     if (p === "/v1/profile/style" && req.method === "PUT") {
-      const accent = typeof b?.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(b.accent) ? b.accent.toLowerCase() : undefined;
-      const style: Style = { accent, glow: b?.glow !== false };
+      // (one app sets the colour, another the banner: what isn't sent stays as it was)
+      const prev = (await this.storage.get<Style>(`style:${who.id}`)) ?? {};
+      const has = (k: string) => b && Object.prototype.hasOwnProperty.call(b, k);
+      const accent = has("accent") || has("glow")
+        ? (typeof b?.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(b.accent) ? b.accent.toLowerCase() : undefined)
+        : prev.accent;
+      const style: Style = {
+        accent,
+        glow: has("glow") || has("accent") ? b?.glow !== false : prev.glow,
+        banner: has("banner") ? (b.banner === "top" ? "top" : "discord") : prev.banner,
+      };
       await this.storage.put(`style:${who.id}`, style);
       await this.touchPerson(who, accent ?? "");
       return json({ ok: true, style });

@@ -3,6 +3,8 @@
 import SwiftUI
 
 struct SearchView: View {
+    @State private var typing = true
+    @FocusState private var focused: Bool
     @State private var query = ""
     @State private var results: [MetaPreview] = []
     @State private var searching = false
@@ -39,7 +41,14 @@ struct SearchView: View {
         .background(Theme.bg)
         .navigationTitle("Search")
         .topFade()
-        .searchable(text: $query, prompt: "Movies and series")
+        .searchable(text: $query, isPresented: $typing, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies and series")
+        .searchFocused($focused)
+        .onAppear {
+            // straight into the field, keyboard up
+            typing = true
+            focused = true
+            Task { try? await Task.sleep(for: .milliseconds(350)); if query.isEmpty { typing = true; focused = true } }
+        }
         .autocorrectionDisabled()
         .overlay { if searching && results.isEmpty { ProgressView() } }
         .task(id: sources.stamp) {

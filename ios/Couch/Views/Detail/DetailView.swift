@@ -61,12 +61,14 @@ struct DetailView: View {
 
     private var header: some View {
         let h: CGFloat = size == .regular ? 560 : 470
+        let under: CGFloat = 190
         return GeometryReader { g in
             let pull = max(0, g.frame(in: .scrollView).minY)
+            // (it runs on under the facts and Play, blurring as it goes)
             ClipBackdrop(meta: base, active: !scrolled)
-                .frame(width: g.size.width, height: h + pull)
+                .frame(width: g.size.width, height: h + under + pull)
                 .clipped()
-                .bottomFade(0.5)
+                .footBlur(0.52)
                 .offset(y: -pull)
         }
         .frame(height: h)
