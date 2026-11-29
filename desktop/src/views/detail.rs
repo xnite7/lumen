@@ -484,10 +484,24 @@ impl Detail {
                         }
                         cx.notify();
                         let (kind, id, name, title) = (kind.clone(), id.clone(), name.clone(), title.clone());
-                        cx.spawn(async move |_, cx| {
+                        let full = d.full.clone();
+                        cx.spawn(async move |this, cx| {
                             let r = api::call::<Value>("simkl_rate", json!({ "kind": kind, "id": id, "rating": v })).await;
                             if r.is_ok() && v.is_some() {
                                 let _ = api::call::<Value>("crew_social", json!({ "method": "POST", "path": "/v1/activity", "body": { "kind": "rating", "title": title, "rating": v } })).await;
+                                // rated it = watched it (a film; a show's episodes are ticked one by one)
+                                if kind == "movie" {
+                                    if let Some(f) = full {
+                                        if let Ok(item) = api::call::<Value>("library_set_watched", json!({ "meta": f, "videoId": Value::Null, "watched": true, "allVideos": Value::Null })).await {
+                                            let _ = this.update(cx, |d, cx| {
+                                                if !item.is_null() {
+                                                    d.item = Some(item);
+                                                    cx.notify();
+                                                }
+                                            });
+                                        }
+                                    }
+                                }
                             }
                             let _ = cx.update(|cx| Nav::toast(match (&r, v) {
                                 (Err(e), _) => e.clone(),
