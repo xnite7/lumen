@@ -164,6 +164,10 @@ jobs:
           KEY=$RUNNER_TEMP/AuthKey_$KID.p8
           printf '%s' "$P8" > $KEY
           AUTH="-allowProvisioningUpdates -authenticationKeyPath $KEY -authenticationKeyID $KID -authenticationKeyIssuerID $ISS"
+          # earlier builds each left a development certificate behind; clear them
+          # so the account never hits its limit (distribution ones are kept)
+          pip3 install --quiet --break-system-packages cryptography 2>/dev/null || pip3 install --quiet cryptography || true
+          python3 ../scripts/prune-ci-certs.py || echo "::warning::could not clear old CI certificates"
           xcodebuild -project Couch.xcodeproj -scheme Couch -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -archivePath $RUNNER_TEMP/couch.xcarchive \
             -skipPackagePluginValidation -skipMacroValidation $AUTH \
