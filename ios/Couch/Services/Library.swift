@@ -220,6 +220,11 @@ final class Library {
 
     func resume(_ id: String) -> Progress? { progress[id] }
     func isWatched(_ videoId: String) -> Bool { watched.contains(videoId) }
+    /// You've watched it (a film), or some of it (a series): you can score it.
+    func hasSeen(_ m: MetaPreview) -> Bool {
+        if m.type == .movie { return watched.contains(m.id) }
+        return progress[m.id] != nil || watched.contains { $0.hasPrefix(m.id + ":") }
+    }
 
     func record(_ p: Progress) {
         var p = p

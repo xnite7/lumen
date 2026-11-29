@@ -4,7 +4,8 @@ import SwiftUI
 
 enum GameTint {
     static let gold = Color(red: 1.0, green: 0.78, blue: 0.36)
-    static let green = Color(red: 0.36, green: 0.84, blue: 0.56)
+    /// (Apple's own green)
+    static let green = Color(uiColor: .systemGreen)
     static let red = Color(red: 0.98, green: 0.43, blue: 0.41)
     static let violet = Color(red: 0.67, green: 0.59, blue: 0.98)
     static let flame = Color(red: 1.0, green: 0.58, blue: 0.26)

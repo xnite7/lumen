@@ -182,13 +182,18 @@ struct DetailView: View {
                         }
                         HUD.show(seen ? "eye.slash" : "eye.fill", seen ? "Not watched" : (m.type == .movie ? "Marked \(m.name) watched" : "Marked every episode watched"))
                     } label: {
-                        StackedAction(symbol: seen ? "eye.fill" : "eye", title: seen ? "Watched" : "Mark watched")
+                        StackedAction(symbol: seen ? "eye.fill" : "eye", title: "Watched")
+                            .foregroundStyle(seen ? GameTint.green : .white)
                     }
                     .sensoryFeedback(.success, trigger: seen)
                 }
                 Button { showStreams = StreamTarget(meta: m, episode: next) } label: { StackedAction(symbol: "list.bullet", title: "Streams") }
-                ShareLink(item: URL(string: "\(crewURL)/t/\(m.type.rawValue)/\(m.id)")!) {
-                    StackedAction(symbol: "square.and.arrow.up", title: "Share")
+                if Account.shared.crew {
+                    Button { Router.shared.party = m.preview } label: { StackedAction(symbol: "party.popper", title: "Party") }
+                } else {
+                    ShareLink(item: URL(string: "\(crewURL)/t/\(m.type.rawValue)/\(m.id)")!) {
+                        StackedAction(symbol: "square.and.arrow.up", title: "Share")
+                    }
                 }
             }
             .buttonStyle(PressScale())

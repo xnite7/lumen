@@ -34,6 +34,8 @@ struct HomeView: View {
     @State private var sources = Sources.shared
     @State private var router = Router.shared
     @State private var adding = false
+    /// what friends (and, for couchers, the crew) said lately
+    @State private var said: [Said] = []
 
     var body: some View {
         if sources.any {
@@ -84,6 +86,17 @@ struct HomeView: View {
                 if filter == .all, !lib.continueWatching.isEmpty {
                     Shelf(title: "Continue Watching") {
                         ForEach(lib.continueWatching, id: \.meta.id) { ContinueCard(p: $0) }
+                    }
+                }
+                let talk = said.filter { matches($0.title) }
+                if !talk.isEmpty {
+                    Shelf(title: Account.shared.crew ? "From the couch" : "From your friends") {
+                        ForEach(talk.prefix(20)) { a in
+                            NavigationLink(value: a.title) { ActivityCard(said: a) }
+                                .buttonStyle(PressScale())
+                                .foregroundStyle(.white)
+                                .contextMenu { TitleMenu(meta: a.title) }
+                        }
                     }
                 }
                 let mine = lib.myList.filter(matches)
@@ -140,6 +153,7 @@ struct HomeView: View {
         .overlay(alignment: .top) { topBar }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
+        .task(id: Account.shared.personId ?? "") { said = await Crew.shared.said() }
     }
 
     /// Floating glass at the top: the All / Movies / Series switch, and Search.
@@ -343,5 +357,33 @@ struct SearchButton: View {
     var body: some View {
         Button { Router.shared.searching = true } label: { Image(systemName: "magnifyingglass") }
             .accessibilityLabel("Search")
+    }
+}
+
+/// What a friend said, on Home: who, about what, their stars and words.
+struct ActivityCard: View {
+    let said: Said
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 11) {
+            Art(url: said.title.posterURL).frame(width: 58, height: 87).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    AsyncImage(url: said.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.25)) }
+                        .frame(width: 18, height: 18).clipShape(Circle())
+                    Text(said.name).font(.caption.weight(.semibold)).foregroundStyle(Theme.dim).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(said.at, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(Theme.faint).lineLimit(1)
+                }
+                Text(said.title.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if let r = said.rating, r > 0 { Stars(score: r, size: 10) }
+                if let t = said.text { Text(t).font(.caption).foregroundStyle(.white.opacity(0.78)).lineLimit(2).multilineTextAlignment(.leading) }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(10)
+        .frame(width: 290, height: 107, alignment: .topLeading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }

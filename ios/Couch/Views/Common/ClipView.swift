@@ -12,7 +12,7 @@ struct ClipBackdrop: View {
 
     var body: some View {
         ZStack {
-            Art(url: meta.backdropURL)
+            Art(url: meta.backdropURL, fallback: meta.posterURL)
             if let url {
                 LoopingVideo(url: url, active: active, playing: $playing)
                     .opacity(playing ? 1 : 0)

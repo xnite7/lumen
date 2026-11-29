@@ -323,6 +323,23 @@ export class Social {
     }
     const me = async (): Promise<Account> => (await this.acct(who.id)) ?? { id: who.id, name: who.name, avatar: who.avatar, created: Date.now() };
 
+    // what my friends said lately: their newest scores and reviews
+    if (path === "/friends/activity" && req.method === "GET") {
+      const e = await this.edges(who.id);
+      const out: any[] = [];
+      for (const id of e.friends.filter((x) => !e.blocked.includes(x)).slice(0, 40)) {
+        const a = await this.acct(id);
+        const titles = (a?.reviewed ?? []).slice(-6);
+        if (!a || !titles.length) continue;
+        const got = await this.storage.get<Review[]>(titles.map((t) => `rev:${t}`));
+        for (const list of got.values()) {
+          const r = (list ?? []).find((x) => x.who === id);
+          if (r && (r.text || r.rating)) out.push({ id: r.id, who: id, name: a.name, avatar: a.avatar, kind: r.kind, title: r.title, rating: r.rating, text: r.text ? soften(r.text) : undefined, at: r.at });
+        }
+      }
+      return j({ feed: out.sort((x, y) => y.at - x.at).slice(0, 40) });
+    }
+
     if (path === "/account" && req.method === "GET") return j({ account: this.card(await me()), linked: !!(await this.storage.get<string>(`link:${who.id}`)) });
 
     if (path === "/account/link" && req.method === "POST") return this.link(who, typeof b.account === "string" ? b.account : "");

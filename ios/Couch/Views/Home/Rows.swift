@@ -44,7 +44,7 @@ struct PosterCard: View {
                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                 .contextMenu { TitleMenu(meta: meta) } preview: {
                     // the poster itself, bigger (not a different picture)
-                    Art(url: meta.posterURL).frame(width: 260, height: 390)
+                    Art(url: meta.posterURL).frame(width: 190, height: 285)
                 }
         }
         .buttonStyle(PressScale())
@@ -91,7 +91,7 @@ struct TitleMenu: View {
                 lib.isWatched(meta.id) ? Label("Mark as unwatched", systemImage: "eye.slash") : Label("Mark as watched", systemImage: "eye")
             }
         }
-        if account.isPerson, meta.id.hasPrefix("tt") {
+        if account.isPerson, meta.id.hasPrefix("tt"), lib.hasSeen(meta) {
             Menu {
                 ForEach((1...5).reversed(), id: \.self) { n in
                     Button(String(repeating: "★", count: n)) {

@@ -92,17 +92,23 @@ struct PressScale: ButtonStyle {
 struct Art: View {
     let url: URL?
     var mode: ContentMode = .fill
+    /// shown instead when the picture isn't there (a title with no wide art: its poster)
+    var fallback: URL? = nil
+    @State private var failed = false
 
     var body: some View {
         // the image is an overlay so a filled picture never widens its parent
         Theme.card.overlay {
-            AsyncImage(url: url, transaction: .init(animation: .easeOut(duration: 0.25))) { phase in
+            AsyncImage(url: (failed || url == nil) ? (fallback ?? url) : url, transaction: .init(animation: .easeOut(duration: 0.25))) { phase in
                 if case .success(let img) = phase {
                     img.resizable().aspectRatio(contentMode: mode)
+                } else if case .failure = phase, !failed, fallback != nil {
+                    Color.clear.onAppear { failed = true }
                 }
             }
         }
         .clipped()
+        .onChange(of: url) { _, _ in failed = false }
     }
 }
 

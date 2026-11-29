@@ -124,6 +124,13 @@ final class Crew {
     }
 
     /// "I'm in" / "can't make it"
+    /// The host calls a party off: it's gone for everyone.
+    func callOff(_ party: WatchParty) async -> Bool {
+        guard await request("DELETE", "/v1/party/\(party.id)") != nil else { return false }
+        parties.removeAll { $0.id == party.id }
+        return true
+    }
+
     func rsvp(_ party: WatchParty, _ yes: Bool) async {
         let me = Account.shared.discord?.id
         if let v = await request("POST", "/v1/party/\(party.id)/rsvp", ["yes": yes]), let p = v["party"] as? [String: Any],
@@ -321,5 +328,44 @@ extension Crew {
         }
         m.stats = ((prof["stats"] as? [String: Any]) ?? [:]).compactMap { k, x in (x as? NSNumber).map { (k, $0.intValue) } }.sorted { $0.1 > $1.1 }
         return m
+    }
+}
+
+/// Something someone said about a title: a score, a few words, or both.
+struct Said: Identifiable, Hashable {
+    var id: String
+    var who: String
+    var name: String
+    var avatar: String?
+    var title: MetaPreview
+    var rating: Int?
+    var text: String?
+    var at: Date
+
+    static func from(_ a: [String: Any]) -> Said? {
+        guard let t = a["title"] as? [String: Any], let tid = (t["id"] as? String)?.components(separatedBy: ":").first, tid.hasPrefix("tt"),
+              let name = t["name"] as? String, let who = a["who"] as? String else { return nil }
+        let text = (a["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let rating = (a["rating"] as? NSNumber)?.intValue
+        guard text != nil || (rating ?? 0) > 0 else { return nil }
+        let pic = { (k: String) in (t[k] as? String).flatMap { $0.hasPrefix("http") ? $0 : nil } }
+        return Said(id: "\(who)|\(tid)", who: who, name: a["name"] as? String ?? "someone", avatar: a["avatar"] as? String,
+                    title: MetaPreview(id: tid, type: Kind(rawValue: t["type"] as? String ?? "movie") ?? .movie, name: name, poster: pic("poster"), background: pic("background")),
+                    rating: rating, text: text, at: Date(timeIntervalSince1970: ((a["at"] as? NSNumber)?.doubleValue ?? 0) / 1000))
+    }
+}
+
+extension Crew {
+    /// What people said lately, newest first: your friends', and (couchers
+    /// only) the crew's. Never your own.
+    func said() async -> [Said] {
+        async let friends = Friends.shared.activity()
+        var all = await friends
+        if Account.shared.crew, let v = await request("GET", "/v1/activity"), let rows = v["feed"] as? [[String: Any]] {
+            all += rows.compactMap(Said.from)
+        }
+        let me = [Account.shared.discord?.id, Account.shared.personId].compactMap { $0 }
+        var seen = Set<String>()
+        return all.filter { !me.contains($0.who) && seen.insert($0.id).inserted }.sorted { $0.at > $1.at }
     }
 }

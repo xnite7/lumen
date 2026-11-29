@@ -220,7 +220,7 @@ struct Stars: View {
         HStack(spacing: 1) {
             ForEach(1...5, id: \.self) { i in
                 Image(systemName: score >= i * 2 ? "star.fill" : score == i * 2 - 1 ? "star.leadinghalf.filled" : "star")
-                    .font(.system(size: size)).foregroundStyle(score >= i * 2 - 1 ? GameTint.gold : Theme.faint)
+                    .font(.system(size: size)).foregroundStyle(score >= i * 2 - 1 ? Color(uiColor: .systemYellow) : Theme.faint)
             }
         }
         .accessibilityLabel("\(Double(score) / 2, specifier: "%.1f") out of 5 stars")

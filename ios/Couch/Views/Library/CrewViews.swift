@@ -46,6 +46,7 @@ struct WatchingNowRow: View {
 struct PartiesSection: View {
     let parties: [WatchParty]
     @State private var busy: String?
+    @State private var ending: WatchParty?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -65,16 +66,31 @@ struct PartiesSection: View {
                             .font(.caption).foregroundStyle(Theme.dim)
                         if !p.note.isEmpty { Text(p.note).font(.caption).foregroundStyle(Theme.dim).lineLimit(2) }
                         HStack(spacing: 8) {
-                            Button { answer(p, true) } label: {
-                                Label(p.mine == true ? "You're in" : "I'm in", systemImage: p.mine == true ? "checkmark" : "ticket")
-                            }
-                            .buttonStyle(.borderedProminent).tint(p.mine == true ? GameTint.green : .white).foregroundStyle(.black)
-                            if p.mine != false {
-                                Button("Can't make it") { answer(p, false) }.buttonStyle(.bordered)
+                            if p.host == Account.shared.discord?.id {
+                                // your own party: you're in; all you can do is call it off
+                                Label("Your party", systemImage: "crown.fill")
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .foregroundStyle(.black).background(.white, in: Capsule())
+                                Button(role: .destructive) { ending = p } label: { Text("Call it off").padding(.horizontal, 12).padding(.vertical, 7) }
+                                    .glass(Capsule())
+                                    .foregroundStyle(GameTint.red)
                             } else {
-                                Text("You said no").font(.caption).foregroundStyle(Theme.faint)
+                                Button { answer(p, true) } label: {
+                                    Label(p.mine == true ? "You're in" : "I'm in", systemImage: p.mine == true ? "checkmark" : "ticket")
+                                        .padding(.horizontal, 12).padding(.vertical, 7)
+                                        .foregroundStyle(p.mine == true ? Color.white : .black)
+                                        .background(p.mine == true ? GameTint.green : .white, in: Capsule())
+                                }
+                                if p.mine != false {
+                                    Button { answer(p, false) } label: { Text("Can't make it").padding(.horizontal, 12).padding(.vertical, 7) }
+                                        .glass(Capsule())
+                                        .foregroundStyle(.white)
+                                } else {
+                                    Text("You said no").font(.caption).foregroundStyle(Theme.faint)
+                                }
                             }
                         }
+                        .buttonStyle(PressScale())
                         .font(.footnote.weight(.semibold))
                         .controlSize(.small)
                         .disabled(busy == p.id)
@@ -87,6 +103,15 @@ struct PartiesSection: View {
             }
         }
         .padding(.horizontal, Theme.pad)
+        .confirmationDialog("Call off this watch party?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible, presenting: ending) { p in
+            Button("Call it off", role: .destructive) {
+                Task {
+                    let ok = await Crew.shared.callOff(p)
+                    HUD.show(ok ? "xmark.circle" : "wifi.slash", ok ? "Called off \(p.title.name)" : "couldn't call it off")
+                }
+            }
+            Button("Keep it", role: .cancel) {}
+        } message: { p in Text("\(p.title.name) comes off everyone's couch.") }
     }
 
     private func answer(_ p: WatchParty, _ yes: Bool) {

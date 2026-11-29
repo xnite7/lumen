@@ -113,6 +113,13 @@ final class Friends {
     }
 
     /// Ask someone to be friends, by couch name. Returns what went wrong, or nil.
+    /// What my friends said lately (their newest scores and reviews).
+    func activity() async -> [Said] {
+        let (code, v) = await call("GET", "/friends/activity")
+        guard code == 200, let rows = v["feed"] as? [[String: Any]] else { return [] }
+        return rows.compactMap(Said.from)
+    }
+
     func add(_ handle: String) async -> String? {
         let (code, v) = await call("POST", "/friends/add", ["handle": handle])
         if code == 200 {
