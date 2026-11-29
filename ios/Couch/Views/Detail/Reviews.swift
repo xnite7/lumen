@@ -243,7 +243,8 @@ struct WriteReview: View {
                     HStack(spacing: 10) {
                         Spacer()
                         ForEach(1...5, id: \.self) { i in
-                            Button { score = score == i * 2 ? 0 : i * 2 } label: {
+                            // tap for a whole star; tap the same one again for a half, once more to clear
+                            Button { score = score == i * 2 ? i * 2 - 1 : score == i * 2 - 1 ? 0 : i * 2 } label: {
                                 Image(systemName: score >= i * 2 ? "star.fill" : score == i * 2 - 1 ? "star.leadinghalf.filled" : "star")
                                     .font(.title).foregroundStyle(score >= i * 2 - 1 ? GameTint.gold : Theme.faint)
                             }
@@ -257,7 +258,7 @@ struct WriteReview: View {
                 Section {
                     TextField("What did you think?", text: $text, axis: .vertical).lineLimit(4...10)
                 } footer: {
-                    Text(error ?? "Everyone can read this. Be decent: reviews can be reported and removed.").foregroundStyle(error == nil ? Theme.dim : GameTint.red)
+                    Text(error ?? "Tap a star again for a half. Everyone can read this. Be decent: reviews can be reported and removed.").foregroundStyle(error == nil ? Theme.dim : GameTint.red)
                 }
             }
             .navigationTitle(reviews.meta.name)

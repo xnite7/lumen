@@ -104,29 +104,15 @@ struct LibraryView: View {
                         ForEach(lib.continueWatching, id: \.meta.id) { ContinueCard(p: $0) }
                     }
                 }
-                ForEach(lib.lists) { l in
+                if !lib.lists.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(l.name).font(.rowTitle)
-                            Text("\(l.items.count)").font(.meta).foregroundStyle(Theme.faint)
-                            Spacer()
-                            Menu {
-                                Button("Delete this list", systemImage: "trash", role: .destructive) { lib.deleteList(l) }
-                            } label: {
-                                Image(systemName: "ellipsis").font(.footnote.weight(.bold)).foregroundStyle(Theme.dim).frame(width: 32, height: 24)
-                            }
-                            .accessibilityLabel("List options")
-                        }
-                        .padding(.horizontal, Theme.pad)
-                        if l.items.isEmpty {
-                            Text("Long-press a title and choose Add to a list.").font(.footnote).foregroundStyle(Theme.dim).padding(.horizontal, Theme.pad)
-                        } else {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(spacing: 10) { ForEach(l.items) { PosterCard(meta: $0) } }.padding(.horizontal, Theme.pad)
-                            }
-                            .scrollClipDisabled()
+                        Text("Your lists").font(.rowTitle)
+                        ForEach(lib.lists) { l in
+                            NavigationLink { ListPage(listId: l.id) } label: { ListCard(name: l.name, items: l.items, shared: l.shared) }
+                                .buttonStyle(PressScale())
                         }
                     }
+                    .padding(.horizontal, Theme.pad)
                 }
                 if !coming.items.isEmpty { ComingUpSection(items: coming.items) }
                 if !lib.myList.isEmpty {

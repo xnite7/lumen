@@ -36,6 +36,11 @@ struct CouchList: Codable, Hashable, Identifiable {
     var id: String
     var name: String
     var items: [MetaPreview]
+    /// anyone with the link can see it, and it shows on your page
+    var isPublic: Bool?
+
+    var shared: Bool { isPublic == true }
+    var link: URL { URL(string: "\(crewURL)/list/\(id)")! }
 }
 
 @MainActor @Observable
@@ -169,9 +174,40 @@ final class Library {
         guard let i = lists.firstIndex(where: { $0.id == list.id }) else { return }
         if let j = lists[i].items.firstIndex(where: { $0.id == m.id }) { lists[i].items.remove(at: j) } else { lists[i].items.insert(m, at: 0) }
         save()
+        if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
     }
     func deleteList(_ list: CouchList) {
         lists.removeAll { $0.id == list.id }
+        save()
+        if list.shared { Task { await ListShare.remove(list.id) } }
+    }
+    func rename(_ list: CouchList, _ name: String) {
+        let n = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard !n.isEmpty, let i = lists.firstIndex(where: { $0.id == list.id }) else { return }
+        lists[i].name = n
+        save()
+        if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
+    }
+    /// Public (a link, and on your page) or private. Returns what went wrong, or nil.
+    func setPublic(_ list: CouchList, _ on: Bool) async -> String? {
+        guard let i = lists.firstIndex(where: { $0.id == list.id }) else { return nil }
+        if on {
+            var l = lists[i]
+            l.isPublic = true
+            if let e = await ListShare.put(l) { return e }
+        } else {
+            await ListShare.remove(list.id)
+        }
+        if let j = lists.firstIndex(where: { $0.id == list.id }) {
+            lists[j].isPublic = on
+            save()
+        }
+        return nil
+    }
+    /// a copy of someone's shared list, as a list of your own
+    func adopt(name: String, items: [MetaPreview]) {
+        guard lists.count < 50 else { return }
+        lists.append(CouchList(id: UUID().uuidString, name: String(name.prefix(40)), items: items))
         save()
     }
 

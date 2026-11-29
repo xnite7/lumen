@@ -8,6 +8,7 @@ struct MemberView: View {
     let person: CrewPerson
     @State private var page: MemberPage?
     @State private var failed = false
+    @State private var lists: [SharedList] = []
 
     var body: some View {
         ScrollView {
@@ -64,6 +65,16 @@ struct MemberView: View {
                         .padding(.horizontal, Theme.pad)
                     }
                     if !p.plan.isEmpty { Shelf(title: "Next on their list") { ForEach(p.plan) { PosterCard(meta: $0) } } }
+                    if !lists.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Lists").font(.rowTitle)
+                            ForEach(lists) { l in
+                                NavigationLink { SharedListView(id: l.id) } label: { ListCard(name: l.name, items: l.items, shared: true) }
+                                    .buttonStyle(PressScale())
+                            }
+                        }
+                        .padding(.horizontal, Theme.pad)
+                    }
                     if p.watching.isEmpty && p.recent.isEmpty && p.favs.isEmpty && p.said.isEmpty && p.plan.isEmpty {
                         ContentUnavailableView("Nothing to show yet", systemImage: "sofa", description: Text("\(p.name) hasn't shared anything."))
                     }
@@ -81,6 +92,7 @@ struct MemberView: View {
         .task {
             page = await Crew.shared.page(person)
             failed = page == nil
+            lists = await ListShare.of(person.id)
         }
     }
 }

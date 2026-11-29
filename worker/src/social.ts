@@ -26,6 +26,10 @@ type Review = { id: string; who: string; name: string; handle?: string; avatar?:
 const ROUGH = /\b(n[i1]gg(?:er|a)s?|f[a@]gg?(?:ot)?s?|r[e3]tard(?:ed|s)?|k[i1]kes?|ch[i1]nks?|sp[i1]cs?|tr[a@]nn(?:y|ies)|c[u*]nts?|wh[o0]res?|sl[u*]ts?|rap(?:e|ist)s?|kys|kill yourself)\b/gi;
 export const soften = (t: string) => t.replace(ROUGH, (w) => w[0] + "*".repeat(Math.max(1, w.length - 1)));
 
+/** a list someone made public: anyone with the link can see it; it shows on their page */
+export type PublicList = { id: string; owner: string; ownerName: string; name: string; items: { id: string; type: string; name: string; poster?: string }[]; at: number };
+const LIST_ID = /^[A-Za-z0-9-]{8,40}$/;
+
 const HANDLE = /^[a-z0-9_.]{3,20}$/;
 const RESERVED = new Set(["admin", "couch", "midnite", "apple", "support", "help", "official", "staff", "mod", "moderator", "system", "everyone", "here", "null", "undefined"]);
 const MAX_FRIENDS = 500;
@@ -90,6 +94,61 @@ export class Social {
     return (await this.storage.get<Edges>(`fr:${id}`)) ?? { friends: [], in: [], out: [], blocked: [] };
   }
   private card = (a: Account) => ({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar });
+
+  // ---- lists made public: kept here so a link (and the owner's page) can show them
+
+  /** a public list by its id, for the link's page (no sign-in) */
+  async publicList(id: string): Promise<PublicList | null> {
+    return LIST_ID.test(id) ? ((await this.storage.get<PublicList>(`pl:${id}`)) ?? null) : null;
+  }
+
+  private async lists(req: Request, sub: string, who: { id: string; name: string; avatar?: string }, person: boolean): Promise<Response> {
+    // someone's public lists (their page)
+    const of = sub.match(/^\/of\/([A-Za-z0-9-]{3,40})$/);
+    if (of && req.method === "GET") {
+      const ids = (await this.storage.get<string[]>(`pli:${of[1]}`)) ?? [];
+      const out: PublicList[] = [];
+      for (const id of ids.slice(0, 50)) {
+        const l = await this.storage.get<PublicList>(`pl:${id}`);
+        if (l) out.push(l);
+      }
+      return j({ lists: out });
+    }
+    const one = sub.match(/^\/([A-Za-z0-9-]{8,40})$/);
+    if (!one) return j({ error: "not found" }, 404);
+    const id = one[1];
+    if (req.method === "GET") {
+      const l = await this.storage.get<PublicList>(`pl:${id}`);
+      return l ? j({ list: l }) : j({ error: "that list isn't public (any more)" }, 404);
+    }
+    if (!person) return j({ error: "sign in to share a list" }, 403);
+    const old = await this.storage.get<PublicList>(`pl:${id}`);
+    if (old && old.owner !== who.id) return j({ error: "not your list" }, 403);
+    const mine = (await this.storage.get<string[]>(`pli:${who.id}`)) ?? [];
+    // made private again (or deleted): the link stops working
+    if (req.method === "DELETE") {
+      await this.storage.delete(`pl:${id}`);
+      await this.storage.put(`pli:${who.id}`, mine.filter((x) => x !== id));
+      return j({ ok: true });
+    }
+    if (req.method === "PUT") {
+      const b: any = await req.json().catch(() => ({}));
+      const name = cleanName(b.name);
+      if (!name) return j({ error: "the list needs a name" }, 400);
+      if (!old && mine.length >= 50) return j({ error: "that's a lot of public lists" }, 400);
+      const s = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : undefined);
+      const items = (Array.isArray(b.items) ? b.items : [])
+        .slice(0, 300)
+        .map((x: any) => ({ id: s(x?.id, 40) ?? "", type: x?.type === "series" ? "series" : "movie", name: s(x?.name, 200) ?? "", poster: s(x?.poster, 500) }))
+        .filter((x: any) => /^[A-Za-z0-9:._-]+$/.test(x.id) && x.name);
+      const a = await this.acct(who.id);
+      const l: PublicList = { id, owner: who.id, ownerName: a?.name ?? who.name, name: soften(name), items, at: Date.now() };
+      await this.storage.put(`pl:${id}`, l);
+      if (!mine.includes(id)) await this.storage.put(`pli:${who.id}`, [...mine, id]);
+      return j({ ok: true });
+    }
+    return j({ error: "not found" }, 404);
+  }
 
   // ---- reviews, for everyone: read by anyone, written / liked by people with an account
 
@@ -249,6 +308,7 @@ export class Social {
   async handle(req: Request, path: string, who: { id: string; name: string; avatar?: string }): Promise<Response | null> {
     // guests and bare purchases aren't people here
     const person = /^\d+$/.test(who.id) || who.id.startsWith("ap-");
+    if (path.startsWith("/lists")) return this.lists(req, path.slice("/lists".length), who, person);
     const rv = path.match(/^\/reviews\/([A-Za-z0-9:._-]{1,100})(\/like|\/remove)?$/);
     if (rv) return this.reviews(req, rv[1], rv[2] ?? "", who, person);
     if (!path.startsWith("/account") && !path.startsWith("/friends") && path !== "/presence" && !path.startsWith("/report")) return null;
@@ -360,6 +420,8 @@ export class Social {
       }
       if (a?.handle) gone.push(`h:${a.handle}`);
       if (a?.tok) gone.push(`tok:${a.tok}`);
+      for (const lid of (await this.storage.get<string[]>(`pli:${who.id}`)) ?? []) gone.push(`pl:${lid}`);
+      gone.push(`pli:${who.id}`);
       await this.storage.delete(gone);
       this.on.delete(who.id);
       return j({ ok: true });

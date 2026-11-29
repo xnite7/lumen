@@ -504,6 +504,14 @@ export default {
     if (url.pathname === "/terms" || url.pathname === "/tos") {
       return new Response(TERMS_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
+    // a public list's page (and its data, for the app)
+    const pl = url.pathname.match(/^\/list\/([A-Za-z0-9-]{8,40})(\.json)?$/);
+    if (pl) {
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/list?id=${pl[1]}`));
+      const l: any = r.ok ? await r.json() : null;
+      if (pl[2]) return l ? json({ list: l }, 200, { "cache-control": "public, max-age=60" }) : json({ error: "that list isn't public (any more)" }, 404);
+      return listPage(pl[1], l);
+    }
     const share = url.pathname.match(/^\/t\/(movie|series)\/([A-Za-z0-9:._-]{1,100})$/);
     if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "");
     // (these two live outside /v1/, so they come before the /v1/ gate)
@@ -810,6 +818,31 @@ p{color:#9C8A96;margin:18px 0 0}
 <br><a href="${esc(deep)}">open in couch</a><p>no couch yet? ask in the midnite server.</p></div>
 <script>setTimeout(function(){location.href=${JSON.stringify(deep)}},350)</script>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300", "referrer-policy": "no-referrer" } });
+}
+
+/** A public list, for anyone with the link: the posters, and a way into the app. */
+function listPage(id: string, l: { name: string; ownerName: string; items: { id: string; type: string; name: string; poster?: string }[] } | null) {
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const deep = `couch://list/${id}`;
+  const poster = (x: { id: string; poster?: string }) => (x.poster && /^https:\/\//.test(x.poster) ? x.poster : `https://images.metahub.space/poster/medium/${x.id.split(":")[0]}/img`);
+  const title = l ? `${l.name} · a list by ${l.ownerName}` : "this list isn't public (any more)";
+  const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title>
+<meta property="og:title" content="${esc(title)}">
+${l?.items[0] ? `<meta property="og:image" content="${esc(poster(l.items[0]))}">` : ""}
+<meta name="theme-color" content="#000000">
+<style>
+body{margin:0;background:#000;color:#f4eee6;font:16px system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:36px 20px 80px}
+h1{font:800 34px system-ui,sans-serif;letter-spacing:-.03em;margin:0}
+p{color:#9a9088;margin:6px 0 22px}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+.g img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:#1c1a18;display:block}
+a.b{display:inline-block;margin:0 0 26px;padding:12px 26px;border-radius:999px;background:#f4eee6;color:#000;text-decoration:none;font-weight:700}
+</style>
+<main>${l ? `<h1>${esc(l.name)}</h1><p>a list by ${esc(l.ownerName)} · ${l.items.length} title${l.items.length === 1 ? "" : "s"}</p><a class=b href="${esc(deep)}">open in couch</a>
+<div class=g>${l.items.map((x) => `<img loading=lazy src="${esc(poster(x))}" alt="${esc(x.name)}" title="${esc(x.name)}">`).join("")}</div>` : `<h1>this list isn't public</h1><p>its owner made it private, or took it down.</p>`}</main>`;
+  return new Response(html, { status: l ? 200 : 404, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60", "referrer-policy": "no-referrer" } });
 }
 
 // The invite link friends tap in Discord: it hands the crew to the app.
@@ -1470,6 +1503,10 @@ export class Crew {
       }
       const a = b.op === "token" && typeof b.token === "string" ? await this.accounts.byToken(b.token) : null;
       return a ? json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar }) : json({ error: "gone" }, 404);
+    }
+    if (url.pathname === "/internal/list") {
+      const l = await this.accounts.publicList(url.searchParams.get("id") ?? "");
+      return l ? json(l) : json({ error: "gone" }, 404);
     }
     if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
     if (url.pathname === "/internal/game-clip") {

@@ -64,13 +64,19 @@ struct TitleMenu: View {
             Task { if let m = try? await Cinemeta.shared.meta(meta.type, meta.id) { await Playback.shared.play(m) } }
         } label: { Label(lib.resume(meta.id) != nil ? "Resume" : "Play", systemImage: "play.fill") }
         Button {
+            let was = lib.inList(meta.id)
             lib.toggleList(meta)
+            HUD.show(was ? "minus.circle" : "checkmark.circle", was ? "Removed \(meta.name) from My List" : "Added \(meta.name) to My List")
         } label: {
             lib.inList(meta.id) ? Label("Remove from My List", systemImage: "checkmark") : Label("Add to My List", systemImage: "plus")
         }
         Menu {
             ForEach(lib.lists) { l in
-                Button { lib.toggle(meta, in: l) } label: {
+                Button {
+                    let was = lib.isIn(l, meta.id)
+                    lib.toggle(meta, in: l)
+                    HUD.show(was ? "minus.circle" : "text.badge.checkmark", was ? "Removed \(meta.name) from \(l.name)" : "Added \(meta.name) to \(l.name)")
+                } label: {
                     lib.isIn(l, meta.id) ? Label(l.name, systemImage: "checkmark") : Label(l.name, systemImage: "list.bullet")
                 }
             }
@@ -78,7 +84,9 @@ struct TitleMenu: View {
         } label: { Label("Add to a list", systemImage: "text.badge.plus") }
         if meta.type == .movie {
             Button {
-                lib.setWatched(meta, !lib.isWatched(meta.id))
+                let was = lib.isWatched(meta.id)
+                lib.setWatched(meta, !was)
+                HUD.show(was ? "eye.slash" : "eye", was ? "\(meta.name) marked unwatched" : "\(meta.name) marked watched")
             } label: {
                 lib.isWatched(meta.id) ? Label("Mark as unwatched", systemImage: "eye.slash") : Label("Mark as watched", systemImage: "eye")
             }
@@ -90,7 +98,8 @@ struct TitleMenu: View {
                         Task {
                             let r = Reviews(meta)
                             await r.load()
-                            _ = await r.post(rating: n * 2, text: r.mine?.text ?? "")
+                            let e = await r.post(rating: n * 2, text: r.mine?.text ?? "")
+                            HUD.show(e == nil ? "star.fill" : "exclamationmark.triangle", e ?? "Rated \(meta.name) \(String(repeating: "★", count: n))")
                         }
                     }
                 }
@@ -101,7 +110,7 @@ struct TitleMenu: View {
         }
         ShareLink(item: URL(string: "\(crewURL)/t/\(meta.type.rawValue)/\(meta.id)")!) { Label("Share", systemImage: "square.and.arrow.up") }
         if lib.resume(meta.id) != nil {
-            Button(role: .destructive) { lib.forget(meta.id) } label: { Label("Remove from Continue Watching", systemImage: "xmark") }
+            Button(role: .destructive) { lib.forget(meta.id); HUD.show("xmark.circle", "Removed \(meta.name) from Continue Watching") } label: { Label("Remove from Continue Watching", systemImage: "xmark") }
         }
     }
 }

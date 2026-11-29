@@ -31,6 +31,10 @@ final class Router {
     var paywall = false
     /// "throw a watch party" for this title (from a title's long-press menu)
     var party: MetaPreview?
+    /// what just happened, said in the middle of the screen
+    var hud: HUDMessage?
+    /// couch://list/<id>: a list someone shared, being looked at
+    var sharedList: SharedListRef?
     /// "New list…" for this title (the name is asked for)
     var newListFor: MetaPreview?
     /// couch://source?url=…: a source someone sent you, waiting for your yes
@@ -72,6 +76,8 @@ final class Router {
             }
         case "pro":
             paywall = true
+        case "list":
+            if let id = parts.first ?? url.pathComponents.last, id.count >= 8 { sharedList = SharedListRef(id: id) }
         case "source":
             // a link to add a source (a friend sends it; nothing is added without asking)
             if let u = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value,
@@ -152,10 +158,12 @@ struct RootView: View {
         }
         .sheet(isPresented: $router.paywall) { ProView() }
         .sheet(item: $router.party) { PartySheet(meta: $0) }
+        .sheet(item: $router.sharedList) { r in NavigationStack { SharedListView(id: r.id).withDestinations() } }
+        .overlay { HUDOverlay() }
         .alert("New list", isPresented: Binding(get: { router.newListFor != nil }, set: { if !$0 { router.newListFor = nil; listName = "" } })) {
             TextField("Halloween, with dad…", text: $listName)
             Button("Create") {
-                Library.shared.newList(listName, with: router.newListFor)
+                if let l = Library.shared.newList(listName, with: router.newListFor) { HUD.show("text.badge.plus", "Made \"\(l.name)\"") }
                 router.newListFor = nil
                 listName = ""
             }
