@@ -387,6 +387,13 @@ final class Simkl: NSObject {
         ["shows": [["ids": ["imdb": m.id], "title": m.name, "seasons": [["number": s, "episodes": [["number": e]]]]]]]
     }
 
+    /// A whole show marked watched: Simkl takes a show with no seasons named
+    /// as every episode that has aired.
+    func showWatched(_ m: MetaPreview) {
+        guard connected, m.type == .series, m.id.hasPrefix("tt") else { return }
+        queue("/sync/history", ids(m))
+    }
+
     /// Finished a film or an episode: into your Simkl history.
     func watched(_ p: Progress) {
         guard connected, p.meta.id.hasPrefix("tt") else { return }

@@ -172,11 +172,13 @@ struct DetailView: View {
                 if let yt = m.trailerStreams?.compactMap(\.ytId).first {
                     Button { trailer = yt } label: { StackedAction(symbol: "film", title: "Trailer") }
                 }
-                if m.type == .movie {
-                    let seen = lib.isWatched(m.id)
+                if m.type == .movie || !m.seasons.isEmpty {
+                    let seen = m.type == .movie ? lib.isWatched(m.id) : lib.seriesWatched(m)
                     Button {
-                        withAnimation(.snappy) { lib.setWatched(m.preview, !seen) }
-                        HUD.show(seen ? "eye.slash" : "eye.fill", seen ? "Not watched" : "Marked \(m.name) watched")
+                        withAnimation(.snappy) {
+                            if m.type == .movie { lib.setWatched(m.preview, !seen) } else { lib.setSeriesWatched(m, !seen) }
+                        }
+                        HUD.show(seen ? "eye.slash" : "eye.fill", seen ? "Not watched" : (m.type == .movie ? "Marked \(m.name) watched" : "Marked every episode watched"))
                     } label: {
                         StackedAction(symbol: seen ? "eye.fill" : "eye", title: seen ? "Watched" : "Mark watched")
                     }

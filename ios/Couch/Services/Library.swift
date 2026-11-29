@@ -248,6 +248,30 @@ final class Library {
         save()
     }
 
+    /// A series' episodes that are out (specials aside).
+    private func aired(_ m: MetaDetail) -> [Episode] {
+        (m.videos ?? []).filter { ($0.season ?? 0) > 0 && $0.isOut }
+    }
+    /// Every episode that's out has been watched.
+    func seriesWatched(_ m: MetaDetail) -> Bool {
+        let all = aired(m)
+        return !all.isEmpty && all.allSatisfy { watched.contains($0.id) }
+    }
+    /// A whole series marked watched (or not) by hand: every episode that's
+    /// out. Told to Simkl, as one show, when it's a yes.
+    func setSeriesWatched(_ m: MetaDetail, _ on: Bool) {
+        let all = aired(m)
+        guard m.type == .series, !all.isEmpty else { return }
+        if on {
+            watched.formUnion(all.map(\.id))
+            progress[m.id] = nil
+            Simkl.shared.showWatched(m.preview)
+        } else {
+            watched.subtract(all.map(\.id))
+        }
+        save()
+    }
+
     func markWatched(_ videoId: String, _ on: Bool) {
         if on { watched.insert(videoId) } else { watched.remove(videoId) }
         save()
