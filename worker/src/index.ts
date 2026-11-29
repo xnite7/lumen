@@ -24,6 +24,7 @@ import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
 import { Social, appleSubject, cleanName } from "./social";
 import { appleExchange, appleRevoke } from "./applesiwa";
+import { Rows } from "./rows";
 import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
@@ -36,6 +37,8 @@ export interface Env {
   APPLE_TEAM_ID?: string;
   APPLE_SIWA_KEY_ID?: string;
   APPLE_SIWA_P8?: string;
+  /** TMDB: Home's rows (trending, Top 10 where you are, streaming services) */
+  TMDB_KEY?: string;
   /** signing key for sessions */
   CREW_CODE: string;
   /** the Discord server couch is for */
@@ -267,6 +270,29 @@ async function auth(req: Request, env: Env): Promise<Response> {
   } catch {
     return json({ error: "bad json" }, 400);
   }
+  // a couch account: Sign in with Apple the first time (Apple's identity
+  // token), couch's own token after that. Pro comes from a purchase sent along.
+  if (typeof b?.apple === "string" || typeof b?.account === "string") {
+    const stub = env.CREW.get(env.CREW.idFromName("midnite"));
+    let body: any;
+    if (typeof b.apple === "string") {
+      const sub = await appleSubject(b.apple, ["com.midnite.couch"]);
+      if (!sub) return json({ error: "Apple didn't recognise that sign-in" }, 401);
+      // (kept so the sign-in can be revoked if the account is deleted)
+      // (Apple's one-time code; older builds send it as "code")
+      const once = typeof b.apple_code === "string" ? b.apple_code : typeof b.code === "string" ? b.code : "";
+      const refresh = once && once.length < 2000 ? await appleExchange(env, once) : null;
+      body = { op: "apple", sub, name: cleanName(b.name), refresh };
+    } else {
+      body = { op: "token", token: b.account };
+    }
+    const r = await stub.fetch(new Request("https://couch.internal/internal/account", { method: "POST", body: JSON.stringify(body) }));
+    if (!r.ok) return json({ error: "sign in again", gone: true }, 401);
+    const a: any = await r.json();
+    const pro = typeof b.appstore === "string" ? !!(await appStorePro(b.appstore)) : false;
+    const who: Who = { id: a.id, name: a.name, avatar: a.avatar, pro, crew: false };
+    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, handle: a.handle, pro, crew: false, account: a.token });
+  }
   // App Review's demo login: an access code instead of Discord
   if (typeof b?.code === "string") {
     const want = env.REVIEW_CODE ?? "";
@@ -283,27 +309,6 @@ async function auth(req: Request, env: Env): Promise<Response> {
   if (typeof b?.guest === "string" && /^[A-Za-z0-9]{12,40}$/.test(b.guest)) {
     const who: Who = { id: `g-${b.guest}`, name: "guest", pro: false, crew: false };
     return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, pro: false, crew: false });
-  }
-  // a couch account: Sign in with Apple the first time (Apple's identity
-  // token), couch's own token after that. Pro comes from a purchase sent along.
-  if (typeof b?.apple === "string" || typeof b?.account === "string") {
-    const stub = env.CREW.get(env.CREW.idFromName("midnite"));
-    let body: any;
-    if (typeof b.apple === "string") {
-      const sub = await appleSubject(b.apple, ["com.midnite.couch"]);
-      if (!sub) return json({ error: "Apple didn't recognise that sign-in" }, 401);
-      // (kept so the sign-in can be revoked if the account is deleted)
-      const refresh = typeof b.code === "string" && b.code.length < 2000 ? await appleExchange(env, b.code) : null;
-      body = { op: "apple", sub, name: cleanName(b.name), refresh };
-    } else {
-      body = { op: "token", token: b.account };
-    }
-    const r = await stub.fetch(new Request("https://couch.internal/internal/account", { method: "POST", body: JSON.stringify(body) }));
-    if (!r.ok) return json({ error: "sign in again", gone: true }, 401);
-    const a: any = await r.json();
-    const pro = typeof b.appstore === "string" ? !!(await appStorePro(b.appstore)) : false;
-    const who: Who = { id: a.id, name: a.name, avatar: a.avatar, pro, crew: false };
-    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, handle: a.handle, pro, crew: false, account: a.token });
   }
   // couch Pro bought in the App Store: Apple's signed transaction
   if (typeof b?.appstore === "string") {
@@ -499,6 +504,14 @@ export default {
     if (url.pathname === "/terms" || url.pathname === "/tos") {
       return new Response(TERMS_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
+    // a public list's page (and its data, for the app)
+    const pl = url.pathname.match(/^\/list\/([A-Za-z0-9-]{8,40})(\.json)?$/);
+    if (pl) {
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/list?id=${pl[1]}`));
+      const l: any = r.ok ? await r.json() : null;
+      if (pl[2]) return l ? json({ list: l }, 200, { "cache-control": "public, max-age=60" }) : json({ error: "that list isn't public (any more)" }, 404);
+      return listPage(pl[1], l);
+    }
     const share = url.pathname.match(/^\/t\/(movie|series)\/([A-Za-z0-9:._-]{1,100})$/);
     if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "");
     // (these two live outside /v1/, so they come before the /v1/ gate)
@@ -542,6 +555,14 @@ export default {
     if (url.pathname === "/v1/invite") return serverInvite(env);
     // what's switched on (the apps hide what isn't)
     if (url.pathname === "/config") return json({ scenes: !env.CLIPS_PAUSED, clips: !env.CLIPS_PAUSED }, 200, { "cache-control": "public, max-age=300" });
+    // Home's rows for where the asker is (public, the same for everyone in a country)
+    if (url.pathname === "/rows") {
+      const cc = url.searchParams.get("country") || String((req as any).cf?.country ?? "US");
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/rows?cc=${encodeURIComponent(cc)}`));
+      const v: any = await r.json().catch(() => ({ rows: [] }));
+      // (kept by the edge only once it's whole)
+      return json(v, 200, { "cache-control": v.filling ? "no-store" : "public, max-age=1800" });
+    }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);
     if (req.method === "POST" && url.pathname === "/v1/auth") return auth(req, env);
@@ -568,7 +589,8 @@ export default {
     if (who.crew === false && !url.pathname.startsWith("/v1/me/") && !url.pathname.startsWith("/v1/game/")) return json({ error: "for couchers", crew: false }, 403);
     // the Durable Object trusts this header; set it here, never from the client
     const fwd = new Request(req);
-    fwd.headers.set("x-who", JSON.stringify(who));
+    // (a header can only carry Latin-1: escaped, or "✿" arrives as "â¿")
+    fwd.headers.set("x-who", encodeURIComponent(JSON.stringify(who)));
     const stub = env.CREW.get(env.CREW.idFromName("midnite"));
     return stub.fetch(fwd);
   },
@@ -796,6 +818,31 @@ p{color:#9C8A96;margin:18px 0 0}
 <br><a href="${esc(deep)}">open in couch</a><p>no couch yet? ask in the midnite server.</p></div>
 <script>setTimeout(function(){location.href=${JSON.stringify(deep)}},350)</script>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300", "referrer-policy": "no-referrer" } });
+}
+
+/** A public list, for anyone with the link: the posters, and a way into the app. */
+function listPage(id: string, l: { name: string; ownerName: string; items: { id: string; type: string; name: string; poster?: string }[] } | null) {
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const deep = `couch://list/${id}`;
+  const poster = (x: { id: string; poster?: string }) => (x.poster && /^https:\/\//.test(x.poster) ? x.poster : `https://images.metahub.space/poster/medium/${x.id.split(":")[0]}/img`);
+  const title = l ? `${l.name} · a list by ${l.ownerName}` : "this list isn't public (any more)";
+  const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title>
+<meta property="og:title" content="${esc(title)}">
+${l?.items[0] ? `<meta property="og:image" content="${esc(poster(l.items[0]))}">` : ""}
+<meta name="theme-color" content="#000000">
+<style>
+body{margin:0;background:#000;color:#f4eee6;font:16px system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:36px 20px 80px}
+h1{font:800 34px system-ui,sans-serif;letter-spacing:-.03em;margin:0}
+p{color:#9a9088;margin:6px 0 22px}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+.g img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:#1c1a18;display:block}
+a.b{display:inline-block;margin:0 0 26px;padding:12px 26px;border-radius:999px;background:#f4eee6;color:#000;text-decoration:none;font-weight:700}
+</style>
+<main>${l ? `<h1>${esc(l.name)}</h1><p>a list by ${esc(l.ownerName)} · ${l.items.length} title${l.items.length === 1 ? "" : "s"}</p><a class=b href="${esc(deep)}">open in couch</a>
+<div class=g>${l.items.map((x) => `<img loading=lazy src="${esc(poster(x))}" alt="${esc(x.name)}" title="${esc(x.name)}">`).join("")}</div>` : `<h1>this list isn't public</h1><p>its owner made it private, or took it down.</p>`}</main>`;
+  return new Response(html, { status: l ? 200 : 404, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60", "referrer-policy": "no-referrer" } });
 }
 
 // The invite link friends tap in Discord: it hands the crew to the app.
@@ -1457,13 +1504,19 @@ export class Crew {
       const a = b.op === "token" && typeof b.token === "string" ? await this.accounts.byToken(b.token) : null;
       return a ? json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar }) : json({ error: "gone" }, 404);
     }
+    if (url.pathname === "/internal/list") {
+      const l = await this.accounts.publicList(url.searchParams.get("id") ?? "");
+      return l ? json(l) : json({ error: "gone" }, 404);
+    }
+    if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
     if (url.pathname === "/internal/game-clip") {
       const c = await this.game.clipOf(url.searchParams.get("g") ?? "", Number(url.searchParams.get("n")), url.searchParams.get("u") ?? "");
       return c ? json(c) : json({ error: "gone" }, 404);
     }
     let who: Who;
     try {
-      who = JSON.parse(req.headers.get("x-who") ?? "");
+      const raw = req.headers.get("x-who") ?? "";
+      who = JSON.parse(raw.startsWith("%7B") ? decodeURIComponent(raw) : raw);
     } catch {
       return json({ error: "sign in again" }, 401);
     }
