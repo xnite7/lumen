@@ -222,6 +222,8 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+        // (the app's tint is white: a white switch on white hides its knob)
+        .toggleStyle(SwitchToggleStyle(tint: GameTint.green))
         .sheet(isPresented: $naming) { NameSheet().task { await Friends.shared.refresh(force: true) } }
         .confirmationDialog("Delete your couch account?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) {
