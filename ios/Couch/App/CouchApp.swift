@@ -31,6 +31,8 @@ final class Router {
     var paywall = false
     /// "throw a watch party" for this title (from a title's long-press menu)
     var party: MetaPreview?
+    /// "New list…" for this title (the name is asked for)
+    var newListFor: MetaPreview?
     /// couch://source?url=…: a source someone sent you, waiting for your yes
     var offeredSource: String?
     /// the scenes game is switched on (the couch server says; remembered)
@@ -96,6 +98,7 @@ struct RootView: View {
     @State private var router = Router.shared
     @State private var playback = Playback.shared
     @State private var devices = Devices.shared
+    @State private var listName = ""
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -149,6 +152,15 @@ struct RootView: View {
         }
         .sheet(isPresented: $router.paywall) { ProView() }
         .sheet(item: $router.party) { PartySheet(meta: $0) }
+        .alert("New list", isPresented: Binding(get: { router.newListFor != nil }, set: { if !$0 { router.newListFor = nil; listName = "" } })) {
+            TextField("Halloween, with dad…", text: $listName)
+            Button("Create") {
+                Library.shared.newList(listName, with: router.newListFor)
+                router.newListFor = nil
+                listName = ""
+            }
+            Button("Cancel", role: .cancel) { router.newListFor = nil; listName = "" }
+        }
         .alert("Add this source?", isPresented: Binding(get: { router.offeredSource != nil }, set: { if !$0 { router.offeredSource = nil } })) {
             Button("Add") {
                 if let u = router.offeredSource { Task { _ = try? await Sources.shared.add(u) } }

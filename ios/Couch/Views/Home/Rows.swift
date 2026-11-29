@@ -67,6 +67,14 @@ struct TitleMenu: View {
         } label: {
             lib.inList(meta.id) ? Label("Remove from My List", systemImage: "checkmark") : Label("Add to My List", systemImage: "plus")
         }
+        Menu {
+            ForEach(lib.lists) { l in
+                Button { lib.toggle(meta, in: l) } label: {
+                    lib.isIn(l, meta.id) ? Label(l.name, systemImage: "checkmark") : Label(l.name, systemImage: "list.bullet")
+                }
+            }
+            Button { Router.shared.newListFor = meta } label: { Label("New list…", systemImage: "plus") }
+        } label: { Label("Add to a list", systemImage: "text.badge.plus") }
         if meta.type == .movie {
             Button {
                 lib.setWatched(meta, !lib.isWatched(meta.id))

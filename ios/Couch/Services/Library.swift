@@ -31,6 +31,13 @@ struct Progress: Codable, Hashable {
     }
 }
 
+/// A list of your own making ("Halloween", "With dad").
+struct CouchList: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var items: [MetaPreview]
+}
+
 @MainActor @Observable
 final class Library {
     static let shared = Library()
@@ -40,6 +47,8 @@ final class Library {
     private(set) var progress: [String: Progress] = [:]
     /// finished video ids (movies and episodes)
     private(set) var watched: Set<String> = []
+    /// your own lists, next to My List
+    private(set) var lists: [CouchList] = []
     /// taken off My List here: a sync doesn't bring these back
     private var removed: Set<String> = []
     /// on My List because Simkl has them: leave with it when Simkl drops them
@@ -51,6 +60,7 @@ final class Library {
         var watched: Set<String>
         var removed: Set<String>?
         var viaSimkl: Set<String>?
+        var lists: [CouchList]?
     }
     private var url: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -66,6 +76,7 @@ final class Library {
             watched = l.watched
             removed = l.removed ?? []
             viaSimkl = l.viaSimkl ?? []
+            lists = l.lists ?? []
         } else {
             // unreadable: set it aside instead of writing over it
             let bad = url.deletingLastPathComponent().appendingPathComponent("library.unreadable.json")
@@ -75,7 +86,7 @@ final class Library {
     }
 
     private func save() {
-        let disk = Disk(myList: myList, progress: progress, watched: watched, removed: removed, viaSimkl: viaSimkl)
+        let disk = Disk(myList: myList, progress: progress, watched: watched, removed: removed, viaSimkl: viaSimkl, lists: lists)
         if let d = try? JSONEncoder().encode(disk) { try? d.write(to: url, options: .atomic) }
         refreshWidgets()
     }
@@ -140,6 +151,28 @@ final class Library {
             changed = true
         }
         if changed { save() }
+    }
+
+    // MARK: your own lists
+
+    @discardableResult
+    func newList(_ name: String, with m: MetaPreview? = nil) -> CouchList? {
+        let n = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard !n.isEmpty, lists.count < 50 else { return nil }
+        let l = CouchList(id: UUID().uuidString, name: n, items: m.map { [$0] } ?? [])
+        lists.append(l)
+        save()
+        return l
+    }
+    func isIn(_ list: CouchList, _ id: String) -> Bool { lists.first { $0.id == list.id }?.items.contains { $0.id == id } ?? false }
+    func toggle(_ m: MetaPreview, in list: CouchList) {
+        guard let i = lists.firstIndex(where: { $0.id == list.id }) else { return }
+        if let j = lists[i].items.firstIndex(where: { $0.id == m.id }) { lists[i].items.remove(at: j) } else { lists[i].items.insert(m, at: 0) }
+        save()
+    }
+    func deleteList(_ list: CouchList) {
+        lists.removeAll { $0.id == list.id }
+        save()
     }
 
     // MARK: progress
