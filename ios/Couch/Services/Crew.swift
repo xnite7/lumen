@@ -236,7 +236,8 @@ extension Crew {
         guard let v = await requestPublic("GET", "/v1/profile/\(person.id)") else { return nil }
         func title(_ t: [String: Any]) -> MetaPreview? {
             guard let id = t["id"] as? String, id.hasPrefix("tt"), let name = t["name"] as? String else { return nil }
-            let s = { (k: String) in (t[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            // (anything that isn't a full address falls back to the catalogue's art)
+            let s = { (k: String) in (t[k] as? String).flatMap { $0.hasPrefix("http") ? $0 : nil } }
             return MetaPreview(id: id.components(separatedBy: ":")[0], type: Kind(rawValue: t["type"] as? String ?? "movie") ?? .movie, name: name, poster: s("poster"), background: s("background"))
         }
         var m = MemberPage(name: v["name"] as? String ?? person.name, avatar: v["avatar"] as? String ?? person.avatar)

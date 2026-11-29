@@ -2,6 +2,7 @@
 // cards and the Top 10 with big numbers.
 
 import SwiftUI
+import UIKit
 
 /// A titled horizontal row.
 struct Shelf<Content: View>: View {
@@ -108,6 +109,7 @@ struct TitleMenu: View {
 /// Wide card with a progress line: picks up where you stopped.
 struct ContinueCard: View {
     let p: Progress
+    @State private var art: URL?
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
@@ -123,7 +125,7 @@ struct ContinueCard: View {
                 ZStack(alignment: .bottomLeading) {
                     Color.clear
                         .frame(width: w, height: w * 9 / 16)
-                        .overlay { Art(url: p.meta.backdropURL) }
+                        .overlay { Art(url: art ?? p.meta.backdropURL) }
                         .clipped()
                         .bottomFade(0.5)
                     Image(systemName: "play.fill")
@@ -140,6 +142,9 @@ struct ContinueCard: View {
             .frame(width: w)
         }
         .buttonStyle(PressScale())
+        .task(id: p.meta.id) {
+            if let u = p.meta.backdropURL, await blankPicture(u) { art = p.meta.posterURL }
+        }
         .contextMenu {
             NavigationLink(value: p.meta) { Label("Details", systemImage: "info.circle") }
             TitleMenu(meta: p.meta)
@@ -183,4 +188,28 @@ struct RankCard: View {
         .buttonStyle(PressScale())
         .contextMenu { TitleMenu(meta: meta) }
     }
+}
+
+/// Is this picture missing or a blank placeholder (all one near-white colour)?
+/// Checked on a tiny copy; remembered per address.
+@MainActor private var blankKnown: [URL: Bool] = [:]
+@MainActor func blankPicture(_ url: URL) async -> Bool {
+    if let k = blankKnown[url] { return k }
+    guard let (d, res) = try? await Net.session.data(from: url), (res as? HTTPURLResponse)?.statusCode == 200,
+          let img = UIImage(data: d)?.cgImage else {
+        blankKnown[url] = true
+        return true
+    }
+    let n = 8
+    var px = [UInt8](repeating: 0, count: n * n * 4)
+    let blank: Bool = px.withUnsafeMutableBytes { buf in
+        guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: n, height: n))
+        let b = buf.bindMemory(to: UInt8.self)
+        for i in 0..<(n * n) where b[i * 4] < 235 || b[i * 4 + 1] < 235 || b[i * 4 + 2] < 235 { return false }
+        return true
+    }
+    blankKnown[url] = blank
+    return blank
 }

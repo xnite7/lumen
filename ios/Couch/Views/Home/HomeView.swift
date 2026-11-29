@@ -26,6 +26,7 @@ struct HomeView: View {
     @State private var lib = Library.shared
     @State private var scrolled = false
     @State private var bar = true
+    @State private var under = false
     @State private var sources = Sources.shared
     @State private var router = Router.shared
     @State private var adding = false
@@ -116,12 +117,14 @@ struct HomeView: View {
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, y in
             scrolled = y > 300
+            let u = y > 12
+            if u != under { under = u }
             // the switch gets out of the way going down, comes back going up
             if y < 120 { if !bar { bar = true } } else if y > old + 8 { if bar { bar = false } } else if y < old - 8 { if !bar { bar = true } }
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
-        .overlay(alignment: .top) { TopBlur(height: 70).opacity(scrolled ? 1 : 0).animation(.easeInOut(duration: 0.25), value: scrolled) }
+        .overlay(alignment: .top) { TopBlur(height: 70).opacity(under ? 1 : 0).animation(.easeInOut(duration: 0.25), value: under) }
         .overlay(alignment: .top) {
             // floating: no bar behind it
             HStack(spacing: 8) {

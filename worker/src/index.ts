@@ -270,6 +270,29 @@ async function auth(req: Request, env: Env): Promise<Response> {
   } catch {
     return json({ error: "bad json" }, 400);
   }
+  // a couch account: Sign in with Apple the first time (Apple's identity
+  // token), couch's own token after that. Pro comes from a purchase sent along.
+  if (typeof b?.apple === "string" || typeof b?.account === "string") {
+    const stub = env.CREW.get(env.CREW.idFromName("midnite"));
+    let body: any;
+    if (typeof b.apple === "string") {
+      const sub = await appleSubject(b.apple, ["com.midnite.couch"]);
+      if (!sub) return json({ error: "Apple didn't recognise that sign-in" }, 401);
+      // (kept so the sign-in can be revoked if the account is deleted)
+      // (Apple's one-time code; older builds send it as "code")
+      const once = typeof b.apple_code === "string" ? b.apple_code : typeof b.code === "string" ? b.code : "";
+      const refresh = once && once.length < 2000 ? await appleExchange(env, once) : null;
+      body = { op: "apple", sub, name: cleanName(b.name), refresh };
+    } else {
+      body = { op: "token", token: b.account };
+    }
+    const r = await stub.fetch(new Request("https://couch.internal/internal/account", { method: "POST", body: JSON.stringify(body) }));
+    if (!r.ok) return json({ error: "sign in again", gone: true }, 401);
+    const a: any = await r.json();
+    const pro = typeof b.appstore === "string" ? !!(await appStorePro(b.appstore)) : false;
+    const who: Who = { id: a.id, name: a.name, avatar: a.avatar, pro, crew: false };
+    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, handle: a.handle, pro, crew: false, account: a.token });
+  }
   // App Review's demo login: an access code instead of Discord
   if (typeof b?.code === "string") {
     const want = env.REVIEW_CODE ?? "";
@@ -286,27 +309,6 @@ async function auth(req: Request, env: Env): Promise<Response> {
   if (typeof b?.guest === "string" && /^[A-Za-z0-9]{12,40}$/.test(b.guest)) {
     const who: Who = { id: `g-${b.guest}`, name: "guest", pro: false, crew: false };
     return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, pro: false, crew: false });
-  }
-  // a couch account: Sign in with Apple the first time (Apple's identity
-  // token), couch's own token after that. Pro comes from a purchase sent along.
-  if (typeof b?.apple === "string" || typeof b?.account === "string") {
-    const stub = env.CREW.get(env.CREW.idFromName("midnite"));
-    let body: any;
-    if (typeof b.apple === "string") {
-      const sub = await appleSubject(b.apple, ["com.midnite.couch"]);
-      if (!sub) return json({ error: "Apple didn't recognise that sign-in" }, 401);
-      // (kept so the sign-in can be revoked if the account is deleted)
-      const refresh = typeof b.code === "string" && b.code.length < 2000 ? await appleExchange(env, b.code) : null;
-      body = { op: "apple", sub, name: cleanName(b.name), refresh };
-    } else {
-      body = { op: "token", token: b.account };
-    }
-    const r = await stub.fetch(new Request("https://couch.internal/internal/account", { method: "POST", body: JSON.stringify(body) }));
-    if (!r.ok) return json({ error: "sign in again", gone: true }, 401);
-    const a: any = await r.json();
-    const pro = typeof b.appstore === "string" ? !!(await appStorePro(b.appstore)) : false;
-    const who: Who = { id: a.id, name: a.name, avatar: a.avatar, pro, crew: false };
-    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, handle: a.handle, pro, crew: false, account: a.token });
   }
   // couch Pro bought in the App Store: Apple's signed transaction
   if (typeof b?.appstore === "string") {
@@ -579,7 +581,8 @@ export default {
     if (who.crew === false && !url.pathname.startsWith("/v1/me/") && !url.pathname.startsWith("/v1/game/")) return json({ error: "for couchers", crew: false }, 403);
     // the Durable Object trusts this header; set it here, never from the client
     const fwd = new Request(req);
-    fwd.headers.set("x-who", JSON.stringify(who));
+    // (a header can only carry Latin-1: escaped, or "✿" arrives as "â¿")
+    fwd.headers.set("x-who", encodeURIComponent(JSON.stringify(who)));
     const stub = env.CREW.get(env.CREW.idFromName("midnite"));
     return stub.fetch(fwd);
   },
@@ -1475,7 +1478,8 @@ export class Crew {
     }
     let who: Who;
     try {
-      who = JSON.parse(req.headers.get("x-who") ?? "");
+      const raw = req.headers.get("x-who") ?? "";
+      who = JSON.parse(raw.startsWith("%7B") ? decodeURIComponent(raw) : raw);
     } catch {
       return json({ error: "sign in again" }, 401);
     }

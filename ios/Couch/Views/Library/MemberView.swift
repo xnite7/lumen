@@ -45,14 +45,15 @@ struct MemberView: View {
                                     HStack(alignment: .top, spacing: 12) {
                                         Art(url: a.0.posterURL).frame(width: 46, height: 69).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                         VStack(alignment: .leading, spacing: 4) {
-                                            HStack {
+                                            HStack(spacing: 6) {
                                                 Text(a.0.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                                if let s = a.1, s > 0 { Stars(score: s) }
+                                                Spacer(minLength: 4)
+                                                if let s = a.1, s > 0 { Stars(score: s).fixedSize() }
                                             }
                                             if let t = a.2 { Text(t).font(.footnote).foregroundStyle(.white.opacity(0.8)).lineLimit(5).multilineTextAlignment(.leading) }
                                         }
-                                        Spacer(minLength: 0)
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(12)
                                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }

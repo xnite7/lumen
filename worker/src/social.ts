@@ -101,6 +101,15 @@ export class Social {
 
     if (!sub && req.method === "GET") {
       const blocked = person ? (await this.edges(who.id)).blocked : [];
+      // names as they are now (a review keeps the name it was written under, which may be stale or garbled)
+      const crew = (await this.storage.get<Record<string, { name?: string; avatar?: string }>>("people")) ?? {};
+      for (const r of list) {
+        const a = await this.acct(r.who);
+        const n = a?.name ?? crew[r.who]?.name;
+        if (n) r.name = n;
+        r.avatar = a?.avatar ?? crew[r.who]?.avatar ?? r.avatar;
+        if (a?.handle) r.handle = a.handle;
+      }
       const out = list
         .filter((r) => !blocked.includes(r.who) && (r.text || r.rating))
         .map((r) => ({ id: r.id, who: r.who, name: r.name, handle: r.handle, avatar: r.avatar, rating: r.rating, text: r.text ? soften(r.text) : undefined, at: r.at, likes: r.likes?.length ?? 0, liked: !!r.likes?.includes(who.id), mine: r.who === who.id }))

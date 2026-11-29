@@ -97,7 +97,7 @@ final class Simkl: NSObject {
         status = [:]
         pauses = [:]
         UserDefaults.standard.removeObject(forKey: "simkl.status")
-        UserDefaults.standard.removeObject(forKey: "simkl.all")
+        UserDefaults.standard.removeObject(forKey: "simkl.all.2")
         lastSync = .distantPast
     }
 
@@ -278,7 +278,7 @@ final class Simkl: NSObject {
             lastError = needsReconnect ? "Simkl needs you to link again" : "couldn't reach Simkl"
             return
         }
-        if !force, all == UserDefaults.standard.string(forKey: "simkl.all") { lastError = nil; return }
+        if !force, all == UserDefaults.standard.string(forKey: "simkl.all.2") { lastError = nil; return }
 
         var list: [MetaPreview] = []
         var seen: Set<String> = []
@@ -353,7 +353,7 @@ final class Simkl: NSObject {
             Library.shared.fromSimkl(spots: spots)
         }
 
-        UserDefaults.standard.set(all, forKey: "simkl.all")
+        UserDefaults.standard.set(all, forKey: "simkl.all.2")
         lastError = nil
         if name == nil { await whoAmI() }
     }

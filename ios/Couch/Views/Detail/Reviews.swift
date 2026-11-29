@@ -229,7 +229,8 @@ struct Stars: View {
 
 struct WriteReview: View {
     let reviews: Reviews
-    @State private var stars = 0
+    /// the score out of ten (a star is two; a half shows as a half)
+    @State private var score = 0
     @State private var text = ""
     @State private var error: String?
     @State private var busy = false
@@ -242,8 +243,9 @@ struct WriteReview: View {
                     HStack(spacing: 10) {
                         Spacer()
                         ForEach(1...5, id: \.self) { i in
-                            Button { stars = stars == i ? 0 : i } label: {
-                                Image(systemName: i <= stars ? "star.fill" : "star").font(.title).foregroundStyle(i <= stars ? GameTint.gold : Theme.faint)
+                            Button { score = score == i * 2 ? 0 : i * 2 } label: {
+                                Image(systemName: score >= i * 2 ? "star.fill" : score == i * 2 - 1 ? "star.leadinghalf.filled" : "star")
+                                    .font(.title).foregroundStyle(score >= i * 2 - 1 ? GameTint.gold : Theme.faint)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("\(i) star\(i == 1 ? "" : "s")")
@@ -266,17 +268,17 @@ struct WriteReview: View {
                     Button("Post") {
                         busy = true
                         Task {
-                            error = await reviews.post(rating: stars * 2, text: String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1200)))
+                            error = await reviews.post(rating: score, text: String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1200)))
                             busy = false
                             if error == nil { dismiss() }
                         }
                     }
-                    .disabled(busy || (stars == 0 && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                    .disabled(busy || (score == 0 && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }
             }
             .onAppear {
                 if let m = reviews.mine {
-                    stars = ((m.rating ?? 0) + 1) / 2
+                    score = m.rating ?? 0
                     text = m.text ?? ""
                 }
             }
