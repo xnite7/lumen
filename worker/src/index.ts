@@ -25,6 +25,7 @@ import { appStorePro } from "./appstore";
 import { Social, appleSubject, cleanName } from "./social";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
+import { extras } from "./extras";
 import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
@@ -407,7 +408,7 @@ type Follow = { kind: "person" | "studio"; id: number; name: string; img?: strin
 type Taste = { ids: string[]; ratings: Record<string, number>; loved: PItem[] };
 type Profile = { watching: PItem[]; recent: PItem[]; plan: PItem[]; follows?: Follow[]; taste?: Taste; stats: Record<string, number>; source: "simkl" | "couch"; at: number };
 /** the bits of their page they pick themselves */
-type Style = { accent?: string; glow?: boolean };
+type Style = { accent?: string; glow?: boolean; /** what tops their page: their Discord banner, or the art of their top-rated title */ banner?: "discord" | "top" };
 /** a watch party: a title, a time, who's invited and who's coming */
 type Party = {
   id: string;
@@ -562,6 +563,14 @@ export default {
       const v: any = await r.json().catch(() => ({ rows: [] }));
       // (kept by the edge only once it's whole)
       return json(v, 200, { "cache-control": v.filling ? "no-store" : "public, max-age=1800" });
+    }
+    // a title's one-liner and mood, for its page (public)
+    if (url.pathname === "/extras") {
+      const id = url.searchParams.get("id") ?? "";
+      if (!/^tt\d{5,10}$/.test(id)) return json({ mood: [] });
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/extras?id=${id}&type=${url.searchParams.get("type") === "series" ? "series" : "movie"}`));
+      const v: any = await r.json().catch(() => ({ mood: [] }));
+      return json({ tagline: v.tagline, mood: v.mood ?? [] }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
     }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);
@@ -1248,8 +1257,17 @@ export class Crew {
       return json({ ok: true });
     }
     if (p === "/v1/profile/style" && req.method === "PUT") {
-      const accent = typeof b?.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(b.accent) ? b.accent.toLowerCase() : undefined;
-      const style: Style = { accent, glow: b?.glow !== false };
+      // (one app sets the colour, another the banner: what isn't sent stays as it was)
+      const prev = (await this.storage.get<Style>(`style:${who.id}`)) ?? {};
+      const has = (k: string) => b && Object.prototype.hasOwnProperty.call(b, k);
+      const accent = has("accent") || has("glow")
+        ? (typeof b?.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(b.accent) ? b.accent.toLowerCase() : undefined)
+        : prev.accent;
+      const style: Style = {
+        accent,
+        glow: has("glow") || has("accent") ? b?.glow !== false : prev.glow,
+        banner: has("banner") ? (b.banner === "top" ? "top" : "discord") : prev.banner,
+      };
       await this.storage.put(`style:${who.id}`, style);
       await this.touchPerson(who, accent ?? "");
       return json({ ok: true, style });
@@ -1508,6 +1526,7 @@ export class Crew {
       const l = await this.accounts.publicList(url.searchParams.get("id") ?? "");
       return l ? json(l) : json({ error: "gone" }, 404);
     }
+    if (url.pathname === "/internal/extras") return json(await extras(this.storage, this.env.TMDB_KEY, url.searchParams.get("type") ?? "movie", url.searchParams.get("id") ?? ""));
     if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
     if (url.pathname === "/internal/game-clip") {
       const c = await this.game.clipOf(url.searchParams.get("g") ?? "", Number(url.searchParams.get("n")), url.searchParams.get("u") ?? "");
