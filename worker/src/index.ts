@@ -499,6 +499,9 @@ export default {
     // full episodes / films that are on YouTube, as a source for couch
     if (url.pathname === "/yt" || url.pathname.startsWith("/yt/")) return youtubeSource(url, ctx);
     if (url.pathname.startsWith("/demo")) return demoSource(url);
+    // a tappable way to hand someone a source (chat apps don't link couch://).
+    // The source's address rides after the # so it never reaches this server.
+    if (url.pathname === "/add") return new Response(ADD_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600", "referrer-policy": "no-referrer" } });
     if (url.pathname === "/privacy") {
       return new Response(PRIVACY_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
@@ -1768,3 +1771,17 @@ export class Crew {
     return json({ error: "not here" }, 404);
   }
 }
+
+const ADD_PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=robots content=noindex><title>Add a source to couch</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0c;color:#fff;font:16px -apple-system,system-ui,sans-serif}
+main{max-width:340px;padding:28px;text-align:center}img{width:96px}h1{font-size:22px;margin:18px 0 8px}p{color:#9a9aa2;margin:0 0 22px;line-height:1.4}
+a.b{display:block;background:#fff;color:#000;font-weight:600;text-decoration:none;padding:14px;border-radius:14px}small{display:block;margin-top:16px;color:#6d6d75}</style>
+<main><img src="/couch.png" alt="couch"><h1>Add a source to couch</h1><p id=w>Someone sent you a source for couch.</p>
+<a class=b id=go href="#">Open in couch</a><small>couch asks before it adds anything. You need the couch app.</small></main>
+<script>
+var h=location.hash.slice(1);try{if(/^https?%3A/i.test(h))h=decodeURIComponent(h)}catch(e){}
+var w=document.getElementById("w"),go=document.getElementById("go");
+if(/^https?:\/\//i.test(h)){try{w.textContent="A source from "+new URL(h).host+"."}catch(e){}
+go.href="couch://source?url="+encodeURIComponent(h)}else{w.textContent="This link has no source in it.";go.style.display="none"}
+</script>`;
