@@ -60,5 +60,7 @@ struct CouchActivityAttributes: ActivityAttributes {
     var subtitle: String
     /// hex colour from the artwork
     var tint: String
+    /// the title's artwork, saved small in the App Group (a Live Activity can't fetch)
+    var image: String?
 }
 #endif

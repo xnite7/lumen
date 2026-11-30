@@ -716,10 +716,10 @@ final class CouchMPVPlayer: UIViewController {
         pipH = 480
         pipW = max(2, Int((Double(pipH) * aspect / 2).rounded()) * 2)
 
-        var rc: OpaquePointer?
+        var made: OpaquePointer?
         var params = [mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: UnsafeMutableRawPointer(pipAPI)),
                       mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)]
-        guard mpv_render_context_create(&rc, ctx, &params) >= 0, let rc else { return }
+        guard mpv_render_context_create(&made, ctx, &params) >= 0, let rc = made else { return }
         pipCtx = rc
         mpv_render_context_set_update_callback(rc, { raw in
             guard let raw else { return }

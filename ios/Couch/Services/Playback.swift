@@ -264,12 +264,43 @@ final class Playback {
 
     private func startActivity() {
         guard ActivityAuthorizationInfo().areActivitiesEnabled, let m = meta else { return }
-        let attrs = CouchActivityAttributes(title: m.name, subtitle: episode.map { "\($0.code)  \($0.label)" } ?? "", tint: "FFFFFF")
-        let state = CouchActivityAttributes.ContentState(paused: false, position: lastPos, duration: 0, sampledAt: .now)
+        let sub = episode.map { "\($0.code)  \($0.label)" } ?? ""
+        let pos = lastPos
         if let a = activity {
+            activity = nil
             Task { await a.end(nil, dismissalPolicy: .immediate) }
         }
-        activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: nil))
+        // any left over from a run that was cut short
+        Task {
+            for old in Activity<CouchActivityAttributes>.activities where old.id != self.activity?.id { await old.end(nil, dismissalPolicy: .immediate) }
+        }
+        Task {
+            // the artwork, small, where the Live Activity can read it
+            let file = "live-\(m.id).jpg"
+            let path = Shared.folder.appendingPathComponent(file)
+            var have = FileManager.default.fileExists(atPath: path.path)
+            if !have {
+                for u in [m.backdropURL, m.preview.posterURL].compactMap({ $0 }) where !have {
+                    if let (d, r) = try? await Net.session.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200, let img = UIImage(data: d) {
+                        let w: CGFloat = 480
+                        let size = CGSize(width: w, height: w * img.size.height / max(1, img.size.width))
+                        let small = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+                        have = (try? small.jpegData(compressionQuality: 0.7)?.write(to: path)) != nil
+                    }
+                }
+            }
+            guard self.meta?.id == m.id, self.isOpen, self.activity == nil else { return }
+            let attrs = CouchActivityAttributes(title: m.name, subtitle: sub, tint: "FFFFFF", image: have ? file : nil)
+            let state = CouchActivityAttributes.ContentState(paused: false, position: max(pos, self.lastPos), duration: self.lastDur, sampledAt: .now)
+            self.activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: self.staleAt(state)))
+        }
+    }
+
+    /// When the activity's own clock has run past the end (the app was shut
+    /// mid-film): from then it shows as paused instead of a full bar at 0:00.
+    private func staleAt(_ s: CouchActivityAttributes.ContentState) -> Date? {
+        guard s.duration > 1 else { return Date().addingTimeInterval(4 * 3600) }
+        return s.paused ? Date().addingTimeInterval(8 * 3600) : s.sampledAt.addingTimeInterval(max(5, s.duration - s.position))
     }
 
     private var lastState: CouchActivityAttributes.ContentState?
@@ -282,7 +313,7 @@ final class Playback {
             if drift < 3 { return }
         }
         lastState = s
-        Task { await a.update(.init(state: s, staleDate: nil)) }
+        Task { await a.update(.init(state: s, staleDate: staleAt(s))) }
     }
 
     private func endActivity() {

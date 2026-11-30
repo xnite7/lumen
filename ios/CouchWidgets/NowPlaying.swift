@@ -78,37 +78,60 @@ struct NowPlayingActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CouchActivityAttributes.self) { context in
             let tint = Color(hex: context.attributes.tint)
-            // Lock Screen / banner
+            // Lock Screen / banner: the title's artwork across the back, its
+            // poster-shaped thumb, then the words and the line
+            let art = context.attributes.image.flatMap { UIImage(contentsOfFile: Shared.folder.appendingPathComponent($0).path) }
+            // (the clock ran out with the app shut: show it as stopped, not a full bar)
+            let over = context.isStale && !context.state.paused
             HStack(spacing: 14) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(LinearGradient(colors: [tint, tint.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Image(systemName: context.state.paused ? "pause.fill" : "play.fill")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.white)
+                    if let art {
+                        Image(uiImage: art).resizable().scaledToFill()
+                    } else {
+                        LinearGradient(colors: [Color(white: 0.32), Color(white: 0.16)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        Image(systemName: "sofa.fill").font(.title3).foregroundStyle(.white.opacity(0.85))
+                    }
                 }
-                .frame(width: 52, height: 52)
-                VStack(alignment: .leading, spacing: 4) {
+                .frame(width: 92, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+                VStack(alignment: .leading, spacing: 3) {
                     Text(context.attributes.title)
-                        .font(.headline)
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     if !context.attributes.subtitle.isEmpty {
                         Text(context.attributes.subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
                             .lineLimit(1)
                     }
+                    Spacer(minLength: 2)
                     HStack(spacing: 8) {
-                        ProgressLine(state: context.state, tint: .white)
-                        TimeLeft(state: context.state)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 56, alignment: .trailing)
+                        Image(systemName: context.state.paused || over ? "pause.fill" : "play.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                        if over {
+                            Capsule().fill(.white.opacity(0.25)).frame(height: 4)
+                        } else {
+                            ProgressLine(state: context.state, tint: .white)
+                            TimeLeft(state: context.state)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.7))
+                                .frame(width: 52, alignment: .trailing)
+                        }
                     }
                 }
+                .frame(height: 56)
             }
-            .padding(16)
-            .activityBackgroundTint(.black.opacity(0.78))
+            .foregroundStyle(.white)
+            .padding(14)
+            .background {
+                if let art {
+                    // the artwork, soft and dark, behind everything
+                    Image(uiImage: art).resizable().scaledToFill().blur(radius: 28).overlay(Color.black.opacity(0.55))
+                }
+            }
+            .activityBackgroundTint(art == nil ? .black.opacity(0.78) : .black.opacity(0.35))
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let tint = Color(hex: context.attributes.tint)
