@@ -906,7 +906,7 @@ final class CouchMPVPlayer: UIViewController {
         guard let ctx = mpv else { return }
         mpv = nil
         mpv_set_wakeup_callback(ctx, nil, nil)
-        let rc = pipCtx
+        let drawer = pipCtx
         pipCtx = nil
         pipWatch = nil
         pipController?.stopPictureInPicture()
@@ -914,9 +914,9 @@ final class CouchMPVPlayer: UIViewController {
         pipLayer?.removeFromSuperlayer()
         pipLayer = nil
         queue.async {
-            if let rc {
-                mpv_render_context_set_update_callback(rc, nil, nil)
-                mpv_render_context_free(rc)
+            if let drawer {
+                mpv_render_context_set_update_callback(drawer, nil, nil)
+                mpv_render_context_free(drawer)
             }
             mpv_terminate_destroy(ctx)
         }
