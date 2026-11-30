@@ -115,6 +115,19 @@ final class CouchMPVPlayer: UIViewController {
     private let nextButton = UIButton(type: .system)
     private let optionsRow = UIStackView()
     private weak var centreStack: UIStackView?
+    // Picture in Picture: while it's on, mpv draws small frames on the CPU
+    // into a layer the system can float (its Metal picture can't be floated)
+    private let pipButton = UIButton(type: .system)
+    private var pipLayer: AVSampleBufferDisplayLayer?
+    private var pipController: AVPictureInPictureController?
+    private var pipCtx: OpaquePointer?
+    private var pipWatch: NSKeyValueObservation?
+    private var pipWanted = false
+    private var pipW = 854
+    private var pipH = 480
+    private let pipQueue = DispatchQueue(label: "couch.pip", qos: .userInteractive)
+    private let pipAPI = strdup("sw")
+    private let pipFormat = strdup("bgr0")
     private let clipButton = UIButton(type: .system)
     private let brightness = UISlider()
     private let brightnessBox = UIView()
@@ -690,6 +703,132 @@ final class CouchMPVPlayer: UIViewController {
         }
     }
 
+    // MARK: Picture in Picture
+
+    /// Into Picture in Picture. mpv's Metal picture can't be floated by the
+    /// system, so for as long as it floats mpv draws on the CPU instead, at
+    /// a small size, into a sample-buffer layer (subtitles included).
+    @objc private func pipTapped() {
+        guard AVPictureInPictureController.isPictureInPictureSupported(), let ctx = mpv, pipCtx == nil, hadVideo else { return }
+        haptic(.light)
+        let w = getInt("dwidth"), h = getInt("dheight")
+        let aspect = w > 0 && h > 0 ? Double(w) / Double(h) : 16.0 / 9
+        pipH = 480
+        pipW = max(2, Int((Double(pipH) * aspect / 2).rounded()) * 2)
+
+        var rc: OpaquePointer?
+        var params = [mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: UnsafeMutableRawPointer(pipAPI)),
+                      mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)]
+        guard mpv_render_context_create(&rc, ctx, &params) >= 0, let rc else { return }
+        pipCtx = rc
+        mpv_render_context_set_update_callback(rc, { raw in
+            guard let raw else { return }
+            let me = Unmanaged<CouchMPVPlayer>.fromOpaque(raw).takeUnretainedValue()
+            me.pipQueue.async { [weak me] in me?.pipRender() }
+        }, Unmanaged.passUnretained(self).toOpaque())
+
+        let layer = AVSampleBufferDisplayLayer()
+        layer.videoGravity = .resizeAspect
+        layer.frame = view.bounds
+        layer.backgroundColor = UIColor.black.cgColor
+        view.layer.insertSublayer(layer, above: metalLayer)
+        pipLayer = layer
+
+        // frames the CPU can read, drawn by mpv's own renderer
+        mpv_set_property_string(ctx, "hwdec", "videotoolbox-copy")
+        mpv_set_property_string(ctx, "vo", "libmpv")
+
+        let c = AVPictureInPictureController(contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
+        c.delegate = self
+        pipController = c
+        pipWanted = true
+        pipWatch = c.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] c, _ in
+            DispatchQueue.main.async {
+                guard let self, self.pipWanted, c.isPictureInPicturePossible else { return }
+                self.pipWanted = false
+                c.startPictureInPicture()
+            }
+        }
+        // it never became possible (no frame came): back to the full picture
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.pipWanted else { return }
+            self.pipWanted = false
+            self.endPiP()
+        }
+        hideChrome()
+    }
+
+    /// One frame for the floating picture (on pipQueue).
+    private func pipRender() {
+        guard let rc = pipCtx, let layer = pipLayer else { return }
+        guard mpv_render_context_update(rc) & UInt64(MPV_RENDER_UPDATE_FRAME.rawValue) != 0 else { return }
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, pipW, pipH, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
+        guard let pb = made else { return }
+        CVPixelBufferLockBaseAddress(pb, [])
+        var size: [Int32] = [Int32(pipW), Int32(pipH)]
+        var stride: Int = CVPixelBufferGetBytesPerRow(pb)
+        let base = CVPixelBufferGetBaseAddress(pb)
+        let drew: Int32 = size.withUnsafeMutableBufferPointer { sp in
+            withUnsafeMutablePointer(to: &stride) { st in
+                var p = [mpv_render_param(type: MPV_RENDER_PARAM_SW_SIZE, data: UnsafeMutableRawPointer(sp.baseAddress)),
+                         mpv_render_param(type: MPV_RENDER_PARAM_SW_FORMAT, data: UnsafeMutableRawPointer(pipFormat)),
+                         mpv_render_param(type: MPV_RENDER_PARAM_SW_STRIDE, data: UnsafeMutableRawPointer(st)),
+                         mpv_render_param(type: MPV_RENDER_PARAM_SW_POINTER, data: base),
+                         mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)]
+                return mpv_render_context_render(rc, &p)
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        guard drew >= 0 else { return }
+        var desc: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pb, formatDescriptionOut: &desc)
+        guard let desc else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var out: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pb, formatDescription: desc, sampleTiming: &timing, sampleBufferOut: &out)
+        guard let sb = out else { return }
+        // shown the moment it arrives (mpv already timed it)
+        if let all = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(all) > 0 {
+            let d = unsafeBitCast(CFArrayGetValueAtIndex(all, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        if layer.status == .failed { layer.flush() }
+        layer.enqueue(sb)
+    }
+
+    fileprivate func pipDidEnd() { endPiP() }
+    fileprivate var pipIsPaused: Bool { paused }
+    fileprivate func pipSetPlaying(_ on: Bool) { if paused == on { togglePause() } }
+    fileprivate func pipSkip(_ by: Double) { if by.isFinite { command(["seek", String(Int(by)), "relative"]) } }
+
+    /// Out of Picture in Picture: mpv goes back to its full Metal picture.
+    private func endPiP() {
+        guard let rc = pipCtx else { return }
+        pipCtx = nil
+        pipWanted = false
+        pipWatch = nil
+        pipController = nil
+        if let ctx = mpv {
+            mpv_set_property_string(ctx, "vo", "gpu-next")
+            mpv_set_property_string(ctx, "hwdec", "videotoolbox")
+        }
+        let layer = pipLayer
+        pipLayer = nil
+        pipQueue.async {
+            mpv_render_context_set_update_callback(rc, nil, nil)
+            mpv_render_context_free(rc)
+            DispatchQueue.main.async { layer?.removeFromSuperlayer() }
+        }
+        // (the Metal output starts clean, at the size the screen has now)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.mpv != nil, self.pipCtx == nil else { return }
+            self.set("vid", "no")
+            self.set("vid", "auto")
+        }
+        showChrome()
+    }
+
     /// Clip: share this moment. What goes out is a link to this spot (the
     /// title, the episode and the time), which opens couch right there for
     /// whoever gets it; no video leaves the phone.
@@ -767,7 +906,18 @@ final class CouchMPVPlayer: UIViewController {
         guard let ctx = mpv else { return }
         mpv = nil
         mpv_set_wakeup_callback(ctx, nil, nil)
+        let rc = pipCtx
+        pipCtx = nil
+        pipWatch = nil
+        pipController?.stopPictureInPicture()
+        pipController = nil
+        pipLayer?.removeFromSuperlayer()
+        pipLayer = nil
         queue.async {
+            if let rc {
+                mpv_render_context_set_update_callback(rc, nil, nil)
+                mpv_render_context_free(rc)
+            }
             mpv_terminate_destroy(ctx)
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -776,11 +926,14 @@ final class CouchMPVPlayer: UIViewController {
     // Audio keeps playing with the screen off or the app in the background;
     // the picture comes back when you return.
     @objc private func didEnterBackground() {
+        // (in Picture in Picture the picture is the point: leave it running)
+        guard pipCtx == nil else { return }
         set("vid", "no")
         command(["set", "vid", "no"])
     }
 
     @objc private func willEnterForeground() {
+        guard pipCtx == nil else { return }
         command(["set", "vid", "auto"])
     }
 
@@ -1005,11 +1158,17 @@ final class CouchMPVPlayer: UIViewController {
         route.prioritizesVideoDevices = false
         route.widthAnchor.constraint(equalToConstant: 44).isActive = true
         route.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        [closeButton, titleLabel, spacer, route, lockButton].forEach { topBar.addArrangedSubview($0) }
+        iconButton(pipButton, "pip.enter", point: 20, action: #selector(pipTapped))
+        pipButton.accessibilityLabel = "Picture in Picture"
+        pipButton.isHidden = !AVPictureInPictureController.isPictureInPictureSupported()
+        pipButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        pipButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        [closeButton, titleLabel, spacer, route, pipButton, lockButton].forEach { topBar.addArrangedSubview($0) }
         topBar.axis = .horizontal
         topBar.alignment = .center
         topBar.spacing = 10
-        topBar.setCustomSpacing(18, after: route)
+        topBar.setCustomSpacing(14, after: route)
+        topBar.setCustomSpacing(14, after: pipButton)
         topBar.translatesAutoresizingMaskIntoConstraints = false
         chrome.addSubview(topBar)
 
@@ -1369,5 +1528,23 @@ private final class GradientView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         gradient.frame = bounds
+    }
+}
+
+extension CouchMPVPlayer: AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
+    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) { pipDidEnd() }
+    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) { pipDidEnd() }
+    func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) { done(true) }
+
+    func pictureInPictureController(_ c: AVPictureInPictureController, setPlaying playing: Bool) { pipSetPlaying(playing) }
+    func pictureInPictureControllerTimeRangeForPlayback(_ c: AVPictureInPictureController) -> CMTimeRange {
+        // (no scrubber on the floating picture: play, pause and the skips)
+        CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+    }
+    func pictureInPictureControllerIsPlaybackPaused(_ c: AVPictureInPictureController) -> Bool { pipIsPaused }
+    func pictureInPictureController(_ c: AVPictureInPictureController, didTransitionToRenderSize size: CMVideoDimensions) {}
+    func pictureInPictureController(_ c: AVPictureInPictureController, skipByInterval by: CMTime, completion done: @escaping () -> Void) {
+        pipSkip(by.seconds)
+        done()
     }
 }
