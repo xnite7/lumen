@@ -29,6 +29,8 @@ final class Router {
     var search = NavigationPath()
     var me = NavigationPath()
     var lists = NavigationPath()
+    /// a moment someone shared (couch://title/…?at=…), waiting on that title's page
+    var moment: Moment?
     /// Settings, as a sheet (the gear on your page, or anything that needs it)
     var settings = false
     /// Search is open (from the button at the top right, or a long pull on Home)
@@ -79,7 +81,12 @@ final class Router {
         case "title":
             if parts.count >= 2, let k = Kind(rawValue: parts[0]) {
                 let id = parts[1].removingPercentEncoding ?? parts[1]
-                open(MetaPreview(id: id.components(separatedBy: ":")[0], type: k, name: ""))
+                let metaId = id.components(separatedBy: ":")[0]
+                // a moment someone shared from the player: the title's page offers to play from there
+                if let at = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "at" })?.value.flatMap(Double.init), at > 0 {
+                    moment = Moment(id: metaId, videoId: id, at: at)
+                }
+                open(MetaPreview(id: metaId, type: k, name: ""))
             }
         case "pro":
             paywall = true
@@ -256,4 +263,15 @@ enum Page: Hashable {
     case list(String)
     case shared(String)
     case month
+}
+
+/// A spot in a film or an episode that someone shared from the player.
+struct Moment: Equatable {
+    var id: String        // the title
+    var videoId: String   // the film, or the episode (tt…:season:episode)
+    var at: Double        // seconds in
+    var clock: String {
+        let t = Int(at)
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
 }

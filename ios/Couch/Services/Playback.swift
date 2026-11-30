@@ -32,7 +32,7 @@ final class Playback {
     // MARK: start
 
     /// Play a movie, or an episode (nil = resume or the first unwatched one).
-    func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil) async {
+    func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil) async {
         guard Sources.shared.any else {
             problem = "Add a source first. Settings → Sources lets you add your own server."
             return
@@ -55,7 +55,10 @@ final class Playback {
         episode = ep
         stream = s
         nextUp = await suggestions(after: m)
-        present(config(m, ep, s, resume: true))
+        var c = config(m, ep, s, resume: from == nil)
+        // (a shared moment starts where it was shared from)
+        if let from { c["startAt"] = from }
+        present(c)
     }
 
     /// What to offer when this ends: more like it when your sources can play
@@ -91,6 +94,9 @@ final class Playback {
             "title": m.name,
             "subtitle": ep.map { "\($0.code)  \($0.label)" } ?? m.preview.year,
             "artwork": m.backdropURL?.absoluteString ?? "",
+            // (for "Clip": the link to this spot)
+            "shareType": m.type.rawValue,
+            "shareId": ep?.id ?? m.id,
         ]
         if let ep { c["episodeLabel"] = ep.code }
         if resume, let p = Library.shared.resume(m.id), p.videoId == (ep?.id ?? m.id), !p.finished {

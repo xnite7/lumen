@@ -114,6 +114,8 @@ final class CouchMPVPlayer: UIViewController {
     private let tracksButton = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
     private let optionsRow = UIStackView()
+    private weak var centreStack: UIStackView?
+    private let clipButton = UIButton(type: .system)
     private let brightness = UISlider()
     private let brightnessBox = UIView()
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -212,8 +214,10 @@ final class CouchMPVPlayer: UIViewController {
         laidOutPortrait = portrait
         NSLayoutConstraint.deactivate(portrait ? landscapeRate : portraitRate)
         NSLayoutConstraint.activate(portrait ? portraitRate : landscapeRate)
+        // back and forward sit a quarter of the screen either side of play
+        centreStack?.spacing = portrait ? 34 : max(56, view.bounds.width * 0.25 - 84)
         // labels drop off the bottom options when there isn't room for them
-        for b in [speedButton, episodesButton, tracksButton, nextButton] {
+        for b in [clipButton, speedButton, episodesButton, tracksButton, nextButton] {
             b.configuration?.title = portrait ? nil : b.accessibilityLabel
             b.invalidateIntrinsicContentSize()
         }
@@ -686,6 +690,26 @@ final class CouchMPVPlayer: UIViewController {
         }
     }
 
+    /// Clip: share this moment. What goes out is a link to this spot (the
+    /// title, the episode and the time), which opens couch right there for
+    /// whoever gets it; no video leaves the phone.
+    @objc private func clipTapped() {
+        guard let id = config["shareId"] as? String, let type = config["shareType"] as? String,
+              let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return }
+        haptic(.medium)
+        if !paused { togglePause() }
+        hideTimer?.invalidate()
+        let at = max(0, Int(pos) - 3) // a breath before, so the moment lands
+        var name = URLComponents()
+        name.queryItems = [.init(name: "n", value: config["title"] as? String ?? ""), .init(name: "at", value: String(at))]
+        guard let link = URL(string: "https://midnite.club/t/\(type)/\(safe)\(name.string ?? "")") else { return }
+        let words = "\(Self.title(config)) at \(Self.fmt(Double(at)))"
+        let sheet = UIActivityViewController(activityItems: [words, link], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = clipButton
+        sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in self?.scheduleHide() }
+        present(sheet, animated: true)
+    }
+
     @objc private func toggleLock() {
         haptic(.light)
         if lockedMask != nil {
@@ -956,20 +980,18 @@ final class CouchMPVPlayer: UIViewController {
         shadeView.isUserInteractionEnabled = false
         chrome.addSubview(shadeView)
 
-        // top left: couch mark + "S1:E3 "Title""
-        let mark = UIImageView(image: UIImage(systemName: "sofa.fill"))
-        mark.tintColor = .neon
-        mark.contentMode = .scaleAspectFit
-        mark.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        // top left: X, then "S1:E3 "Title""
         titleLabel.text = Self.title(config)
         titleLabel.font = .systemFont(ofSize: 17, weight: .bold)
         titleLabel.textColor = .warmWhite
+        titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         // top right: rotation lock, close
         iconButton(lockButton, "lock.rotation.open", point: 20, action: #selector(toggleLock))
-        iconButton(closeButton, "xmark", point: 20, action: #selector(CouchMPVPlayer.close))
+        iconButton(closeButton, "xmark", point: 22, action: #selector(CouchMPVPlayer.close))
+        closeButton.accessibilityLabel = "Close"
         for b in [lockButton, closeButton] {
             b.widthAnchor.constraint(equalToConstant: 44).isActive = true
             b.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -983,33 +1005,16 @@ final class CouchMPVPlayer: UIViewController {
         route.prioritizesVideoDevices = false
         route.widthAnchor.constraint(equalToConstant: 44).isActive = true
         route.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        [mark, titleLabel, spacer, route, lockButton, closeButton].forEach { topBar.addArrangedSubview($0) }
+        [closeButton, titleLabel, spacer, route, lockButton].forEach { topBar.addArrangedSubview($0) }
         topBar.axis = .horizontal
         topBar.alignment = .center
-        topBar.spacing = 12
-        topBar.setCustomSpacing(4, after: lockButton)
+        topBar.spacing = 10
+        topBar.setCustomSpacing(18, after: route)
         topBar.translatesAutoresizingMaskIntoConstraints = false
         chrome.addSubview(topBar)
 
-        // ratings: meh / liked / loved (Simkl 4, 8, 10)
-        for (v, label) in [(-1, "Not for me"), (1, "I liked it"), (2, "Loved it")] {
-            let bubble = UIView()
-            bubble.translatesAutoresizingMaskIntoConstraints = false
-            bubble.layer.cornerRadius = 26
-            bubble.backgroundColor = UIColor.white.withAlphaComponent(0.1)
-            let b = UIButton(type: .system)
-            b.tag = v
-            b.accessibilityLabel = label
-            iconButton(b, "circle", point: 18, action: #selector(rateTapped(_:)))
-            bubble.addSubview(b)
-            NSLayoutConstraint.activate([
-                bubble.widthAnchor.constraint(equalToConstant: 52), bubble.heightAnchor.constraint(equalToConstant: 52),
-                b.leadingAnchor.constraint(equalTo: bubble.leadingAnchor), b.trailingAnchor.constraint(equalTo: bubble.trailingAnchor),
-                b.topAnchor.constraint(equalTo: bubble.topAnchor), b.bottomAnchor.constraint(equalTo: bubble.bottomAnchor),
-            ])
-            rateButtons[v] = b
-            rateStack.addArrangedSubview(bubble)
-        }
+        // (no rating here: a show is rated on its page, not episode by episode)
+        rateStack.isHidden = true
         rateStack.axis = .horizontal
         rateStack.spacing = 18
         rateStack.translatesAutoresizingMaskIntoConstraints = false
@@ -1034,9 +1039,9 @@ final class CouchMPVPlayer: UIViewController {
         brightnessBox.addSubview(brightness)
 
         // centre: back 10 · play/pause · forward 10 (plain glyphs, no discs)
-        iconButton(backButton, "gobackward.\(skipBy)", point: 34, action: #selector(skipBack))
+        iconButton(backButton, "gobackward.\(skipBy)", point: 38, action: #selector(skipBack))
         iconButton(playButton, "pause.fill", point: 52, action: #selector(togglePause))
-        iconButton(fwdButton, "goforward.\(skipBy)", point: 34, action: #selector(skipForward))
+        iconButton(fwdButton, "goforward.\(skipBy)", point: 38, action: #selector(skipForward))
         for b in [backButton, fwdButton] {
             b.widthAnchor.constraint(equalToConstant: 72).isActive = true
             b.heightAnchor.constraint(equalToConstant: 72).isActive = true
@@ -1047,6 +1052,7 @@ final class CouchMPVPlayer: UIViewController {
         centre.axis = .horizontal
         centre.alignment = .center
         centre.spacing = 56
+        centreStack = centre
         centre.translatesAutoresizingMaskIntoConstraints = false
         chrome.addSubview(centre)
 
@@ -1067,13 +1073,15 @@ final class CouchMPVPlayer: UIViewController {
         scrubRow.alignment = .center
         scrubRow.spacing = 16
 
+        option(clipButton, "scissors", "Clip", action: #selector(clipTapped))
+        clipButton.isHidden = (config["shareId"] as? String ?? "").isEmpty
         option(speedButton, "gauge.with.dots.needle.67percent", "Speed (1x)", action: nil)
         option(episodesButton, "rectangle.stack", "Episodes", action: #selector(episodesTapped))
         option(tracksButton, "captions.bubble", "Audio & Subtitles", action: nil)
         option(nextButton, "forward.end", "Next Episode", action: #selector(nextTapped))
         episodesButton.isHidden = episodes.isEmpty
         nextButton.isHidden = !(config["hasNext"] as? Bool ?? false)
-        [UIView(), speedButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
+        [UIView(), clipButton, speedButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
         optionsRow.axis = .horizontal
         optionsRow.alignment = .center
         optionsRow.spacing = 14
@@ -1081,7 +1089,7 @@ final class CouchMPVPlayer: UIViewController {
 
         let bottom = UIStackView(arrangedSubviews: [scrubRow, optionsRow])
         bottom.axis = .vertical
-        bottom.spacing = 6
+        bottom.spacing = 10
         bottom.translatesAutoresizingMaskIntoConstraints = false
         chrome.addSubview(bottom)
 
@@ -1130,9 +1138,9 @@ final class CouchMPVPlayer: UIViewController {
             chrome.topAnchor.constraint(equalTo: view.topAnchor), chrome.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             shadeView.leadingAnchor.constraint(equalTo: chrome.leadingAnchor), shadeView.trailingAnchor.constraint(equalTo: chrome.trailingAnchor),
             shadeView.topAnchor.constraint(equalTo: chrome.topAnchor), shadeView.bottomAnchor.constraint(equalTo: chrome.bottomAnchor),
-            topBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
-            topBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
-            topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            topBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
+            topBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
+            topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
 
             brightnessBox.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 18),
             brightnessBox.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -1145,9 +1153,9 @@ final class CouchMPVPlayer: UIViewController {
 
             centre.centerXAnchor.constraint(equalTo: view.centerXAnchor), centre.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
-            bottom.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 24),
-            bottom.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -24),
-            bottom.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -6),
+            bottom.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 28),
+            bottom.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -28),
+            bottom.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -10),
 
             episodesPanel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 12),
             episodesPanel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),

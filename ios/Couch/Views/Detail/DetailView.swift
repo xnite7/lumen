@@ -177,6 +177,25 @@ struct DetailView: View {
         let resume = lib.resume(m.id)
         let resuming = resume.map { !$0.finished && $0.videoId == (next?.id ?? m.id) } ?? false
         return VStack(spacing: 10) {
+            if let mo = Router.shared.moment, mo.id == m.id {
+                // someone shared a moment from this
+                let ep = m.videos?.first { $0.id == mo.videoId }
+                Button {
+                    Router.shared.moment = nil
+                    Task { await playback.play(m, episode: ep, from: mo.at) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "scissors")
+                        Text("Play the shared moment")
+                        Text([ep?.code, mo.clock].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.white.opacity(0.6))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .glass(Capsule())
+                }
+                .buttonStyle(PressScale())
+                .foregroundStyle(.white)
+            }
             Button {
                 Task { await playback.play(m, episode: next) }
             } label: {
