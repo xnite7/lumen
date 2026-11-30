@@ -671,6 +671,10 @@ final class CouchMPVPlayer: UIViewController {
             command(["set", "pause", want ? "yes" : "no"])
         case "seek":
             if let t = u["value"] as? Double { command(["seek", String(format: "%.3f", t), "absolute"]) }
+        case "skip":
+            if let by = u["value"] as? Double { command(["seek", String(Int(by)), "relative"]) }
+        case "next":
+            nextTapped()
         case "still":
             askStill()
         case "stop":

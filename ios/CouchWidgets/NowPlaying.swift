@@ -3,6 +3,7 @@
 // and seek. (Free for everyone.)
 
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -25,7 +26,7 @@ extension Color {
     }
 }
 
-private extension CouchActivityAttributes.ContentState {
+extension CouchActivityAttributes.ContentState {
     /// when the video "started", given the sampled position
     var startDate: Date { sampledAt.addingTimeInterval(-position) }
     var endDate: Date { startDate.addingTimeInterval(max(duration, position + 1)) }
@@ -74,57 +75,114 @@ struct TimeLeft: View {
     }
 }
 
+/// The title's artwork (saved by the app), or the couch mark.
+struct ActivityArt: View {
+    let file: String?
+    var radius: CGFloat = 8
+
+    static func image(_ file: String?) -> UIImage? {
+        file.flatMap { UIImage(contentsOfFile: Shared.folder.appendingPathComponent($0).path) }
+    }
+
+    var body: some View {
+        ZStack {
+            if let ui = Self.image(file) {
+                Image(uiImage: ui).resizable().scaledToFill()
+            } else {
+                LinearGradient(colors: [Color(white: 0.32), Color(white: 0.16)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "sofa.fill").font(.caption).foregroundStyle(.white.opacity(0.85))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+/// Back, play or pause, forward, and the next episode when there is one.
+struct ActivityControls: View {
+    let paused: Bool
+    let hasNext: Bool
+    var size: CGFloat = 17
+
+    private func key(_ symbol: String, _ label: String, _ intent: PlayerControlIntent, big: Bool = false) -> some View {
+        Button(intent: intent) {
+            Image(systemName: symbol)
+                .font(.system(size: big ? size + 5 : size, weight: .semibold))
+                .frame(width: big ? 44 : 38, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            key("gobackward.10", "Back 10 seconds", PlayerControlIntent("skip", seconds: -10))
+            key(paused ? "play.fill" : "pause.fill", paused ? "Play" : "Pause", PlayerControlIntent("pause"), big: true)
+            key("goforward.10", "Forward 10 seconds", PlayerControlIntent("skip", seconds: 10))
+            if hasNext { key("forward.end.fill", "Next episode", PlayerControlIntent("next")) }
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+/// How far in, as a ring (the Island's smallest form).
+struct ActivityRing: View {
+    let state: CouchActivityAttributes.ContentState
+    let tint: Color
+
+    var body: some View {
+        ZStack {
+            if state.hasLength, !state.paused {
+                ProgressView(timerInterval: state.startDate ... state.endDate, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                    .progressViewStyle(.circular)
+                    .tint(tint)
+            } else {
+                ProgressView(value: state.hasLength ? min(state.position, state.duration) : 0, total: max(1, state.duration))
+                    .progressViewStyle(.circular)
+                    .tint(tint)
+            }
+            Image(systemName: state.paused ? "pause.fill" : "sofa.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
+        }
+    }
+}
+
 struct NowPlayingActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CouchActivityAttributes.self) { context in
             let tint = Color(hex: context.attributes.tint)
-            // Lock Screen / banner: the title's artwork across the back, its
-            // poster-shaped thumb, then the words and the line
-            let art = context.attributes.image.flatMap { UIImage(contentsOfFile: Shared.folder.appendingPathComponent($0).path) }
-            // (the clock ran out with the app shut: show it as stopped, not a full bar)
-            let over = context.isStale && !context.state.paused
-            HStack(spacing: 14) {
-                ZStack {
-                    if let art {
-                        Image(uiImage: art).resizable().scaledToFill()
-                    } else {
-                        LinearGradient(colors: [Color(white: 0.32), Color(white: 0.16)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(systemName: "sofa.fill").font(.title3).foregroundStyle(.white.opacity(0.85))
-                    }
-                }
-                .frame(width: 92, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(context.attributes.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if !context.attributes.subtitle.isEmpty {
-                        Text(context.attributes.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    HStack(spacing: 8) {
-                        Image(systemName: context.state.paused || over ? "pause.fill" : "play.fill")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.85))
-                        if over {
-                            Capsule().fill(.white.opacity(0.25)).frame(height: 4)
-                        } else {
-                            ProgressLine(state: context.state, tint: .white)
-                            TimeLeft(state: context.state)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.7))
-                                .frame(width: 52, alignment: .trailing)
+            let art = ActivityArt.image(context.attributes.image)
+            // (the clock ran out with the app shut, or it sat paused: stopped, not a full bar)
+            let over = context.isStale
+            let paused = context.state.paused || over
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    ActivityArt(file: context.attributes.image, radius: 10)
+                        .frame(width: 84, height: 50)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(context.attributes.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        if !context.attributes.subtitle.isEmpty {
+                            Text(context.attributes.subtitle).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                         }
                     }
+                    Spacer(minLength: 4)
+                    if !over {
+                        TimeLeft(state: context.state)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 56, alignment: .trailing)
+                    }
                 }
-                .frame(height: 56)
+                if over {
+                    Capsule().fill(.white.opacity(0.22)).frame(height: 4)
+                } else {
+                    ProgressLine(state: context.state, tint: tint)
+                    ActivityControls(paused: context.state.paused, hasNext: context.attributes.hasNext ?? false)
+                }
             }
             .foregroundStyle(.white)
             .padding(14)
+            .opacity(paused ? 0.72 : 1)
             .background {
                 if let art {
                     // the artwork, soft and dark, behind everything
@@ -135,61 +193,55 @@ struct NowPlayingActivity: Widget {
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let tint = Color(hex: context.attributes.tint)
+            let paused = context.state.paused || context.isStale
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(LinearGradient(colors: [tint, tint.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        Image(systemName: "sun.max.fill")
-                            .font(.title3)
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 44, height: 44)
-                    .padding(.leading, 4)
+                    ActivityArt(file: context.attributes.image, radius: 9)
+                        .frame(width: 62, height: 40)
+                        .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Image(systemName: context.state.paused ? "pause.circle.fill" : "waveform")
-                        .font(.title2)
+                    TimeLeft(state: context.state)
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(tint)
+                        .frame(maxWidth: 60, alignment: .trailing)
                         .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(context.attributes.title)
-                            .font(.headline)
-                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(context.attributes.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if !context.attributes.subtitle.isEmpty {
-                            Text(context.attributes.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            Text(context.attributes.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 10) {
-                        ProgressLine(state: context.state, tint: .white)
-                        TimeLeft(state: context.state)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 58, alignment: .trailing)
+                    VStack(spacing: 6) {
+                        ProgressLine(state: context.state, tint: tint)
+                        ActivityControls(paused: context.state.paused, hasNext: context.attributes.hasNext ?? false)
                     }
                     .padding(.horizontal, 6)
+                    .opacity(paused ? 0.75 : 1)
                 }
             } compactLeading: {
-                Image(systemName: context.state.paused ? "pause.fill" : "play.fill")
-                    .foregroundStyle(tint)
+                // the tiny poster
+                ActivityArt(file: context.attributes.image, radius: 4)
+                    .frame(width: 30, height: 20)
+                    .opacity(paused ? 0.6 : 1)
             } compactTrailing: {
-                TimeLeft(state: context.state)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(tint)
-                    .frame(maxWidth: 46)
+                if paused {
+                    Image(systemName: "pause.fill").font(.caption2).foregroundStyle(tint)
+                } else {
+                    TimeLeft(state: context.state)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .frame(maxWidth: 46)
+                }
             } minimal: {
-                Image(systemName: context.state.paused ? "pause.fill" : "play.fill")
-                    .foregroundStyle(tint)
+                ActivityRing(state: context.state, tint: tint).frame(width: 20, height: 20)
             }
-            .keylineTint(.white)
+            .keylineTint(tint)
         }
     }
 }

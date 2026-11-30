@@ -279,6 +279,8 @@ final class Playback {
             let file = "live-\(m.id).jpg"
             let path = Shared.folder.appendingPathComponent(file)
             var have = FileManager.default.fileExists(atPath: path.path)
+            let tintKey = "live.tint.\(m.id)"
+            var tint = Shared.defaults.string(forKey: tintKey) ?? "FFFFFF"
             if !have {
                 for u in [m.backdropURL, m.preview.posterURL].compactMap({ $0 }) where !have {
                     if let (d, r) = try? await Net.session.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200, let img = UIImage(data: d) {
@@ -286,11 +288,25 @@ final class Playback {
                         let size = CGSize(width: w, height: w * img.size.height / max(1, img.size.width))
                         let small = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
                         have = (try? small.jpegData(compressionQuality: 0.7)?.write(to: path)) != nil
+                        // the artwork's own colour, lifted so it reads on black (the Island's edge)
+                        if let c = small.cgImage {
+                            var px = [UInt8](repeating: 0, count: 4)
+                            if let g = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                                g.interpolationQuality = .medium
+                                g.draw(c, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                                var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, al: CGFloat = 0
+                                UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1).getHue(&h, saturation: &sat, brightness: &b, alpha: &al)
+                                var r: CGFloat = 0, gr: CGFloat = 0, bl: CGFloat = 0
+                                UIColor(hue: h, saturation: min(0.75, sat * 1.3), brightness: max(0.85, b), alpha: 1).getRed(&r, green: &gr, blue: &bl, alpha: &al)
+                                tint = String(format: "%02X%02X%02X", Int(r * 255), Int(gr * 255), Int(bl * 255))
+                                Shared.defaults.set(tint, forKey: tintKey)
+                            }
+                        }
                     }
                 }
             }
             guard self.meta?.id == m.id, self.isOpen, self.activity == nil else { return }
-            let attrs = CouchActivityAttributes(title: m.name, subtitle: sub, tint: "FFFFFF", image: have ? file : nil)
+            let attrs = CouchActivityAttributes(title: m.name, subtitle: sub, tint: tint, image: have ? file : nil, hasNext: self.episode.map { m.after($0.id) != nil } ?? false)
             let state = CouchActivityAttributes.ContentState(paused: false, position: max(pos, self.lastPos), duration: self.lastDur, sampledAt: .now)
             self.activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: self.staleAt(state)))
         }
@@ -300,10 +316,12 @@ final class Playback {
     /// mid-film): from then it shows as paused instead of a full bar at 0:00.
     private func staleAt(_ s: CouchActivityAttributes.ContentState) -> Date? {
         guard s.duration > 1 else { return Date().addingTimeInterval(4 * 3600) }
-        return s.paused ? Date().addingTimeInterval(8 * 3600) : s.sampledAt.addingTimeInterval(max(5, s.duration - s.position))
+        // (paused ten minutes: it's over; the app ends it when it next runs, and it dims meanwhile)
+        return s.paused ? Date().addingTimeInterval(600) : s.sampledAt.addingTimeInterval(max(5, s.duration - s.position))
     }
 
     private var lastState: CouchActivityAttributes.ContentState?
+    private var pausedEnd: DispatchWorkItem?
     private func updateActivity(paused: Bool) {
         guard let a = activity else { return }
         let s = CouchActivityAttributes.ContentState(paused: paused, position: lastPos, duration: lastDur, sampledAt: .now)
@@ -314,6 +332,13 @@ final class Playback {
         }
         lastState = s
         Task { await a.update(.init(state: s, staleDate: staleAt(s))) }
+        // left paused for ten minutes: the activity goes away
+        pausedEnd?.cancel()
+        if paused {
+            let w = DispatchWorkItem { [weak self] in if self?.lastState?.paused == true { self?.endActivity() } }
+            pausedEnd = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 600, execute: w)
+        }
     }
 
     private func endActivity() {

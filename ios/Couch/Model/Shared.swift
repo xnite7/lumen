@@ -1,6 +1,7 @@
 // Shared by the app and the widget extension: what the home-screen widgets
 // show (written by the app into the App Group), and the Live Activity's shape.
 
+import AppIntents
 import Foundation
 #if canImport(ActivityKit)
 import ActivityKit
@@ -62,5 +63,32 @@ struct CouchActivityAttributes: ActivityAttributes {
     var tint: String
     /// the title's artwork, saved small in the App Group (a Live Activity can't fetch)
     var image: String?
+    /// there's an episode after this one (the Live Activity offers "next")
+    var hasNext: Bool?
 }
 #endif
+
+/// A button on the Live Activity (Lock Screen and Dynamic Island): play or
+/// pause, back or forward a few seconds, the next episode. It runs in the
+/// app, which passes it to the player.
+@available(iOS 17.0, *)
+struct PlayerControlIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Control playback"
+    static var isDiscoverable = false
+
+    @Parameter(title: "Action") var action: String
+    @Parameter(title: "Seconds") var seconds: Int
+
+    init() {}
+    init(_ action: String, seconds: Int = 0) {
+        self.action = action
+        self.seconds = seconds
+    }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        var info: [String: Any] = ["action": action]
+        if action == "skip" { info["value"] = Double(seconds) }
+        NotificationCenter.default.post(name: .init("couch.player.control"), object: nil, userInfo: info)
+        return .result()
+    }
+}
