@@ -19,14 +19,21 @@ struct MemberView: View {
         return page?.bannerPick == "top" ? (top ?? discord) : (discord ?? top)
     }
 
+    /// The banner stays at the top of the screen: pulled down, more of it
+    /// shows until it's all there, and only then does it grow.
     private var header: some View {
-        ZStack(alignment: .bottomLeading) {
-            Color(white: 0.1)
-                .frame(maxWidth: .infinity)
-                .frame(height: 230)
-                .overlay { if let u = bannerURL { Art(url: u).transition(.opacity) } }
-                .clipped()
-                .footBlur(0.6)
+        let h: CGFloat = 172
+        return VStack(alignment: .leading, spacing: 0) {
+            GeometryReader { g in
+                let pull = max(0, g.frame(in: .scrollView).minY)
+                Color(white: 0.1)
+                    .frame(width: g.size.width, height: h + pull)
+                    .overlay { if let u = bannerURL { Art(url: u).transition(.opacity) } }
+                    .clipped()
+                    .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.55), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .offset(y: -pull)
+            }
+            .frame(height: h)
             HStack(alignment: .bottom, spacing: 14) {
                 AsyncImage(url: (page?.avatar ?? person.avatar).flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.2)) }
                     .frame(width: 76, height: 76).clipShape(Circle())
@@ -37,9 +44,10 @@ struct MemberView: View {
                         Text(s.map { "\($0.1) \($0.0)" }.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.dim).lineLimit(1)
                     }
                 }
-                .padding(.bottom, 6)
+                .padding(.bottom, 4)
             }
             .padding(.horizontal, Theme.pad)
+            .padding(.top, -40)
         }
         .animation(.easeInOut(duration: 0.3), value: bannerURL)
     }
@@ -82,7 +90,7 @@ struct MemberView: View {
                         if !m.bothLoved.isEmpty { Shelf(title: "You both loved") { ForEach(m.bothLoved) { PosterCard(meta: $0) } } }
                         if !m.forYou.isEmpty { Shelf(title: "\(p.name) loved, you haven't seen") { ForEach(m.forYou) { PosterCard(meta: $0) } } }
                     }
-                    if !p.watching.isEmpty { Shelf(title: "In the middle of") { ForEach(p.watching) { PosterCard(meta: $0) } } }
+                    if !p.watching.isEmpty { Shelf(title: "In the middle of") { ForEach(p.watching) { ReachCard(meta: $0, reach: p.reach[$0.id]) } } }
                     if !p.recent.isEmpty {
                         Shelf(title: "Finished lately") {
                             ForEach(Array(p.recent.enumerated()), id: \.offset) { _, r in
@@ -183,5 +191,36 @@ struct SaidCard: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title.name)
+    }
+}
+
+/// A series someone is in the middle of: the poster, and under it where
+/// they've got to (season of seasons, episode of that season's) with a line
+/// for how much of the whole show that is.
+struct ReachCard: View {
+    let meta: MetaPreview
+    let reach: (Int, Int)?
+    @State private var spot: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            PosterCard(meta: meta)
+            if let r = reach {
+                ProgressBar(value: Double(r.0) / Double(max(1, r.1))).frame(height: 3).clipShape(Capsule())
+                Text(spot ?? "\(r.0) of \(r.1) episodes").font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).monospacedDigit()
+            }
+        }
+        .frame(width: 104, alignment: .leading)
+        .task(id: meta.id) {
+            guard let r = reach, r.0 > 0, meta.type == .series, let m = try? await Cinemeta.shared.meta(.series, meta.id) else { return }
+            // the episode they're on: count through the ones that are out, in order
+            let all = (m.videos ?? []).filter { ($0.season ?? 0) > 0 }
+                .sorted { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) }
+            guard r.0 <= all.count, let s = all[r.0 - 1].season, let e = all[r.0 - 1].episode else { return }
+            let seasons = Set(all.compactMap(\.season)).count
+            let inSeason = all.filter { $0.season == s }.count
+            spot = "S\(s)/\(seasons) · E\(e)/\(inSeason)"
+        }
+        .accessibilityElement(children: .combine)
     }
 }

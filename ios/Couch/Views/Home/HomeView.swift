@@ -18,6 +18,8 @@ struct HomeView: View {
         let title: String
         let kind: String
         let items: [MetaPreview]
+        var service: String?
+        var logo: String?
         var id: String { key }
     }
     @State private var extra: [ServerRow] = []
@@ -36,6 +38,12 @@ struct HomeView: View {
     @State private var adding = false
     /// what friends (and, for couchers, the crew) said lately
     @State private var said: [Said] = []
+    /// the streaming service picked in "Streaming on"
+    @State private var service = ""
+    /// Search, afloat over Home: the bar at the top is the field, results under it
+    @State private var floating = false
+    @State private var words = ""
+    @FocusState private var typing: Bool
 
     var body: some View {
         if sources.any {
@@ -103,7 +111,8 @@ struct HomeView: View {
                 if !mine.isEmpty {
                     Shelf(title: "My List") { ForEach(mine) { PosterCard(meta: $0) } }
                 }
-                ForEach(extra) { r in
+                let services = extra.filter { $0.kind == "service" && $0.items.filter(matches).count >= 4 }
+                ForEach(extra.filter { $0.kind != "service" }) { r in
                     let items = r.items.filter(matches)
                     if r.kind == "top10", items.count >= 6 {
                         Shelf(title: r.title) {
@@ -111,6 +120,33 @@ struct HomeView: View {
                         }
                     } else if r.kind != "top10", items.count >= 4 {
                         Shelf(title: r.title) { ForEach(items) { PosterCard(meta: $0) } }
+                    }
+                }
+                if !services.isEmpty {
+                    let on = services.first { $0.key == service } ?? services[0]
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Streaming on").font(.rowTitle).padding(.horizontal, Theme.pad)
+                        // pick a service by its logo; its titles are the row under it
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(services) { sv in
+                                    Button { withAnimation(.snappy) { service = sv.key } } label: {
+                                        ServiceLogo(name: sv.service ?? sv.title, logo: sv.logo, on: sv.key == on.key)
+                                    }
+                                    .buttonStyle(PressScale())
+                                    .accessibilityLabel(sv.service ?? sv.title)
+                                    .accessibilityAddTraits(sv.key == on.key ? .isSelected : [])
+                                }
+                            }
+                            .padding(.horizontal, Theme.pad)
+                        }
+                        .sensoryFeedback(.selection, trigger: service)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 10) { ForEach(on.items.filter(matches)) { PosterCard(meta: $0) } }
+                                .padding(.horizontal, Theme.pad)
+                        }
+                        .scrollClipDisabled()
+                        .id(on.key)
                     }
                 }
                 // (the catalogue's own Top 10 only when the server has none for where you are)
@@ -144,12 +180,24 @@ struct HomeView: View {
         // let go past the mark: Search opens (Home loads by itself; there's nothing to "refresh")
         .onScrollPhaseChange { old, new in
             guard old == .interacting, new != .interacting, pullStage == 1 else { return }
-            router.searching = true
+            openSearch()
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)
         .overlay(alignment: .top) { TopBlur(height: 124).opacity(under ? 1 : 0).animation(.easeInOut(duration: 0.25), value: under) }
+        // Search afloat: Home blurs behind, results come up under the same bar
+        .overlay {
+            if floating {
+                ZStack(alignment: .top) {
+                    Rectangle().fill(.ultraThinMaterial).overlay(Theme.bg.opacity(0.55)).ignoresSafeArea()
+                        .onTapGesture { typing = false }
+                    SearchView(afloat: $words)
+                        .padding(.top, 62)
+                }
+                .transition(.opacity)
+            }
+        }
         .overlay(alignment: .top) { topBar }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
@@ -160,8 +208,8 @@ struct HomeView: View {
     /// Pulling Home down pulls that same Search button open into a search
     /// bar across the top; let go once it's full and Search opens.
     private var topBar: some View {
-        let p = min(1, max(0, pull / searchAt))
-        let ready = pull >= searchAt
+        let p = floating ? 1 : min(1, max(0, pull / searchAt))
+        let ready = !floating && pull >= searchAt
         // (eases in: slow to start, then it opens out)
         let e = p * p * (3 - 2 * p)
         return GeometryReader { g in
@@ -184,37 +232,59 @@ struct HomeView: View {
                 .scaleEffect(1 - 0.08 * e)
                 .allowsHitTesting(p < 0.1)
 
-                Button { router.searching = true } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .semibold))
-                            .frame(width: 16)
-                            .symbolEffect(.bounce, value: ready)
-                        if p > 0.3 {
-                            Text(ready ? "Let go to search" : "Search movies, series, people")
-                                .font(.subheadline.weight(ready ? .semibold : .regular))
-                                .lineLimit(1)
-                                .opacity(ready ? 1 : Double((p - 0.3) / 0.7) * 0.75)
-                                .contentTransition(.opacity)
-                            Spacer(minLength: 0)
+                HStack(spacing: 9) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .semibold))
+                        .frame(width: 16)
+                        .symbolEffect(.bounce, value: ready)
+                    if floating {
+                        // the same bar, now the field
+                        TextField("Search movies, series, people", text: $words)
+                            .focused($typing)
+                            .font(.subheadline)
+                            .submitLabel(.search)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        Button { closeSearch() } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(.white.opacity(0.6))
                         }
+                        .accessibilityLabel("Close search")
+                    } else if p > 0.3 {
+                        Text(ready ? "Let go to search" : "Search movies, series, people")
+                            .font(.subheadline.weight(ready ? .semibold : .regular))
+                            .lineLimit(1)
+                            .opacity(ready ? 1 : Double((p - 0.3) / 0.7) * 0.75)
+                            .contentTransition(.opacity)
+                        Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 10 + 4 * e)
-                    .frame(width: 36 + (full - 36) * e, height: 36 + 8 * e, alignment: .leading)
-                    .clipped()
-                    .glass(Capsule(), tint: ready ? .white.opacity(0.22) : nil)
-                    .animation(.snappy(duration: 0.2), value: ready)
                 }
-                .buttonStyle(PressScale())
+                .padding(.horizontal, 10 + 4 * e)
+                .frame(width: 36 + (full - 36) * e, height: 36 + 8 * e, alignment: .leading)
+                .clipped()
+                .glass(Capsule(), tint: ready ? .white.opacity(0.22) : nil)
+                .contentShape(Capsule())
+                .onTapGesture { if !floating { openSearch() } }
                 .foregroundStyle(.white)
                 .accessibilityLabel("Search")
+                .accessibilityAddTraits(floating ? [] : .isButton)
                 .padding(.trailing, 16)
             }
             .padding(.top, 6)
         }
         .frame(height: 56)
-        .opacity(bar ? 1 : 0)
-        .offset(y: bar ? 0 : -50)
+        .opacity(bar || floating ? 1 : 0)
+        .offset(y: bar || floating ? 0 : -50)
         .animation(.snappy, value: bar)
+    }
+
+    /// Search opens where you are: the bar stays put and becomes the field.
+    private func openSearch() {
+        withAnimation(.snappy(duration: 0.3)) { floating = true }
+        typing = true
+    }
+    private func closeSearch() {
+        typing = false
+        withAnimation(.snappy(duration: 0.3)) { floating = false }
+        words = ""
     }
 
     /// The server builds these a bit at a time: ask again while it's still filling.
@@ -315,10 +385,10 @@ struct Billboard: View {
                         .clipped()
                         .overlay(Color.black.opacity(0.4 * min(1, Double(pull) / 78)))
                         .footBlur(0.42)
+                        .overlay(LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)))
                         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.1), .init(color: .black, location: 0.18)],
                                              startPoint: .top, endPoint: .bottom))
                 }
-                .overlay(LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)))
             VStack(spacing: 14) {
                 NavigationLink(value: meta) {
                     TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
@@ -405,5 +475,27 @@ struct ActivityCard: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(said.name) on \(said.title.name)")
+    }
+}
+
+/// A streaming service to pick, by its logo (its name when there's none).
+struct ServiceLogo: View {
+    let name: String
+    let logo: String?
+    let on: Bool
+
+    var body: some View {
+        AsyncImage(url: logo.flatMap(URL.init(string:))) { phase in
+            if case .success(let img) = phase {
+                img.resizable().scaledToFill()
+            } else {
+                Theme.card.overlay(Text(name).font(.caption2.weight(.bold)).multilineTextAlignment(.center).padding(4))
+            }
+        }
+        .frame(width: 58, height: 58)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(on ? 0.95 : 0), lineWidth: 2.5))
+        .opacity(on ? 1 : 0.55)
+        .scaleEffect(on ? 1 : 0.92)
     }
 }

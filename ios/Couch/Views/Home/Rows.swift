@@ -191,7 +191,7 @@ struct RankCard: View {
         NavigationLink(value: meta) {
             HStack(alignment: .bottom, spacing: -12) {
                 Text("\(rank)")
-                    .font(.system(size: 110, weight: .black, design: .rounded))
+                    .font(.system(size: 112, weight: .heavy).width(.condensed))
                     .foregroundStyle(.black)
                     .shadow(color: .white.opacity(0.9), radius: 0.6)
                     .shadow(color: .white.opacity(0.9), radius: 0.6)

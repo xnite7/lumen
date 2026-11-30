@@ -230,6 +230,8 @@ struct MemberPage {
     var banner: String?
     var bannerPick: String?
     var taste = Taste()
+    /// how far they are in a series they're on: title id → (episodes watched, episodes in all)
+    var reach: [String: (Int, Int)] = [:]
 }
 
 /// What someone has watched and how they scored it (out of ten), for the taste match.
@@ -309,6 +311,11 @@ extension Crew {
         let prof = v["profile"] as? [String: Any] ?? [:]
         let list = { (k: String) in ((prof[k] as? [[String: Any]]) ?? []) }
         m.watching = list("watching").compactMap(title)
+        for t in list("watching") {
+            if let id = (t["id"] as? String)?.components(separatedBy: ":").first, let e = t["eps"] as? [NSNumber], e.count == 2, e[1].intValue > 0 {
+                m.reach[id] = (min(e[0].intValue, e[1].intValue), e[1].intValue)
+            }
+        }
         m.recent = list("recent").compactMap { t in title(t).map { ($0, (t["rating"] as? NSNumber)?.intValue) } }
         m.plan = list("plan").compactMap(title)
         m.favs = ((v["favs"] as? [[String: Any]]) ?? []).compactMap(title)

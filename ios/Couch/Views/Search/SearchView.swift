@@ -3,6 +3,10 @@
 import SwiftUI
 
 struct SearchView: View {
+    /// set when Home shows the results under its own floating search bar:
+    /// the words come from there, and this draws no bar or title of its own
+    var afloat: Binding<String>? = nil
+    private var q0: String { afloat?.wrappedValue ?? query }
     @State private var typing = true
     @FocusState private var focused: Bool
     @State private var query = ""
@@ -27,36 +31,27 @@ struct SearchView: View {
                 .padding(.top, 80)
             } else if !sources.openEnded {
                 // sources that list what they have: search inside that
-                let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+                let q = q0.trimmingCharacters(in: .whitespaces).lowercased()
                 grid(q.isEmpty ? listed : listed.filter { $0.name.lowercased().contains(q) })
                     .padding(.top, 8)
-            } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
+            } else if q0.trimmingCharacters(in: .whitespaces).isEmpty {
                 browse
             } else if results.isEmpty && !searching {
-                ContentUnavailableView.search(text: query).padding(.top, 60)
+                ContentUnavailableView.search(text: q0).padding(.top, 60)
             } else {
                 grid(results)
             }
         }
-        .background(Theme.bg)
-        .navigationTitle("Search")
-        .topFade()
-        .searchable(text: $query, isPresented: $typing, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies and series")
-        .searchFocused($focused)
-        .onAppear {
-            // straight into the field, keyboard up
-            typing = true
-            focused = true
-            Task { try? await Task.sleep(for: .milliseconds(350)); if query.isEmpty { typing = true; focused = true } }
-        }
+        .scrollDismissesKeyboard(.immediately)
+        .modifier(OwnBar(on: afloat == nil, query: $query, typing: $typing, focused: $focused))
         .autocorrectionDisabled()
         .overlay { if searching && results.isEmpty { ProgressView() } }
         .task(id: sources.stamp) {
             var seen = Set<String>()
             listed = await sources.listed().flatMap(\.items).filter { seen.insert($0.id).inserted }
         }
-        .task(id: query) {
-            let q = query.trimmingCharacters(in: .whitespaces)
+        .task(id: q0) {
+            let q = q0.trimmingCharacters(in: .whitespaces)
             guard sources.openEnded, q.count >= 2 else { results = []; return }
             searching = true
             try? await Task.sleep(for: .milliseconds(300)) // wait for typing to settle
@@ -119,6 +114,33 @@ struct SearchView: View {
         .task(id: "\(kind.rawValue)|\(genre ?? "")") {
             genreItems = []
             genreItems = (try? await Cinemeta.shared.catalog(kind, "top", genre: genre)) ?? []
+        }
+    }
+}
+
+/// Search's own bar and title, for when it is a screen of its own.
+private struct OwnBar: ViewModifier {
+    let on: Bool
+    @Binding var query: String
+    @Binding var typing: Bool
+    var focused: FocusState<Bool>.Binding
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .background(Theme.bg)
+                .navigationTitle("Search")
+                .topFade()
+                .searchable(text: $query, isPresented: $typing, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies and series")
+                .searchFocused(focused)
+                .onAppear {
+                    // straight into the field, keyboard up
+                    typing = true
+                    focused.wrappedValue = true
+                    Task { try? await Task.sleep(for: .milliseconds(350)); if query.isEmpty { typing = true; focused.wrappedValue = true } }
+                }
+        } else {
+            content
         }
     }
 }
