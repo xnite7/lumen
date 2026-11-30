@@ -18,7 +18,7 @@ struct CouchApp: App {
     }
 }
 
-enum AppTab: Hashable { case home, me, play, library, settings }
+enum AppTab: Hashable { case home, me, play, library, lists }
 
 /// Where the app is: the tab and each tab's stack (deep links push here).
 @MainActor @Observable
@@ -28,6 +28,9 @@ final class Router {
     var home = NavigationPath()
     var search = NavigationPath()
     var me = NavigationPath()
+    var lists = NavigationPath()
+    /// Settings, as a sheet (the gear on your page, or anything that needs it)
+    var settings = false
     /// Search is open (from the button at the top right, or a long pull on Home)
     var searching = false
     var library = NavigationPath()
@@ -95,7 +98,7 @@ final class Router {
             case "search": searching = true
             case "play": wantsPlay = true; if scenes { tab = .play }
             case "library": tab = .library
-            case "settings": tab = .settings
+            case "settings": settings = true
             default: tab = .home
             }
         default:
@@ -124,8 +127,8 @@ struct RootView: View {
             Tab("My couch", systemImage: "sofa.fill", value: AppTab.library) {
                 NavigationStack(path: $router.library) { LibraryView().withDestinations() }
             }
-            Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) {
-                NavigationStack { SettingsView() }
+            Tab("My Lists", systemImage: "bookmark.fill", value: AppTab.lists) {
+                NavigationStack(path: $router.lists) { MyListsView().withDestinations() }
             }
             // your own page, in the spot off to the side
             Tab("Me", systemImage: "person.crop.circle.fill", value: AppTab.me, role: .search) {
@@ -167,6 +170,15 @@ struct RootView: View {
             if let i = a.firstIndex(of: "-open"), i + 1 < a.count, let u = URL(string: a[i + 1]) { router.handle(u) }
         }
         .sheet(isPresented: $router.paywall) { ProView() }
+        .sheet(isPresented: $router.settings) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { router.settings = false } } }
+            }
+            .preferredColorScheme(.dark)
+            .tint(.white)
+            .overlay { HUDOverlay() }
+        }
         .sheet(item: $router.party) { PartySheet(meta: $0) }
         .fullScreenCover(isPresented: $router.searching, onDismiss: { router.search = NavigationPath() }) {
             NavigationStack(path: $router.search) {
@@ -201,7 +213,7 @@ struct RootView: View {
         .alert("couch", isPresented: Binding(get: { playback.problem != nil }, set: { if !$0 { playback.problem = nil } })) {
             if !Sources.shared.any {
                 Button("Add a source") {
-                    router.tab = .settings
+                    router.settings = true
                 }
             }
             Button("OK", role: .cancel) {}

@@ -1,15 +1,16 @@
-// My couch: what you're watching and what you saved.
+// My couch: the people. Who's watching now (join them), watch parties,
+// the crew, what they said, the lists they made public, and your friends.
 
 import SwiftUI
 
 struct LibraryView: View {
     @State private var lib = Library.shared
     @State private var crew = Crew.shared
-    @State private var coming = ComingUp.shared
     @State private var friends = Friends.shared
     @State private var account = Account.shared
     @State private var people: [CrewPerson] = []
-    private let cols = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)]
+    @State private var said: [Said] = []
+    @State private var shared: [SharedList] = []
 
     var body: some View {
         ScrollView {
@@ -37,37 +38,58 @@ struct LibraryView: View {
                         }
                     }
                 }
-                if lib.continueWatching.isEmpty && lib.myList.isEmpty && crew.watching.isEmpty && crew.parties.isEmpty && !account.isPerson {
-                    ContentUnavailableView {
-                        Label("Nothing here yet", systemImage: "sofa")
-                    } description: {
-                        Text("Titles you save or start watching show up here.")
-                    }
-                    .padding(.top, 80)
-                }
-                if !lib.continueWatching.isEmpty {
-                    Shelf(title: "Continue Watching") {
-                        ForEach(lib.continueWatching, id: \.meta.id) { ContinueCard(p: $0) }
-                    }
-                }
-                if !coming.items.isEmpty { ComingUpSection(items: coming.items) }
-                if !lib.myList.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("My List").font(.rowTitle).padding(.horizontal, Theme.pad)
-                        LazyVGrid(columns: cols, spacing: 12) {
-                            ForEach(lib.myList) { m in
-                                NavigationLink(value: m) {
-                                    Art(url: m.posterURL)
-                                        .aspectRatio(2 / 3, contentMode: .fill)
-                                        .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
-                                }
+                // what they said lately
+                if !said.isEmpty {
+                    Shelf(title: "What they're saying") {
+                        ForEach(said.prefix(20)) { a in
+                            NavigationLink(value: a.title) { ActivityCard(said: a) }
                                 .buttonStyle(PressScale())
-                                .contextMenu { TitleMenu(meta: m) }
-                            }
+                                .foregroundStyle(.white)
                         }
-                        .padding(.horizontal, Theme.pad)
                     }
                 }
+                // lists people made public
+                if !shared.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Lists to explore").font(.rowTitle)
+                        ForEach(shared) { l in
+                            NavigationLink(value: Page.shared(l.id)) { ListCard(name: l.owner.isEmpty ? l.name : "\(l.name) · \(l.owner)", items: l.items, shared: true) }
+                                .buttonStyle(PressScale())
+                        }
+                    }
+                    .padding(.horizontal, Theme.pad)
+                }
+                // friends: who you have, and adding more
+                VStack(alignment: .leading, spacing: 10) {
+                    if account.isPerson {
+                        NavigationLink(value: Page.friends) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.badge.plus").font(.system(size: 18, weight: .semibold)).frame(width: 30)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Friends").font(.headline)
+                                    Text(friends.friends.isEmpty ? "Add friends by their couch name" : "\(friends.friends.count) friend\(friends.friends.count == 1 ? "" : "s")" + (friends.incoming.isEmpty ? "" : " · \(friends.incoming.count) new"))
+                                        .font(.footnote).foregroundStyle(Theme.dim)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Theme.faint)
+                            }
+                            .padding(14)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(PressScale())
+                        .foregroundStyle(.white)
+                    } else {
+                        ContentUnavailableView {
+                            Label("Your couch is empty", systemImage: "sofa")
+                        } description: {
+                            Text("Sign in to add friends, see what they're watching and join them.")
+                        } actions: {
+                            Button("Sign in") { Router.shared.settings = true }.buttonStyle(.bordered)
+                        }
+                        .padding(.top, 40)
+                    }
+                }
+                .padding(.horizontal, Theme.pad)
             }
             .padding(.vertical, 12)
         }
@@ -79,13 +101,20 @@ struct LibraryView: View {
             await crew.refresh()
             await friends.refresh()
             if account.crew, people.isEmpty { people = await crew.people() }
-            await coming.refresh()
+            said = await crew.said()
+            // public lists: the crew's and your friends' (a dozen people at most)
+            let who = Array(Set(people.map(\.id) + friends.friends.map(\.id))).prefix(12)
+            var all: [SharedList] = []
+            await withTaskGroup(of: [SharedList].self) { g in
+                for id in who { g.addTask { await ListShare.of(id) } }
+                for await l in g { all += l }
+            }
+            shared = all.sorted { $0.name < $1.name }
         }
         .refreshable {
             await crew.refresh(force: true)
             await friends.refresh(force: true)
-            await coming.refresh(force: true)
-            await Simkl.shared.sync(force: true)
+            said = await crew.said()
         }
     }
 }

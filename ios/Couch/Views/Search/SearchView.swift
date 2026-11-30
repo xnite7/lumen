@@ -81,40 +81,91 @@ struct SearchView: View {
     }
 
     private var browse: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Picker("", selection: $kind) {
-                Text("Movies").tag(Kind.movie)
-                Text("Series").tag(Kind.series)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, Theme.pad)
-
+        VStack(alignment: .leading, spacing: 18) {
+            Text("More to Explore").font(.rowTitle).padding(.horizontal, Theme.pad)
+            // two lines of things to look for, swiped sideways
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(genreList, id: \.self) { g in
-                        Button { withAnimation(.snappy) { genre = genre == g ? nil : g } } label: {
-                            Text(g)
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .frame(height: 34)
-                                .foregroundStyle(genre == g ? .black : .white)
-                                .background(genre == g ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.card), in: Capsule())
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(0..<2, id: \.self) { line in
+                        HStack(spacing: 8) {
+                            ForEach(Array(explore.enumerated()).filter { $0.offset % 2 == line }, id: \.offset) { _, x in
+                                let on = genre == x.genre && kind == x.kind
+                                Button {
+                                    withAnimation(.snappy) {
+                                        if on { genre = nil } else { genre = x.genre; kind = x.kind }
+                                    }
+                                } label: {
+                                    Label(x.label, systemImage: "magnifyingglass")
+                                        .font(.subheadline.weight(.medium))
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 38)
+                                        .foregroundStyle(on ? .black : .white)
+                                        .background(on ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.card), in: Capsule())
+                                        .overlay(Capsule().strokeBorder(.white.opacity(on ? 0 : 0.12), lineWidth: 1))
+                                }
+                                .buttonStyle(PressScale())
+                            }
                         }
                     }
                 }
                 .padding(.horizontal, Theme.pad)
             }
+            Text(genre.map { "\($0) \(kind.label)" } ?? "Recommended Movies & Series").font(.rowTitle).padding(.horizontal, Theme.pad)
             if genreItems.isEmpty {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
             } else {
-                grid(genreItems)
+                LazyVStack(spacing: 10) {
+                    ForEach(genreItems.prefix(40)) { m in
+                        NavigationLink(value: m) {
+                            HStack(spacing: 14) {
+                                Color.clear.frame(width: 138, height: 78)
+                                    .overlay { Art(url: m.backdropURL, fallback: m.posterURL) }
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                Text(m.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                                Spacer(minLength: 6)
+                                Button {
+                                    Task { if let d = try? await Cinemeta.shared.meta(m.type, m.id) { await Playback.shared.play(d) } }
+                                } label: {
+                                    Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
+                                        .frame(width: 38, height: 38)
+                                        .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.8))
+                                }
+                                .accessibilityLabel("Play \(m.name)")
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressScale())
+                        .foregroundStyle(.white)
+                        .contextMenu { TitleMenu(meta: m) }
+                    }
+                }
+                .padding(.horizontal, Theme.pad)
+                .padding(.bottom, 30)
             }
         }
         .padding(.top, 8)
         .task(id: "\(kind.rawValue)|\(genre ?? "")") {
             genreItems = []
-            genreItems = (try? await Cinemeta.shared.catalog(kind, "top", genre: genre)) ?? []
+            if let g = genre {
+                genreItems = (try? await Cinemeta.shared.catalog(kind, "top", genre: g)) ?? []
+            } else {
+                // a mix of what's popular: films and series, turn about
+                async let a = Cinemeta.shared.catalog(.movie)
+                async let b = Cinemeta.shared.catalog(.series)
+                let (m, t) = ((try? await a) ?? [], (try? await b) ?? [])
+                var mix: [MetaPreview] = []
+                for i in 0..<max(m.count, t.count) { if i < m.count { mix.append(m[i]) }; if i < t.count { mix.append(t[i]) } }
+                genreItems = mix
+            }
         }
+    }
+
+    /// things to look for, as chips
+    private var explore: [(label: String, genre: String, kind: Kind)] {
+        [("action movies", "Action", .movie), ("anime", "Animation", .series), ("comedies", "Comedy", .movie), ("crime series", "Crime", .series),
+         ("sci-fi", "Sci-Fi", .movie), ("thrillers", "Thriller", .movie), ("horror", "Horror", .movie), ("drama series", "Drama", .series),
+         ("romance", "Romance", .movie), ("documentaries", "Documentary", .series), ("fantasy", "Fantasy", .movie), ("family", "Family", .movie),
+         ("mystery", "Mystery", .series), ("reality TV", "Reality-TV", .series)]
     }
 }
 

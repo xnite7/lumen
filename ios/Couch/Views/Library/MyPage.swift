@@ -10,8 +10,6 @@ struct MyPage: View {
     @State private var history = History.shared
     @State private var naming = false
     @State private var wrapped = false
-    @State private var newList = false
-    @State private var listName = ""
 
     private var year: Int { Calendar.current.component(.year, from: .now) }
     private var name: String { account.discord?.name ?? account.couch?.name ?? (friends.name.isEmpty ? "You" : friends.name) }
@@ -36,7 +34,7 @@ struct MyPage: View {
                                     .font(.subheadline).foregroundStyle(Theme.dim)
                             }
                         } else {
-                            Button { Router.shared.tab = .settings } label: {
+                            Button { Router.shared.settings = true } label: {
                                 Label("Sign in to add friends and share lists", systemImage: "person.crop.circle.badge.plus").font(.subheadline)
                             }
                         }
@@ -67,23 +65,6 @@ struct MyPage: View {
                     }
                     .buttonStyle(PressScale())
                 }
-
-                // your lists
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Your lists").font(.rowTitle)
-                        Spacer()
-                        Button { listName = ""; newList = true } label: { Label("New", systemImage: "plus").font(.subheadline.weight(.semibold)) }
-                    }
-                    if lib.lists.isEmpty {
-                        Text("Make a list (\"Halloween\", \"with dad\"), fill it from any title's long-press menu, and make it public to share it.")
-                            .font(.footnote).foregroundStyle(Theme.dim)
-                    }
-                    ForEach(lib.lists) { l in
-                        NavigationLink(value: Page.list(l.id)) { ListCard(name: l.name, items: l.items, shared: l.shared) }
-                            .buttonStyle(PressScale())
-                    }
-                }
             }
             .padding(Theme.pad)
             .padding(.bottom, 20)
@@ -94,15 +75,14 @@ struct MyPage: View {
         .navigationTitle("Me")
         .navigationBarTitleDisplayMode(.inline)
         .topFade()
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Router.shared.settings = true } label: { Image(systemName: "gearshape.fill") }.accessibilityLabel("Settings")
+            }
+        }
         .task { await friends.refresh() }
         .sheet(isPresented: $naming) { NameSheet().task { await friends.refresh(force: true) } }
         .fullScreenCover(isPresented: $wrapped) { WrappedView() }
-        .alert("New list", isPresented: $newList) {
-            TextField("Halloween, with dad…", text: $listName)
-            Button("Create") { if let l = lib.newList(listName) { HUD.show("text.badge.plus", "Made \"\(l.name)\"") } }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     private func tile(_ n: String, _ label: String, _ tint: Color) -> some View {

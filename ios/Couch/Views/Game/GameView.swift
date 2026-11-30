@@ -163,7 +163,7 @@ struct GameHomeView: View {
                 .padding(.vertical, 2)
             }
             if !h.ranked {
-                Button { router.tab = .settings } label: {
+                Button { router.settings = true } label: {
                     Label("Sign in to get on the leaderboard", systemImage: "person.crop.circle.badge.plus")
                         .font(.footnote.weight(.semibold))
                 }

@@ -62,7 +62,7 @@ struct HomeView: View {
             Text("couch is a player for your own media. It shows and plays what the sources you add have. It doesn't come with any.")
                 .font(.subheadline).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
             Spacer()
-            Button { router.tab = .settings } label: { Label("Add a source", systemImage: "plus") }
+            Button { router.settings = true } label: { Label("Add a source", systemImage: "plus") }
                 .buttonStyle(PillButton())
             Button {
                 adding = true
