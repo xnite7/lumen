@@ -139,16 +139,17 @@ struct ContinueCard: View {
                         .clipped()
                         // (a soft blur at the foot, not a dark band)
                         .footBlur(0.42, darken: 0.3)
-                        .overlay(LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .topLeading, endPoint: .center))
-                    // the title's own logo, top left (its name when it has none)
+                    // the title's own logo, bottom left (its name when it has none)
                     SmallLogo(meta: p.meta)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.leading, 10).padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    // play, bottom right
                     Image(systemName: "play.fill")
                         .font(.system(size: 13, weight: .bold))
                         .frame(width: 34, height: 34)
                         .glass(Circle())
-                        .padding(10)
+                        .padding(.trailing, 10).padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     VStack { Spacer(); ProgressBar(value: p.fraction).frame(height: 3) }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
@@ -241,7 +242,7 @@ struct SmallLogo: View {
     var body: some View {
         AsyncImage(url: meta.logoURL) { phase in
             if case .success(let img) = phase {
-                img.resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .topLeading)
+                img.resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
             } else if case .empty = phase {
                 Color.clear.frame(width: 1, height: 1)
             } else {
