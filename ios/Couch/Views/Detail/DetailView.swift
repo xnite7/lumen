@@ -16,6 +16,10 @@ struct DetailView: View {
     @State private var lib = Library.shared
     @State private var playback = Playback.shared
     @State private var scrolled = false
+    /// "Saved to My List" at the foot, with a way into your other lists
+    @State private var savedBar = false
+    @State private var savedStamp = Date.distantPast
+    @State private var choosing = false
     /// the one-liner and the mood, from the couch server
     struct Extras: Decodable { let tagline: String?; let mood: [String]? }
     @State private var extras: Extras?
@@ -49,6 +53,27 @@ struct DetailView: View {
             }
         }
         .task(id: preview.id) { await load() }
+        .overlay(alignment: .bottom) {
+            if savedBar {
+                HStack(spacing: 12) {
+                    Art(url: base.posterURL).frame(width: 34, height: 51).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    Text("Saved to My List").font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 8)
+                    Button("Add to a list") { savedBar = false; choosing = true }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color(uiColor: .systemBlue))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .glass(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: savedStamp) {
+                    try? await Task.sleep(for: .seconds(3.2))
+                    withAnimation(.easeIn(duration: 0.2)) { savedBar = false }
+                }
+            }
+        }
+        .sheet(isPresented: $choosing) { SaveSheet(meta: base) }
         .sheet(item: $showStreams) { t in StreamPicker(target: t) }
         .sheet(item: Binding(get: { trailer.map { YT(id: $0) } }, set: { trailer = $0?.id })) { t in
             TrailerSheet(id: t.id)
@@ -63,13 +88,16 @@ struct DetailView: View {
         let h: CGFloat = size == .regular ? 560 : 470
         let under: CGFloat = 190
         return GeometryReader { g in
-            let pull = max(0, g.frame(in: .scrollView).minY)
+            let y = g.frame(in: .scrollView).minY
+            let pull = max(0, y)
+            // (going up the page, the artwork lags behind: it's further away)
+            let drift = min(140, max(0, -y) * 0.38)
             // (it runs on under the facts and Play, blurring as it goes)
             ClipBackdrop(meta: base, active: !scrolled)
                 .frame(width: g.size.width, height: h + under + pull)
                 .clipped()
                 .footBlur(0.52)
-                .offset(y: -pull)
+                .offset(y: -pull + drift)
         }
         .frame(height: h)
         .overlay(alignment: .bottom) {
@@ -166,11 +194,20 @@ struct DetailView: View {
                 }
             }
             HStack(spacing: 0) {
-                Button {
-                    withAnimation(.snappy) { lib.toggleList(m.preview) }
-                } label: {
-                    StackedAction(symbol: lib.inList(m.id) ? "checkmark" : "plus", title: "My List")
-                }
+                // save, like Instagram: a tap puts it on My List (and offers your
+                // other lists); a long press goes straight to choosing lists
+                StackedAction(symbol: lib.inList(m.id) ? "bookmark.fill" : "bookmark", title: lib.inList(m.id) ? "Saved" : "Save")
+                    .onTapGesture {
+                        let was = lib.inList(m.id)
+                        withAnimation(.snappy) { lib.toggleList(m.preview) }
+                        withAnimation(.easeOut(duration: 0.2)) { savedBar = !was }
+                        if !was { savedStamp = .now }
+                    }
+                    .onLongPressGesture(minimumDuration: 0.35) { savedBar = false; choosing = true }
+                    .sensoryFeedback(.impact(weight: .light), trigger: lib.inList(m.id))
+                    .sensoryFeedback(.selection, trigger: choosing)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction(named: "Choose lists") { choosing = true }
                 if let yt = m.trailerStreams?.compactMap(\.ytId).first {
                     Button { trailer = yt } label: { StackedAction(symbol: "film", title: "Trailer") }
                 }
@@ -263,6 +300,64 @@ struct MoodCloud: View {
         .onAppear { shown = true }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("The mood: " + words.prefix(10).joined(separator: ", "))
+    }
+}
+
+/// Choosing lists for a title, the way Instagram's "save to collection"
+/// does: My List first (it holds everything), then your own, then a new one.
+struct SaveSheet: View {
+    let meta: MetaPreview
+    @State private var lib = Library.shared
+    @State private var naming = false
+    @State private var name = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private func line(_ title: String, _ items: [MetaPreview], on: Bool, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            HStack(spacing: 12) {
+                Art(url: items.first?.posterURL).frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text("\(items.count) title\(items.count == 1 ? "" : "s")").font(.caption).foregroundStyle(Theme.dim)
+                }
+                Spacer()
+                Image(systemName: on ? "bookmark.fill" : "bookmark").font(.system(size: 19, weight: .medium))
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(.white)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Save to").font(.headline)
+                Spacer()
+                Button { naming = true } label: { Label("New list", systemImage: "plus").font(.subheadline.weight(.semibold)) }
+            }
+            ScrollView {
+                VStack(spacing: 14) {
+                    line("My List", lib.myList, on: lib.inList(meta.id)) { withAnimation(.snappy) { lib.toggleList(meta) } }
+                    ForEach(lib.lists) { l in
+                        line(l.name, l.items, on: lib.isIn(l, meta.id)) { withAnimation(.snappy) { lib.toggle(meta, in: l) } }
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .padding(20)
+        .presentationDetents([.height(min(520, CGFloat(150 + 54 * (lib.lists.count + 1))))])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(.regularMaterial)
+        .preferredColorScheme(.dark)
+        .sensoryFeedback(.selection, trigger: lib.myList.count + lib.lists.reduce(0) { $0 + $1.items.count })
+        .alert("New list", isPresented: $naming) {
+            TextField("Halloween, with dad…", text: $name)
+            Button("Create") { _ = lib.newList(name, with: meta); name = "" }
+            Button("Cancel", role: .cancel) { name = "" }
+        }
     }
 }
 

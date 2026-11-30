@@ -108,6 +108,11 @@ final class Library {
             myList.removeAll { $0.id == m.id }
             removed.insert(m.id)
             viaSimkl.remove(m.id)
+            // My List holds everything: off it means off your other lists too
+            for i in lists.indices where lists[i].items.contains(where: { $0.id == m.id }) {
+                lists[i].items.removeAll { $0.id == m.id }
+                if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
+            }
         }
         save()
         Simkl.shared.listed(m, adding)
@@ -166,13 +171,20 @@ final class Library {
         guard !n.isEmpty, lists.count < 50 else { return nil }
         let l = CouchList(id: UUID().uuidString, name: n, items: m.map { [$0] } ?? [])
         lists.append(l)
+        if let m, !inList(m.id) { toggleList(m) }
         save()
         return l
     }
     func isIn(_ list: CouchList, _ id: String) -> Bool { lists.first { $0.id == list.id }?.items.contains { $0.id == id } ?? false }
     func toggle(_ m: MetaPreview, in list: CouchList) {
         guard let i = lists.firstIndex(where: { $0.id == list.id }) else { return }
-        if let j = lists[i].items.firstIndex(where: { $0.id == m.id }) { lists[i].items.remove(at: j) } else { lists[i].items.insert(m, at: 0) }
+        if let j = lists[i].items.firstIndex(where: { $0.id == m.id }) {
+            lists[i].items.remove(at: j)
+        } else {
+            lists[i].items.insert(m, at: 0)
+            // whatever is on a list of yours is on My List too
+            if !inList(m.id) { toggleList(m) }
+        }
         save()
         if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
     }
@@ -296,8 +308,13 @@ final class Library {
             func item(_ m: MetaPreview, sub: String, progress: Double, key: String) async -> WidgetItem {
                 let file = "w-\(key.replacingOccurrences(of: ":", with: "_")).jpg"
                 let path = Shared.folder.appendingPathComponent(file)
-                if !FileManager.default.fileExists(atPath: path.path), let u = m.backdropURL,
-                   let (d, _) = try? await Net.session.data(from: u), let img = UIImage(data: d) {
+                var img: UIImage?
+                if !FileManager.default.fileExists(atPath: path.path) {
+                    for u in [m.backdropURL, m.posterURL].compactMap({ $0 }) where img == nil {
+                        if let (d, r) = try? await Net.session.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200 { img = UIImage(data: d) }
+                    }
+                }
+                if let img {
                     // widgets have a tight memory budget: keep it small
                     let w: CGFloat = 640
                     let size = CGSize(width: w, height: w * img.size.height / max(1, img.size.width))

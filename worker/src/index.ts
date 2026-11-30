@@ -586,10 +586,12 @@ export default {
     if (clipAsk) {
       if (who.pro === false) return json({ clip: false, pro: true }, 402);
       // already fetched once: it plays from the cache, no request needed
-      if (await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`))) return json({ clip: true });
-      // out of ClipCafe requests today: no clip (the app plays a trailer)
-      if (await clipsOut()) return json({ clip: false, out: true });
-      return json({ clip: !!(await clipPick(env, clipAsk[1], url.searchParams.get("title"), url.searchParams.get("year"))) });
+      const kept = !!(await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`)));
+      // out of ClipCafe requests today: what's kept plays, nothing new (the app shows the artwork)
+      if (await clipsOut()) return json({ clip: kept, out: true });
+      const pick = await clipPick(env, clipAsk[1], url.searchParams.get("title"), url.searchParams.get("year"));
+      // (null = this title has no fitting scene, whatever was kept before)
+      return json({ clip: pick === undefined ? kept : !!pick });
     }
     if (url.pathname.startsWith("/v1/update/")) return updates(url, env);
     if (url.pathname === "/v1/gpui/latest" || url.pathname === "/v1/gpui/file") return gpui(url, env);
@@ -646,7 +648,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
   // only the films the scenes game uses (what ClipCafe agreed to)
   if (env.CLIPS_POOL_ONLY && !POOL_IDS.has(imdb)) return null;
   const cache = caches.default;
-  const key = new Request(`https://couch.clips/pick4/${imdb}`);
+  const key = new Request(`https://couch.clips/pick5/${imdb}`);
   const hit = await cache.match(key);
   if (hit) return (await hit.json()) as Clip;
   let pick: Clip = null;
@@ -659,8 +661,9 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     const probe = await clipSearch(env, `imdb=${imdb}&size=1`);
     if (probe.status === 200 && !probe.clips.length) {
       const y = year && /^\d{4}$/.test(year) ? `&movie_year=${year}` : "";
-      const t = await clipSearch(env, `movie_title=${encodeURIComponent(title)}${y}&size=5`);
-      const hit = t.clips.find((c: any) => norm(c.movie_title) === norm(title));
+      // (no year, no guess: the same name is often another film)
+      const t = y ? await clipSearch(env, `movie_title=${encodeURIComponent(title)}${y}&size=5`) : { status: 200, clips: [] as any[] };
+      const hit = t.clips.find((c: any) => norm(c.movie_title) === norm(title) && String(c.movie_year ?? year) === year);
       if (hit?.imdb) by = `imdb=${encodeURIComponent(String(hit.imdb))}`;
       else if (hit) by = `movie_title=${encodeURIComponent(title)}${y}`;
     }
@@ -674,8 +677,11 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     // a scene, not a whole sequence: big, long clips (the most-viewed ones for
     // The Matrix, Pulp Fiction, Money Heist) were too heavy to fetch and cache
     const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75);
+    fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
+    // hardly watched at all: not the film's scenes but something filed under
+    // its name (a fan-made "The Odyssey" sat under the real one's id)
+    if (fit.length && (Number(fit[0].views) || 0) < CLIP_MIN_VIEWS) break;
     if (fit.length) {
-      fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
       const c = fit[0];
       pick = { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 };
       break;
@@ -717,10 +723,15 @@ function ranged(buf: ArrayBuffer, req: Request, extra: Record<string, string> = 
 }
 
 const CLIP_MAX = 60 << 20;
+/// a title's most-watched scene has at least this many views, or it gets no preview
+const CLIP_MIN_VIEWS = 250;
 
 async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionContext, title?: string | null, year?: string | null): Promise<Response> {
   const cache = caches.default;
   const fileKey = `https://couch.clips/file3/${imdb}.mp4`;
+  // a title that turned out to have no fitting scene plays nothing, even if a file was kept
+  const now = (await clipsOut()) ? undefined : await clipPick(env, imdb, title, year);
+  if (now === null) return new Response("no clip", { status: 404 });
   // our own copy first: Cloudflare's cache, then the bucket (kept for good)
   const cached = await cache.match(new Request(fileKey));
   if (cached) return ranged(await cached.arrayBuffer(), req, { "x-clip-via": "cache" });
@@ -732,7 +743,7 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
       return ranged(buf, req, { "x-clip-via": "bucket" });
     }
   }
-  const pick = await clipPick(env, imdb, title, year);
+  const pick = now;
   if (!pick) return new Response("no clip", { status: 404 });
   let r: Response | null = null;
   let type = "";
@@ -1133,6 +1144,7 @@ export class Crew {
         const u: any = await r.json();
         const st = u?.display_name_styles;
         v = {
+          name: typeof (u?.global_name ?? u?.username) === "string" ? String(u.global_name ?? u.username).slice(0, 80) : undefined,
           banner: u?.banner ? `https://cdn.discordapp.com/banners/${id}/${u.banner}.png?size=1024` : undefined,
           bannerColor: typeof u?.accent_color === "number" ? "#" + u.accent_color.toString(16).padStart(6, "0") : undefined,
           nameStyle: st ? { font: num(st.font_id), effect: num(st.effect_id), colors: (Array.isArray(st.colors) ? st.colors : []).slice(0, 2).map((c: number) => "#" + num(c).toString(16).padStart(6, "0")) } : undefined,
@@ -1308,7 +1320,32 @@ export class Crew {
     }
 
     if (p === "/v1/activity") {
-      if (req.method === "GET") return json({ feed: ((await this.storage.get<Act[]>("feed")) ?? []).slice(0, 60) });
+      if (req.method === "GET") {
+        const feed = ((await this.storage.get<Act[]>("feed")) ?? []).slice(0, 60);
+        // names as they are now; one that came through garbled ("â¿ mari â¿"
+        // for "✿ mari ✿") is asked of Discord again
+        const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
+        const garbled = (n: string) => /[\u0080-\u009f]|â[\u0080-\u00bf]|Ã[\u0080-\u00bf]|ð/.test(n);
+        const names = new Map<string, string>();
+        let fixed = false;
+        for (const a of feed) {
+          if (!names.has(a.who)) {
+            let n = people[a.who]?.name ?? a.name;
+            if (garbled(n)) {
+              const d = (await this.discordLook(a.who))?.name;
+              if (d) {
+                n = d;
+                if (people[a.who]) { people[a.who].name = d; fixed = true; }
+              }
+            }
+            names.set(a.who, n);
+          }
+          a.name = names.get(a.who) ?? a.name;
+          a.avatar = people[a.who]?.avatar ?? a.avatar;
+        }
+        if (fixed) await this.storage.put("people", people);
+        return json({ feed });
+      }
       if (req.method === "POST") {
         const t = title(b?.title);
         const kind = b?.kind === "review" || b?.kind === "rating" || b?.kind === "finished" ? b.kind : null;

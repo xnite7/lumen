@@ -100,7 +100,7 @@ struct MemberView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("What they said").font(.rowTitle).padding(.horizontal, Theme.pad)
                             ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHGrid(rows: Array(repeating: GridItem(.fixed(84), spacing: 10), count: said.count > 2 ? 2 : 1), spacing: 10) {
+                                LazyHStack(alignment: .top, spacing: 10) {
                                     ForEach(Array(said.enumerated()), id: \.offset) { _, a in
                                         NavigationLink(value: a.0) { SaidCard(title: a.0, score: a.1, words: a.2) }
                                             .buttonStyle(PressScale())
@@ -152,25 +152,36 @@ struct MemberView: View {
 }
 
 /// One thing someone said, small: the poster, the title, their stars and a
-/// couple of lines.
+/// couple of lines. A score with no words is just the poster and the stars.
 struct SaidCard: View {
     let title: MetaPreview
     let score: Int?
     let words: String?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Art(url: title.posterURL).frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title.name).font(.footnote.weight(.semibold)).lineLimit(1)
-                if let s = score, s > 0 { Stars(score: s, size: 9) }
-                if let w = words { Text(w).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(2).multilineTextAlignment(.leading) }
-                Spacer(minLength: 0)
+        Group {
+            if let w = words {
+                HStack(alignment: .top, spacing: 9) {
+                    Art(url: title.posterURL).frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title.name).font(.footnote.weight(.semibold)).lineLimit(1)
+                        if let s = score, s > 0 { Stars(score: s, size: 9) }
+                        Text(w).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(2).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(width: 214, height: 66, alignment: .topLeading)
+            } else {
+                VStack(spacing: 5) {
+                    Art(url: title.posterURL).frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    if let s = score, s > 0 { Stars(score: s, size: 8) }
+                }
             }
-            Spacer(minLength: 0)
         }
-        .padding(9)
-        .frame(width: 250, height: 84, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(8)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title.name)
     }
 }

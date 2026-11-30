@@ -63,25 +63,26 @@ struct TitleMenu: View {
         Button {
             Task { if let m = try? await Cinemeta.shared.meta(meta.type, meta.id) { await Playback.shared.play(m) } }
         } label: { Label(lib.resume(meta.id) != nil ? "Resume" : "Play", systemImage: "play.fill") }
-        Button {
-            let was = lib.inList(meta.id)
-            lib.toggleList(meta)
-            HUD.show(was ? "minus.circle" : "checkmark.circle", was ? "Removed \(meta.name) from My List" : "Added \(meta.name) to My List")
-        } label: {
-            lib.inList(meta.id) ? Label("Remove from My List", systemImage: "checkmark") : Label("Add to My List", systemImage: "plus")
-        }
         Menu {
+            Button {
+                let was = lib.inList(meta.id)
+                lib.toggleList(meta)
+                HUD.show(was ? "bookmark.slash" : "bookmark.fill", was ? "Removed from My List" : "Saved to My List")
+            } label: {
+                Label("My List", systemImage: lib.inList(meta.id) ? "checkmark" : "plus")
+            }
+            Divider()
             ForEach(lib.lists) { l in
                 Button {
                     let was = lib.isIn(l, meta.id)
                     lib.toggle(meta, in: l)
                     HUD.show(was ? "minus.circle" : "text.badge.checkmark", was ? "Removed \(meta.name) from \(l.name)" : "Added \(meta.name) to \(l.name)")
                 } label: {
-                    lib.isIn(l, meta.id) ? Label(l.name, systemImage: "checkmark") : Label(l.name, systemImage: "list.bullet")
+                    Label(l.name, systemImage: lib.isIn(l, meta.id) ? "checkmark" : "plus")
                 }
             }
             Button { Router.shared.newListFor = meta } label: { Label("New list…", systemImage: "plus") }
-        } label: { Label("Add to a list", systemImage: "text.badge.plus") }
+        } label: { Label("Add to a list", systemImage: lib.inList(meta.id) ? "bookmark.fill" : "bookmark") }
         if meta.type == .movie {
             Button {
                 let was = lib.isWatched(meta.id)
@@ -130,23 +131,30 @@ struct ContinueCard: View {
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 ZStack(alignment: .bottomLeading) {
                     Color.clear
                         .frame(width: w, height: w * 9 / 16)
-                        .overlay { Art(url: art ?? p.meta.backdropURL) }
+                        .overlay { Art(url: art ?? p.meta.backdropURL, fallback: p.meta.posterURL) }
                         .clipped()
-                        .bottomFade(0.5)
+                        // (a soft blur at the foot, not a dark band)
+                        .footBlur(0.42, darken: 0.3)
+                        .overlay(LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .topLeading, endPoint: .center))
+                    // the title's own logo, top left (its name when it has none)
+                    SmallLogo(meta: p.meta)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     Image(systemName: "play.fill")
                         .font(.system(size: 13, weight: .bold))
                         .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .glass(Circle())
                         .padding(10)
                     VStack { Spacer(); ProgressBar(value: p.fraction).frame(height: 3) }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
-                Text(p.meta.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(p.season != nil ? p.subtitle : p.left).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                Text(p.season != nil ? "\(p.subtitle) · \(p.left)" : p.left)
+                    .font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(width: w)
         }
@@ -221,4 +229,26 @@ struct RankCard: View {
     }
     blankKnown[url] = blank
     return blank
+}
+
+/// A title's logo, small, for the corner of a wide picture (its name in
+/// bold when it has none).
+struct SmallLogo: View {
+    let meta: MetaPreview
+    var maxWidth: CGFloat = 104
+    var maxHeight: CGFloat = 38
+
+    var body: some View {
+        AsyncImage(url: meta.logoURL) { phase in
+            if case .success(let img) = phase {
+                img.resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .topLeading)
+            } else if case .empty = phase {
+                Color.clear.frame(width: 1, height: 1)
+            } else {
+                Text(meta.name).font(.footnote.weight(.heavy)).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: maxWidth + 20, alignment: .leading)
+            }
+        }
+        .shadow(color: .black.opacity(0.6), radius: 6, y: 1)
+        .accessibilityLabel(meta.name)
+    }
 }

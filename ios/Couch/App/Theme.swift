@@ -202,7 +202,7 @@ extension View {
     /// Apple Music's look for the foot of a big artwork: the picture blurs
     /// more and more toward the bottom (and darkens into the page), so the
     /// buttons sit on a soft wash of the artwork's own colours.
-    func footBlur(_ part: CGFloat = 0.5) -> some View {
+    func footBlur(_ part: CGFloat = 0.5, darken: Double = 1) -> some View {
         overlay {
             Rectangle().fill(.ultraThinMaterial)
                 .environment(\.colorScheme, .dark)
@@ -215,8 +215,8 @@ extension View {
         .overlay {
             LinearGradient(stops: [
                 .init(color: .clear, location: 1 - part * 0.6),
-                .init(color: Theme.bg.opacity(0.55), location: 1 - part * 0.22),
-                .init(color: Theme.bg, location: 1),
+                .init(color: Theme.bg.opacity(0.55 * darken), location: 1 - part * 0.22),
+                .init(color: Theme.bg.opacity(darken), location: 1),
             ], startPoint: .top, endPoint: .bottom)
         }
         .allowsHitTesting(false)

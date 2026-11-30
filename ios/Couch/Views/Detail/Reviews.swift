@@ -121,6 +121,8 @@ struct ReviewsSection: View {
     @State private var writing = false
     @State private var reporting: TitleReview?
     @State private var needAccount = false
+    /// the review opened whole
+    @State private var reading: TitleReview?
 
     init(meta: MetaPreview) { _reviews = State(initialValue: Reviews(meta)) }
 
@@ -142,10 +144,31 @@ struct ReviewsSection: View {
             if reviews.loaded, reviews.list.isEmpty {
                 Text("No reviews yet. Be the first.").font(.subheadline).foregroundStyle(Theme.dim)
             }
-            ForEach(reviews.list) { r in row(r) }
+            if !reviews.list.isEmpty {
+                // small cards swiped sideways; a tap opens one whole
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(reviews.list) { r in
+                            card(r)
+                                .contextMenu { menu(r) }
+                        }
+                    }
+                    .padding(.horizontal, Theme.pad)
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .padding(.horizontal, -Theme.pad)
+            }
         }
         .task { await reviews.load() }
         .sheet(isPresented: $writing) { WriteReview(reviews: reviews) }
+        .sheet(item: $reading) { r in
+            ScrollView { row(reviews.list.first { $0.id == r.id } ?? r).padding(16) }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(.regularMaterial)
+                .preferredColorScheme(.dark)
+        }
         .confirmationDialog("Report this review?", isPresented: Binding(get: { reporting != nil }, set: { if !$0 { reporting = nil } }), titleVisibility: .visible) {
             ForEach(["Hateful or abusive", "Spam", "Spoilers without warning", "Something else"], id: \.self) { why in
                 Button(why) {
@@ -161,6 +184,85 @@ struct ReviewsSection: View {
         } message: {
             Text("Reviews and likes need a couch account. Settings → Sign in with Apple (or Discord).")
         }
+    }
+
+    private func like(_ r: TitleReview) -> some View {
+        Button {
+            if account.isPerson { Task { await reviews.like(r) } } else { needAccount = true }
+        } label: {
+            Label(r.likes > 0 ? "\(r.likes)" : "", systemImage: r.liked ? "heart.fill" : "heart")
+                .labelStyle(.titleAndIcon)
+                .font(.caption.weight(.semibold)).foregroundStyle(r.liked ? GameTint.red : Theme.dim)
+                .contentTransition(.numericText())
+        }
+        .disabled(r.mine)
+        .sensoryFeedback(.impact(weight: .light), trigger: r.liked)
+        .accessibilityLabel(r.liked ? "Unlike" : "Like")
+    }
+
+    @ViewBuilder private func menu(_ r: TitleReview) -> some View {
+        if r.mine {
+            Button("Delete my review", systemImage: "trash", role: .destructive) { Task { await reviews.deleteMine() } }
+        } else {
+            Button("Report", systemImage: "exclamationmark.bubble") { reporting = r }
+            if account.isPerson {
+                Button("Block \(r.name)", systemImage: "hand.raised", role: .destructive) { Task { await reviews.block(r) } }
+            }
+            if reviews.admin {
+                Button("Remove for everyone", systemImage: "trash", role: .destructive) { Task { await reviews.remove(r) } }
+            }
+        }
+    }
+
+    /// One review, small. With words: who, stars, three lines. A score
+    /// alone: just who and the stars, as narrow as that is.
+    private func card(_ r: TitleReview) -> some View {
+        let face = AsyncImage(url: r.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
+            Circle().fill(Color(white: 0.2)).overlay(Text(String(r.name.prefix(1)).uppercased()).font(.caption2.weight(.bold)))
+        }
+        .frame(width: 22, height: 22).clipShape(Circle())
+        return Group {
+            if let t = r.text {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 7) {
+                        face
+                        Text(r.name).font(.caption.weight(.semibold)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let s = r.rating, s > 0 { Stars(score: s, size: 9) }
+                    }
+                    Text(t).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(3).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 0)
+                    HStack {
+                        Text(r.at, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(Theme.faint)
+                        Spacer()
+                        like(r)
+                    }
+                }
+                .frame(width: 226, height: 104, alignment: .topLeading)
+                .contentShape(Rectangle())
+                .onTapGesture { reading = r }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 7) {
+                        face
+                        Text(r.name).font(.caption.weight(.semibold)).lineLimit(1)
+                    }
+                    if let s = r.rating, s > 0 { Stars(score: s, size: 11) }
+                    Spacer(minLength: 0)
+                    HStack {
+                        Text(r.at, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(Theme.faint)
+                        Spacer(minLength: 10)
+                        like(r)
+                    }
+                }
+                .frame(minWidth: 110, alignment: .topLeading)
+                .frame(height: 104, alignment: .topLeading)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(11)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func row(_ r: TitleReview) -> some View {

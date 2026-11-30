@@ -361,29 +361,49 @@ struct SearchButton: View {
 }
 
 /// What a friend said, on Home: who, about what, their stars and words.
+/// A score with no words is a narrow card: the poster with who and the stars.
 struct ActivityCard: View {
     let said: Said
 
+    private var who: some View {
+        HStack(spacing: 5) {
+            AsyncImage(url: said.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.25)) }
+                .frame(width: 18, height: 18).clipShape(Circle())
+            Text(said.name).font(.caption.weight(.semibold)).foregroundStyle(Theme.dim).lineLimit(1)
+        }
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 11) {
-            Art(url: said.title.posterURL).frame(width: 58, height: 87).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    AsyncImage(url: said.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.25)) }
-                        .frame(width: 18, height: 18).clipShape(Circle())
-                    Text(said.name).font(.caption.weight(.semibold)).foregroundStyle(Theme.dim).lineLimit(1)
+        Group {
+            if let t = said.text {
+                HStack(alignment: .top, spacing: 10) {
+                    Art(url: said.title.posterURL).frame(width: 58, height: 87).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        who
+                        Text(said.title.name).font(.footnote.weight(.semibold)).lineLimit(1)
+                        if let r = said.rating, r > 0 { Stars(score: r, size: 10) }
+                        Text(t).font(.caption).foregroundStyle(.white.opacity(0.78)).lineLimit(2).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
                     Spacer(minLength: 0)
-                    Text(said.at, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(Theme.faint).lineLimit(1)
                 }
-                Text(said.title.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if let r = said.rating, r > 0 { Stars(score: r, size: 10) }
-                if let t = said.text { Text(t).font(.caption).foregroundStyle(.white.opacity(0.78)).lineLimit(2).multilineTextAlignment(.leading) }
-                Spacer(minLength: 0)
+                .frame(width: 236, height: 87, alignment: .topLeading)
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    Art(url: said.title.posterURL).frame(width: 58, height: 87).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 5) {
+                        who
+                        if let r = said.rating, r > 0 { Stars(score: r, size: 10) }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .frame(height: 87, alignment: .topLeading)
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .padding(10)
-        .frame(width: 290, height: 107, alignment: .topLeading)
+        .padding(9)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(said.name) on \(said.title.name)")
     }
 }

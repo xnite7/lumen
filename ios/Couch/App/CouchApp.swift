@@ -109,6 +109,7 @@ struct RootView: View {
     @State private var playback = Playback.shared
     @State private var devices = Devices.shared
     @State private var listName = ""
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -132,6 +133,10 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) { StatusBlur() }
+        // the widgets read what the app last wrote: write it again once Pro is
+        // known and whenever the app comes forward (else they stay "locked" or stale)
+        .onChange(of: Account.shared.pro, initial: true) { _, _ in Library.shared.refreshWidgets() }
+        .onChange(of: phase) { _, p in if p == .active { Library.shared.refreshWidgets() } }
         .overlay(alignment: .bottom) {
             // above the tab bar: what your other device is playing
             if let d = devices.playingElsewhere {
