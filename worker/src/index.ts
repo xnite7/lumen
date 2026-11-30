@@ -517,7 +517,7 @@ export default {
       return listPage(pl[1], l);
     }
     const share = url.pathname.match(/^\/t\/(movie|series)\/([A-Za-z0-9:._-]{1,100})$/);
-    if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "");
+    if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "", Number(url.searchParams.get("at")) || 0);
     // (these two live outside /v1/, so they come before the /v1/ gate)
     // a scene clip as video (the <video> can't send headers: session in the URL)
     const clipFile = url.pathname.match(/^\/clip\/(tt\d{5,10})$/);
@@ -815,8 +815,9 @@ async function clipStatus(env: Env, imdb: string, tryDownload = false, req?: Req
 }
 
 // A shared title: opens couch right on its page (or says how to get couch).
-function titlePage(type: string, id: string, name: string) {
-  const deep = `couch://title/${type}/${encodeURIComponent(id)}`;
+function titlePage(type: string, id: string, name: string, at = 0) {
+  // (?at= : a moment someone shared from the player, in seconds)
+  const deep = `couch://title/${type}/${encodeURIComponent(id)}` + (at > 0 && at < 86400 ? `?at=${Math.floor(at)}` : "");
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const imdb = id.match(/^tt\d+/)?.[0];
   const art = imdb ? `https://images.metahub.space/background/medium/${imdb}/img` : "";

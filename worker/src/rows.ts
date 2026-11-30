@@ -107,6 +107,22 @@ export class Rows {
     return known;
   }
 
+  /** each service's logo (TMDB's provider art), kept a month */
+  private async logos(cc: string): Promise<Record<string, string>> {
+    const have = await this.storage.get<{ at: number; logos: Record<string, string> }>("rows:logos");
+    if (have && Date.now() - have.at < 30 * 86400_000) return have.logos;
+    const v = await this.tmdb("/watch/providers/movie", `&watch_region=${cc}`);
+    if (!v) return have?.logos ?? {};
+    const logos: Record<string, string> = {};
+    for (const p of Array.isArray(v.results) ? v.results : []) {
+      if (typeof p?.provider_id === "number" && typeof p.logo_path === "string") logos[String(p.provider_id)] = `${IMG}/w154${p.logo_path}`;
+    }
+    // (a service this country doesn't list keeps the logo it had)
+    const all = { ...(have?.logos ?? {}), ...logos };
+    await this.storage.put("rows:logos", { at: Date.now(), logos: all });
+    return all;
+  }
+
   async get(country: string): Promise<{ rows: any[]; filling: boolean }> {
     if (!this.key) return { rows: [], filling: false };
     const cc = /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : "US";
@@ -114,6 +130,7 @@ export class Rows {
     try { region = new Intl.DisplayNames(["en"], { type: "region" }).of(cc) ?? cc; } catch { /* the code will do */ }
     this.left = BUDGET;
     const lists = await this.lists(cc, region === "United Arab Emirates" ? "the UAE" : region);
+    const logos = lists.some((l) => l.kind === "service") ? await this.logos(cc) : {};
     const ids = await this.imdb(lists.flatMap((l) => l.items));
     let filling = lists.length < 3 + SERVICES.length && this.left <= 0;
     const rows: any[] = [];
@@ -123,7 +140,7 @@ export class Rows {
         .filter((p) => { if (p.id === undefined) filling = true; return !!p.id; })
         .map(({ x, id }) => ({ id, type: x.t === "tv" ? "series" : "movie", name: x.name, poster: `${IMG}/w342${x.poster}`, background: x.backdrop ? `${IMG}/w780${x.backdrop}` : undefined, releaseInfo: x.year }));
       // a row worth showing (a service that isn't in this country comes back empty)
-      if (items.length >= (l.kind === "top10" ? 6 : 5)) rows.push({ key: l.key, title: l.title, kind: l.kind, service: l.service, items });
+      if (items.length >= (l.kind === "top10" ? 6 : 5)) rows.push({ key: l.key, title: l.title, kind: l.kind, service: l.service, logo: l.kind === "service" ? logos[l.key.slice(3)] : undefined, items });
     }
     return { rows, filling };
   }
