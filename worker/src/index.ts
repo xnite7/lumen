@@ -26,6 +26,7 @@ import { Social, appleSubject, cleanName } from "./social";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
 import { extras } from "./extras";
+import { livePush, appleDate, pushReady } from "./apns";
 import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
@@ -38,6 +39,9 @@ export interface Env {
   APPLE_TEAM_ID?: string;
   APPLE_SIWA_KEY_ID?: string;
   APPLE_SIWA_P8?: string;
+  /** a key with Apple Push Notifications on: keeps the "playing on your PC" Live Activity current */
+  APNS_KEY_ID?: string;
+  APNS_KEY_P8?: string;
   /** TMDB: Home's rows (trending, Top 10 where you are, streaming services) */
   TMDB_KEY?: string;
   /** signing key for sessions */
@@ -889,6 +893,8 @@ p{color:#9C8A96;margin:18px 24px 0}
 }
 
 /** one of your own devices (couch on a PC, a Mac, an iPhone), Spotify-style */
+/** a phone's Live Activity push tokens: one to start a card, and one per card it has up (by the device the card is about) */
+type Live = { start?: string; from?: string; started?: number; acts: Record<string, { token: string; video: string; at: number }> };
 type Dev = {
   id: string;
   name: string;
@@ -903,6 +909,61 @@ export class Crew {
   members = new Map<string, Member>();
   /** each person's devices, by person then device id (in memory, like presence) */
   devices = new Map<string, Map<string, Dev>>();
+  /** Live Activity push tokens per person (kept in storage as live:<id>) */
+  live = new Map<string, Live>();
+  async liveOf(who: string): Promise<Live> {
+    let l = this.live.get(who);
+    if (!l) {
+      l = (await this.storage.get<Live>(`live:${who}`)) ?? { acts: {} };
+      this.live.set(who, l);
+    }
+    return l;
+  }
+  /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
+  async livePlaying(who: string, id: string, name: string, kind: string, prev: Dev["playing"] | undefined | null, now: Dev["playing"] | undefined | null) {
+    if (!pushReady(this.env)) return;
+    const l = await this.liveOf(who);
+    // (never about the phone's own playing: it runs that card itself)
+    if (id === l.from || (!l.start && !Object.keys(l.acts).length)) return;
+    const state = (p: NonNullable<Dev["playing"]>) => ({ paused: !!p.paused, position: p.pos ?? 0, duration: p.duration ?? 0, sampledAt: appleDate(Date.now()) });
+    const stale = (p: NonNullable<Dev["playing"]>) => Math.floor(Date.now() / 1000) + (p.paused ? 600 : Math.max(30, Math.round((p.duration ?? 0) - (p.pos ?? 0)) + 30));
+    const act = l.acts[id];
+    let changed = false;
+    if (!now) {
+      if (prev && act) {
+        await livePush(this.env, act.token, { event: "end", "dismissal-date": Math.floor(Date.now() / 1000), "content-state": state(prev) });
+        delete l.acts[id];
+        changed = true;
+      }
+    } else if (act && act.video === (now.videoId ?? now.metaId)) {
+      // only when its own clock would be wrong: paused or resumed, or jumped
+      const expected = prev ? (prev.pos ?? 0) + (prev.paused ? 0 : (Date.now() - act.at) / 1000) : -1;
+      const moved = !prev || prev.paused !== now.paused || Math.abs((now.pos ?? 0) - expected) > 6 || Math.abs((now.duration ?? 0) - (prev.duration ?? 0)) > 2;
+      act.at = Date.now();
+      if (moved) {
+        const st = await livePush(this.env, act.token, { event: "update", "content-state": state(now), "stale-date": stale(now) });
+        if (st === 410 || st === 400) { delete l.acts[id]; changed = true; }
+      }
+    } else if (l.start && (!prev || (prev.videoId ?? prev.metaId) !== (now.videoId ?? now.metaId) || act)
+      // (the phone's app is open: it puts the card up itself)
+      && !(l.from && Date.now() - (this.devices.get(who)?.get(l.from)?.at ?? 0) < 15_000)) {
+      // something new is playing there: a card for it (the old one, if any, ends)
+      if (act) await livePush(this.env, act.token, { event: "end", "dismissal-date": Math.floor(Date.now() / 1000), "content-state": state(now) });
+      delete l.acts[id];
+      l.started = Date.now();
+      changed = true;
+      const st = await livePush(this.env, l.start, {
+        event: "start",
+        "content-state": state(now),
+        "stale-date": stale(now),
+        "attributes-type": "CouchActivityAttributes",
+        attributes: { title: now.title ?? "", subtitle: now.episode ?? "", tint: "FFFFFF", hasNext: false, device: name, deviceId: id, deviceKind: kind, video: now.videoId ?? now.metaId ?? "", metaId: now.metaId ?? "", type: now.type ?? "movie" },
+        alert: { title: now.title ?? "couch", body: `Playing on ${name}` },
+      });
+      if (st === 410 || st === 400) l.start = undefined;
+    }
+    if (changed) await this.storage.put(`live:${who}`, l);
+  }
   asks = new Map<string, Ask>();
   rooms = new Map<string, Room>();
   /** live lines per room: the host's socket and each guest's */
@@ -1715,10 +1776,25 @@ export class Crew {
       };
       const cmds = prev?.cmds ?? [];
       mine.set(id, d);
+      await this.livePlaying(who.id, id, d.name, d.kind, prev?.playing, d.playing).catch(() => {});
       // gone quiet for a minute: not online anymore
       for (const [k, v] of mine) if (Date.now() - v.at > 60_000) mine.delete(k);
       const devices = [...mine.values()].map((v) => ({ id: v.id, name: v.name, kind: v.kind, playing: v.playing, at: v.at, me: v.id === id }));
       return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000) });
+    }
+    // a phone's Live Activity push tokens (so the "playing on your PC" card keeps up with the app shut)
+    if (req.method === "POST" && url.pathname === "/v1/me/live") {
+      const b: any = await req.json().catch(() => ({}));
+      const l = await this.liveOf(who.id);
+      const tok = (x: unknown) => (typeof x === "string" && /^[0-9a-f]{32,400}$/i.test(x) ? x.toLowerCase() : undefined);
+      if (typeof b.from === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.from)) l.from = b.from;
+      if (tok(b.start)) l.start = tok(b.start);
+      const dev = typeof b.device === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.device) ? b.device : null;
+      if (dev && tok(b.activity)) l.acts[dev] = { token: tok(b.activity)!, video: str(b.video, 120) ?? "", at: Date.now() };
+      if (dev && b.ended === true) delete l.acts[dev];
+      for (const k of Object.keys(l.acts).slice(0, -8)) delete l.acts[k];
+      await this.storage.put(`live:${who.id}`, l);
+      return json({ ok: true, push: pushReady(this.env) });
     }
     const dc = url.pathname.match(/^\/v1\/me\/device\/([A-Za-z0-9_-]{1,64})\/cmd$/);
     if (req.method === "POST" && dc) {

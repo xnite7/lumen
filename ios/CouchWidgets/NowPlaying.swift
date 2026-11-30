@@ -102,6 +102,8 @@ struct ActivityControls: View {
     let paused: Bool
     let hasNext: Bool
     var size: CGFloat = 17
+    /// the other device this card is a remote for (nil: this phone's own player)
+    var device: String? = nil
 
     private func key(_ symbol: String, _ label: String, _ intent: PlayerControlIntent, big: Bool = false) -> some View {
         Button(intent: intent) {
@@ -116,12 +118,35 @@ struct ActivityControls: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            key("gobackward.10", "Back 10 seconds", PlayerControlIntent("skip", seconds: -10))
-            key(paused ? "play.fill" : "pause.fill", paused ? "Play" : "Pause", PlayerControlIntent("pause"), big: true)
-            key("goforward.10", "Forward 10 seconds", PlayerControlIntent("skip", seconds: 10))
-            if hasNext { key("forward.end.fill", "Next episode", PlayerControlIntent("next")) }
+            key("gobackward.10", "Back 10 seconds", PlayerControlIntent("skip", seconds: -10, device: device))
+            key(paused ? "play.fill" : "pause.fill", paused ? "Play" : "Pause", PlayerControlIntent("pause", device: device), big: true)
+            key("goforward.10", "Forward 10 seconds", PlayerControlIntent("skip", seconds: 10, device: device))
+            if device == nil, hasNext { key("forward.end.fill", "Next episode", PlayerControlIntent("next")) }
+            if let device {
+                // carry it over to this phone
+                Button(intent: PlayHereIntent(device: device)) {
+                    Label("Play here", systemImage: "iphone")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(.white, in: Capsule())
+                        .foregroundStyle(.black)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 6)
+            }
         }
         .foregroundStyle(.white)
+    }
+}
+
+/// "Playing on Sultan's PC": the other device this card is a remote for.
+struct OnDevice: View {
+    let name: String
+    let kind: String?
+    var body: some View {
+        Label("Playing on \(name)", systemImage: kind == "mac" ? "macbook" : kind == "ipad" ? "ipad" : kind == "iphone" ? "iphone" : kind == "tv" ? "tv" : "desktopcomputer")
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
     }
 }
 
@@ -164,6 +189,7 @@ struct NowPlayingActivity: Widget {
                         if !context.attributes.subtitle.isEmpty {
                             Text(context.attributes.subtitle).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                         }
+                        if let d = context.attributes.device { OnDevice(name: d, kind: context.attributes.deviceKind).foregroundStyle(tint) }
                     }
                     Spacer(minLength: 4)
                     if !over {
@@ -177,7 +203,7 @@ struct NowPlayingActivity: Widget {
                     Capsule().fill(.white.opacity(0.22)).frame(height: 4)
                 } else {
                     ProgressLine(state: context.state, tint: tint)
-                    ActivityControls(paused: context.state.paused, hasNext: context.attributes.hasNext ?? false)
+                    ActivityControls(paused: context.state.paused, hasNext: context.attributes.hasNext ?? false, device: context.attributes.deviceId)
                 }
             }
             .foregroundStyle(.white)
@@ -210,7 +236,9 @@ struct NowPlayingActivity: Widget {
                 DynamicIslandExpandedRegion(.center) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(context.attributes.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        if !context.attributes.subtitle.isEmpty {
+                        if let d = context.attributes.device {
+                            OnDevice(name: d, kind: context.attributes.deviceKind).foregroundStyle(tint)
+                        } else if !context.attributes.subtitle.isEmpty {
                             Text(context.attributes.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -219,7 +247,7 @@ struct NowPlayingActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 6) {
                         ProgressLine(state: context.state, tint: tint)
-                        ActivityControls(paused: context.state.paused, hasNext: context.attributes.hasNext ?? false)
+                        ActivityControls(paused: context.state.paused, hasNext: context.attributes.hasNext ?? false, device: context.attributes.deviceId)
                     }
                     .padding(.horizontal, 6)
                     .opacity(paused ? 0.75 : 1)

@@ -65,6 +65,15 @@ struct CouchActivityAttributes: ActivityAttributes {
     var image: String?
     /// there's an episode after this one (the Live Activity offers "next")
     var hasNext: Bool?
+    /// playing on another of your devices (a PC, a Mac): its name, id and kind.
+    /// Then the card is a remote for it.
+    var device: String?
+    var deviceId: String?
+    var deviceKind: String?
+    /// what's playing there (to carry it over to this phone)
+    var video: String?
+    var metaId: String?
+    var type: String?
 }
 #endif
 
@@ -78,17 +87,44 @@ struct PlayerControlIntent: LiveActivityIntent {
 
     @Parameter(title: "Action") var action: String
     @Parameter(title: "Seconds") var seconds: Int
+    /// set when the card is about another device: the button goes to it
+    @Parameter(title: "Device") var device: String
 
     init() {}
-    init(_ action: String, seconds: Int = 0) {
+    init(_ action: String, seconds: Int = 0, device: String? = nil) {
         self.action = action
         self.seconds = seconds
+        self.device = device ?? ""
     }
 
     @MainActor func perform() async throws -> some IntentResult {
         var info: [String: Any] = ["action": action]
         if action == "skip" { info["value"] = Double(seconds) }
-        NotificationCenter.default.post(name: .init("couch.player.control"), object: nil, userInfo: info)
+        if device.isEmpty {
+            NotificationCenter.default.post(name: .init("couch.player.control"), object: nil, userInfo: info)
+        } else {
+            info["device"] = device
+            NotificationCenter.default.post(name: .init("couch.remote.control"), object: nil, userInfo: info)
+        }
+        return .result()
+    }
+}
+
+/// "Play here" on the remote card: opens couch and carries on from where
+/// the other device is.
+@available(iOS 17.0, *)
+struct PlayHereIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Play on this iPhone"
+    static var isDiscoverable = false
+    static var openAppWhenRun = true
+
+    @Parameter(title: "Device") var device: String
+
+    init() {}
+    init(device: String) { self.device = device }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        NotificationCenter.default.post(name: .init("couch.remote.control"), object: nil, userInfo: ["action": "here", "device": device])
         return .result()
     }
 }

@@ -275,41 +275,47 @@ final class Playback {
             for old in Activity<CouchActivityAttributes>.activities where old.id != self.activity?.id { await old.end(nil, dismissalPolicy: .immediate) }
         }
         Task {
-            // the artwork, small, where the Live Activity can read it
-            let file = "live-\(m.id).jpg"
-            let path = Shared.folder.appendingPathComponent(file)
-            var have = FileManager.default.fileExists(atPath: path.path)
-            let tintKey = "live.tint.\(m.id)"
-            var tint = Shared.defaults.string(forKey: tintKey) ?? "FFFFFF"
-            if !have {
-                for u in [m.backdropURL, m.preview.posterURL].compactMap({ $0 }) where !have {
-                    if let (d, r) = try? await Net.session.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200, let img = UIImage(data: d) {
-                        let w: CGFloat = 480
-                        let size = CGSize(width: w, height: w * img.size.height / max(1, img.size.width))
-                        let small = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-                        have = (try? small.jpegData(compressionQuality: 0.7)?.write(to: path)) != nil
-                        // the artwork's own colour, lifted so it reads on black (the Island's edge)
-                        if let c = small.cgImage {
-                            var px = [UInt8](repeating: 0, count: 4)
-                            if let g = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-                                g.interpolationQuality = .medium
-                                g.draw(c, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                                var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, al: CGFloat = 0
-                                UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1).getHue(&h, saturation: &sat, brightness: &b, alpha: &al)
-                                var r: CGFloat = 0, gr: CGFloat = 0, bl: CGFloat = 0
-                                UIColor(hue: h, saturation: min(0.75, sat * 1.3), brightness: max(0.85, b), alpha: 1).getRed(&r, green: &gr, blue: &bl, alpha: &al)
-                                tint = String(format: "%02X%02X%02X", Int(r * 255), Int(gr * 255), Int(bl * 255))
-                                Shared.defaults.set(tint, forKey: tintKey)
-                            }
+            let (file, tint) = await Self.liveArt(id: m.id, urls: [m.backdropURL, m.preview.posterURL].compactMap { $0 })
+            guard self.meta?.id == m.id, self.isOpen, self.activity == nil else { return }
+            let attrs = CouchActivityAttributes(title: m.name, subtitle: sub, tint: tint, image: file, hasNext: self.episode.map { m.after($0.id) != nil } ?? false)
+            let state = CouchActivityAttributes.ContentState(paused: false, position: max(pos, self.lastPos), duration: self.lastDur, sampledAt: .now)
+            self.activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: self.staleAt(state)))
+        }
+    }
+
+    /// A title's artwork saved small where a Live Activity can read it (it
+    /// can't fetch), and the artwork's own colour for the Island's edge.
+    static func liveArt(id: String, urls: [URL]) async -> (file: String?, tint: String) {
+        let file = "live-\(id).jpg"
+        let path = Shared.folder.appendingPathComponent(file)
+        var have = FileManager.default.fileExists(atPath: path.path)
+        let tintKey = "live.tint.\(id)"
+        var tint = Shared.defaults.string(forKey: tintKey) ?? "FFFFFF"
+        if !have {
+            for u in urls where !have {
+                if let (d, r) = try? await Net.session.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200, let img = UIImage(data: d) {
+                    let w: CGFloat = 480
+                    let size = CGSize(width: w, height: w * img.size.height / max(1, img.size.width))
+                    let small = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+                    have = (try? small.jpegData(compressionQuality: 0.7)?.write(to: path)) != nil
+                    // the artwork's own colour, lifted so it reads on black
+                    if let c = small.cgImage {
+                        var px = [UInt8](repeating: 0, count: 4)
+                        if let g = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                            g.interpolationQuality = .medium
+                            g.draw(c, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                            var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, al: CGFloat = 0
+                            UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1).getHue(&h, saturation: &sat, brightness: &b, alpha: &al)
+                            var r: CGFloat = 0, gr: CGFloat = 0, bl: CGFloat = 0
+                            UIColor(hue: h, saturation: min(0.75, sat * 1.3), brightness: max(0.85, b), alpha: 1).getRed(&r, green: &gr, blue: &bl, alpha: &al)
+                            tint = String(format: "%02X%02X%02X", Int(r * 255), Int(gr * 255), Int(bl * 255))
+                            Shared.defaults.set(tint, forKey: tintKey)
                         }
                     }
                 }
             }
-            guard self.meta?.id == m.id, self.isOpen, self.activity == nil else { return }
-            let attrs = CouchActivityAttributes(title: m.name, subtitle: sub, tint: tint, image: have ? file : nil, hasNext: self.episode.map { m.after($0.id) != nil } ?? false)
-            let state = CouchActivityAttributes.ContentState(paused: false, position: max(pos, self.lastPos), duration: self.lastDur, sampledAt: .now)
-            self.activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: self.staleAt(state)))
         }
+        return (have ? file : nil, tint)
     }
 
     /// When the activity's own clock has run past the end (the app was shut

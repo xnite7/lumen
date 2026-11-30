@@ -38,6 +38,8 @@ targets:
       properties:
         com.apple.security.application-groups: [group.com.midnite.couch]
         com.apple.developer.applesignin: [Default]
+        # pushes that keep the "playing on your PC" Live Activity current
+        aps-environment: development
     info:
       path: Couch/Info.plist
       properties:
@@ -52,6 +54,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations:
