@@ -26,6 +26,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           SIWA_KEY_ID: ${{ secrets.SIWA_KEY_ID }}
           SIWA_KEY_P8: ${{ secrets.SIWA_KEY_P8 }}
+          # a key with Apple Push Notifications on (Live Activity updates)
+          APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
+          APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
           # the TMDB key the desktop builds already use (Home's rows on iPhone)
           TMDB_KEY: ${{ secrets.COUCH_TMDB_KEY }}
         run: |
@@ -42,6 +45,10 @@ jobs:
             printf '%s' "$APPLE_TEAM_ID" | npx wrangler secret put APPLE_TEAM_ID || true
             printf '%s' "$SIWA_KEY_ID" | npx wrangler secret put APPLE_SIWA_KEY_ID || true
             printf '%s' "$SIWA_KEY_P8" | npx wrangler secret put APPLE_SIWA_P8 || true
+          fi
+          if [ -n "$APNS_KEY_ID" ] && [ -n "$APNS_KEY_P8" ]; then
+            printf '%s' "$APNS_KEY_ID" | npx wrangler secret put APNS_KEY_ID || true
+            printf '%s' "$APNS_KEY_P8" | npx wrangler secret put APNS_KEY_P8 || true
           fi
           if [ -n "$TMDB_KEY" ]; then printf '%s' "$TMDB_KEY" | npx wrangler secret put TMDB_KEY || true; fi
           set -o pipefail # a failed deploy fails the run
