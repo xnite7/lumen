@@ -187,6 +187,12 @@ jobs:
           </dict></plist>
           PLIST
           # the upload can drop ("The network connection was lost"): try up to three times
+          # the widgets and the Live Activity read what the app saves in the shared group:
+          # say whether both were really signed with it
+          for b in Couch.app Couch.app/PlugIns/CouchWidgets.appex; do
+            n=$(codesign -d --entitlements :- "$RUNNER_TEMP/couch.xcarchive/Products/Applications/$b" 2>/dev/null | grep -c "group.com.midnite.couch" || true)
+            echo "COUCH-GROUP $b: $n"
+          done
           sent=0
           for try in 1 2 3; do
             rm -rf $RUNNER_TEMP/export

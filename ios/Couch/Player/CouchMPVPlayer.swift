@@ -128,6 +128,9 @@ final class CouchMPVPlayer: UIViewController {
     private let pipQueue = DispatchQueue(label: "couch.pip", qos: .userInteractive)
     private let pipAPI = strdup("sw")
     private let pipFormat = strdup("bgr0")
+    /// the floating picture's clock: where the film is, running or stopped
+    private var pipClock: CMTimebase?
+    private var pipFrames = 0
     private let clipButton = UIButton(type: .system)
     private let brightness = UISlider()
     private let brightnessBox = UIView()
@@ -152,7 +155,8 @@ final class CouchMPVPlayer: UIViewController {
 
     override var prefersStatusBarHidden: Bool { !chromeVisible }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { lockedMask ?? .allButUpsideDown }
+    // always on its side: turning to portrait meant restarting the picture (a stall, and a frame drawn off the screen)
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { lockedMask ?? .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
 
     override func viewDidLoad() {
@@ -416,6 +420,7 @@ final class CouchMPVPlayer: UIViewController {
         switch name {
         case "time-pos":
             pos = d ?? pos
+            pipSync()
             if !scrubbing, duration > 0 { slider.value = Float(pos / duration) }
             updateTimes()
             report(force: false)
@@ -425,6 +430,8 @@ final class CouchMPVPlayer: UIViewController {
             updateNowPlaying()
         case "pause":
             paused = f ?? paused
+            pipSync()
+            pipController?.invalidatePlaybackState()
             updatePlayButton()
             updateNowPlaying()
             report(force: true)
@@ -732,6 +739,16 @@ final class CouchMPVPlayer: UIViewController {
         }, Unmanaged.passUnretained(self).toOpaque())
 
         let layer = AVSampleBufferDisplayLayer()
+        // its clock follows the film, so the floating picture shows how far in it is
+        var tb: CMTimebase?
+        CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &tb)
+        if let tb {
+            CMTimebaseSetTime(tb, time: CMTime(seconds: pos, preferredTimescale: 600))
+            CMTimebaseSetRate(tb, rate: paused ? 0 : 1)
+            layer.controlTimebase = tb
+        }
+        pipClock = tb
+        pipFrames = 0
         layer.videoGravity = .resizeAspect
         layer.frame = view.bounds
         layer.backgroundColor = UIColor.black.cgColor
@@ -744,6 +761,8 @@ final class CouchMPVPlayer: UIViewController {
 
         let c = AVPictureInPictureController(contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
         c.delegate = self
+        // (while it's ready, leaving the app floats it too)
+        c.canStartPictureInPictureAutomaticallyFromInline = true
         pipController = c
         pipWanted = true
         pipWatch = c.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] c, _ in
@@ -788,7 +807,7 @@ final class CouchMPVPlayer: UIViewController {
         var desc: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pb, formatDescriptionOut: &desc)
         guard let desc else { return }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pipClock.map { CMTimebaseGetTime($0) } ?? CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         var out: CMSampleBuffer?
         CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pb, formatDescription: desc, sampleTiming: &timing, sampleBufferOut: &out)
         guard let sb = out else { return }
@@ -799,8 +818,30 @@ final class CouchMPVPlayer: UIViewController {
         }
         if layer.status == .failed { layer.flush() }
         layer.enqueue(sb)
+        // the button means "float it now": ask again once there's a picture to float
+        pipFrames += 1
+        if pipFrames == 2 || pipFrames == 12 || pipFrames == 40 {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let c = self.pipController, self.pipCtx != nil, !c.isPictureInPictureActive else { return }
+                c.startPictureInPicture()
+            }
+        }
     }
 
+    /// The floating picture's clock, set to where the film is.
+    private func pipSync() {
+        guard let tb = pipClock else { return }
+        let rate: Float64 = paused || buffering ? 0 : 1
+        if CMTimebaseGetRate(tb) != rate { CMTimebaseSetRate(tb, rate: rate) }
+        if abs(CMTimebaseGetTime(tb).seconds - pos) > 0.75 {
+            CMTimebaseSetTime(tb, time: CMTime(seconds: pos, preferredTimescale: 600))
+            pipController?.invalidatePlaybackState()
+        }
+    }
+    fileprivate var pipRange: CMTimeRange {
+        // the whole film, so there's a real progress line (not "LIVE")
+        duration > 1 ? CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 600)) : CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+    }
     fileprivate func pipDidEnd() { endPiP() }
     fileprivate var pipIsPaused: Bool { paused }
     fileprivate func pipSetPlaying(_ on: Bool) { if paused == on { togglePause() } }
@@ -813,6 +854,7 @@ final class CouchMPVPlayer: UIViewController {
         pipWanted = false
         pipWatch = nil
         pipController = nil
+        pipClock = nil
         if let ctx = mpv {
             mpv_set_property_string(ctx, "vo", "gpu-next")
             mpv_set_property_string(ctx, "hwdec", "videotoolbox")
@@ -859,7 +901,7 @@ final class CouchMPVPlayer: UIViewController {
             lockedMask = nil
         } else {
             let o = view.window?.windowScene?.interfaceOrientation ?? .landscapeRight
-            lockedMask = o.isPortrait ? .portrait : (o == .landscapeLeft ? .landscapeLeft : .landscapeRight)
+            lockedMask = o == .landscapeLeft ? .landscapeLeft : .landscapeRight
         }
         if #available(iOS 16.0, *) { setNeedsUpdateOfSupportedInterfaceOrientations() }
         lockButton.setImage(UIImage(systemName: lockedMask != nil ? "lock.rotation" : "lock.rotation.open", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)), for: .normal)
@@ -1306,13 +1348,13 @@ final class CouchMPVPlayer: UIViewController {
             topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
 
             brightnessBox.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 18),
-            brightnessBox.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            brightnessBox.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -14),
             brightnessBox.widthAnchor.constraint(equalToConstant: 40),
-            brightnessBox.heightAnchor.constraint(equalToConstant: 200),
+            brightnessBox.heightAnchor.constraint(equalToConstant: 138),
             sun.centerXAnchor.constraint(equalTo: brightnessBox.centerXAnchor), sun.topAnchor.constraint(equalTo: brightnessBox.topAnchor),
             brightness.centerXAnchor.constraint(equalTo: brightnessBox.centerXAnchor),
             brightness.centerYAnchor.constraint(equalTo: brightnessBox.centerYAnchor, constant: 18),
-            brightness.widthAnchor.constraint(equalToConstant: 150),
+            brightness.widthAnchor.constraint(equalToConstant: 96),
 
             centre.centerXAnchor.constraint(equalTo: view.centerXAnchor), centre.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
@@ -1542,8 +1584,7 @@ extension CouchMPVPlayer: AVPictureInPictureControllerDelegate, AVPictureInPictu
 
     func pictureInPictureController(_ c: AVPictureInPictureController, setPlaying playing: Bool) { pipSetPlaying(playing) }
     func pictureInPictureControllerTimeRangeForPlayback(_ c: AVPictureInPictureController) -> CMTimeRange {
-        // (no scrubber on the floating picture: play, pause and the skips)
-        CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+        pipRange
     }
     func pictureInPictureControllerIsPlaybackPaused(_ c: AVPictureInPictureController) -> Bool { pipIsPaused }
     func pictureInPictureController(_ c: AVPictureInPictureController, didTransitionToRenderSize size: CMVideoDimensions) {}

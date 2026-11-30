@@ -229,6 +229,8 @@ struct SettingsView: View {
                 }
                 .disabled(cleared)
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                // widgets and the Lock Screen card read what the app saves in a shared folder
+                LabeledContent("Widgets", value: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Shared.group) != nil ? "connected" : "not connected")
             }
         }
         .navigationTitle("Settings")

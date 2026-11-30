@@ -193,7 +193,7 @@ struct HomeView: View {
                     Rectangle().fill(.ultraThinMaterial).overlay(Theme.bg.opacity(0.55)).ignoresSafeArea()
                         .onTapGesture { typing = false }
                     SearchView(afloat: $words)
-                        .padding(.top, 62)
+                        .padding(.top, 66)
                 }
                 .transition(.opacity)
             }
@@ -213,13 +213,13 @@ struct HomeView: View {
         // (eases in: slow to start, then it opens out)
         let e = p * p * (3 - 2 * p)
         return GeometryReader { g in
-            let full = max(36, g.size.width - 32)
+            let full = max(44, g.size.width - 32)
             ZStack(alignment: .topTrailing) {
                 HStack(spacing: 8) {
                     ForEach(Filter.allCases, id: \.self) { f in
                         Button { withAnimation(.snappy) { filter = f } } label: {
                             Text(f.rawValue).font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .padding(.horizontal, 15).frame(height: 38)
                                 .foregroundStyle(filter == f ? Color.black : Color.white)
                                 .glass(Capsule(), tint: filter == f ? .white.opacity(0.92) : nil)
                         }
@@ -228,13 +228,14 @@ struct HomeView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
+                .frame(height: 44)
                 .opacity(1 - min(1, Double(p) * 2.2))
                 .scaleEffect(1 - 0.08 * e)
                 .allowsHitTesting(p < 0.1)
 
                 HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .semibold))
-                        .frame(width: 16)
+                    Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold))
+                        .frame(width: 20)
                         .symbolEffect(.bounce, value: ready)
                     if floating {
                         // the same bar, now the field
@@ -257,8 +258,8 @@ struct HomeView: View {
                         Spacer(minLength: 0)
                     }
                 }
-                .padding(.horizontal, 10 + 4 * e)
-                .frame(width: 36 + (full - 36) * e, height: 36 + 8 * e, alignment: .leading)
+                .padding(.horizontal, 12 + 2 * e)
+                .frame(width: 44 + (full - 44) * e, height: 44 + 2 * e, alignment: .leading)
                 .clipped()
                 .glass(Capsule(), tint: ready ? .white.opacity(0.22) : nil)
                 .contentShape(Capsule())
@@ -270,7 +271,7 @@ struct HomeView: View {
             }
             .padding(.top, 6)
         }
-        .frame(height: 56)
+        .frame(height: 60)
         .opacity(bar || floating ? 1 : 0)
         .offset(y: bar || floating ? 0 : -50)
         .animation(.snappy, value: bar)
