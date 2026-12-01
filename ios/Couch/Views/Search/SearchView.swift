@@ -39,7 +39,7 @@ struct SearchView: View {
             } else if results.isEmpty && !searching {
                 ContentUnavailableView.search(text: q0).padding(.top, 60)
             } else {
-                grid(results)
+                list(results).padding(.top, 8)
             }
         }
         .scrollDismissesKeyboard(.immediately)
@@ -80,6 +80,41 @@ struct SearchView: View {
         .padding(.bottom, 30)
     }
 
+    /// Titles as lines: a wide picture, the name, and Play.
+    private func list(_ items: [MetaPreview]) -> some View {
+        LazyVStack(spacing: 10) {
+            ForEach(items) { m in
+                NavigationLink(value: m) {
+                    HStack(spacing: 14) {
+                        Color.clear.frame(width: 138, height: 78)
+                            .overlay { Art(url: m.backdropURL, fallback: m.posterURL) }
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(m.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                            Text([m.type == .movie ? "Movie" : "Series", m.year].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(Theme.dim)
+                        }
+                        Spacer(minLength: 6)
+                        Button {
+                            Task { if let d = try? await Cinemeta.shared.meta(m.type, m.id) { await Playback.shared.play(d) } }
+                        } label: {
+                            Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
+                                .frame(width: 38, height: 38)
+                                .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.8))
+                        }
+                        .accessibilityLabel("Play \(m.name)")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressScale())
+                .foregroundStyle(.white)
+                .contextMenu { TitleMenu(meta: m) }
+            }
+        }
+        .padding(.horizontal, Theme.pad)
+        .padding(.bottom, 30)
+    }
+
     private var browse: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("More to Explore").font(.rowTitle).padding(.horizontal, Theme.pad)
@@ -114,33 +149,7 @@ struct SearchView: View {
             if genreItems.isEmpty {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
             } else {
-                LazyVStack(spacing: 10) {
-                    ForEach(genreItems.prefix(40)) { m in
-                        NavigationLink(value: m) {
-                            HStack(spacing: 14) {
-                                Color.clear.frame(width: 138, height: 78)
-                                    .overlay { Art(url: m.backdropURL, fallback: m.posterURL) }
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                Text(m.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                                Spacer(minLength: 6)
-                                Button {
-                                    Task { if let d = try? await Cinemeta.shared.meta(m.type, m.id) { await Playback.shared.play(d) } }
-                                } label: {
-                                    Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
-                                        .frame(width: 38, height: 38)
-                                        .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.8))
-                                }
-                                .accessibilityLabel("Play \(m.name)")
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressScale())
-                        .foregroundStyle(.white)
-                        .contextMenu { TitleMenu(meta: m) }
-                    }
-                }
-                .padding(.horizontal, Theme.pad)
-                .padding(.bottom, 30)
+                list(Array(genreItems.prefix(40)))
             }
         }
         .padding(.top, 8)

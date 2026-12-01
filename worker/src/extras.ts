@@ -5,12 +5,13 @@
 const API = "https://api.themoviedb.org/3";
 const KEEP = 7 * 24 * 3600_000;
 
-export type Extras = { tagline?: string; mood: string[]; at: number };
+type Part = { id: string; type: "movie"; name: string; poster?: string; releaseInfo?: string };
+export type Extras = { tagline?: string; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
 
 export async function extras(storage: DurableObjectStorage, key: string | undefined, type: string, id: string): Promise<Extras> {
   const none: Extras = { mood: [], at: 0 };
   if (!key || !/^tt\d{5,10}$/.test(id)) return none;
-  const k = `ex:${id}`;
+  const k = `ex2:${id}`;
   const have = await storage.get<Extras>(k);
   if (have && Date.now() - have.at < KEEP) return have;
   const get = async (path: string, params = ""): Promise<any | null> => {
@@ -37,6 +38,26 @@ export async function extras(storage: DurableObjectStorage, key: string | undefi
       mood: words.map((w) => String(w?.name ?? "").trim().slice(0, 40)).filter(Boolean).slice(0, 12),
       at: Date.now(),
     };
+    // a film in a series of films: the others (each looked up for its IMDb id, kept for good)
+    const cid = kind === "movie" ? full.belongs_to_collection?.id : null;
+    if (typeof cid === "number") {
+      const col = await get(`/collection/${cid}`);
+      const parts: any[] = (col?.parts ?? []).filter((p: any) => p?.poster_path && typeof p.id === "number")
+        .sort((a: any, b: any) => String(a.release_date || "9").localeCompare(String(b.release_date || "9"))).slice(0, 12);
+      const items: Part[] = [];
+      for (const p of parts) {
+        const tk = `tmid:movie:${p.id}`;
+        let imdb = await storage.get<string>(tk);
+        if (imdb === undefined) {
+          const x = await get(`/movie/${p.id}/external_ids`);
+          if (!x) continue;
+          imdb = typeof x.imdb_id === "string" && /^tt\d+$/.test(x.imdb_id) ? x.imdb_id : "";
+          await storage.put(tk, imdb);
+        }
+        if (imdb) items.push({ id: imdb, type: "movie", name: String(p.title ?? "").slice(0, 200), poster: `https://image.tmdb.org/t/p/w342${p.poster_path}`, releaseInfo: String(p.release_date ?? "").slice(0, 4) || undefined });
+      }
+      if (items.length >= 2) out.collection = { name: String(col?.name ?? "Collection").slice(0, 120), items };
+    }
   }
   await storage.put(k, out);
   return out;

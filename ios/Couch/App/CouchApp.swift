@@ -29,6 +29,7 @@ final class Router {
     var search = NavigationPath()
     var me = NavigationPath()
     var lists = NavigationPath()
+    var clips = NavigationPath()
     /// a moment someone shared (couch://title/…?at=…), waiting on that title's page
     var moment: Moment?
     /// Settings, as a sheet (the gear on your page, or anything that needs it)
@@ -67,6 +68,8 @@ final class Router {
         switch tab {
         case .me: me.append(m)
         case .library: library.append(m)
+        case .lists: lists.append(m)
+        case .play: clips.append(m)
         default:
             tab = .home
             home.append(m)
@@ -127,8 +130,9 @@ struct RootView: View {
                 NavigationStack(path: $router.home) { HomeView().withDestinations() }
             }
             if router.scenes {
-                Tab("Games", systemImage: "gamecontroller.fill", value: AppTab.play) {
-                    NavigationStack { GameHomeView() }
+                // Clips: scenes to flick through (the scenes game is the button at its top)
+                Tab("Clips", systemImage: "play.rectangle.on.rectangle.fill", value: AppTab.play) {
+                    NavigationStack(path: $router.clips) { ClipsFeedView().withDestinations() }
                 }
             }
             Tab("My couch", systemImage: "sofa.fill", value: AppTab.library) {
@@ -249,6 +253,10 @@ extension View {
                 case .list(let id): ListPage(listId: id)
                 case .shared(let id): SharedListView(id: id)
                 case .month: MonthView()
+                case .newHot: NewHotView()
+                case .category(let g): CategoryView(genre: g)
+                case .notifications: NotificationsView()
+                case .game: GameHomeView()
                 }
             }
     }
@@ -263,6 +271,10 @@ enum Page: Hashable {
     case list(String)
     case shared(String)
     case month
+    case newHot
+    case category(String)
+    case notifications
+    case game
 }
 
 /// A spot in a film or an episode that someone shared from the player.

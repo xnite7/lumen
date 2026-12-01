@@ -577,7 +577,7 @@ export default {
       if (!/^tt\d{5,10}$/.test(id)) return json({ mood: [] });
       const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/extras?id=${id}&type=${url.searchParams.get("type") === "series" ? "series" : "movie"}`));
       const v: any = await r.json().catch(() => ({ mood: [] }));
-      return json({ tagline: v.tagline, mood: v.mood ?? [] }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
+      return json({ tagline: v.tagline, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
     }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);

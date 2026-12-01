@@ -4,21 +4,63 @@
 import AVFoundation
 import SwiftUI
 
+/// Whether scene clips play with their sound (they start muted; the speaker
+/// button on a billboard, a title's page and in Clips switches it).
+@MainActor @Observable
+final class ClipSound {
+    static let shared = ClipSound()
+    var on = false
+    /// a clip is on screen and running (the speaker button shows)
+    var live = 0
+}
+
+/// The speaker on a clip: sound on or off, for every clip until you change it.
+struct ClipSoundButton: View {
+    @State private var sound = ClipSound.shared
+    var always = false
+
+    var body: some View {
+        if always || sound.live > 0 {
+            Button { sound.on.toggle() } label: {
+                Image(systemName: sound.on ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 36, height: 36)
+                    .glass(Circle())
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(PressScale())
+            .foregroundStyle(.white)
+            .accessibilityLabel(sound.on ? "Mute" : "Unmute")
+            .sensoryFeedback(.selection, trigger: sound.on)
+            .transition(.opacity)
+        }
+    }
+}
+
 struct ClipBackdrop: View {
     let meta: MetaPreview
     var active = true
     @State private var url: URL?
     @State private var playing = false
+    @State private var sound = ClipSound.shared
+    @State private var counted = false
 
     var body: some View {
         ZStack {
             Art(url: meta.backdropURL, fallback: meta.posterURL)
             if let url {
-                LoopingVideo(url: url, active: active, playing: $playing)
+                LoopingVideo(url: url, active: active, playing: $playing, muted: !sound.on)
                     .opacity(playing ? 1 : 0)
                     .animation(.easeInOut(duration: 0.8), value: playing)
             }
         }
+        // (tells the speaker button there's a clip running)
+        .onChange(of: playing && active) { _, on in
+            guard on != counted else { return }
+            counted = on
+            sound.live += on ? 1 : -1
+        }
+        .onDisappear { if counted { counted = false; sound.live -= 1 } }
         .task(id: meta.id) {
             playing = false
             url = nil
@@ -35,6 +77,9 @@ struct LoopingVideo: UIViewRepresentable {
     let url: URL
     var active: Bool
     @Binding var playing: Bool
+    var muted = true
+    /// fill the frame (cropping), or show the whole picture
+    var fill = true
 
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
@@ -45,6 +90,8 @@ struct LoopingVideo: UIViewRepresentable {
 
     func updateUIView(_ v: PlayerView, context: Context) {
         if v.url != url { v.load(url) }
+        v.player.isMuted = muted || !active
+        (v.layer as? AVPlayerLayer)?.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         active ? v.player.play() : v.player.pause()
     }
 

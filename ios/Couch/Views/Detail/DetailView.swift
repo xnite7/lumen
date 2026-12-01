@@ -21,7 +21,14 @@ struct DetailView: View {
     @State private var savedStamp = Date.distantPast
     @State private var choosing = false
     /// the one-liner and the mood, from the couch server
-    struct Extras: Decodable { let tagline: String?; let mood: [String]? }
+    struct Extras: Decodable {
+        struct Collection: Decodable { let name: String; let items: [MetaPreview] }
+        let tagline: String?
+        let mood: [String]?
+        let collection: Collection?
+    }
+    enum Section: String { case episodes = "Episodes", collection = "Collection", more = "More Like This" }
+    @State private var section: Section?
     @State private var extras: Extras?
     @Environment(\.horizontalSizeClass) private var size
 
@@ -42,7 +49,9 @@ struct DetailView: View {
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, v in scrolled = v }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
-        .navigationTitle(scrolled ? (meta?.name ?? preview.name) : "")
+        // (no name up here: the logo on the page says it)
+        .navigationTitle("")
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(scrolled ? .visible : .hidden, for: .navigationBar)
         .toolbar {
@@ -104,6 +113,7 @@ struct DetailView: View {
             TitleLogo(meta: base, maxHeight: size == .regular ? 130 : 96, maxWidth: size == .regular ? 400 : 280)
                 .padding(.bottom, 10)
         }
+        .overlay(alignment: .bottomTrailing) { ClipSoundButton().padding(.trailing, 14).padding(.bottom, 70) }
     }
 
     // MARK: body
@@ -138,21 +148,64 @@ struct DetailView: View {
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
 
-        if m.type == .series, !m.seasons.isEmpty {
-            EpisodesSection(meta: m, season: $season) { e in
-                showStreams = StreamTarget(meta: m, episode: e)
-            }
-            .padding(.top, 26)
-        }
-        if !similar.isEmpty {
-            Shelf(title: "More Like This") { ForEach(similar) { PosterCard(meta: $0) } }
-                .padding(.top, 30)
-        }
         ReviewsSection(meta: m.preview)
             .padding(.horizontal, Theme.pad)
-            .padding(.top, 30)
+            .padding(.top, 26)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
+
+        // Episodes · Collection · More Like This: one at a time, picked along the top
+        let col = extras?.collection?.items.filter { $0.id != m.id } ?? []
+        let tabs: [Section] = (m.type == .series && !m.seasons.isEmpty ? [.episodes] : []) + (col.isEmpty ? [] : [.collection]) + (similar.isEmpty ? [] : [.more])
+        if !tabs.isEmpty {
+            let on = section.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs[0]
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 24) {
+                    ForEach(tabs, id: \.self) { t in
+                        Button { withAnimation(.snappy(duration: 0.25)) { section = t } } label: {
+                            Text(t.rawValue)
+                                .font(.headline)
+                                .foregroundStyle(t == on ? .white : Theme.faint)
+                                .padding(.top, 10)
+                                .overlay(alignment: .top) { if t == on { Capsule().fill(.white).frame(height: 3) } }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(t == on ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, Theme.pad)
+            }
+            .padding(.top, 28)
+            .sensoryFeedback(.selection, trigger: section)
+
+            switch on {
+            case .episodes:
+                EpisodesSection(meta: m, season: $season) { e in
+                    showStreams = StreamTarget(meta: m, episode: e)
+                }
+                .padding(.top, 16)
+            case .collection:
+                grid(col).padding(.top, 16)
+            case .more:
+                grid(similar).padding(.top, 16)
+            }
+        }
+    }
+
+    private func grid(_ items: [MetaPreview]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)], spacing: 12) {
+            ForEach(items) { x in
+                NavigationLink(value: x) {
+                    Art(url: x.posterURL)
+                        .aspectRatio(2 / 3, contentMode: .fill)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+                }
+                .buttonStyle(PressScale())
+                .contextMenu { TitleMenu(meta: x) }
+                .accessibilityLabel(x.name)
+            }
+        }
+        .padding(.horizontal, Theme.pad)
     }
 
     private func facts(_ m: MetaDetail) -> some View {

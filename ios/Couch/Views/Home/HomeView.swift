@@ -174,8 +174,9 @@ struct HomeView: View {
             if abs(p - pull) > 0.5 { pull = p }
             let u = y > 12
             if u != under { under = u }
-            // the switch gets out of the way going down, comes back going up
-            if y < 120 { if !bar { bar = true } } else if y > old + 8 { if bar { bar = false } } else if y < old - 8 { if !bar { bar = true } }
+            // the chips belong to the top of the page: past them, the bar with the page's name takes over
+            let top = y < 110
+            if top != bar { bar = top }
         }
         // let go past the mark: Search opens (Home loads by itself; there's nothing to "refresh")
         .onScrollPhaseChange { old, new in
@@ -199,6 +200,7 @@ struct HomeView: View {
             }
         }
         .overlay(alignment: .top) { topBar }
+        .overlay(alignment: .top) { headBar }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
         .task(id: Account.shared.personId ?? "") { said = await Crew.shared.said() }
@@ -215,19 +217,35 @@ struct HomeView: View {
         return GeometryReader { g in
             let full = max(44, g.size.width - 32)
             ZStack(alignment: .topTrailing) {
-                HStack(spacing: 8) {
-                    ForEach(Filter.allCases, id: \.self) { f in
-                        Button { withAnimation(.snappy) { filter = f } } label: {
-                            Text(f.rawValue).font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 15).frame(height: 38)
-                                .foregroundStyle(filter == f ? Color.black : Color.white)
-                                .glass(Capsule(), tint: filter == f ? .white.opacity(0.92) : nil)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        // Series / Movies narrow the page (tap again for everything)
+                        ForEach([Filter.series, .movies], id: \.self) { f in
+                            Button { withAnimation(.snappy) { filter = filter == f ? .all : f } } label: {
+                                chip(f.rawValue, on: filter == f)
+                            }
+                            .buttonStyle(PressScale())
+                            .accessibilityAddTraits(filter == f ? .isSelected : [])
                         }
-                        .buttonStyle(PressScale())
-                        .accessibilityAddTraits(filter == f ? .isSelected : [])
+                        NavigationLink(value: Page.newHot) { chip("New & Hot", on: false) }.buttonStyle(PressScale())
+                        Menu {
+                            ForEach(genreList, id: \.self) { g in
+                                Button(g) { router.home.append(Page.category(g)) }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text("Categories")
+                                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 15).frame(height: 38)
+                            .foregroundStyle(.white)
+                            .glass(Capsule())
+                        }
                     }
+                    .padding(.leading, 16)
+                    .padding(.trailing, 70)
                 }
-                .frame(maxWidth: .infinity)
                 .frame(height: 44)
                 .opacity(1 - min(1, Double(p) * 2.2))
                 .scaleEffect(1 - 0.08 * e)
@@ -274,6 +292,46 @@ struct HomeView: View {
         .frame(height: 60)
         .opacity(bar || floating ? 1 : 0)
         .offset(y: bar || floating ? 0 : -50)
+        .animation(.snappy, value: bar)
+    }
+
+    private func chip(_ text: String, on: Bool) -> some View {
+        Text(text).font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 15).frame(height: 38)
+            .foregroundStyle(on ? Color.black : Color.white)
+            .glass(Capsule(), tint: on ? .white.opacity(0.92) : nil)
+    }
+
+    /// Past the chips: couch's mark and the page's name on the left; Search
+    /// and what's new for you on the right.
+    private var headBar: some View {
+        HStack(spacing: 10) {
+            Image("Mark").resizable().scaledToFit().frame(width: 30, height: 30).foregroundStyle(.white)
+            Text(filter == .all ? "Home" : filter.rawValue).font(.title2.weight(.bold))
+            Spacer()
+            Button { openSearch() } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44).glass(Circle())
+            }
+            .accessibilityLabel("Search")
+            NavigationLink(value: Page.notifications) {
+                Image(systemName: "bell.fill").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).glass(Circle())
+                    .overlay(alignment: .topTrailing) {
+                        let n = Friends.shared.incoming.count + Crew.shared.parties.filter { $0.mine == nil }.count
+                        if n > 0 {
+                            Text("\(n)").font(.caption2.weight(.bold)).padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+                                .background(GameTint.red, in: Capsule())
+                        }
+                    }
+            }
+            .accessibilityLabel("Notifications")
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .frame(height: 60, alignment: .top)
+        .opacity(!bar && !floating ? 1 : 0)
+        .offset(y: !bar && !floating ? 0 : -50)
         .animation(.snappy, value: bar)
     }
 
@@ -390,6 +448,9 @@ struct Billboard: View {
                         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.1), .init(color: .black, location: 0.18)],
                                              startPoint: .top, endPoint: .bottom))
                 }
+            ClipSoundButton()
+                .padding(.trailing, 14).padding(.bottom, 190)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             VStack(spacing: 14) {
                 NavigationLink(value: meta) {
                     TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
