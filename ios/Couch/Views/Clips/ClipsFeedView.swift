@@ -12,6 +12,7 @@ struct ClipsFeedView: View {
     @State private var account = Account.shared
     @State private var router = Router.shared
     @State private var sound = ClipSound.shared
+    @State private var filling = false
 
     var body: some View {
         ZStack {
@@ -44,8 +45,13 @@ struct ClipsFeedView: View {
                 .ignoresSafeArea()
             }
         }
+        .overlay(alignment: .topLeading) {
+            Text("Clips").font(.title2.weight(.bold)).foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.5), radius: 6)
+                .padding(.leading, Theme.pad).padding(.top, 6)
+                .allowsHitTesting(false)
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { Text("Clips").font(.title2.weight(.bold)) }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ClipSoundButton(always: true)
                 NavigationLink(value: Page.game) { Image(systemName: "gamecontroller.fill") }.accessibilityLabel("Scenes, the guessing game")
@@ -65,30 +71,44 @@ struct ClipsFeedView: View {
         }
     }
 
+    /// what's been looked at for a scene already (with or without one)
+    @State private var tried: Set<String> = []
+    @State private var pool: [MetaPreview] = []
+
+    /// The feed is what people are watching now: what's trending and the Top
+    /// 10s where you are (from the couch server), then the most popular films
+    /// and series. Only titles that really have a scene get a page.
     private func load(more: Bool = false) async {
-        guard account.pro, more || items.isEmpty else { return }
+        guard account.pro, more || items.isEmpty, !filling else { return }
+        filling = true
         loading = true
-        defer { loading = false }
-        struct Feed: Decodable { let ids: [String] }
-        guard let tok = await account.token() else { return }
-        var r = URLRequest(url: URL(string: crewURL + "/v1/game/feed")!)
-        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
-        r.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (d, _) = try? await Net.session.data(for: r), let feed = try? JSONDecoder().decode(Feed.self, from: d) else { return }
-        let have = Set(items.map(\.id))
-        // a few at a time, in order (each needs its name and art)
-        for id in feed.ids where !have.contains(id) {
-            let m: MetaDetail?
-            if let film = try? await Cinemeta.shared.meta(.movie, id) { m = film } else { m = try? await Cinemeta.shared.meta(.series, id) }
-            guard let m, !items.contains(where: { $0.id == m.id }) else { continue }
-            items.append(m.preview)
+        defer { loading = false; filling = false }
+        if pool.isEmpty {
+            struct R: Decodable { let rows: [HomeView.ServerRow] }
+            let rows = (try? await Net.json(URL(string: crewURL + "/rows")!, as: R.self))?.rows ?? []
+            let hot = rows.filter { $0.kind == "row" || $0.kind == "top10" }.flatMap(\.items)
+            async let a = Cinemeta.shared.catalog(.movie)
+            async let b = Cinemeta.shared.catalog(.series)
+            let (m, t) = ((try? await a) ?? [], (try? await b) ?? [])
+            var mix: [MetaPreview] = []
+            for i in 0..<max(m.count, t.count) { if i < m.count { mix.append(m[i]) }; if i < t.count { mix.append(t[i]) } }
+            var seen = Set<String>()
+            // (a little shuffled within what's hot, so it isn't the same order every visit)
+            pool = (hot.shuffled() + mix.prefix(40).shuffled() + mix.dropFirst(40)).filter { $0.id.hasPrefix("tt") && seen.insert($0.id).inserted }
+        }
+        var added = 0
+        for m in pool where !tried.contains(m.id) {
+            tried.insert(m.id)
+            guard await Clips.shared.url(for: m) != nil else { continue }
+            items.append(m)
             if current == nil { current = m.id }
-            if items.count - have.count >= 12 { break }
+            added += 1
+            if added >= 6 { break }
         }
     }
 }
 
-/// One clip: the scene, whole, over a soft wash of the title's art.
+/// One clip: the scene filling the screen, the title's logo and what to do with it.
 struct ReelPage: View {
     let meta: MetaPreview
     let active: Bool
@@ -100,19 +120,24 @@ struct ReelPage: View {
 
     var body: some View {
         ZStack {
-            // the art, blurred, fills what the scene doesn't
-            Color.clear.overlay { Art(url: meta.posterURL).blur(radius: 40).overlay(Color.black.opacity(0.55)) }.clipped()
-            ZStack {
-                Art(url: meta.backdropURL, mode: .fit, fallback: meta.posterURL)
-                if let url {
-                    LoopingVideo(url: url, active: active, playing: $playing, muted: !sound.on, fill: false)
-                        .opacity(playing ? 1 : 0)
-                        .animation(.easeInOut(duration: 0.4), value: playing)
+            // the scene fills the whole screen (cropped at the sides), its art until it starts
+            Color.black.overlay {
+                ZStack {
+                    Art(url: meta.backdropURL, fallback: meta.posterURL)
+                    if let url {
+                        LoopingVideo(url: url, active: active, playing: $playing, muted: !sound.on)
+                            .opacity(playing ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.4), value: playing)
+                    }
                 }
             }
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .frame(maxWidth: .infinity)
+            .clipped()
+            .contentShape(Rectangle())
             .onTapGesture { sound.on.toggle() }
+            // (so the words read on any frame)
+            LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0), .init(color: .clear, location: 0.2), .init(color: .clear, location: 0.5), .init(color: .black.opacity(0.85), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 12) {
                 Spacer()
