@@ -103,7 +103,7 @@ struct ReelPage: View {
             // the art, blurred, fills what the scene doesn't
             Color.clear.overlay { Art(url: meta.posterURL).blur(radius: 40).overlay(Color.black.opacity(0.55)) }.clipped()
             ZStack {
-                Art(url: meta.backdropURL, fallback: meta.posterURL, mode: .fit)
+                Art(url: meta.backdropURL, mode: .fit, fallback: meta.posterURL)
                 if let url {
                     LoopingVideo(url: url, active: active, playing: $playing, muted: !sound.on, fill: false)
                         .opacity(playing ? 1 : 0)
