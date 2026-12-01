@@ -1490,6 +1490,7 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private func showChrome() {
+        guard clipPanel == nil else { return }
         chromeVisible = true
         set("sub-pos", "74") // clear of the scrubber and the buttons
         UIView.animate(withDuration: 0.25) { self.chrome.alpha = 1 }
@@ -1773,6 +1774,9 @@ private final class ClipPanel: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // (the strip gets its width from the stack: settle that first)
+        subviews.forEach { $0.layoutIfNeeded() }
+        guard track.bounds.width > 1 else { return }
         let a = x(start), b = x(end), h = track.bounds.height
         picked.frame = CGRect(x: a, y: 0, width: max(8, b - a), height: h)
         left.frame = CGRect(x: a - 4, y: 6, width: 8, height: h - 12)
