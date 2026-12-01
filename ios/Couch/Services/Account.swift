@@ -74,14 +74,33 @@ final class Account: NSObject {
             .init(name: "code_challenge_method", value: "S256"), .init(name: "prompt", value: "consent"),
         ]
         let back: URL = try await withCheckedThrowingContinuation { cont in
-            let s = ASWebAuthenticationSession(url: c.url!, callbackURLScheme: "couch") { url, err in
-                if let url { cont.resume(returning: url) } else { cont.resume(throwing: err ?? CouchError.message("sign-in was cancelled")) }
+            // (answered once: by the sign-in sheet, or by the Discord app
+            // handing the answer straight to couch)
+            authWaiting = cont
+            let s = ASWebAuthenticationSession(url: c.url!, callbackURLScheme: "couch") { [weak self] url, err in
+                Task { @MainActor in
+                    guard let self, let w = self.authWaiting else { return }
+                    if let url {
+                        self.authWaiting = nil
+                        w.resume(returning: url)
+                    } else {
+                        // the sheet closed. With the Discord app installed the
+                        // answer comes to couch as a link a moment later: wait for it
+                        try? await Task.sleep(for: .seconds(self.authLeft ? 90 : 1.5))
+                        guard let w = self.authWaiting else { return }
+                        self.authWaiting = nil
+                        w.resume(throwing: err ?? CouchError.message("sign-in was cancelled"))
+                    }
+                }
             }
             s.presentationContextProvider = self
             s.prefersEphemeralWebBrowserSession = false
             liveAuth = s
+            authLeft = false
             s.start()
         }
+        liveAuth?.cancel()
+        liveAuth = nil
         let q = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard q.first(where: { $0.name == "state" })?.value == state, let code = q.first(where: { $0.name == "code" })?.value else {
             throw CouchError.message("Discord didn't finish the sign-in")
@@ -92,6 +111,19 @@ final class Account: NSObject {
         try await crewLogin(with: tok)
         // already have a couch account (Apple): the two become one person
         if Keychain.get("couch.account") != nil { await link() }
+    }
+
+    /// the Discord sign-in in progress, waiting for its answer
+    private var authWaiting: CheckedContinuation<URL, Error>?
+    /// couch went to the background during it (the Discord app took over)
+    private var authLeft = false
+    func wentAway() { if authWaiting != nil { authLeft = true } }
+
+    /// couch://auth/discord?code=…: the Discord app finished the sign-in itself.
+    func authReturned(_ url: URL) {
+        guard let w = authWaiting else { return }
+        authWaiting = nil
+        w.resume(returning: url)
     }
 
     func signOut() {

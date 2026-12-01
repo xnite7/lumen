@@ -95,6 +95,9 @@ final class Router {
             paywall = true
         case "list":
             if let id = parts.first ?? url.pathComponents.last, id.count >= 8 { sharedList = SharedListRef(id: id) }
+        case "auth":
+            // the Discord app answering a sign-in itself
+            Account.shared.authReturned(url)
         case "source":
             // a link to add a source (a friend sends it; nothing is added without asking)
             if let u = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value,
@@ -150,7 +153,10 @@ struct RootView: View {
         // the widgets read what the app last wrote: write it again once Pro is
         // known and whenever the app comes forward (else they stay "locked" or stale)
         .onChange(of: Account.shared.pro, initial: true) { _, _ in Library.shared.refreshWidgets() }
-        .onChange(of: phase) { _, p in if p == .active { Library.shared.refreshWidgets() } }
+        .onChange(of: phase) { _, p in
+            if p == .active { Library.shared.refreshWidgets() }
+            if p == .background { Account.shared.wentAway() }
+        }
         .overlay(alignment: .bottom) {
             // above the tab bar: what your other device is playing
             if let d = devices.playingElsewhere {

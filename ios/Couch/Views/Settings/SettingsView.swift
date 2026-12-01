@@ -24,6 +24,17 @@ struct SettingsView: View {
     @State private var cleared = false
     @AppStorage("pref.banner") private var banner = "discord"
 
+    private func accountRow(_ symbol: String, _ title: String, _ sub: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(width: 30).foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.body).foregroundStyle(.white)
+                Text(sub).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
     var body: some View {
         List {
             Section {
@@ -86,26 +97,18 @@ struct SettingsView: View {
                 }
             }
 
+            // one line per account: tap it to link (or, once linked, to refresh it);
+            // swipe a linked one left to unlink
             Section {
+                // couch account (Sign in with Apple)
                 if let c = account.couch {
                     Button { naming = true } label: {
-                        LabeledContent {
-                            Image(systemName: "pencil").foregroundStyle(Theme.dim)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.name).font(.headline).foregroundStyle(.white)
-                                Text(c.handle.map { "@\($0)" } ?? "pick a couch name so friends can add you").font(.caption).foregroundStyle(Theme.dim)
-                            }
-                        }
+                        accountRow("apple.logo", c.name, c.handle.map { "@\($0)" } ?? "Tap to pick a couch name")
                     }
-                    if account.linked { Label("Linked with your Discord", systemImage: "link") }
-                    Toggle("Show friends what I'm watching", isOn: Binding(get: { Crew.shared.share }, set: { Crew.shared.share = $0 }))
-                    Button("Sign out") { Task { await account.signOutCouch() } }
-                    Button("Delete my account", role: .destructive) { deleting = true }
+                    .swipeActions(edge: .trailing) {
+                        Button("Sign out") { Task { await account.signOutCouch() } }.tint(.gray)
+                    }
                 } else {
-                    if account.discord != nil {
-                        Button { naming = true } label: { Label("Your couch name (for friends)", systemImage: "at") }
-                    }
                     SignInWithAppleButton(.signIn) { req in
                         req.requestedScopes = [.fullName]
                     } onCompletion: { result in
@@ -127,28 +130,98 @@ struct SettingsView: View {
                     .frame(height: 46)
                     .listRowInsets(EdgeInsets())
                 }
-            } header: {
-                Text("couch account")
-            } footer: {
-                Text("Optional. For friends and the game's leaderboard. couch keeps a name and a couch name, nothing else from Apple. With Discord too, they're linked into one.")
-            }
 
-            Section {
+                // Discord
                 if let d = account.discord {
-                    HStack(spacing: 12) {
-                        AsyncImage(url: d.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Color(white: 0.2) }
-                            .frame(width: 40, height: 40)
-                            .clipShape(Circle())
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(d.name).font(.headline)
-                            Text(d.coucher ? "coucher" : "not a coucher yet").font(.caption).foregroundStyle(Theme.dim)
+                    Button { Task { await account.refresh(); HUD.show("checkmark.circle", "Checked your role") } } label: {
+                        HStack(spacing: 12) {
+                            AsyncImage(url: d.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Color(white: 0.2) }
+                                .frame(width: 30, height: 30).clipShape(Circle())
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(d.name).font(.body).foregroundStyle(.white)
+                                Text("Discord · " + (d.coucher ? "coucher" : "not a coucher yet")).font(.caption).foregroundStyle(Theme.dim)
+                            }
+                            Spacer()
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(GameTint.green)
                         }
                     }
-                    if d.coucher {
-                        Toggle("Show the crew what I'm watching", isOn: Binding(get: { Crew.shared.share }, set: { Crew.shared.share = $0 }))
+                    .swipeActions(edge: .trailing) {
+                        Button("Unlink", role: .destructive) { account.signOut() }
                     }
-                    if d.coucher {
-                        Picker("Banner on my page", selection: $banner) {
+                } else {
+                    Button {
+                        signingIn = true
+                        Task {
+                            do { try await account.signIn() } catch {
+                                // (closing the sheet isn't an error worth a pop-up)
+                                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
+                            }
+                            signingIn = false
+                        }
+                    } label: {
+                        HStack {
+                            accountRow("person.crop.circle", "Link Discord", "Couchers in the midnite server get Pro")
+                            if signingIn { ProgressView() }
+                        }
+                    }
+                    .disabled(signingIn)
+                }
+
+                // Simkl
+                if simkl.connected {
+                    Button {
+                        if simkl.needsReconnect {
+                            linking = true
+                            Task {
+                                do { try await simkl.connect() } catch { self.error = error.localizedDescription }
+                                linking = false
+                            }
+                        } else {
+                            Task { await simkl.sync() }
+                        }
+                    } label: {
+                        HStack {
+                            accountRow("list.star", simkl.name.map { "Simkl · \($0)" } ?? "Simkl",
+                                       simkl.needsReconnect ? "Tap to link again" : simkl.waiting > 0 ? "\(simkl.waiting) change\(simkl.waiting == 1 ? "" : "s") waiting · tap to sync" : "Linked · tap to sync")
+                            if simkl.syncing || linking { ProgressView() } else {
+                                Image(systemName: simkl.needsReconnect ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                    .foregroundStyle(simkl.needsReconnect ? GameTint.gold : GameTint.green)
+                            }
+                        }
+                    }
+                    .disabled(simkl.syncing || linking)
+                    .swipeActions(edge: .trailing) {
+                        Button("Unlink", role: .destructive) { simkl.disconnect() }
+                    }
+                } else {
+                    Button {
+                        linking = true
+                        Task {
+                            do { try await simkl.connect() } catch {
+                                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
+                            }
+                            linking = false
+                        }
+                    } label: {
+                        HStack {
+                            accountRow("list.star", "Link Simkl", "Keeps your watchlist and history in step everywhere")
+                            if linking { ProgressView() }
+                        }
+                    }
+                    .disabled(linking)
+                }
+            } header: {
+                Text("Accounts")
+            } footer: {
+                Text("All optional. Swipe a linked account left to unlink it.")
+            }
+
+            // what others see of you
+            if account.isPerson {
+                Section("Your page") {
+                    Toggle("Show what I'm watching", isOn: Binding(get: { Crew.shared.share }, set: { Crew.shared.share = $0 }))
+                    if account.discord?.coucher == true {
+                        Picker("Banner", selection: $banner) {
                             Text("Discord banner").tag("discord")
                             Text("My top-rated title").tag("top")
                         }
@@ -156,75 +229,15 @@ struct SettingsView: View {
                             Task { if await Crew.shared.setBanner(v) { HUD.show("photo.fill", v == "top" ? "Your top-rated title is your banner" : "Your Discord banner is your banner") } else { HUD.show("wifi.slash", "couldn't save that") } }
                         }
                     }
-                    Button("Check my role again") { Task { await account.refresh() } }
-                    Button("Sign out", role: .destructive) { account.signOut() }
-                } else {
-                    Button {
-                        signingIn = true
-                        Task {
-                            do { try await account.signIn() } catch { self.error = error.localizedDescription }
-                            signingIn = false
-                        }
-                    } label: {
-                        HStack {
-                            Label("Sign in with Discord", systemImage: "person.crop.circle")
-                            if signingIn { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(signingIn)
                 }
-            } header: {
-                Text("midnite")
-            } footer: {
-                Text("Optional. Couchers in the midnite Discord server get Pro included.")
-            }
-
-            Section {
-                if simkl.connected {
-                    LabeledContent {
-                        if simkl.syncing { ProgressView() } else { Image(systemName: "checkmark.circle.fill") }
-                    } label: {
-                        Label(simkl.name.map { "Linked as \($0)" } ?? "Linked", systemImage: "list.star")
-                    }
-                    Button("Sync now") { Task { await simkl.sync() } }.disabled(simkl.syncing)
-                    if simkl.needsReconnect {
-                        Label("Simkl needs you to link again", systemImage: "exclamationmark.triangle")
-                        Button("Link again") {
-                            linking = true
-                            Task {
-                                do { try await simkl.connect() } catch { self.error = error.localizedDescription }
-                                linking = false
-                            }
-                        }
-                        .disabled(linking)
-                    } else if simkl.waiting > 0 {
-                        Label("\(simkl.waiting) change\(simkl.waiting == 1 ? "" : "s") waiting to reach Simkl", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    Button("Unlink Simkl", role: .destructive) { simkl.disconnect() }
-                } else {
-                    Button {
-                        linking = true
-                        Task {
-                            do { try await simkl.connect() } catch { self.error = error.localizedDescription }
-                            linking = false
-                        }
-                    } label: {
-                        HStack {
-                            Label("Link Simkl", systemImage: "list.star")
-                            if linking { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(linking)
-                }
-            } header: {
-                Text("Simkl")
-            } footer: {
-                Text("Recommended. Your watchlist and what you've watched stay the same on every couch. Your Discord and Simkl links are kept in iCloud Keychain, so they follow your Apple ID to your other devices.")
             }
 
             Section {
                 Link(destination: URL(string: "\(crewURL)/privacy")!) { Label("Privacy Policy", systemImage: "hand.raised") }
                 Link(destination: URL(string: "\(crewURL)/terms")!) { Label("Terms", systemImage: "doc.text") }
+                if account.couch != nil {
+                    Button("Delete my couch account", role: .destructive) { deleting = true }
+                }
                 Button(cleared ? "Cleared" : "Clear cached pictures and data") {
                     URLCache.shared.removeAllCachedResponses()
                     cleared = true
