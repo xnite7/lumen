@@ -20,16 +20,20 @@ struct LibraryView: View {
                 if !fw.isEmpty { WatchingNowRow(members: fw, title: "Friends watching now") }
                 if !crew.watching.isEmpty { WatchingNowRow(members: crew.watching) }
                 if !crew.parties.isEmpty { PartiesSection(parties: crew.parties) }
-                if !people.isEmpty {
-                    Shelf(title: "The crew") {
-                        ForEach(people) { p in
+                // your crew: everyone with the couchers' role (when you have it too) and your friends, as one
+                let mine: [CrewPerson] = people + friends.friends.filter { f in !people.contains { $0.id == f.id } }.map { CrewPerson(id: $0.id, name: $0.name, avatar: $0.avatar) }
+                if !mine.isEmpty {
+                    Shelf(title: "Your crew") {
+                        ForEach(mine) { p in
                             NavigationLink(value: Page.member(p)) {
                                 VStack(spacing: 6) {
                                     AsyncImage(url: p.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
                                         Circle().fill(Color(white: 0.2)).overlay(Text(String(p.name.prefix(1)).uppercased()).font(.title3.weight(.bold)))
                                     }
                                     .frame(width: 64, height: 64).clipShape(Circle())
-                                    .overlay { if crew.watching.contains(where: { $0.id == p.id }) { Circle().strokeBorder(GameTint.green, lineWidth: 2.5) } }
+                                    .overlay {
+                                        if crew.watching.contains(where: { $0.id == p.id }) || friends.watching.contains(where: { $0.id == p.id }) { Circle().strokeBorder(GameTint.green, lineWidth: 2.5) }
+                                    }
                                     Text(p.name).font(.caption.weight(.semibold)).lineLimit(1).frame(width: 76)
                                 }
                             }

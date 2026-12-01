@@ -1776,6 +1776,15 @@ export class Crew {
       };
       const cmds = prev?.cmds ?? [];
       mine.set(id, d);
+      // one place at a time: something starting here stops what your other devices play
+      // (so nobody joins you on a film you've left for another)
+      if (d.playing && (!prev?.playing || (prev.playing.videoId ?? prev.playing.metaId) !== (d.playing.videoId ?? d.playing.metaId))) {
+        for (const [k, v] of mine) {
+          if (k === id || !v.playing || Date.now() - v.at > 60_000) continue;
+          // (the same film on both for a moment is a hand-over, which stops the old one itself)
+          if (!v.cmds.some((c) => c.cmd === "stop" && Date.now() - c.at < 10_000)) v.cmds.push({ cmd: "stop", from: id, at: Date.now() });
+        }
+      }
       await this.livePlaying(who.id, id, d.name, d.kind, prev?.playing, d.playing).catch(() => {});
       // gone quiet for a minute: not online anymore
       for (const [k, v] of mine) if (Date.now() - v.at > 60_000) mine.delete(k);

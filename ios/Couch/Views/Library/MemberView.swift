@@ -150,6 +150,8 @@ struct MemberView: View {
         .topFade()
         .task {
             page = await Crew.shared.page(person)
+            // (a friend from outside the Discord server: the page is their name and the lists they made public)
+            if page == nil, !person.id.allSatisfy(\.isNumber) { page = MemberPage(name: person.name, avatar: person.avatar) }
             failed = page == nil
             if person.id != Account.shared.discord?.id, let mine = await Crew.shared.myTaste(), let theirs = page?.taste {
                 withAnimation(.spring(duration: 0.5)) { match = mine.match(theirs) }
