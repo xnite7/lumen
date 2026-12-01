@@ -12,6 +12,9 @@ final class ClipSound {
     var on = false
     /// a clip is on screen and running (the speaker button shows)
     var live = 0
+    /// the one clip that may play: the last one to come on screen. Any other
+    /// (the page underneath, another tab) holds still, so two never play at once.
+    var owner: UUID?
 }
 
 /// The speaker on a clip: sound on or off, for every clip until you change it.
@@ -44,23 +47,34 @@ struct ClipBackdrop: View {
     @State private var playing = false
     @State private var sound = ClipSound.shared
     @State private var counted = false
+    @State private var me = UUID()
+    @State private var shown = false
+    @State private var playback = Playback.shared
+    /// plays only while it's the page in front, and never under the player
+    private var on: Bool { active && shown && sound.owner == me && !playback.isOpen }
 
     var body: some View {
         ZStack {
             Art(url: meta.backdropURL, fallback: meta.posterURL)
             if let url {
-                LoopingVideo(url: url, active: active, playing: $playing, muted: !sound.on)
+                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on)
                     .opacity(playing ? 1 : 0)
                     .animation(.easeInOut(duration: 0.8), value: playing)
             }
         }
+        .onAppear { shown = true; sound.owner = me }
+        .onChange(of: active) { _, a in if a, shown { sound.owner = me } }
         // (tells the speaker button there's a clip running)
-        .onChange(of: playing && active) { _, on in
-            guard on != counted else { return }
-            counted = on
-            sound.live += on ? 1 : -1
+        .onChange(of: playing && on) { _, now in
+            guard now != counted else { return }
+            counted = now
+            sound.live += now ? 1 : -1
         }
-        .onDisappear { if counted { counted = false; sound.live -= 1 } }
+        .onDisappear {
+            shown = false
+            if sound.owner == me { sound.owner = nil }
+            if counted { counted = false; sound.live -= 1 }
+        }
         .task(id: meta.id) {
             playing = false
             url = nil

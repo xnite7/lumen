@@ -33,7 +33,7 @@ struct ClipsFeedView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(spacing: 0) {
                         ForEach(items) { m in
-                            ReelPage(meta: m, active: current == m.id && router.tab == .play && router.clips.isEmpty)
+                            ReelPage(meta: m, active: current == m.id && router.tab == .play && router.clips.isEmpty && !Playback.shared.isOpen && !router.searching)
                                 .containerRelativeFrame([.horizontal, .vertical])
                                 .id(m.id)
                         }
