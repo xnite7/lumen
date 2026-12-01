@@ -20,6 +20,7 @@ struct SettingsView: View {
     @AppStorage("pref.subsOn") private var subsOn = true
     @AppStorage("pref.previews") private var previews = true
     @AppStorage("pref.maxQuality") private var maxQuality = "any"
+    @AppStorage("pref.autoPip") private var autoPip = true
     @State private var cleared = false
     @AppStorage("pref.banner") private var banner = "discord"
 
@@ -41,6 +42,7 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Play the next episode by itself", isOn: $autoplayNext)
+                Toggle("Picture in Picture when you leave", isOn: $autoPip)
                 Picker("Skip buttons jump", selection: $skip) {
                     Text("10 seconds").tag(10)
                     Text("15 seconds").tag(15)
@@ -54,7 +56,7 @@ struct SettingsView: View {
             } header: {
                 Text("Playback")
             } footer: {
-                Text("A lower quality starts faster and uses less data. If nothing fits, couch plays what there is.")
+                Text("A lower quality starts faster and uses less data. If nothing fits, couch plays what there is. Picture in Picture when you leave: swipe out of a film and it keeps playing in a corner (the picture tops out at 1080p; HDR films float from the player's button instead).")
             }
 
             Section("Languages") {

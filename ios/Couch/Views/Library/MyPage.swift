@@ -8,6 +8,7 @@ struct MyPage: View {
     @State private var friends = Friends.shared
     @State private var lib = Library.shared
     @State private var history = History.shared
+    @State private var clipbook = Clipbook.shared
     @State private var naming = false
     @State private var wrapped = false
 
@@ -49,6 +50,27 @@ struct MyPage: View {
                     tile("~\(Int((Double(mins) / 60).rounded()))", "hours", GameTint.flame)
                     tile("\(lib.myList.count)", "on My List", GameTint.green)
                     tile("\(friends.friends.count)", friends.friends.count == 1 ? "friend" : "friends", GameTint.violet)
+                }
+
+                if !clipbook.clips.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Your clips").font(.rowTitle)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 10) {
+                                ForEach(clipbook.clips) { c in
+                                    Button { clipbook.play(c) } label: { ClipCard(clip: c) }
+                                        .buttonStyle(PressScale())
+                                        .foregroundStyle(.white)
+                                        .contextMenu {
+                                            if let l = c.link { ShareLink(item: l) { Label("Share", systemImage: "square.and.arrow.up") } }
+                                            NavigationLink(value: c.meta) { Label("Go to title", systemImage: "info.circle") }
+                                            Button(role: .destructive) { withAnimation(.snappy) { clipbook.remove(c) } } label: { Label("Delete clip", systemImage: "trash") }
+                                        }
+                                }
+                            }
+                        }
+                        .scrollClipDisabled()
+                    }
                 }
 
                 VStack(spacing: 10) {
@@ -114,5 +136,34 @@ struct MyPage: View {
                     .fill(LinearGradient(colors: [GameTint.violet.opacity(0.25), GameTint.gold.opacity(0.12)], startPoint: .leading, endPoint: .trailing))
             }
         }
+    }
+}
+
+/// A clip you kept: the title's wide art, where it starts and how long it runs.
+struct ClipCard: View {
+    let clip: SavedClip
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ZStack(alignment: .bottomLeading) {
+                Color.clear.frame(width: 210, height: 118)
+                    .overlay { Art(url: clip.meta.backdropURL, fallback: clip.meta.posterURL) }
+                    .clipped()
+                    .footBlur(0.45, darken: 0.35)
+                SmallLogo(meta: clip.meta, maxWidth: 92, maxHeight: 32).padding(9)
+                Label("\(clip.length)s", systemImage: "scissors")
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 7).frame(height: 22)
+                    .glass(Capsule())
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+            Text([clip.code, clip.clock].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(Theme.dim).lineLimit(1).monospacedDigit()
+        }
+        .frame(width: 210, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Clip from \(clip.meta.name)")
     }
 }

@@ -1,0 +1,66 @@
+// Clips: moments you kept from the player's Clip panel. A clip is a place in
+// a film or an episode (where it starts and ends), not a video file: playing
+// one opens that title at that spot from your own sources, and sharing one
+// sends a link to it.
+
+import Foundation
+import Observation
+
+struct SavedClip: Codable, Hashable, Identifiable {
+    var id: String
+    var meta: MetaPreview
+    var videoId: String
+    /// "S2 · E5" (nil for a film)
+    var code: String?
+    var episodeTitle: String?
+    var start: Double
+    var end: Double
+    var made: Date
+
+    var length: Int { max(1, Int((end - start).rounded())) }
+    var clock: String {
+        let t = Int(start)
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
+    var link: URL? {
+        var q = URLComponents()
+        q.queryItems = [.init(name: "n", value: meta.name), .init(name: "at", value: String(Int(start)))]
+        guard let safe = videoId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+        return URL(string: "\(crewURL)/t/\(meta.type.rawValue)/\(safe)\(q.string ?? "")")
+    }
+}
+
+@MainActor @Observable
+final class Clipbook {
+    static let shared = Clipbook()
+    private(set) var clips: [SavedClip] = []
+    private let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("clips.json")
+
+    private init() {
+        if let d = try? Data(contentsOf: url), let c = try? JSONDecoder().decode([SavedClip].self, from: d) { clips = c }
+    }
+
+    private func save() {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let d = try? JSONEncoder().encode(clips) { try? d.write(to: url, options: .atomic) }
+    }
+
+    func keep(_ c: SavedClip) {
+        clips.insert(c, at: 0)
+        if clips.count > 200 { clips.removeLast(clips.count - 200) }
+        save()
+    }
+
+    func remove(_ c: SavedClip) {
+        clips.removeAll { $0.id == c.id }
+        save()
+    }
+
+    /// Open that title at the clip's start.
+    func play(_ c: SavedClip) {
+        Task {
+            guard let m = try? await Cinemeta.shared.meta(c.meta.type, c.meta.id) else { return }
+            await Playback.shared.play(m, episode: m.videos?.first { $0.id == c.videoId }, from: c.start)
+        }
+    }
+}

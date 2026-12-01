@@ -16,6 +16,8 @@ enum Prefs {
     static var previews: Bool { d.object(forKey: "pref.previews") as? Bool ?? true }
     /// "any", "1080" or "720": the most a stream may be
     static var maxQuality: String { d.string(forKey: "pref.maxQuality") ?? "any" }
+    /// the player is ready to float (Picture in Picture) from the first frame, so leaving the app floats it
+    static var autoPip: Bool { d.object(forKey: "pref.autoPip") as? Bool ?? true }
 
     static let languages: [(String, String)] = [
         ("", "Phone's language"), ("eng", "English"), ("ara", "Arabic"), ("fre", "French"), ("spa", "Spanish"), ("ger", "German"),

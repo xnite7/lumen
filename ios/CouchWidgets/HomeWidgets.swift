@@ -43,38 +43,82 @@ private func link(_ item: WidgetItem) -> URL {
     URL(string: "couch://title/\(item.type)/\(item.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.id)")!
 }
 
-/// One backdrop card with the title and a progress line.
+/// A title's picture, edge to edge, with its name and how far in you are
+/// along the foot. `hero`: the big one (larger type, a play mark).
 struct Card: View {
     let item: WidgetItem
-    var big = false
+    var hero = false
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
+            Color(white: 0.1)
             if let ui = image(item) {
-                Image(uiImage: ui).resizable().scaledToFill()
-            } else {
-                Color(white: 0.12)
+                // (the overlay keeps a wide picture from widening the card)
+                Color.clear.overlay { Image(uiImage: ui).resizable().scaledToFill() }.clipped()
             }
-            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(big ? .headline : .caption.weight(.semibold)).lineLimit(1)
+            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.55), location: 0.7), .init(color: .black.opacity(0.9), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: hero ? 4 : 2) {
+                Text(item.title)
+                    .font(hero ? .subheadline.weight(.bold) : .caption.weight(.semibold))
+                    .lineLimit(hero ? 2 : 1)
+                    .minimumScaleFactor(0.85)
                 if !item.subtitle.isEmpty {
-                    Text(item.subtitle).font(.caption2).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    Text(item.subtitle).font(.caption2).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
                 }
                 if item.progress > 0 {
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.25))
-                            Capsule().fill(.white).frame(width: g.size.width * item.progress)
+                            Capsule().fill(.white.opacity(0.28))
+                            Capsule().fill(.white).frame(width: max(3, g.size.width * min(1, item.progress)))
+                        }
+                    }
+                    .frame(height: 3)
+                    .padding(.top, 2)
+                }
+            }
+            .padding(hero ? 12 : 9)
+            if hero {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 26, height: 26)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .padding(10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+/// A line in the big widget: a small picture, the name, how far in.
+struct RowCard: View {
+    let item: WidgetItem
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Color(white: 0.14)
+                if let ui = image(item) { Color.clear.overlay { Image(uiImage: ui).resizable().scaledToFill() }.clipped() }
+            }
+            .frame(width: 84, height: 48)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
+                if !item.subtitle.isEmpty { Text(item.subtitle).font(.caption2).foregroundStyle(.white.opacity(0.65)).lineLimit(1) }
+                if item.progress > 0 {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.22))
+                            Capsule().fill(.white).frame(width: max(3, g.size.width * min(1, item.progress)))
                         }
                     }
                     .frame(height: 3)
                 }
             }
-            .padding(big ? 12 : 8)
+            Spacer(minLength: 0)
         }
         .foregroundStyle(.white)
-        .clipShape(RoundedRectangle(cornerRadius: big ? 0 : 10, style: .continuous))
     }
 }
 
@@ -115,17 +159,29 @@ struct ListWidgetView: View {
             } else {
                 switch family {
                 case .systemSmall:
-                    Card(item: items[0], big: true).widgetURL(link(items[0]))
+                    // the one you're on, edge to edge
+                    Card(item: items[0], hero: true).widgetURL(link(items[0]))
                 case .systemMedium:
-                    HStack(spacing: 8) {
-                        ForEach(items.prefix(2)) { i in Link(destination: link(i)) { Card(item: i) } }
+                    // the one you're on, big, and the next one beside it
+                    HStack(spacing: 0) {
+                        Link(destination: link(items[0])) { Card(item: items[0], hero: true) }
+                        if items.count > 1 {
+                            Link(destination: link(items[1])) { Card(item: items[1]) }
+                                .frame(width: 124)
+                                .overlay(alignment: .leading) { Rectangle().fill(.black).frame(width: 2) }
+                        }
                     }
-                    .padding(10)
                 default:
-                    VStack(spacing: 8) {
-                        ForEach(items.prefix(3)) { i in Link(destination: link(i)) { Card(item: i) } }
+                    // the one you're on across the top, the rest as lines
+                    VStack(spacing: 0) {
+                        Link(destination: link(items[0])) { Card(item: items[0], hero: true) }
+                        if items.count > 1 {
+                            VStack(spacing: 10) {
+                                ForEach(items.dropFirst().prefix(2)) { i in Link(destination: link(i)) { RowCard(item: i) } }
+                            }
+                            .padding(12)
+                        }
                     }
-                    .padding(10)
                 }
             }
         }

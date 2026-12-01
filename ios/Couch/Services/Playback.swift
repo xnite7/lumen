@@ -113,6 +113,7 @@ final class Playback {
         c["subLangs"] = (Prefs.subs.isEmpty ? [] : [Prefs.subs]) + langs + ["eng"]
         if !Prefs.subsOn { c["subsOff"] = true }
         c["skip"] = Prefs.skip
+        c["autoPip"] = Prefs.autoPip
         // nothing follows (a film, or the last episode out): "watch next" at the credits
         if ep.map({ m.after($0.id) == nil }) ?? true, !nextUp.isEmpty {
             c["watchNext"] = nextUp.map { ["id": $0.id, "type": $0.type.rawValue, "title": $0.name, "poster": $0.posterURL?.absoluteString ?? ""] }
@@ -209,6 +210,11 @@ final class Playback {
                     NotificationCenter.default.post(name: .init("couch.player.failed"), object: nil, userInfo: ["message": p])
                 }
             }
+        }
+        on("couch.player.clip") { [weak self] u in
+            guard let self, let m = self.meta, let a = u["start"] as? Double, let b = u["end"] as? Double else { return }
+            Clipbook.shared.keep(SavedClip(id: UUID().uuidString, meta: m.preview, videoId: self.episode?.id ?? m.id, code: self.episode?.code,
+                                           episodeTitle: self.episode?.label, start: a, end: b, made: .now))
         }
         on("couch.player.next") { [weak self] _ in
             guard let self, let m = self.meta, let ep = self.episode, let n = m.after(ep.id) else { return }

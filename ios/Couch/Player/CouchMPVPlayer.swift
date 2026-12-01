@@ -33,6 +33,8 @@ private enum Note {
     static let control = Notification.Name("couch.player.control")
     /// { id, type }: a title picked from "watch next" at the credits
     static let pick = Notification.Name("couch.player.pick")
+    /// { start, end }: a moment kept from the Clip panel
+    static let clip = Notification.Name("couch.player.clip")
 }
 
 /// couch's colours (match the app's tokens)
@@ -131,7 +133,11 @@ final class CouchMPVPlayer: UIViewController {
     /// the floating picture's clock: where the film is, running or stopped
     private var pipClock: CMTimebase?
     private var pipFrames = 0
+    /// drawn the floatable way for the whole film (not just while floating)
+    private var pipAuto = false
     private let clipButton = UIButton(type: .system)
+    private var clipPanel: ClipPanel?
+    private var clipFrom: Double = 0
     private let brightness = UISlider()
     private let brightnessBox = UIView()
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -195,6 +201,7 @@ final class CouchMPVPlayer: UIViewController {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         metalLayer.frame = view.bounds
+        pipLayer?.frame = view.bounds
         // the swapchain must follow the view, or portrait comes out squashed
         // into the old landscape size
         let scale = metalLayer.contentsScale
@@ -211,7 +218,7 @@ final class CouchMPVPlayer: UIViewController {
             if !first {
                 resizeWork?.cancel()
                 let w = DispatchWorkItem { [weak self] in
-                    guard let self = self, self.mpv != nil, self.hadVideo else { return }
+                    guard let self = self, self.mpv != nil, self.hadVideo, self.pipCtx == nil else { return }
                     self.set("vid", "no")
                     self.set("vid", "auto")
                 }
@@ -406,6 +413,8 @@ final class CouchMPVPlayer: UIViewController {
                         self.buffering = false
                         self.updateSpinner()
                         self.rebuildMenus()
+                        // ready to float from the start, so leaving the app just works
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.pipReadyIfWanted() }
                     }
                 case MPV_EVENT_SHUTDOWN:
                     return
@@ -639,8 +648,10 @@ final class CouchMPVPlayer: UIViewController {
         if (g.scale > 1.1 && !fill) || (g.scale < 0.9 && fill) { toggleFill() }
     }
 
+    /// A swipe down never quits the film (the X does). If the picture can
+    /// float, that's what it does.
     @objc private func swipedDown() {
-        close()
+        if let c = pipController, pipCtx != nil, !c.isPictureInPictureActive, c.isPictureInPicturePossible { c.startPictureInPicture() }
     }
 
     // MARK: new episode in the same player
@@ -719,13 +730,37 @@ final class CouchMPVPlayer: UIViewController {
     /// Into Picture in Picture. mpv's Metal picture can't be floated by the
     /// system, so for as long as it floats mpv draws on the CPU instead, at
     /// a small size, into a sample-buffer layer (subtitles included).
+    /// Settings → "Picture in Picture when you leave": the picture is drawn
+    /// the floatable way from the first frame. Not for HDR films (drawn on
+    /// the CPU their colours would be wrong): those float from the button.
+    private func pipReadyIfWanted() {
+        guard config["autoPip"] as? Bool ?? true, pipCtx == nil, mpv != nil, !closing else { return }
+        let gamma = getString("video-params/gamma") ?? ""
+        guard gamma != "pq", gamma != "hlg" else { return }
+        enterPip(float: false)
+    }
+
     @objc private func pipTapped() {
-        guard AVPictureInPictureController.isPictureInPictureSupported(), let ctx = mpv, pipCtx == nil, hadVideo else { return }
         haptic(.light)
+        // already drawn the floatable way: float it
+        if let c = pipController, pipCtx != nil {
+            if !c.isPictureInPictureActive { c.startPictureInPicture() }
+            return
+        }
+        enterPip(float: true)
+    }
+
+    /// `float`: go into Picture in Picture now (the button). Otherwise only
+    /// get ready, at full quality, so leaving the app floats it.
+    private func enterPip(float: Bool) {
+        guard AVPictureInPictureController.isPictureInPictureSupported(), let ctx = mpv, pipCtx == nil, hadVideo else { return }
         let w = getInt("dwidth"), h = getInt("dheight")
         let aspect = w > 0 && h > 0 ? Double(w) / Double(h) : 16.0 / 9
-        pipH = 480
+        // small when it only floats; the film's own height (up to 1080) when it's also the full picture
+        pipH = float ? 480 : min(1080, max(480, h > 0 ? h : 720))
+        pipH -= pipH % 2
         pipW = max(2, Int((Double(pipH) * aspect / 2).rounded()) * 2)
+        pipAuto = !float
 
         var made: OpaquePointer?
         var params = [mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: UnsafeMutableRawPointer(pipAPI)),
@@ -764,7 +799,7 @@ final class CouchMPVPlayer: UIViewController {
         // (while it's ready, leaving the app floats it too)
         c.canStartPictureInPictureAutomaticallyFromInline = true
         pipController = c
-        pipWanted = true
+        pipWanted = float
         pipWatch = c.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] c, _ in
             DispatchQueue.main.async {
                 guard let self, self.pipWanted, c.isPictureInPicturePossible else { return }
@@ -772,6 +807,7 @@ final class CouchMPVPlayer: UIViewController {
                 c.startPictureInPicture()
             }
         }
+        guard float else { return }
         // it never became possible (no frame came): back to the full picture
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self, self.pipWanted else { return }
@@ -820,7 +856,7 @@ final class CouchMPVPlayer: UIViewController {
         layer.enqueue(sb)
         // the button means "float it now": ask again once there's a picture to float
         pipFrames += 1
-        if pipFrames == 2 || pipFrames == 12 || pipFrames == 40 {
+        if !pipAuto, pipFrames == 2 || pipFrames == 12 || pipFrames == 40 {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let c = self.pipController, self.pipCtx != nil, !c.isPictureInPictureActive else { return }
                 c.startPictureInPicture()
@@ -842,7 +878,9 @@ final class CouchMPVPlayer: UIViewController {
         // the whole film, so there's a real progress line (not "LIVE")
         duration > 1 ? CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 600)) : CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
     }
-    fileprivate func pipDidEnd() { endPiP() }
+    /// Back from floating. Drawn the floatable way all along: nothing to
+    /// switch (no stall). Floated from the button: back to the Metal picture.
+    fileprivate func pipDidEnd() { if pipAuto { showChrome() } else { endPiP() } }
     fileprivate var pipIsPaused: Bool { paused }
     fileprivate func pipSetPlaying(_ on: Bool) { if paused == on { togglePause() } }
     fileprivate func pipSkip(_ by: Double) { if by.isFinite { command(["seek", String(Int(by)), "relative"]) } }
@@ -875,16 +913,49 @@ final class CouchMPVPlayer: UIViewController {
         showChrome()
     }
 
-    /// Clip: share this moment. What goes out is a link to this spot (the
-    /// title, the episode and the time), which opens couch right there for
-    /// whoever gets it; no video leaves the phone.
+    /// Clip: a panel to pick where the moment starts and ends (a minute and a
+    /// half at most), then keep it with your clips or share it.
     @objc private func clipTapped() {
-        guard let id = config["shareId"] as? String, let type = config["shareType"] as? String,
-              let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return }
+        guard clipPanel == nil, duration > 5 else { return }
         haptic(.medium)
         if !paused { togglePause() }
         hideTimer?.invalidate()
-        let at = max(0, Int(pos) - 3) // a breath before, so the moment lands
+        clipFrom = pos
+        // a window of two minutes around now; the clip starts as the last 20 seconds
+        let lo = max(0, pos - 90), hi = min(duration, pos + 30)
+        let panel = ClipPanel(window: lo ... hi, start: max(lo, pos - 20), end: pos, format: Self.fmt)
+        panel.onMove = { [weak self] t in self?.command(["seek", String(format: "%.2f", t), "absolute+exact"]) }
+        panel.onDone = { [weak self] what, a, b in self?.clipDone(what, a, b) }
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(panel)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            panel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            panel.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.78),
+            panel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -10),
+        ])
+        clipPanel = panel
+        UIView.animate(withDuration: 0.2) { self.chrome.alpha = 0 }
+        set("sub-pos", "100")
+    }
+
+    private func clipDone(_ what: String, _ a: Double, _ b: Double) {
+        let panel = clipPanel
+        clipPanel = nil
+        UIView.animate(withDuration: 0.2, animations: { panel?.alpha = 0 }) { _ in panel?.removeFromSuperview() }
+        command(["seek", String(format: "%.2f", clipFrom), "absolute"])
+        showChrome()
+        if what == "save" || what == "share" {
+            NotificationCenter.default.post(name: Note.clip, object: nil, userInfo: ["start": a, "end": b])
+            haptic(.rigid)
+        }
+        if what == "share" { shareMoment(at: Int(a)) } else if paused { togglePause() }
+    }
+
+    /// The link to a spot in this film or episode (it opens couch right there).
+    private func shareMoment(at: Int) {
+        guard let id = config["shareId"] as? String, let type = config["shareType"] as? String,
+              let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return }
         var name = URLComponents()
         name.queryItems = [.init(name: "n", value: config["title"] as? String ?? ""), .init(name: "at", value: String(at))]
         guard let link = URL(string: "https://midnite.club/t/\(type)/\(safe)\(name.string ?? "")") else { return }
@@ -1415,6 +1486,7 @@ final class CouchMPVPlayer: UIViewController {
 
     private func showChrome() {
         chromeVisible = true
+        set("sub-pos", "74") // clear of the scrubber and the buttons
         UIView.animate(withDuration: 0.25) { self.chrome.alpha = 1 }
         setNeedsStatusBarAppearanceUpdate()
         scheduleHide()
@@ -1423,6 +1495,7 @@ final class CouchMPVPlayer: UIViewController {
     private func hideChrome() {
         guard errorLabel.isHidden, !scrubbing, !episodesOpen else { return }
         chromeVisible = false
+        set("sub-pos", "100")
         UIView.animate(withDuration: 0.35) { self.chrome.alpha = 0 }
         setNeedsStatusBarAppearanceUpdate()
     }
@@ -1464,7 +1537,7 @@ extension CouchMPVPlayer: UIGestureRecognizerDelegate {
         lastTouch = Date() // any touch = still on the couch
         var v = touch.view
         while let cur = v {
-            if cur is UIControl || cur === episodesPanel { return false }
+            if cur is UIControl || cur === episodesPanel || cur is ClipPanel { return false }
             v = cur.superview
         }
         return true
@@ -1591,5 +1664,131 @@ extension CouchMPVPlayer: AVPictureInPictureControllerDelegate, AVPictureInPictu
     func pictureInPictureController(_ c: AVPictureInPictureController, skipByInterval by: CMTime, completion done: @escaping () -> Void) {
         pipSkip(by.seconds)
         done()
+    }
+}
+
+/// The Clip panel: a strip of the two minutes around now with a start and an
+/// end you drag, and Save / Share / Cancel. Dragging a handle shows that frame.
+private final class ClipPanel: UIView {
+    var onMove: ((Double) -> Void)?
+    /// ("save" | "share" | "cancel", start, end)
+    var onDone: ((String, Double, Double) -> Void)?
+
+    private let window: ClosedRange<Double>
+    private var start: Double
+    private var end: Double
+    private let format: (Double) -> String
+    private let maxLength: Double = 90
+    private let minLength: Double = 3
+    private let track = UIView()
+    private let picked = UIView()
+    private let left = UIView()
+    private let right = UIView()
+    private let label = UILabel()
+    private var dragging: UIView?
+
+    init(window: ClosedRange<Double>, start: Double, end: Double, format: @escaping (Double) -> String) {
+        self.window = window
+        self.start = start
+        self.end = max(end, start + 3)
+        self.format = format
+        super.init(frame: .zero)
+        backgroundColor = UIColor.black.withAlphaComponent(0.72)
+        layer.cornerRadius = 22
+        layer.cornerCurve = .continuous
+
+        let title = UILabel()
+        title.text = "Clip this moment"
+        title.font = .systemFont(ofSize: 15, weight: .bold)
+        title.textColor = .white
+        label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        label.textColor = UIColor.white.withAlphaComponent(0.75)
+        label.textAlignment = .right
+        let head = UIStackView(arrangedSubviews: [title, label])
+        head.axis = .horizontal
+
+        track.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+        track.layer.cornerRadius = 8
+        picked.backgroundColor = UIColor.white.withAlphaComponent(0.32)
+        picked.layer.borderColor = UIColor.white.cgColor
+        picked.layer.borderWidth = 2
+        picked.layer.cornerRadius = 8
+        picked.isUserInteractionEnabled = false
+        for h in [left, right] {
+            h.backgroundColor = .white
+            h.layer.cornerRadius = 4
+            h.isUserInteractionEnabled = false
+        }
+        track.addSubview(picked)
+        track.addSubview(left)
+        track.addSubview(right)
+        track.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
+        func button(_ text: String, _ what: String, filled: Bool) -> UIButton {
+            var c = filled ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
+            c.title = text
+            c.cornerStyle = .capsule
+            c.baseBackgroundColor = filled ? .white : UIColor.white.withAlphaComponent(0.16)
+            c.baseForegroundColor = filled ? .black : .white
+            c.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
+            let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                self.onDone?(what, self.start, self.end)
+            })
+            return b
+        }
+        let spacer = UIView()
+        let buttons = UIStackView(arrangedSubviews: [button("Cancel", "cancel", filled: false), spacer, button("Share", "share", filled: false), button("Save clip", "save", filled: true)])
+        buttons.axis = .horizontal
+        buttons.spacing = 10
+
+        let all = UIStackView(arrangedSubviews: [head, track, buttons])
+        all.axis = .vertical
+        all.spacing = 12
+        all.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(all)
+        NSLayoutConstraint.activate([
+            all.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18), all.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            all.topAnchor.constraint(equalTo: topAnchor, constant: 14), all.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+        ])
+        track.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panned(_:))))
+        accessibilityViewIsModal = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func x(_ t: Double) -> CGFloat {
+        let span = max(1, window.upperBound - window.lowerBound)
+        return CGFloat((t - window.lowerBound) / span) * track.bounds.width
+    }
+    private func time(_ x: CGFloat) -> Double {
+        let span = window.upperBound - window.lowerBound
+        return window.lowerBound + Double(min(1, max(0, x / max(1, track.bounds.width)))) * span
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let a = x(start), b = x(end), h = track.bounds.height
+        picked.frame = CGRect(x: a, y: 0, width: max(8, b - a), height: h)
+        left.frame = CGRect(x: a - 4, y: 6, width: 8, height: h - 12)
+        right.frame = CGRect(x: b - 4, y: 6, width: 8, height: h - 12)
+        label.text = "\(format(start)) – \(format(end))  ·  \(Int((end - start).rounded()))s"
+    }
+
+    @objc private func panned(_ g: UIPanGestureRecognizer) {
+        let px = g.location(in: track).x
+        if g.state == .began { dragging = abs(px - x(start)) <= abs(px - x(end)) ? left : right }
+        guard g.state == .began || g.state == .changed else { dragging = nil; return }
+        let t = time(px)
+        if dragging === left {
+            start = min(max(window.lowerBound, t), end - minLength)
+            if end - start > maxLength { end = start + maxLength }
+            onMove?(start)
+        } else {
+            end = max(min(window.upperBound, t), start + minLength)
+            if end - start > maxLength { start = end - maxLength }
+            onMove?(end)
+        }
+        setNeedsLayout()
     }
 }
