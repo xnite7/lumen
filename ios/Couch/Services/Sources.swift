@@ -136,6 +136,17 @@ final class Sources {
 
     /// The best stream (for "Play" without opening the list): highest quality
     /// from the first source in your order that has any.
+    /// The languages you'd want the sound in: your pick in Settings, the
+    /// phone's language, and English (what most originals are in).
+    static var wantedAudio: [String] {
+        let map = ["en": "eng", "ar": "ara", "fr": "fre", "es": "spa", "de": "ger", "it": "ita", "pt": "por", "ru": "rus", "tr": "tur", "hi": "hin", "ja": "jpn", "ko": "kor", "zh": "chi", "pl": "pol", "uk": "ukr"]
+        var out: [String] = []
+        if !Prefs.audio.isEmpty { out.append(Prefs.audio) }
+        for l in Locale.preferredLanguages.prefix(3) { if let c = map[String(l.prefix(2))] { out.append(c) } }
+        out.append("eng")
+        return out
+    }
+
     func best(_ type: Kind, _ id: String, like previous: Stream? = nil) async -> Stream? {
         var bySource: [String: [Stream]] = [:]
         for await (s, r) in streams(type, id) {
@@ -148,8 +159,14 @@ final class Sources {
             let fits = ordered.filter { !over.contains($0.quality ?? "") }
             if !fits.isEmpty { ordered = fits }
         }
+        // sound you can follow: releases that are only in another language (a
+        // Russian dub, say) are left out unless there's nothing else
+        let wanted = Self.wantedAudio
+        let ok = ordered.filter { $0.suits(wanted) > 0 }
+        if !ok.isEmpty { ordered = ok }
         // same release group as the last episode keeps quality/audio steady
         if let g = previous?.behaviorHints?.bingeGroup, let m = ordered.first(where: { $0.behaviorHints?.bingeGroup == g }) { return m }
-        return ordered.max { $0.rank < $1.rank }
+        // the best picture among those; between equals, the one that says it has your language
+        return ordered.max { ($0.rank, $0.suits(wanted)) < ($1.rank, $1.suits(wanted)) }
     }
 }

@@ -1224,16 +1224,19 @@ final class CouchMPVPlayer: UIViewController {
     private func option(_ b: UIButton, _ symbol: String, _ title: String, action: Selector?) {
         var c = UIButton.Configuration.plain()
         c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
-        c.imagePadding = 8
+        c.imagePadding = 7
         c.title = title
+        c.titleLineBreakMode = .byClipping // one line, never wrapped
         c.baseForegroundColor = .warmWhite
-        c.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 7, bottom: 8, trailing: 7)
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a
-            a.font = .systemFont(ofSize: 15, weight: .semibold)
+            a.font = .systemFont(ofSize: 14, weight: .semibold)
             return a
         }
         b.configuration = c
+        b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        b.setContentHuggingPriority(.required, for: .horizontal)
         b.accessibilityLabel = title
         if let a = action { b.addTarget(self, action: a, for: .touchUpInside) }
     }
@@ -1360,7 +1363,7 @@ final class CouchMPVPlayer: UIViewController {
         [UIView(), clipButton, speedButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
         optionsRow.axis = .horizontal
         optionsRow.alignment = .center
-        optionsRow.spacing = 14
+        optionsRow.spacing = 6
         optionsRow.distribution = .equalSpacing
 
         let bottom = UIStackView(arrangedSubviews: [scrubRow, optionsRow])
@@ -1465,7 +1468,9 @@ final class CouchMPVPlayer: UIViewController {
         let t = c["title"] as? String ?? ""
         let s = c["subtitle"] as? String ?? ""
         if let label = c["episodeLabel"] as? String, !label.isEmpty {
-            return s.isEmpty ? "\(t)  \(label)" : "\(label) \u{201C}\(s)\u{201D}"
+            // (the line under the title already starts with the episode: say it once)
+            let name = (s.hasPrefix(label) ? String(s.dropFirst(label.count)) : s).trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? "\(t)  \(label)" : "\(label) \u{201C}\(name)\u{201D}"
         }
         return t
     }

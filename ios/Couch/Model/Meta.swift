@@ -146,6 +146,45 @@ struct Stream: Codable, Hashable, Identifiable {
         if hdr != nil { r += 3 }
         return r
     }
+
+    /// The languages a release says its sound is in (from its name: words,
+    /// tags and flags). Empty = it doesn't say, which nearly always means the
+    /// original.
+    var spoken: Set<String> {
+        let raw = "\(name ?? "") \(text) \(behaviorHints?.filename ?? "")"
+        let s = " " + raw.lowercased().replacingOccurrences(of: "[._\\-\\[\\]()|/,]", with: " ", options: .regularExpression) + " "
+        var out: Set<String> = []
+        let words: [(String, [String])] = [
+            ("eng", [" english ", " eng ", "🇬🇧", "🇺🇸"]),
+            ("rus", [" russian ", " rus ", " ru ", "🇷🇺", " lostfilm ", " newstudio ", " hdrezka ", " кубик ", " дубляж ", " рус "]),
+            ("ara", [" arabic ", " ara ", "🇸🇦", "🇦🇪", "🇪🇬"]),
+            ("fre", [" french ", " truefrench ", " vff ", " vfq ", " fre ", " fra ", "🇫🇷"]),
+            ("spa", [" spanish ", " castellano ", " latino ", " spa ", " esp ", "🇪🇸", "🇲🇽"]),
+            ("ger", [" german ", " deutsch ", " ger ", "🇩🇪"]),
+            ("ita", [" italian ", " ita ", "🇮🇹"]),
+            ("por", [" portuguese ", " dublado ", " por ", "🇵🇹", "🇧🇷"]),
+            ("tur", [" turkish ", " tur ", "🇹🇷"]),
+            ("hin", [" hindi ", " hin ", "🇮🇳"]),
+            ("jpn", [" japanese ", " jpn ", " jap ", "🇯🇵"]),
+            ("kor", [" korean ", " kor ", "🇰🇷"]),
+            ("chi", [" chinese ", " mandarin ", " chi ", "🇨🇳"]),
+            ("pol", [" polish ", " pol ", " lektor ", "🇵🇱"]),
+            ("ukr", [" ukrainian ", " ukr ", "🇺🇦"]),
+        ]
+        for (code, marks) in words where marks.contains(where: { s.contains($0) }) { out.insert(code) }
+        if s.contains(" multi ") || s.contains(" dual audio ") || s.contains(" dual ") || s.contains("🌐") { out.insert("multi") }
+        return out
+    }
+
+    /// How well its sound suits you: 2 it says it has your language (or
+    /// several), 1 it doesn't say (the original), 0 it's only in other
+    /// languages (a dub you didn't ask for).
+    func suits(_ wanted: [String]) -> Int {
+        let l = spoken
+        if l.isEmpty { return 1 }
+        if l.contains("multi") || wanted.contains(where: { l.contains($0) }) { return 2 }
+        return 0
+    }
 }
 
 /// A source's manifest (only the parts couch reads).
