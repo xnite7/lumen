@@ -1674,7 +1674,7 @@ private final class ClipPanel: UIView {
     /// ("save" | "share" | "cancel", start, end)
     var onDone: ((String, Double, Double) -> Void)?
 
-    private let window: ClosedRange<Double>
+    private let span: ClosedRange<Double>
     private var start: Double
     private var end: Double
     private let format: (Double) -> String
@@ -1688,7 +1688,7 @@ private final class ClipPanel: UIView {
     private var dragging: UIView?
 
     init(window: ClosedRange<Double>, start: Double, end: Double, format: @escaping (Double) -> String) {
-        self.window = window
+        self.span = window
         self.start = start
         self.end = max(end, start + 3)
         self.format = format
@@ -1758,12 +1758,12 @@ private final class ClipPanel: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func x(_ t: Double) -> CGFloat {
-        let span = max(1, window.upperBound - window.lowerBound)
-        return CGFloat((t - window.lowerBound) / span) * track.bounds.width
+        let len = max(1, span.upperBound - span.lowerBound)
+        return CGFloat((t - span.lowerBound) / len) * track.bounds.width
     }
     private func time(_ x: CGFloat) -> Double {
-        let span = window.upperBound - window.lowerBound
-        return window.lowerBound + Double(min(1, max(0, x / max(1, track.bounds.width)))) * span
+        let len = span.upperBound - span.lowerBound
+        return span.lowerBound + Double(min(1, max(0, x / max(1, track.bounds.width)))) * len
     }
 
     override func layoutSubviews() {
@@ -1781,11 +1781,11 @@ private final class ClipPanel: UIView {
         guard g.state == .began || g.state == .changed else { dragging = nil; return }
         let t = time(px)
         if dragging === left {
-            start = min(max(window.lowerBound, t), end - minLength)
+            start = min(max(span.lowerBound, t), end - minLength)
             if end - start > maxLength { end = start + maxLength }
             onMove?(start)
         } else {
-            end = max(min(window.upperBound, t), start + minLength)
+            end = max(min(span.upperBound, t), start + minLength)
             if end - start > maxLength { start = end - maxLength }
             onMove?(end)
         }
