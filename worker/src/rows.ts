@@ -9,7 +9,7 @@
 
 type Storage = DurableObjectStorage;
 type Raw = { t: "movie" | "tv"; id: number; name: string; poster?: string; backdrop?: string; year?: string };
-type List = { key: string; title: string; kind: "row" | "top10" | "service"; service?: string; items: Raw[]; at: number };
+type List = { key: string; title: string; kind: "row" | "top10" | "service" | "soon"; service?: string; items: Raw[]; at: number };
 
 const API = "https://api.themoviedb.org/3";
 const IMG = "https://image.tmdb.org/t/p";
@@ -58,6 +58,11 @@ export class Rows {
       { key: "tops", title: `Top 10 Series in ${region}`, kind: "top10", get: async () => {
         const v = await this.tmdb("/discover/tv", `&watch_region=${cc}&with_watch_monetization_types=flatrate&sort_by=popularity.desc`);
         return v && this.raw(v, "tv").slice(0, 10);
+      } },
+      { key: "soon", title: "Coming Soon", kind: "soon" as const, get: async () => {
+        const v = await this.tmdb("/movie/upcoming", `&region=${cc}`);
+        const today = new Date().toISOString().slice(0, 10);
+        return v && this.raw({ results: (v.results ?? []).filter((x: any) => String(x.release_date ?? "") > today) }, "movie").slice(0, 14);
       } },
       ...SERVICES.map(([id, name]) => ({
         key: `svc${id}`, title: `On ${name}`, kind: "service" as const, service: name,
@@ -132,7 +137,7 @@ export class Rows {
     const lists = await this.lists(cc, region === "United Arab Emirates" ? "the UAE" : region);
     const logos = lists.some((l) => l.kind === "service") ? await this.logos(cc) : {};
     const ids = await this.imdb(lists.flatMap((l) => l.items));
-    let filling = lists.length < 3 + SERVICES.length && this.left <= 0;
+    let filling = lists.length < 4 + SERVICES.length && this.left <= 0;
     const rows: any[] = [];
     for (const l of lists) {
       const items = l.items
@@ -140,7 +145,7 @@ export class Rows {
         .filter((p) => { if (p.id === undefined) filling = true; return !!p.id; })
         .map(({ x, id }) => ({ id, type: x.t === "tv" ? "series" : "movie", name: x.name, poster: `${IMG}/w342${x.poster}`, background: x.backdrop ? `${IMG}/w780${x.backdrop}` : undefined, releaseInfo: x.year }));
       // a row worth showing (a service that isn't in this country comes back empty)
-      if (items.length >= (l.kind === "top10" ? 6 : 5)) rows.push({ key: l.key, title: l.title, kind: l.kind, service: l.service, logo: l.kind === "service" ? logos[l.key.slice(3)] : undefined, items });
+      if (items.length >= (l.kind === "top10" ? 6 : l.kind === "soon" ? 3 : 5)) rows.push({ key: l.key, title: l.title, kind: l.kind, service: l.service, logo: l.kind === "service" ? logos[l.key.slice(3)] : undefined, items });
     }
     return { rows, filling };
   }

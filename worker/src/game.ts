@@ -308,6 +308,8 @@ export class Game {
   async handle(req: Request, url: URL, who: Who, ranked: boolean, pro: boolean, paused = false): Promise<Response> {
     const path = url.pathname.replace(/^\/v1\/game/, "");
     if (req.method === "GET" && path === "/home") return j({ ...(await this.home(who, ranked)), pro, paused });
+    // the Clips tab: titles with a scene to flick through, in a new order each time
+    if (req.method === "GET" && path === "/feed") return j({ ids: shuffled(POOL.flat(), Math.random).slice(0, 40), paused });
     if (req.method !== "POST") return j({ error: "not here" }, 404);
     let b: any = {};
     try {
