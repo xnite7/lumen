@@ -268,7 +268,18 @@ final class Playback {
 
     // MARK: Live Activity
 
+    /// couch's own Lock Screen card for what this phone plays. Off: the
+    /// system's Now Playing card does that job (artwork, scrubber, skips,
+    /// AirPlay and volume, like other video apps), and two cards for one
+    /// film is one too many. The card for what your PC or Mac plays stays.
+    private static let ownCard = false
+
     private func startActivity() {
+        // (old cards from earlier versions go away either way)
+        if !Self.ownCard {
+            Task { for old in Activity<CouchActivityAttributes>.activities where old.attributes.deviceId == nil { await old.end(nil, dismissalPolicy: .immediate) } }
+            return
+        }
         guard ActivityAuthorizationInfo().areActivitiesEnabled, let m = meta else { return }
         let sub = episode.map { "\($0.code)  \($0.label)" } ?? ""
         let pos = lastPos

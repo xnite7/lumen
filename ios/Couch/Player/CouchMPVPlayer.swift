@@ -1162,6 +1162,12 @@ final class CouchMPVPlayer: UIViewController {
             return .success
         }
         rc.previousTrackCommand.addTarget { [weak self] _ in self?.command(["seek", "-\(self?.skipBy ?? 10)", "relative"]); return .success }
+        // (off, so the Lock Screen shows the back / forward 10 buttons, not track arrows)
+        rc.nextTrackCommand.isEnabled = false
+        rc.previousTrackCommand.isEnabled = false
+        rc.skipForwardCommand.isEnabled = true
+        rc.skipBackwardCommand.isEnabled = true
+        rc.changePlaybackPositionCommand.isEnabled = true
         rc.changePlaybackPositionCommand.addTarget { [weak self] e in
             guard let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             self?.command(["seek", String(e.positionTime), "absolute"])
@@ -1184,7 +1190,7 @@ final class CouchMPVPlayer: UIViewController {
 
     private func updateNowPlaying() {
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: config["title"] as? String ?? "couch",
+            MPMediaItemPropertyTitle: (config["title"] as? String).map { "couch - \($0)" } ?? "couch",
             MPNowPlayingInfoPropertyElapsedPlaybackTime: pos,
             MPNowPlayingInfoPropertyPlaybackRate: paused ? 0.0 : 1.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
