@@ -1,3 +1,4 @@
+// (deployed with the push key: 1 Dec 2026)
 // Pushes that keep a Live Activity current while the app isn't running: the
 // "playing on your PC" card on the Lock Screen and in the Dynamic Island.
 // Needs a key with Apple Push Notifications enabled:
