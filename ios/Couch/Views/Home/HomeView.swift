@@ -246,6 +246,14 @@ struct HomeView: View {
                     .padding(.leading, 16)
                     .padding(.trailing, 70)
                 }
+                // (the chips fade out before they reach the Search button)
+                .mask {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 30)
+                        Color.clear.frame(width: 58)
+                    }
+                }
                 .frame(height: 44)
                 .opacity(1 - min(1, Double(p) * 2.2))
                 .scaleEffect(1 - 0.08 * e)
