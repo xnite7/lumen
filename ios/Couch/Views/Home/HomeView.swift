@@ -199,8 +199,18 @@ struct HomeView: View {
                 .transition(.opacity)
             }
         }
-        .overlay(alignment: .top) { topBar }
-        .overlay(alignment: .top) { headBar }
+        // (only the bar that's showing is there at all, and the scrolled one takes
+        // every tap on its strip, so nothing behind it can be pressed through it)
+        .overlay(alignment: .top) {
+            ZStack(alignment: .top) {
+                if bar || floating {
+                    topBar.transition(.move(edge: .top).combined(with: .opacity))
+                } else {
+                    headBar.transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: bar)
+        }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
         .task(id: Account.shared.personId ?? "") { said = await Crew.shared.said() }
@@ -298,9 +308,6 @@ struct HomeView: View {
             .padding(.top, 6)
         }
         .frame(height: 60)
-        .opacity(bar || floating ? 1 : 0)
-        .offset(y: bar || floating ? 0 : -50)
-        .animation(.snappy, value: bar)
     }
 
     private func chip(_ text: String, on: Bool) -> some View {
@@ -319,9 +326,10 @@ struct HomeView: View {
             Spacer()
             Button { openSearch() } label: {
                 Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44).glass(Circle())
+                    .contentShape(Circle())
             }
             .accessibilityLabel("Search")
-            NavigationLink(value: Page.notifications) {
+            Button { router.home.append(Page.notifications) } label: {
                 Image(systemName: "bell.fill").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).glass(Circle())
                     .overlay(alignment: .topTrailing) {
                         let n = Friends.shared.incoming.count + Crew.shared.parties.filter { $0.mine == nil }.count
@@ -338,9 +346,7 @@ struct HomeView: View {
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .frame(height: 60, alignment: .top)
-        .opacity(!bar && !floating ? 1 : 0)
-        .offset(y: !bar && !floating ? 0 : -50)
-        .animation(.snappy, value: bar)
+        .contentShape(Rectangle())
     }
 
     /// Search opens where you are: the bar stays put and becomes the field.

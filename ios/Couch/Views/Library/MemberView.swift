@@ -6,6 +6,7 @@ import SwiftUI
 
 struct MemberView: View {
     let person: CrewPerson
+    @State private var notes = Notes.shared
     @State private var page: MemberPage?
     @State private var failed = false
     @State private var lists: [SharedList] = []
@@ -148,6 +149,20 @@ struct MemberView: View {
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
         .topFade()
+        .toolbar {
+            // the bell: a notification when they sit down to watch something
+            if person.id != Account.shared.personId, Account.shared.isPerson {
+                ToolbarItem(placement: .topBarTrailing) {
+                    let on = notes.bells.contains(person.id)
+                    Button {
+                        Task { await notes.bell(person, !on) }
+                    } label: {
+                        Image(systemName: on ? "bell.fill" : "bell").contentTransition(.symbolEffect(.replace))
+                    }
+                    .accessibilityLabel(on ? "Stop notifying me when \(person.name) watches something" : "Notify me when \(person.name) watches something")
+                }
+            }
+        }
         .task {
             page = await Crew.shared.page(person)
             // (a friend from outside the Discord server: the page is their name and the lists they made public)

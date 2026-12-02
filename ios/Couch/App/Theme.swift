@@ -94,15 +94,17 @@ struct Art: View {
     var mode: ContentMode = .fill
     /// shown instead when the picture isn't there (a title with no wide art: its poster)
     var fallback: URL? = nil
+    /// the longest side it's kept at, in pixels (posters and cards; a full-screen backdrop asks for more)
+    var px: Int = 900
     @State private var failed = false
 
     var body: some View {
         // the image is an overlay so a filled picture never widens its parent
         Theme.card.overlay {
-            AsyncImage(url: (failed || url == nil) ? (fallback ?? url) : url, transaction: .init(animation: .easeOut(duration: 0.25))) { phase in
-                if case .success(let img) = phase {
-                    img.resizable().aspectRatio(contentMode: mode)
-                } else if case .failure = phase, !failed, fallback != nil {
+            Pic(url: (failed || url == nil) ? (fallback ?? url) : url, px: px) { img, bad in
+                if let img {
+                    Image(uiImage: img).resizable().aspectRatio(contentMode: mode)
+                } else if bad, !failed, fallback != nil {
                     Color.clear.onAppear { failed = true }
                 }
             }
@@ -119,11 +121,11 @@ struct TitleLogo: View {
     var maxWidth: CGFloat = 260
 
     var body: some View {
-        AsyncImage(url: meta.logoURL) { phase in
-            if case .success(let img) = phase {
-                img.resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight)
+        Pic(url: meta.logoURL, px: 800) { img, bad in
+            if let img {
+                Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight)
                     .shadow(color: .black.opacity(0.5), radius: 12)
-            } else if case .failure = phase {
+            } else if bad || meta.logoURL == nil {
                 Text(meta.name).font(.billboardTitle).multilineTextAlignment(.center).lineLimit(3)
                     .frame(maxWidth: maxWidth).shadow(color: .black.opacity(0.6), radius: 10)
             } else {

@@ -4,7 +4,12 @@ import SwiftUI
 
 @main
 struct CouchApp: App {
+    @UIApplicationDelegateAdaptor(CouchDelegate.self) private var delegate
+    /// the launch intro is on screen (once per launch)
+    @State private var intro = Intro.wanted
     init() {
+        // (avatars and other small pictures go through the system's own cache: give it room)
+        URLCache.shared = URLCache(memoryCapacity: 32 << 20, diskCapacity: 256 << 20)
         Store.shared.start()
         Devices.shared.start()
     }
@@ -12,6 +17,7 @@ struct CouchApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .overlay { if intro { IntroView { intro = false } } }
                 .preferredColorScheme(.dark)
                 .tint(.white)
         }
@@ -171,6 +177,14 @@ struct RootView: View {
         .task {
             await Account.shared.restore()
             await Simkl.shared.sync()
+        }
+        // notifications: set up for whoever is signed in (asked once, a moment after the first sign-in)
+        .task(id: Account.shared.personId ?? "") {
+            await Notes.shared.start()
+            if Account.shared.isPerson, Notes.shared.allowed == nil {
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { await Notes.shared.ask() }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             // back from another app (or another device): catch up

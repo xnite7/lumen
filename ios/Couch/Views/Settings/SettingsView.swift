@@ -22,6 +22,8 @@ struct SettingsView: View {
     @AppStorage("pref.maxQuality") private var maxQuality = "any"
     @AppStorage("pref.autoPip") private var autoPip = true
     @State private var cleared = false
+    @State private var notes = Notes.shared
+    @AppStorage("pref.introSound") private var introSound = true
     @AppStorage("pref.banner") private var banner = "discord"
 
     private func accountRow(_ symbol: String, _ title: String, _ sub: String) -> some View {
@@ -232,6 +234,34 @@ struct SettingsView: View {
                 }
             }
 
+            if account.isPerson {
+                Section {
+                    if notes.allowed == false {
+                        Button("Notifications are off for couch. Turn them on…") {
+                            if let u = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(u) }
+                        }
+                    } else {
+                        Toggle("Friend requests", isOn: Binding(get: { notes.on(.friends) }, set: { notes.set(.friends, $0) }))
+                        if account.crew {
+                            Toggle("Watch parties", isOn: Binding(get: { notes.on(.parties) }, set: { notes.set(.parties, $0) }))
+                        }
+                        Toggle("A friend starts watching", isOn: Binding(get: { notes.on(.watching) }, set: { notes.set(.watching, $0) }))
+                        Toggle("New episodes", isOn: Binding(get: { notes.episodes }, set: { v in
+                            notes.episodes = v
+                            if v { Task { await notes.ask() } }
+                        }))
+                    }
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("A friend starts watching: only for the people whose bell you switched on (the bell at the top of their page). New episodes: for shows on My List or that you're in the middle of.")
+                }
+            }
+
+            Section {
+                Toggle("Intro sound", isOn: $introSound)
+            }
+
             Section {
                 Link(destination: URL(string: "\(crewURL)/privacy")!) { Label("Privacy Policy", systemImage: "hand.raised") }
                 Link(destination: URL(string: "\(crewURL)/terms")!) { Label("Terms", systemImage: "doc.text") }
@@ -240,6 +270,8 @@ struct SettingsView: View {
                 }
                 Button(cleared ? "Cleared" : "Clear cached pictures and data") {
                     URLCache.shared.removeAllCachedResponses()
+                    Net.session.configuration.urlCache?.removeAllCachedResponses()
+                    Pictures.clear()
                     cleared = true
                 }
                 .disabled(cleared)

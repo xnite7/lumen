@@ -198,10 +198,19 @@ final class ComingUp {
         let from = Date().addingTimeInterval(-3 * 86400), to = Date().addingTimeInterval(60 * 86400)
         var out: [Upcoming] = []
         // a few at a time: kind to the catalogue server
-        for m in shows.prefix(60) {
-            guard let d = try? await Cinemeta.shared.meta(.series, m.id) else { continue }
-            for e in d.videos ?? [] where (e.season ?? 0) > 0 {
-                if let at = e.releaseDate, at >= from, at <= to, !lib.isWatched(e.id) { out.append(Upcoming(show: d.preview, episode: e, date: at)) }
+        // six at a time: quick, and still kind to the catalogue server
+        let ids = shows.prefix(60).map(\.id)
+        for start in stride(from: 0, to: ids.count, by: 6) {
+            let got = await withTaskGroup(of: MetaDetail?.self) { g -> [MetaDetail] in
+                for id in ids[start..<min(start + 6, ids.count)] { g.addTask { try? await Cinemeta.shared.meta(.series, id) } }
+                var l: [MetaDetail] = []
+                for await d in g { if let d { l.append(d) } }
+                return l
+            }
+            for d in got {
+                for e in d.videos ?? [] where (e.season ?? 0) > 0 {
+                    if let at = e.releaseDate, at >= from, at <= to, !lib.isWatched(e.id) { out.append(Upcoming(show: d.preview, episode: e, date: at)) }
+                }
             }
         }
         items = out.sorted { $0.date < $1.date }

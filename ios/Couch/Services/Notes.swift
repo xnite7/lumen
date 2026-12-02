@@ -1,0 +1,184 @@
+// Notifications: a banner when someone asks to be your friend, when a watch
+// party is called, when a friend whose bell you switched on sits down to
+// watch something (those three come from the couch server), and when a new
+// episode of a show you follow is out (worked out on the phone, no server).
+// Each kind has its own switch in Settings.
+
+import Foundation
+import Observation
+import UIKit
+import UserNotifications
+
+@MainActor @Observable
+final class Notes: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = Notes()
+
+    enum Kind: String, CaseIterable { case friends, parties, watching }
+
+    /// what iOS says: nil = not asked yet
+    private(set) var allowed: Bool?
+    /// which kinds the server sends (all on until switched off)
+    private(set) var kinds: [String: Bool] = [:]
+    /// whose bells are on
+    private(set) var bells: Set<String> = []
+    /// new episodes (scheduled on the phone)
+    var episodes: Bool = UserDefaults.standard.object(forKey: "notes.episodes") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(episodes, forKey: "notes.episodes")
+            Task { await planEpisodes() }
+        }
+    }
+    private var token: String? = UserDefaults.standard.string(forKey: "notes.token")
+    private var sentFor: String?
+
+    func on(_ k: Kind) -> Bool { kinds[k.rawValue] ?? true }
+
+    private func call(_ method: String, _ path: String, _ body: [String: Any]? = nil) async -> (ok: Bool, v: [String: Any]) {
+        guard Account.shared.isPerson, let tok = await Account.shared.token() else { return (false, [:]) }
+        var r = URLRequest(url: URL(string: crewURL + path)!)
+        r.httpMethod = method
+        r.timeoutInterval = 12
+        r.cachePolicy = .reloadIgnoringLocalCacheData
+        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+        if let body {
+            r.setValue("application/json", forHTTPHeaderField: "content-type")
+            r.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        guard let (d, res) = try? await Net.session.data(for: r) else { return (false, [:]) }
+        return ((res as? HTTPURLResponse)?.statusCode == 200, ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]) ?? [:])
+    }
+
+    /// At launch and whenever who's signed in changes.
+    func start() async {
+        UNUserNotificationCenter.current().delegate = self
+        let s = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        allowed = s == .notDetermined ? nil : (s == .authorized || s == .provisional || s == .ephemeral)
+        if allowed == true { UIApplication.shared.registerForRemoteNotifications() }
+        await sync()
+        await planEpisodes()
+    }
+
+    /// Ask iOS (once; after that it's the Settings app's call).
+    @discardableResult func ask() async -> Bool {
+        if allowed == nil {
+            allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        }
+        if allowed == true {
+            UIApplication.shared.registerForRemoteNotifications()
+            await planEpisodes()
+        }
+        return allowed == true
+    }
+
+    /// iOS handed over this phone's address for pushes.
+    func got(token data: Data) {
+        let t = data.map { String(format: "%02x", $0) }.joined()
+        if t != token {
+            token = t
+            UserDefaults.standard.set(t, forKey: "notes.token")
+            sentFor = nil
+        }
+        Task { await sync() }
+    }
+
+    /// The server's copy: this phone's token goes up (once per account), the switches and bells come down.
+    private func sync() async {
+        guard let me = Account.shared.personId else {
+            sentFor = nil
+            bells = []
+            return
+        }
+        var r: (ok: Bool, v: [String: Any])
+        if let token, allowed == true, sentFor != me {
+            r = await call("PUT", "/v1/me/push", ["token": token])
+            if r.ok { sentFor = me }
+        } else {
+            r = await call("GET", "/v1/me/push")
+        }
+        guard r.ok else { return }
+        if let k = r.v["kinds"] as? [String: Bool] { kinds = k }
+        if let b = r.v["bells"] as? [String] { bells = Set(b) }
+    }
+
+    func set(_ k: Kind, _ on: Bool) {
+        kinds[k.rawValue] = on
+        var all: [String: Bool] = [:]
+        for x in Kind.allCases { all[x.rawValue] = self.on(x) }
+        Task {
+            if on { await ask() }
+            var body: [String: Any] = ["kinds": all]
+            if let token, allowed == true { body["token"] = token }
+            _ = await call("PUT", "/v1/me/push", body)
+        }
+    }
+
+    /// Tell me when this person watches something.
+    func bell(_ person: CrewPerson, _ on: Bool) async {
+        if on, !(await ask()) {
+            HUD.show("bell.slash", "Notifications are off for couch in the Settings app")
+            return
+        }
+        let r = await call("PUT", "/v1/me/bell", ["id": person.id, "on": on])
+        guard r.ok else {
+            HUD.show("bell.slash", r.v["error"] as? String ?? "couldn't save that")
+            return
+        }
+        if on { bells.insert(person.id) } else { bells.remove(person.id) }
+        if on, !self.on(.watching) { set(.watching, true) }
+        HUD.show(on ? "bell.fill" : "bell.slash", on ? "You'll hear when \(person.name) watches something" : "Bell off for \(person.name)")
+    }
+
+    /// New episodes of what you follow: one banner each, the day it's out.
+    func planEpisodes() async {
+        let c = UNUserNotificationCenter.current()
+        let old = await c.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("ep-") }
+        c.removePendingNotificationRequests(withIdentifiers: old)
+        guard episodes, allowed == true else { return }
+        await ComingUp.shared.refresh()
+        let cal = Calendar.current
+        for u in ComingUp.shared.items.filter({ $0.date > .now }).prefix(40) {
+            // (a date with no time of day: mid-morning, not midnight)
+            var at = u.date
+            let h = cal.component(.hour, from: at)
+            if h < 9, let nine = cal.date(bySettingHour: 9, minute: 0, second: 0, of: at) { at = nine }
+            guard at > Date() else { continue }
+            let n = UNMutableNotificationContent()
+            n.title = u.show.name
+            n.body = "\(u.episode.code) is out" + (u.episode.label.isEmpty ? "" : ": \(u.episode.label)")
+            n.sound = .default
+            n.threadIdentifier = "episodes"
+            n.userInfo = ["url": "couch://title/series/\(u.show.id)"]
+            let when = cal.dateComponents([.year, .month, .day, .hour, .minute], from: at)
+            try? await c.add(UNNotificationRequest(identifier: "ep-\(u.episode.id)", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+        }
+    }
+
+    // MARK: UNUserNotificationCenterDelegate
+
+    /// (with the app open, a banner still shows)
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
+    /// tapped: go where it points
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let link = response.notification.request.content.userInfo["url"] as? String
+        let thread = response.notification.request.content.threadIdentifier
+        await MainActor.run {
+            if let link, let u = URL(string: link) {
+                Router.shared.handle(u)
+            } else if thread == "friends" || thread == "parties" {
+                Router.shared.tab = .home
+                Router.shared.home.append(Page.notifications)
+            }
+        }
+    }
+}
+
+/// (SwiftUI apps get the push token through an app delegate)
+final class CouchDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { @MainActor in Notes.shared.got(token: deviceToken) }
+    }
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+}

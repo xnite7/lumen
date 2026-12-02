@@ -240,14 +240,15 @@ struct SmallLogo: View {
     var maxHeight: CGFloat = 38
 
     var body: some View {
-        AsyncImage(url: meta.logoURL) { phase in
-            if case .success(let img) = phase {
-                img.resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
-            } else if case .empty = phase {
-                Color.clear.frame(width: 1, height: 1)
-            } else {
+        Pic(url: meta.logoURL, px: 420) { img, bad in
+            if let img {
+                Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
+            } else if bad || meta.logoURL == nil {
                 Text(meta.name).font(.footnote.weight(.heavy)).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: maxWidth + 20, alignment: .leading)
+            } else {
+                Color.clear.frame(width: 1, height: 1)
             }
+        }
         }
         .shadow(color: .black.opacity(0.6), radius: 6, y: 1)
         .accessibilityLabel(meta.name)
