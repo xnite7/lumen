@@ -16,6 +16,7 @@ struct CouchWidgetBundle: WidgetBundle {
         ContinueControl()
         RemoteControl()
         NowPlayingActivity()
+        PartyCountdownActivity()
     }
 }
 

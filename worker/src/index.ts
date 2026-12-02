@@ -906,7 +906,7 @@ p{color:#9C8A96;margin:18px 24px 0}
 
 /** one of your own devices (couch on a PC, a Mac, an iPhone), Spotify-style */
 /** a phone's Live Activity push tokens: one to start a card, and one per card it has up (by the device the card is about) */
-type Live = { start?: string; from?: string; started?: number; acts: Record<string, { token: string; video: string; at: number }> };
+type Live = { start?: string; /** to start a watch party's countdown */ party?: string; from?: string; started?: number; acts: Record<string, { token: string; video: string; at: number }> };
 type Dev = {
   id: string;
   name: string;
@@ -1442,6 +1442,26 @@ export class Crew {
       const list = ((await this.storage.get<Party[]>("parties")) ?? []).filter((x) => x.at > now - 4 * 3600_000).slice(-99);
       list.push(party);
       await this.storage.put("parties", list);
+      // within eight hours (as long as a countdown may run): it starts ticking on their Lock Screen and in the Island
+      if (at > Date.now() && at - Date.now() < 8 * 3600_000) {
+        const to = invited === "all" ? ((await this.storage.get<string[]>("pushers")) ?? []) : invited;
+        for (const x of [who.id, ...to.filter((y: string) => y !== who.id)].slice(0, 300)) {
+          const l = await this.liveOf(x);
+          if (!l.party) continue;
+          const st = await livePush(this.env, l.party, {
+            event: "start",
+            "content-state": { at: appleDate(at), going: 1 },
+            "stale-date": Math.floor(at / 1000) + 900,
+            "attributes-type": "PartyAttributes",
+            attributes: { partyId: party.id, title: t.name ?? "a film", host: who.name, metaId: t.id.match(/^tt\d+/)?.[0] ?? t.id, type: t.type },
+            alert: { title: `${who.name} is hosting a watch party`, body: t.name ?? "a film" },
+          }).catch(() => 0);
+          if (st === 410 || st === 400) {
+            l.party = undefined;
+            await this.storage.put(`live:${x}`, l);
+          }
+        }
+      }
       // the people asked along hear about it (everyone in the crew with a phone, when it's open to all)
       {
         const to = invited === "all" ? ((await this.storage.get<string[]>("pushers")) ?? []) : invited;
@@ -2060,6 +2080,7 @@ export class Crew {
       const tok = (x: unknown) => (typeof x === "string" && /^[0-9a-f]{32,400}$/i.test(x) ? x.toLowerCase() : undefined);
       if (typeof b.from === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.from)) l.from = b.from;
       if (tok(b.start)) l.start = tok(b.start);
+      if (tok(b.party)) l.party = tok(b.party);
       const dev = typeof b.device === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.device) ? b.device : null;
       if (dev && tok(b.activity)) l.acts[dev] = { token: tok(b.activity)!, video: str(b.video, 120) ?? "", at: Date.now() };
       if (dev && b.ended === true) delete l.acts[dev];

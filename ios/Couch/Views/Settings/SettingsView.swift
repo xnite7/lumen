@@ -2,6 +2,7 @@
 
 import AuthenticationServices
 import SwiftUI
+import TipKit
 
 struct SettingsView: View {
     @State private var account = Account.shared
@@ -100,6 +101,9 @@ struct SettingsView: View {
                 }
             }
 
+            if account.couch != nil || account.discord != nil || simkl.connected {
+                TipView(SwipeToUnlinkTip()).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
             // one line per account: tap it to link (or, once linked, to refresh it);
             // swipe a linked one right to unlink
             Section {

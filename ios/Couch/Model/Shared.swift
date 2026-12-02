@@ -246,3 +246,18 @@ struct SaveFromWidgetIntent: LiveActivityIntent {
         return .result()
     }
 }
+
+/// A watch party counting down on the Lock Screen and in the Dynamic Island.
+struct PartyAttributes: ActivityAttributes {
+    struct ContentState: Codable, Hashable {
+        var at: Date
+        var going: Int
+    }
+    var partyId: String
+    var title: String
+    var host: String
+    var metaId: String
+    var type: String
+    /// the title's picture, saved small in the shared folder (nil when the server started it: no picture then)
+    var image: String?
+}

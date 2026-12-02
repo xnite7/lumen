@@ -14,6 +14,7 @@ struct CouchApp: App {
         Store.shared.start()
         Devices.shared.start()
         Together.shared.listen()
+        Hints.start()
     }
 
     var body: some Scene {

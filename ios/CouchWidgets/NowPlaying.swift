@@ -273,3 +273,58 @@ struct NowPlayingActivity: Widget {
         }
     }
 }
+
+/// A watch party's countdown: the title and who's hosting, with a clock that ticks by itself.
+struct PartyCountdownActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: PartyAttributes.self) { context in
+            let soon = context.state.at > .now
+            HStack(spacing: 12) {
+                ActivityArt(file: context.attributes.image, radius: 10)
+                    .frame(width: 84, height: 50)
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("WATCH PARTY").font(.system(size: 10, weight: .heavy)).kerning(0.6).foregroundStyle(.white.opacity(0.6))
+                    Text(context.attributes.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text("\(context.attributes.host)" + (context.state.going > 1 ? " · \(context.state.going) in" : "")).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if soon {
+                    Text(context.state.at, style: .timer)
+                        .font(.system(size: 26, weight: .bold, design: .rounded)).monospacedDigit()
+                        .multilineTextAlignment(.trailing).frame(maxWidth: 110, alignment: .trailing)
+                } else {
+                    Text("On now").font(.headline.weight(.bold))
+                }
+            }
+            .padding(14)
+            .foregroundStyle(.white)
+            .activityBackgroundTint(.black.opacity(0.75))
+            .activitySystemActionForegroundColor(.white)
+            .widgetURL(URL(string: "couch://title/\(context.attributes.type)/\(context.attributes.metaId)"))
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    ActivityArt(file: context.attributes.image, radius: 8).frame(width: 64, height: 40)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(context.state.at, style: .timer).font(.title3.weight(.bold)).monospacedDigit().frame(maxWidth: 90, alignment: .trailing)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(context.attributes.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text("Watch party · \(context.attributes.host)" + (context.state.going > 1 ? " · \(context.state.going) in" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } compactLeading: {
+                Image(systemName: "party.popper.fill").foregroundStyle(.white)
+            } compactTrailing: {
+                Text(context.state.at, style: .timer).monospacedDigit().frame(maxWidth: 52).font(.caption.weight(.semibold))
+            } minimal: {
+                Image(systemName: "party.popper.fill").foregroundStyle(.white)
+            }
+            .widgetURL(URL(string: "couch://title/\(context.attributes.type)/\(context.attributes.metaId)"))
+        }
+    }
+}

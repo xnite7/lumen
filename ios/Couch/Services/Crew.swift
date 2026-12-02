@@ -100,6 +100,8 @@ final class Crew {
             parties = rows.compactMap { Self.party($0, me: me) }
             // (the watch-party widget shows the next one)
             if was != parties { Library.shared.refreshWidgets() }
+            // (and the next one you're in counts down on the Lock Screen)
+            PartyCountdown.sync(parties)
         }
     }
 
@@ -140,6 +142,7 @@ final class Crew {
     func rsvp(id: String, _ yes: Bool) async {
         _ = await request("POST", "/v1/party/\(id)/rsvp", ["yes": yes])
         await refresh(force: true)
+        PartyCountdown.sync(parties)
     }
 
     func rsvp(_ party: WatchParty, _ yes: Bool) async {
@@ -147,6 +150,7 @@ final class Crew {
         if let v = await request("POST", "/v1/party/\(party.id)/rsvp", ["yes": yes]), let p = v["party"] as? [String: Any],
            let new = Self.party(p, me: me), let i = parties.firstIndex(where: { $0.id == party.id }) {
             parties[i] = new
+            PartyCountdown.sync(parties)
         }
     }
 

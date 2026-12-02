@@ -133,6 +133,9 @@ final class Devices {
     private var remoteStarting = false
     private var tokenTasks: [Task<Void, Never>] = []
 
+    /// (for the countdown's own token)
+    func tell(_ body: [String: Any]) { live(body) }
+
     private func live(_ body: [String: Any]) {
         var b = body
         b["from"] = me
@@ -295,6 +298,56 @@ final class Devices {
         Task {
             _ = await request("POST", "/v1/me/device/\(d.id)/cmd", ["cmd": "stop", "from": me])
             await Playback.shared.takeOver(type: Kind(rawValue: d.type) ?? .movie, metaId: d.metaId, videoId: d.videoId, at: d.pos, duration: d.duration)
+        }
+    }
+}
+
+// MARK: a watch party's countdown (a Live Activity)
+
+/// The next watch party you're in counts down on the Lock Screen and in the
+/// Dynamic Island for the eight hours before it (as long as iOS lets one
+/// run). The server can start it too, the moment a party is called.
+@MainActor
+enum PartyCountdown {
+    private static var wired = false
+
+    static func sync(_ parties: [WatchParty]) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        wire()
+        let me = Account.shared.discord?.id
+        let now = Date()
+        // the next one you said yes to (or are hosting), from eight hours out until a quarter of an hour in
+        let next = parties.filter { ($0.mine == true || $0.host == me) && $0.at.timeIntervalSince(now) < 8 * 3600 && $0.at.timeIntervalSince(now) > -900 }.min { $0.at < $1.at }
+        let live = Activity<PartyAttributes>.activities
+        for a in live where a.attributes.partyId != next?.id {
+            // (one the server started for a party you haven't answered stays until you do, or it's over)
+            let still = parties.first { $0.id == a.attributes.partyId }
+            if still == nil || still?.mine == false || (still?.at.timeIntervalSince(now) ?? -1000) < -900 { Task { await a.end(nil, dismissalPolicy: .immediate) } }
+        }
+        guard let p = next else { return }
+        let state = PartyAttributes.ContentState(at: p.at, going: p.going.count)
+        if let a = live.first(where: { $0.attributes.partyId == p.id }) {
+            if a.content.state != state { Task { await a.update(.init(state: state, staleDate: p.at.addingTimeInterval(900))) } }
+            return
+        }
+        Task {
+            let art = await Playback.liveArt(id: p.title.id, urls: [p.title.backdropURL, p.title.posterURL].compactMap { $0 })
+            guard !Activity<PartyAttributes>.activities.contains(where: { $0.attributes.partyId == p.id }) else { return }
+            let attrs = PartyAttributes(partyId: p.id, title: p.title.name, host: p.hostName, metaId: p.title.id, type: p.title.type.rawValue, image: art.file)
+            _ = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: p.at.addingTimeInterval(900)))
+        }
+    }
+
+    /// (the address the server needs to start one while the app is shut)
+    private static func wire() {
+        guard !wired else { return }
+        wired = true
+        if #available(iOS 17.2, *) {
+            Task {
+                for await t in Activity<PartyAttributes>.pushToStartTokenUpdates {
+                    Devices.shared.tell(["party": t.map { String(format: "%02x", $0) }.joined()])
+                }
+            }
         }
     }
 }

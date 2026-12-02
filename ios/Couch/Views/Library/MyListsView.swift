@@ -5,6 +5,7 @@
 // of cards to flick through when you can't decide.
 
 import SwiftUI
+import TipKit
 
 struct MyListsView: View {
     enum Look: String, CaseIterable {
@@ -111,6 +112,7 @@ struct MyListsView: View {
             }
             .padding(3)
             .glass(Capsule())
+            .popoverTip(ListLooksTip(), arrowEdge: .top)
             .sensoryFeedback(.selection, trigger: lookRaw)
         }
         .padding(.horizontal, Theme.pad)

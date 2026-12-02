@@ -3,6 +3,7 @@
 // at the top narrows everything, like Netflix.
 
 import SwiftUI
+import TipKit
 
 struct HomeView: View {
     enum Filter: String, CaseIterable { case all = "All", movies = "Movies", series = "Series" }
@@ -376,6 +377,7 @@ struct HomeView: View {
                     .glass(Capsule(), tint: ready ? .white.opacity(0.22) : nil)
                     .contentShape(Capsule())
                     .onTapGesture { if !floating { openSearch() } }
+                    .popoverTip(PullToSearchTip(), arrowEdge: .top)
                     .accessibilityLabel("Search")
                     .accessibilityAddTraits(floating ? [] : .isButton)
 
@@ -412,6 +414,7 @@ struct HomeView: View {
 
     /// Search opens where you are: the bar stays put and becomes the field.
     private func openSearch() {
+        PullToSearchTip().invalidate(reason: .actionPerformed)
         withAnimation(.snappy(duration: 0.3)) { floating = true }
         typing = true
     }

@@ -3,6 +3,7 @@
 // next on their list.
 
 import SwiftUI
+import TipKit
 
 struct MemberView: View {
     let person: CrewPerson
@@ -158,6 +159,7 @@ struct MemberView: View {
                     } label: {
                         Image(systemName: on ? "bell.fill" : "bell").contentTransition(.symbolEffect(.replace))
                     }
+                    .popoverTip(BellTip(), arrowEdge: .top)
                     .accessibilityLabel(on ? "Stop notifying me when \(person.name) watches something" : "Notify me when \(person.name) watches something")
                 }
             }
