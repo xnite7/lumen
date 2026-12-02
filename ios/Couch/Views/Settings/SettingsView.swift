@@ -23,6 +23,7 @@ struct SettingsView: View {
     @AppStorage("pref.autoPip") private var autoPip = true
     @State private var cleared = false
     @State private var notes = Notes.shared
+    @State private var icon: String? = UIApplication.shared.alternateIconName
     @AppStorage("pref.introSound") private var introSound = true
     @AppStorage("pref.banner") private var banner = "discord"
 
@@ -258,6 +259,34 @@ struct SettingsView: View {
                 }
             }
 
+            Section("App icon") {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(AppIcons.all, id: \.name) { i in
+                            Button {
+                                let want = i.asset
+                                guard want != icon else { return }
+                                UIApplication.shared.setAlternateIconName(want) { err in
+                                    Task { @MainActor in if err == nil { icon = want } else { HUD.show("exclamationmark.triangle", "couldn't change the icon") } }
+                                }
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Image(i.preview).resizable().frame(width: 64, height: 64)
+                                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(.white.opacity(i.asset == icon ? 0.95 : 0.12), lineWidth: i.asset == icon ? 2.5 : 1))
+                                    Text(i.name).font(.caption2).foregroundStyle(i.asset == icon ? .primary : .secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(i.name) icon")
+                            .accessibilityAddTraits(i.asset == icon ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 0))
+            }
+
             Section {
                 Toggle("Intro sound", isOn: $introSound)
             }
@@ -371,4 +400,18 @@ struct SourcesView: View {
         }
         .overlay { if busy { ProgressView().padding(20).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
     }
+}
+
+
+/// The icons to choose from (nil = the one the app comes with).
+enum AppIcons {
+    static let all: [(name: String, asset: String?, preview: String)] = [
+        ("Classic", nil, "IconPreviewDefault"),
+        ("Midnight", "IconMidnight", "IconPreviewMidnight"),
+        ("Velvet", "IconVelvet", "IconPreviewVelvet"),
+        ("Sunset", "IconSunset", "IconPreviewSunset"),
+        ("Paper", "IconPaper", "IconPreviewPaper"),
+        ("Chrome", "IconChrome", "IconPreviewChrome"),
+        ("Popcorn", "IconPopcorn", "IconPreviewPopcorn"),
+    ]
 }
