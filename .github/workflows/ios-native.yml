@@ -168,12 +168,21 @@ jobs:
           # so the account never hits its limit (distribution ones are kept)
           pip3 install --quiet --break-system-packages cryptography 2>/dev/null || pip3 install --quiet cryptography || true
           python3 ../scripts/prune-ci-certs.py || echo "::warning::could not clear old CI certificates"
-          xcodebuild -project Couch.xcodeproj -scheme Couch -configuration Release -sdk iphoneos \
-            -destination 'generic/platform=iOS' -archivePath $RUNNER_TEMP/couch.xcarchive \
-            -skipPackagePluginValidation -skipMacroValidation $AUTH \
-            DEVELOPMENT_TEAM=$TEAM CODE_SIGN_STYLE=Automatic ARCHS=arm64 \
-            MARKETING_VERSION=$COUCH_VERSION CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            archive > archive.log 2>&1 || { echo "COUCH-ERRORS-BEGIN"; grep -E "error:|error |Provisioning|provisioning|entitlement|No profiles|requires a|doesn.t|Signing" archive.log | cut -c1-500 | sort -u | head -60; echo "COUCH-ERRORS-END"; exit 1; }
+          # a profile Xcode has only just made can be missing from disk on the
+          # first pass; it is there by the second, so try again before giving up
+          ok=0
+          for try in 1 2 3; do
+            if xcodebuild -project Couch.xcodeproj -scheme Couch -configuration Release -sdk iphoneos \
+              -destination 'generic/platform=iOS' -archivePath $RUNNER_TEMP/couch.xcarchive \
+              -skipPackagePluginValidation -skipMacroValidation $AUTH \
+              DEVELOPMENT_TEAM=$TEAM CODE_SIGN_STYLE=Automatic ARCHS=arm64 \
+              MARKETING_VERSION=$COUCH_VERSION CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+              archive > archive.log 2>&1; then ok=1; break; fi
+            grep -q "mobileprovision'. Did you forget" archive.log || break
+            echo "::warning::profile not on disk yet, archiving again ($try)"
+            sleep 20
+          done
+          if [ "$ok" != 1 ]; then echo "COUCH-ERRORS-BEGIN"; grep -E "error:|error |Provisioning|provisioning|entitlement|No profiles|requires a|doesn.t|Signing" archive.log | cut -c1-500 | sort -u | head -60; echo "COUCH-ERRORS-END"; exit 1; fi
           cat > $RUNNER_TEMP/export.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
