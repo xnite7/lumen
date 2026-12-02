@@ -42,12 +42,14 @@ struct PosterCard: View {
     /// (2:3, the picture centred and cropped to fit)
     var width: CGFloat = 103
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.zoomSpace) private var zoom
 
     var body: some View {
         NavigationLink(value: meta) {
             Art(url: meta.posterURL)
                 .frame(width: w, height: w * 1.5)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+                .zoomSource(meta.id, in: zoom)
                 .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                 .contextMenu { TitleMenu(meta: meta) } preview: {
@@ -194,6 +196,7 @@ struct ProgressBar: View {
 struct RankCard: View {
     let rank: Int
     let meta: MetaPreview
+    @Environment(\.zoomSpace) private var zoom
 
     var body: some View {
         NavigationLink(value: meta) {
@@ -209,6 +212,7 @@ struct RankCard: View {
                 Art(url: meta.posterURL)
                     .frame(width: 93, height: 139)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+                    .zoomSource(meta.id, in: zoom)
                     .shadow(color: .black.opacity(0.55), radius: 5, x: -3)
             }
             .clipped()
@@ -252,7 +256,7 @@ struct SmallLogo: View {
     var body: some View {
         Pic(url: meta.logoURL, px: 420) { img, bad in
             if let img {
-                Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
+                Image.logo(img).scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
             } else if bad || meta.logoURL == nil {
                 Text(meta.name).font(.footnote.weight(.heavy)).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: maxWidth + 20, alignment: .leading)
             } else {

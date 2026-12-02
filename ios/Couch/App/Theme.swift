@@ -25,18 +25,18 @@ struct PillButton: ButtonStyle {
     var primary = true
     func makeBody(configuration c: Configuration) -> some View {
         c.label
-            .font(.callout.weight(.semibold))
+            .font(.system(size: 18, weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 8)
             .frame(minHeight: 46)
             .frame(maxWidth: .infinity)
             .foregroundStyle(primary ? Color.black : Color.white)
             .background {
                 if primary {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white)
+                    Capsule().fill(.white)
                 } else {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial)
+                    Capsule().fill(.ultraThinMaterial)
                 }
             }
             .opacity(c.isPressed ? 0.75 : 1)
@@ -143,7 +143,7 @@ struct TitleLogo: View {
     var body: some View {
         Pic(url: meta.logoURL, px: 800) { img, bad in
             if let img {
-                Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight)
+                Image.logo(img).scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight)
                     .shadow(color: .black.opacity(0.5), radius: 12)
             } else if bad || meta.logoURL == nil {
                 Text(meta.name).font(.billboardTitle).multilineTextAlignment(.center).lineLimit(3)

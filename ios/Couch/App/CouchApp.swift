@@ -323,9 +323,39 @@ struct RootView: View {
     }
 }
 
+/// A title's page opens out of the poster you tapped (it grows from it, the
+/// rest blurring away) and goes back into it: pull the page down and it
+/// follows your finger, shrinking toward the poster, and returns to it when
+/// you let go. iOS's own zoom, tied to each poster by the title's id.
+private struct ZoomSpaceKey: EnvironmentKey { static let defaultValue: Namespace.ID? = nil }
+extension EnvironmentValues {
+    var zoomSpace: Namespace.ID? {
+        get { self[ZoomSpaceKey.self] }
+        set { self[ZoomSpaceKey.self] = newValue }
+    }
+}
+extension View {
+    /// on a poster or card: where its title's page grows from and returns to
+    @ViewBuilder func zoomSource(_ id: String, in space: Namespace.ID?) -> some View {
+        if let space { matchedTransitionSource(id: id, in: space) } else { self }
+    }
+}
+private struct Destinations: ViewModifier {
+    @Namespace private var zoom
+    func body(content: Content) -> some View {
+        content
+            .environment(\.zoomSpace, zoom)
+            .navigationDestination(for: MetaPreview.self) { m in
+                DetailView(preview: m)
+                    .navigationTransition(.zoom(sourceID: m.id, in: zoom))
+                    .environment(\.zoomSpace, nil)
+            }
+    }
+}
+
 extension View {
     func withDestinations() -> some View {
-        navigationDestination(for: MetaPreview.self) { DetailView(preview: $0) }
+        modifier(Destinations())
             .navigationDestination(for: Page.self) { p in
                 switch p {
                 case .member(let who): MemberView(person: who)

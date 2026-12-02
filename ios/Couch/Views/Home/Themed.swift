@@ -10,6 +10,7 @@ import SwiftUI
 struct WideCard: View {
     let meta: MetaPreview
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.zoomSpace) private var zoom
 
     var body: some View {
         let w: CGFloat = size == .regular ? 300 : 232
@@ -24,6 +25,7 @@ struct WideCard: View {
                     .padding(.bottom, 10)
             }
             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+            .zoomSource(meta.id, in: zoom)
             .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             .contextMenu { TitleMenu(meta: meta) }

@@ -50,6 +50,53 @@ actor Pictures {
     }
 }
 
+/// Is this logo too dark to read on couch's black pages? (A black or
+/// near-black wordmark, made for a light poster.) Worked out once per
+/// picture from its solid pixels: mostly dark and mostly colourless means
+/// yes, and it's then drawn in white instead.
+enum LogoTone {
+    private nonisolated(unsafe) static let known = NSCache<UIImage, NSNumber>()
+
+    static func dark(_ img: UIImage) -> Bool {
+        if let k = known.object(forKey: img) { return k.boolValue }
+        let side = 40
+        var px = [UInt8](repeating: 0, count: side * side * 4)
+        var dark = false
+        if let cg = img.cgImage,
+           let ctx = CGContext(data: &px, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            var solid = 0.0, lum = 0.0, darkish = 0.0, bright = 0.0
+            for i in stride(from: 0, to: px.count, by: 4) {
+                let a = Double(px[i + 3]) / 255
+                guard a > 0.35 else { continue }
+                // (un-premultiply, then how light it looks)
+                let l = (0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])) / 255 / a
+                solid += 1
+                lum += l
+                if l < 0.2 { darkish += 1 }
+                if l > 0.55 { bright += 1 }
+            }
+            // most of what's there is dark, and hardly any of it is light (so a white logo with a black outline stays as it is)
+            if solid > 20 { dark = lum / solid < 0.24 && darkish / solid > 0.7 && bright / solid < 0.08 }
+        }
+        known.setObject(NSNumber(value: dark), forKey: img)
+        return dark
+    }
+}
+
+extension Image {
+    /// a title's logo, turned white when it's one of the dark ones
+    @ViewBuilder static func logo(_ img: UIImage) -> some View {
+        if LogoTone.dark(img) {
+            Image(uiImage: img).renderingMode(.template).resizable().foregroundStyle(.white)
+        } else {
+            Image(uiImage: img).resizable()
+        }
+    }
+}
+
 /// One picture from the web (nil while it loads, `failed` when it can't be had).
 struct Pic<Content: View>: View {
     let url: URL?
