@@ -249,7 +249,6 @@ struct SmallLogo: View {
                 Color.clear.frame(width: 1, height: 1)
             }
         }
-        }
         .shadow(color: .black.opacity(0.6), radius: 6, y: 1)
         .accessibilityLabel(meta.name)
     }
