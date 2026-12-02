@@ -90,6 +90,8 @@ final class Devices {
             return
         }
         for c in (r["cmds"] as? [[String: Any]]) ?? [] { apply(c) }
+        // (the library changed on another device: fetch it now)
+        if let seq = (r["lib"] as? NSNumber)?.intValue { LibrarySync.shared.heard(seq) }
         let others = ((r["devices"] as? [[String: Any]]) ?? []).filter { ($0["me"] as? Bool) != true }
         var found: OtherDevice?
         for d in others {

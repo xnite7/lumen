@@ -235,6 +235,7 @@ async function gpui(url: URL, env: Env): Promise<Response> {
 
 /** pro: clip previews etc. crew: the midnite social side. Missing = true
  *  (sessions from the old gate: everyone there had the role). */
+type LibIndex = { seq: number; ids: Record<string, number> };
 type NoteKind = "friends" | "parties" | "watching";
 const NOTE_KINDS: NoteKind[] = ["friends", "parties", "watching"];
 type Pushes = { tokens: string[]; off?: NoteKind[]; crew?: boolean };
@@ -922,6 +923,76 @@ export class Crew {
     }
     return l;
   }
+  // ---- your library, the same on every device: My List, where you stopped,
+  // what you've watched. Each title is one record (the shape the PC app
+  // keeps: Stremio's LibraryItem), newest edit wins per title. A device sends
+  // what changed and gets back what changed elsewhere since it last asked;
+  // "since" is the server's own count, so clocks that disagree can't lose an edit
+  // between pulls (the edit times only settle who wins).
+  // libx:<id> = { seq, ids: { title: seq when it last changed } }; lib:<id>:<title> = { m, d }
+
+  libx = new Map<string, LibIndex>();
+  async libIndex(who: string): Promise<LibIndex> {
+    let x = this.libx.get(who);
+    if (!x) {
+      x = (await this.storage.get<LibIndex>(`libx:${who}`)) ?? { seq: 0, ids: {} };
+      this.libx.set(who, x);
+      if (this.libx.size > 3000) this.libx.delete(this.libx.keys().next().value!);
+    }
+    return x;
+  }
+
+  async libSync(who: string, b: any): Promise<Response> {
+    const x = await this.libIndex(who);
+    const since = Math.max(0, Math.floor(num(b?.since)));
+    const sent: { id: string; m: number; d: unknown }[] = [];
+    for (const it of Array.isArray(b?.items) ? b.items.slice(0, 200) : []) {
+      const id = typeof it?.id === "string" && it.id.length <= 120 && /^[\w:.\-]+$/.test(it.id) ? it.id : null;
+      const m = Math.floor(num(it?.m));
+      if (!id || m <= 0 || !it.d || typeof it.d !== "object") continue;
+      if (JSON.stringify(it.d).length > 16_000) continue;
+      // (an edit stamped in the future would win forever: no later than now)
+      sent.push({ id, m: Math.min(m, Date.now() + 60_000), d: it.d });
+    }
+    const took = new Set<string>();
+    if (sent.length) {
+      const have = new Map<string, { m: number; d: unknown }>();
+      for (let i = 0; i < sent.length; i += 100) {
+        const got = await this.storage.get<{ m: number; d: unknown }>(sent.slice(i, i + 100).map((y) => `lib:${who}:${y.id}`));
+        for (const [k, v] of got) have.set(k, v);
+      }
+      const puts: Record<string, unknown> = {};
+      for (const it of sent) {
+        const old = have.get(`lib:${who}:${it.id}`);
+        if (old && old.m >= it.m) continue;
+        if (!old && Object.keys(x.ids).length >= 5000) continue;
+        x.seq += 1;
+        x.ids[it.id] = x.seq;
+        puts[`lib:${who}:${it.id}`] = { m: it.m, d: it.d };
+        took.add(it.id);
+      }
+      if (took.size) {
+        puts[`libx:${who}`] = x;
+        const keys = Object.keys(puts);
+        for (let i = 0; i < keys.length; i += 100) await this.storage.put(Object.fromEntries(keys.slice(i, i + 100).map((k) => [k, puts[k]])));
+      }
+    }
+    // what changed elsewhere since this device last asked (oldest first, a page at a time)
+    const due = Object.entries(x.ids).filter(([id, q]) => q > since && !took.has(id)).sort((a, b) => a[1] - b[1]);
+    const page = due.slice(0, 300);
+    const items: { id: string; m: number; d: unknown }[] = [];
+    for (let i = 0; i < page.length; i += 100) {
+      const got = await this.storage.get<{ m: number; d: unknown }>(page.slice(i, i + 100).map(([id]) => `lib:${who}:${id}`));
+      for (const [id] of page.slice(i, i + 100)) {
+        const v = got.get(`lib:${who}:${id}`);
+        if (v) items.push({ id, m: v.m, d: v.d });
+      }
+    }
+    const more = due.length > page.length;
+    // (with more to come, the next ask starts after this page; else from the newest change)
+    return json({ now: more ? page[page.length - 1][1] : x.seq, items, more });
+  }
+
   // ---- notifications (banners on the phone): friend requests, watch parties,
   // and "X is watching Y" for the people whose bell you switched on.
   // push:<id> = { tokens, off: kinds switched off, crew }; bell:<id> = who wants to hear when <id> watches
@@ -1697,6 +1768,13 @@ export class Crew {
     // couch accounts and friends (for everyone signed in, couchers or not)
     if (url.pathname.startsWith("/v1/me/")) {
       const r = await this.accounts.handle(req, url.pathname.slice("/v1/me".length), who);
+      // (an account deleted: its library and notification records go with it)
+      if (r?.ok && req.method === "DELETE" && url.pathname === "/v1/me/account") {
+        const x = await this.libIndex(who.id);
+        const keys = [...Object.keys(x.ids).map((id) => `lib:${who.id}:${id}`), `libx:${who.id}`, `push:${who.id}`, `bells:${who.id}`];
+        for (let i = 0; i < keys.length; i += 100) await this.storage.delete(keys.slice(i, i + 100));
+        this.libx.delete(who.id);
+      }
       if (r) return r;
     }
 
@@ -1841,8 +1919,10 @@ export class Crew {
       // gone quiet for a minute: not online anymore
       for (const [k, v] of mine) if (Date.now() - v.at > 60_000) mine.delete(k);
       const devices = [...mine.values()].map((v) => ({ id: v.id, name: v.name, kind: v.kind, playing: v.playing, at: v.at, me: v.id === id }));
-      return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000) });
+      // (lib: the library's change count, so a device knows at once there's something to fetch)
+      return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000), lib: (await this.libIndex(who.id)).seq });
     }
+    if (req.method === "POST" && url.pathname === "/v1/me/lib") return this.libSync(who.id, await req.json().catch(() => ({})));
     // notifications: this phone's token, which kinds are on, whose bells are on
     if (url.pathname === "/v1/me/push") {
       const p = (await this.storage.get<Pushes>(`push:${who.id}`)) ?? { tokens: [] };

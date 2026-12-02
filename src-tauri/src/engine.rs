@@ -71,6 +71,18 @@ pub fn boot(host: Arc<dyn Host>, data_dir: PathBuf, cache_dir: PathBuf) -> anyho
     };
     state::set(st.clone());
 
+    // The library, kept the same as on your other devices (a few seconds behind at most).
+    {
+        let c3 = core.clone();
+        crate::rt::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            loop {
+                crew::sync_library_tick(&c3).await;
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+        });
+    }
+
     // Background: defaults on first run, then keep the account in sync.
     let a2 = addons.clone();
     let c2 = core.clone();

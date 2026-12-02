@@ -58,6 +58,13 @@ final class Library {
     private var removed: Set<String> = []
     /// on My List because Simkl has them: leave with it when Simkl drops them
     private var viaSimkl: Set<String> = []
+    // for the sync with your other devices (LibrarySync):
+    /// when each title last changed here
+    private var stamps: [String: Date] = [:]
+    /// titles changed here that the server hasn't had yet (nil: never synced, so all of them)
+    private var unsent: Set<String>?
+    /// names and artwork of titles that are only "watched" (not on a list, no spot)
+    private var known: [String: MetaPreview] = [:]
 
     private struct Disk: Codable {
         var myList: [MetaPreview]
@@ -66,6 +73,9 @@ final class Library {
         var removed: Set<String>?
         var viaSimkl: Set<String>?
         var lists: [CouchList]?
+        var stamps: [String: Date]?
+        var unsent: Set<String>?
+        var known: [String: MetaPreview]?
     }
     private var url: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -82,6 +92,9 @@ final class Library {
             removed = l.removed ?? []
             viaSimkl = l.viaSimkl ?? []
             lists = l.lists ?? []
+            stamps = l.stamps ?? [:]
+            unsent = l.unsent
+            known = l.known ?? [:]
         } else {
             // unreadable: set it aside instead of writing over it
             let bad = url.deletingLastPathComponent().appendingPathComponent("library.unreadable.json")
@@ -91,7 +104,7 @@ final class Library {
     }
 
     private func save() {
-        let disk = Disk(myList: myList, progress: progress, watched: watched, removed: removed, viaSimkl: viaSimkl, lists: lists)
+        let disk = Disk(myList: myList, progress: progress, watched: watched, removed: removed, viaSimkl: viaSimkl, lists: lists, stamps: stamps, unsent: unsent, known: known)
         if let d = try? JSONEncoder().encode(disk) { try? d.write(to: url, options: .atomic) }
         refreshWidgets()
     }
@@ -114,6 +127,7 @@ final class Library {
                 if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
             }
         }
+        touch(m.id, m)
         save()
         Simkl.shared.listed(m, adding)
     }
@@ -127,6 +141,7 @@ final class Library {
         for m in list where !removed.contains(m.id) {
             if !inList(m.id) {
                 myList.append(m)
+                touch(m.id, m)
                 changed = true
             }
             if viaSimkl.insert(m.id).inserted { changed = true }
@@ -137,12 +152,14 @@ final class Library {
             if !gone.isEmpty {
                 myList.removeAll { gone.contains($0.id) }
                 viaSimkl.subtract(gone)
+                gone.forEach { touch($0) }
                 changed = true
             }
         }
         let new = done.subtracting(watched)
         if !new.isEmpty {
             watched.formUnion(new)
+            Set(new.map(Self.title(of:))).forEach { touch($0) }
             changed = true
         }
         if changed { save() }
@@ -158,6 +175,7 @@ final class Library {
             // keep the artwork and names this device already had
             if let mine = progress[p.meta.id], mine.videoId == p.videoId { p.meta = mine.meta; p.episodeTitle = mine.episodeTitle }
             progress[p.meta.id] = p
+            touch(p.meta.id, p.meta)
             changed = true
         }
         if changed { save() }
@@ -249,6 +267,7 @@ final class Library {
         } else {
             progress[p.meta.id] = p
         }
+        touch(p.meta.id, p.meta)
         save()
     }
 
@@ -262,6 +281,7 @@ final class Library {
         } else {
             watched.remove(m.id)
         }
+        touch(m.id, m)
         save()
     }
 
@@ -286,15 +306,196 @@ final class Library {
         } else {
             watched.subtract(all.map(\.id))
         }
+        touch(m.id, m.preview)
         save()
     }
 
     func markWatched(_ videoId: String, _ on: Bool) {
         if on { watched.insert(videoId) } else { watched.remove(videoId) }
+        touch(Self.title(of: videoId))
         save()
     }
     func forget(_ metaId: String) {
         progress[metaId] = nil
+        touch(metaId)
+        save()
+    }
+
+    // MARK: the same library on every device (see LibrarySync)
+
+    /// the title a video belongs to: tt…:2:5 is an episode of tt…
+    static func title(of videoId: String) -> String {
+        videoId.hasPrefix("tt") ? String(videoId.split(separator: ":").first ?? Substring(videoId)) : videoId
+    }
+
+    /// something about this title changed here, now
+    private func touch(_ id: String, _ m: MetaPreview? = nil) {
+        stamps[id] = .now
+        if let m { known[id] = m }
+        if unsent == nil { unsent = allTitles }
+        unsent?.insert(id)
+        LibrarySync.shared.changed()
+    }
+
+    private var allTitles: Set<String> {
+        Set(myList.map(\.id)).union(progress.keys).union(watched.map(Self.title(of:))).union(removed)
+    }
+    private func preview(_ id: String) -> MetaPreview? {
+        myList.first { $0.id == id } ?? progress[id]?.meta ?? known[id] ?? lists.lazy.flatMap(\.items).first { $0.id == id }
+    }
+    /// when this title last changed here (before syncing existed: when it was last watched, else long ago, so a newer copy elsewhere wins)
+    private func stamp(_ id: String) -> Date { stamps[id] ?? progress[id]?.updated ?? Date(timeIntervalSince1970: 1_577_836_800) }
+
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    /// What to send: each changed title as a record in the shape the PC app
+    /// keeps (built on the copy last received, so fields this app doesn't
+    /// use survive the round trip).
+    func outgoing(raw: [String: [String: Any]], limit: Int) -> [(id: String, m: Int, d: [String: Any])] {
+        if unsent == nil { unsent = allTitles }
+        var out: [(id: String, m: Int, d: [String: Any])] = []
+        for id in (unsent ?? []).sorted() where out.count < limit {
+            guard let meta = preview(id) else {
+                // (a bare id with no name to show anywhere: nothing useful to send)
+                unsent?.remove(id)
+                continue
+            }
+            let at = stamp(id)
+            stamps[id] = at
+            var d = raw[id] ?? [:]
+            d["_id"] = id
+            d["name"] = meta.name
+            d["type"] = meta.type.rawValue
+            if let x = meta.poster { d["poster"] = x }
+            if let x = meta.background { d["background"] = x }
+            if let x = meta.logo { d["logo"] = x }
+            if d["posterShape"] == nil { d["posterShape"] = "poster" }
+            let listed = inList(id)
+            d["removed"] = !listed && removed.contains(id)
+            d["temp"] = !listed && !removed.contains(id)
+            let when = Self.iso.string(from: at)
+            if d["_ctime"] == nil { d["_ctime"] = when }
+            d["_mtime"] = when
+            var st = d["state"] as? [String: Any] ?? ["timeWatched": 0, "overallTimeWatched": 0, "timesWatched": 0, "flaggedWatched": 0, "noNotif": false]
+            if let p = progress[id] {
+                if p.duration > 0 {
+                    st["timeOffset"] = Int(p.position * 1000)
+                    st["duration"] = Int(p.duration * 1000)
+                } else if st["timeOffset"] == nil {
+                    st["timeOffset"] = 0
+                }
+                st["video_id"] = p.videoId
+                st["lastWatched"] = Self.iso.string(from: p.updated)
+                st["season"] = p.season ?? 0
+                st["episode"] = p.episode ?? 0
+                st["dismissed"] = false
+            } else {
+                st["timeOffset"] = 0
+            }
+            var ids = watched.filter { $0.hasPrefix(id + ":") }.sorted()
+            if meta.type == .movie {
+                let seen = watched.contains(id)
+                if seen { ids.append(id) }
+                st["flaggedWatched"] = seen ? 1 : 0
+                st["timesWatched"] = seen ? max(1, st["timesWatched"] as? Int ?? 0) : 0
+            }
+            st["watchedIds"] = ids
+            d["state"] = st
+            out.append((id, Int(at.timeIntervalSince1970 * 1000), d))
+        }
+        return out
+    }
+
+    /// The server took these (unless they changed again while it did).
+    func sent(_ items: [(id: String, m: Int, d: [String: Any])]) {
+        for it in items where Int(stamp(it.id).timeIntervalSince1970 * 1000) == it.m { unsent?.remove(it.id) }
+        save()
+    }
+
+    /// Records changed on your other devices. The newer edit wins per title;
+    /// the first time a title that's also here arrives, the two are joined
+    /// (nothing watched on either side is lost) and the result goes back.
+    func take(_ items: [(id: String, m: Int, d: [String: Any])]) {
+        var changed = false
+        for it in items {
+            guard let type = Kind(rawValue: it.d["type"] as? String ?? ""), let name = it.d["name"] as? String, !name.isEmpty else { continue }
+            let id = it.id
+            let at = Date(timeIntervalSince1970: Double(it.m) / 1000)
+            if let mine = stamps[id], mine >= at { continue }
+            let here = stamps[id] == nil && (inList(id) || progress[id] != nil || watched.contains { Self.title(of: $0) == id })
+            var meta = preview(id) ?? MetaPreview(id: id, type: type, name: name)
+            if meta.poster == nil { meta.poster = it.d["poster"] as? String }
+            if meta.background == nil { meta.background = it.d["background"] as? String }
+            if meta.logo == nil { meta.logo = it.d["logo"] as? String }
+            known[id] = meta
+            let st = it.d["state"] as? [String: Any] ?? [:]
+            var merged = false
+
+            // My List
+            let gone = it.d["removed"] as? Bool ?? false, temp = it.d["temp"] as? Bool ?? false
+            if !gone && !temp {
+                if !inList(id) { myList.insert(meta, at: 0) }
+                removed.remove(id)
+            } else if inList(id) {
+                // (first meeting: on the list here means on the list)
+                if here { merged = true } else {
+                    myList.removeAll { $0.id == id }
+                    viaSimkl.remove(id)
+                    if gone { removed.insert(id) }
+                }
+            }
+
+            // watched
+            let theirs = Set((st["watchedIds"] as? [String]) ?? [])
+            let seenFilm = type == .movie && ((st["flaggedWatched"] as? Int ?? 0) > 0 || theirs.contains(id))
+            let mineIds = watched.filter { Self.title(of: $0) == id }
+            var now = theirs.filter { $0.hasPrefix(id + ":") }
+            if seenFilm { now.insert(id) }
+            if here {
+                if !mineIds.isSubset(of: now) { merged = true }
+                now.formUnion(mineIds)
+            }
+            watched.subtract(mineIds)
+            watched.formUnion(now)
+
+            // where you stopped
+            let pos = Double(st["timeOffset"] as? Int ?? Int(st["timeOffset"] as? Double ?? 0)) / 1000
+            let dur = Double(st["duration"] as? Int ?? Int(st["duration"] as? Double ?? 0)) / 1000
+            let last = (st["lastWatched"] as? String).flatMap { Self.iso.date(from: $0) } ?? at
+            if pos > 0, let vid = st["video_id"] as? String, !(type == .movie && watched.contains(id)) {
+                if here, let p = progress[id], p.updated > last {
+                    merged = true
+                } else {
+                    let ep = type == .series
+                    let old = progress[id]
+                    progress[id] = Progress(meta: meta, videoId: vid, season: ep ? st["season"] as? Int : nil, episode: ep ? st["episode"] as? Int : nil,
+                                            episodeTitle: old?.videoId == vid ? old?.episodeTitle : nil, position: pos, duration: dur, updated: last)
+                }
+            } else if progress[id] != nil {
+                if here && !(type == .movie && watched.contains(id)) { merged = true } else { progress[id] = nil }
+            }
+
+            if merged {
+                // (joined: this copy is the new truth, and goes back out)
+                stamps[id] = .now
+                if unsent == nil { unsent = allTitles }
+                unsent?.insert(id)
+            } else {
+                stamps[id] = at
+                unsent?.remove(id)
+            }
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    /// signed in as someone else: everything here is new to their library
+    func resend() {
+        unsent = nil
         save()
     }
 

@@ -489,7 +489,108 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         "DELETE" => reqwest::Method::DELETE,
         _ => reqwest::Method::GET,
     };
-    call(core, m, path, body).await
+    let v = call(core, m, path, body).await?;
+    // (the devices' check-in also says how far the library has moved on: behind? fetch now)
+    if path == "/v1/me/device" {
+        if let Some(seq) = v["lib"].as_i64() {
+            if seq != core.db.get::<i64>("couch_lib_cursor").unwrap_or(0) {
+                LIB_NUDGE.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+    Ok(v)
+}
+
+// ---- the library, the same on every device ----
+//
+// My List, where you stopped and what you've watched live on the couch
+// server too (one record per title, the newest edit wins), so the phone and
+// this app show the same thing within seconds. This side sends the records
+// that changed since it last sent them and takes the ones changed elsewhere.
+
+static LIB_NUDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static LIB_LAST: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Called every few seconds: syncs when something changed here, when the
+/// server says something changed elsewhere, or every few minutes regardless.
+pub async fn sync_library_tick(core: &Core) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let since = LIB_LAST.lock().map(|t| t.elapsed());
+    let nudged = LIB_NUDGE.swap(false, Relaxed);
+    let touched = crate::db::LIB_TOUCHED.load(Relaxed);
+    // (a film playing writes its spot every few seconds: send that every ten, not every time)
+    let due = nudged || since.map_or(true, |d| d > Duration::from_secs(300)) || (touched && since.map_or(true, |d| d > Duration::from_secs(10)));
+    if !due {
+        return;
+    }
+    *LIB_LAST.lock() = Some(Instant::now());
+    match sync_library(core).await {
+        Ok(pulled) if pulled > 0 => core.emit("library-changed", ()),
+        Ok(_) => {}
+        // (not signed in, or the server's away: try again at the next change or in a few minutes)
+        Err(_) => {}
+    }
+}
+
+pub async fn sync_library(core: &Core) -> AppResult<usize> {
+    use crate::library::parse_iso;
+    use std::sync::atomic::Ordering::Relaxed;
+    login(core).await?;
+    // (kept per account: signing in as someone else starts from nothing sent)
+    let me = member_id(core);
+    let (k_sent, k_cursor) = (format!("couch_lib_sent:{me}"), "couch_lib_cursor");
+    if core.db.get::<String>("couch_lib_for").as_deref() != Some(me.as_str()) {
+        core.db.set("couch_lib_for", &me)?;
+        core.db.set(k_cursor, &0i64)?;
+    }
+    let mut sent: std::collections::HashMap<String, i64> = core.db.get(&k_sent).unwrap_or_default();
+    let mut cursor: i64 = core.db.get(k_cursor).unwrap_or(0);
+    let mut pulled = 0;
+    for _ in 0..40 {
+        crate::db::LIB_TOUCHED.store(false, Relaxed);
+        let mut changed: Vec<(String, i64, Value)> = core
+            .db
+            .library_all()?
+            .into_iter()
+            .filter_map(|i| {
+                let id = i["_id"].as_str()?.to_string();
+                let m = parse_iso(i["_mtime"].as_str().unwrap_or(""));
+                (m > 0 && sent.get(&id) != Some(&m)).then_some((id, m, i))
+            })
+            .collect();
+        changed.sort_by_key(|x| x.1);
+        changed.truncate(200);
+        let left = changed.len() == 200;
+        let items: Vec<Value> = changed.iter().map(|(id, m, d)| json!({ "id": id, "m": m, "d": d })).collect();
+        let v = call(core, reqwest::Method::POST, "/v1/me/lib", Some(json!({ "since": cursor, "items": items }))).await?;
+        for (id, m, _) in &changed {
+            sent.insert(id.clone(), *m);
+        }
+        for it in v["items"].as_array().into_iter().flatten() {
+            let (Some(id), Some(rm)) = (it["id"].as_str(), it["m"].as_i64()) else { continue };
+            // (only titles: the phone's other records, if any, aren't this app's)
+            if it["d"]["_id"].as_str() != Some(id) {
+                continue;
+            }
+            let local = core.db.library_get(id).map(|l| parse_iso(l["_mtime"].as_str().unwrap_or(""))).unwrap_or(0);
+            if rm > local {
+                core.db.library_put(id, &it["d"], rm, true)?;
+                pulled += 1;
+            }
+            // (what the server has is what was sent, as far as this record goes)
+            let now = core.db.library_get(id).map(|l| parse_iso(l["_mtime"].as_str().unwrap_or(""))).unwrap_or(rm);
+            if now <= rm {
+                sent.insert(id.to_string(), now);
+            }
+        }
+        cursor = v["now"].as_i64().unwrap_or(cursor);
+        core.db.set(&k_sent, &sent)?;
+        core.db.set(k_cursor, &cursor)?;
+        if !left && !v["more"].as_bool().unwrap_or(false) {
+            break;
+        }
+    }
+    Ok(pulled)
 }
 
 /// What the couch server has switched on ({ scenes, clips }); public.

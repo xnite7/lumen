@@ -121,6 +121,8 @@ impl Db {
     }
 
     pub fn library_put(&self, id: &str, item: &serde_json::Value, mtime: i64, dirty: bool) -> AppResult<()> {
+        // (the couch's own sync looks for this: something in the library changed)
+        LIB_TOUCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         self.conn.lock().execute(
             "INSERT INTO library(id, json, mtime, dirty) VALUES(?1, ?2, ?3, ?4)
              ON CONFLICT(id) DO UPDATE SET json = excluded.json, mtime = excluded.mtime,
@@ -201,3 +203,7 @@ impl Db {
         let _ = self.conn.lock().execute("DELETE FROM recents", []);
     }
 }
+
+/// Set whenever a library record is written; the sync with your other
+/// devices clears it when it has sent what changed.
+pub static LIB_TOUCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);

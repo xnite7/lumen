@@ -160,7 +160,10 @@ struct RootView: View {
         // known and whenever the app comes forward (else they stay "locked" or stale)
         .onChange(of: Account.shared.pro, initial: true) { _, _ in Library.shared.refreshWidgets() }
         .onChange(of: phase) { _, p in
-            if p == .active { Library.shared.refreshWidgets() }
+            if p == .active {
+                Library.shared.refreshWidgets()
+                Task { await LibrarySync.shared.run() }
+            }
             if p == .background { Account.shared.wentAway() }
         }
         .overlay(alignment: .bottom) {
@@ -180,6 +183,7 @@ struct RootView: View {
         }
         // notifications: set up for whoever is signed in (asked once, a moment after the first sign-in)
         .task(id: Account.shared.personId ?? "") {
+            await LibrarySync.shared.run()
             await Notes.shared.start()
             if Account.shared.isPerson, Notes.shared.allowed == nil {
                 try? await Task.sleep(for: .seconds(5))
