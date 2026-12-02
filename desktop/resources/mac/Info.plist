@@ -23,5 +23,7 @@
       <key>CFBundleURLSchemes</key><array><string>couch</string><string>lumen</string></array>
     </dict>
   </array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>couch uses the microphone only while you hold V on a couch with friends, so they can hear you.</string>
 </dict>
 </plist>
