@@ -41,6 +41,7 @@ struct GameHomeView: View {
         }
         .background(Theme.bg)
         .navigationTitle("Games")
+        .navigationBarTitleDisplayMode(.inline)
         .topFade()
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
         .task {
