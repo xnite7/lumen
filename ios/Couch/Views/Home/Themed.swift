@@ -82,9 +82,12 @@ struct Themed: Identifiable {
     private static var file: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("themed-1.json") }
 
     /// The titles of a row (from the kept copy, else looked up now, a few at a time).
-    @MainActor func items() async -> [MetaPreview] {
-        var kept = (try? JSONDecoder().decode([String: [MetaPreview]].self, from: Data(contentsOf: Self.file))) ?? [:]
-        if let have = kept[title], have.count >= 5 { return have }
+    @MainActor func items() async -> [MetaPreview] { await Self.resolve(key: title, names: names) }
+
+    /// Names to titles: each looked up in the catalogue the first time, then kept under `key`.
+    @MainActor static func resolve(key: String, names: [(String, Kind)]) async -> [MetaPreview] {
+        var kept = (try? JSONDecoder().decode([String: [MetaPreview]].self, from: Data(contentsOf: file))) ?? [:]
+        if let have = kept[key], have.count >= 5 { return have }
         var found: [Int: MetaPreview] = [:]
         await withTaskGroup(of: (Int, MetaPreview?).self) { g in
             for (i, n) in names.enumerated() {
@@ -99,9 +102,9 @@ struct Themed: Identifiable {
         var seen = Set<String>()
         let out = names.indices.compactMap { found[$0] }.filter { seen.insert($0.id).inserted }
         if out.count >= 5 {
-            kept = (try? JSONDecoder().decode([String: [MetaPreview]].self, from: Data(contentsOf: Self.file))) ?? kept
-            kept[title] = out
-            if let d = try? JSONEncoder().encode(kept) { try? d.write(to: Self.file, options: .atomic) }
+            kept = (try? JSONDecoder().decode([String: [MetaPreview]].self, from: Data(contentsOf: file))) ?? kept
+            kept[key] = out
+            if let d = try? JSONEncoder().encode(kept) { try? d.write(to: file, options: .atomic) }
         }
         return out
     }

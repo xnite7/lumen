@@ -62,8 +62,12 @@ struct ClipBackdrop: View {
                     .animation(.easeInOut(duration: 0.8), value: playing)
             }
         }
-        .onAppear { shown = true; sound.owner = me }
-        .onChange(of: active) { _, a in if a, shown { sound.owner = me } }
+        // (one scene plays at a time: the one that's in view takes the floor, and gives it up when it leaves)
+        .onAppear { shown = true; if active { sound.owner = me } }
+        .onChange(of: active) { _, a in
+            if a, shown { sound.owner = me } else if !a, sound.owner == me { sound.owner = nil }
+        }
+        .onChange(of: sound.owner) { _, o in if o == nil, active, shown { sound.owner = me } }
         // (tells the speaker button there's a clip running)
         .onChange(of: playing && on) { _, now in
             guard now != counted else { return }

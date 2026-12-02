@@ -50,6 +50,8 @@ struct HomeView: View {
     @State private var fresh: [(MetaDetail, Episode)] = []
     /// picked for you, from what you watched last
     @State private var forYou: [MetaPreview] = []
+    /// the first row of the collection Home leads into
+    @State private var lead: [MetaPreview] = []
 
     var body: some View {
         if sources.any {
@@ -138,8 +140,8 @@ struct HomeView: View {
                             ForEach(Array(items.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
                         }
                     } else if r.key == "trend", items.count >= 4 {
-                        // what everyone's on this week: wide, each with its logo
-                        Shelf(title: r.title, symbol: "flame.fill", tint: GameTint.flame) { ForEach(items) { WideCard(meta: $0) } }
+                        // what everyone's on this week: a screen playing the picked one, the rest to pick from
+                        PreviewRow(title: r.title, items: Array(items.prefix(12)))
                     } else if r.kind != "top10", items.count >= 4 {
                         Shelf(title: r.title) { ForEach(items) { PosterCard(meta: $0) } }
                     }
@@ -193,6 +195,13 @@ struct HomeView: View {
                                 // (the second of them wide, for a change of pace)
                                 ForEach(items) { m in if n == 1 { WideCard(meta: m) } else { PosterCard(meta: m) } }
                             }
+                        }
+                    }
+                    // a collection's own row: its card first, then some of what's in it
+                    if n == 0, sources.openEnded, let c = Collection.current.last, !lead.isEmpty, filter != .movies || c.key != "anime" {
+                        Shelf(title: c.name) {
+                            CollectionCard(collection: c)
+                            ForEach(lead.filter(matches)) { PosterCard(meta: $0) }
                         }
                     }
                     if n == 2, router.scenes {
@@ -276,6 +285,10 @@ struct HomeView: View {
                     }
                     .buttonStyle(PressScale())
                     .accessibilityAddTraits(filter == f ? .isSelected : [])
+                }
+                // collections (a seasonal one only in its season)
+                ForEach(Collection.current) { c in
+                    NavigationLink(value: Page.collection(c.key)) { chip(c.chip, on: false) }.buttonStyle(PressScale())
                 }
                 NavigationLink(value: Page.newHot) { chip("New & Hot", on: false) }.buttonStyle(PressScale())
                 Menu {
@@ -435,6 +448,7 @@ struct HomeView: View {
             for x in await Cinemeta.shared.similar(d).prefix(8) where seen.insert(x.id).inserted { picks.append(x) }
         }
         forYou = Array(picks.shuffled().prefix(14))
+        if let c = Collection.current.last, let r = c.rows.first { lead = await Themed.resolve(key: "\(c.key)|\(r.0)", names: r.1) }
         var out: [(Themed, [MetaPreview])] = []
         for t in Themed.today {
             let items = await t.items()
