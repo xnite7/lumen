@@ -7,6 +7,7 @@
 
 import Foundation
 import Observation
+import UIKit
 
 @MainActor @Observable
 final class Together {
@@ -22,6 +23,18 @@ final class Together {
     private(set) var following: With?
     /// they handed the remote round: your pause and skips move everyone
     private(set) var canControl = false
+    /// friends are on your couch (you're the host)
+    private(set) var hosting = false
+    /// on a couch, yours or someone else's
+    var inSession: Bool { following != nil || hosting }
+    /// the couch's id on the server: the host's
+    private var room: String? { following?.host ?? (hosting ? Account.shared.personId : nil) }
+    private var guests: [String] = []
+    private var heldFor: String?
+    private var inbox: Task<Void, Never>?
+    private var asksSeen: Set<String> = []
+    private var chat: Task<Void, Never>?
+    private var chatLast = 0
 
     private struct HostState {
         var video = "", meta = "", type = "", tag: [String: Any]?
@@ -152,8 +165,205 @@ final class Together {
                 self.apply()
             }
         }
+        session(on: true)
         try? await Task.sleep(for: .seconds(1))
         Playback.shared.control("note", value: "watching with \(with.name)")
+    }
+
+    // MARK: hosting (friends on your couch)
+
+    /// From launch: while something plays here, see who asks to join.
+    func listen() {
+        guard inbox == nil else { return }
+        inbox = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, Playback.shared.isOpen, self.following == nil, let me = Account.shared.personId, Account.shared.crew else { continue }
+                let asks = await self.call("GET", "/v1/inbox/\(me)").v["asks"] as? [[String: Any]] ?? []
+                for a in asks {
+                    guard let id = a["id"] as? String, self.asksSeen.insert(id).inserted else { continue }
+                    self.offer(id, a["fromName"] as? String ?? "someone")
+                }
+            }
+        }
+    }
+
+    private func offer(_ ask: String, _ name: String) {
+        guard let top = Playback.top() else { return }
+        let a = UIAlertController(title: "\(name) wants to watch with you", message: "They'll see the same thing at the same moment, and follow your pause and skips.", preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Not now", style: .cancel) { _ in
+            Task { @MainActor in _ = await self.call("POST", "/v1/ask/\(ask)", ["accept": false]) }
+        })
+        a.addAction(UIAlertAction(title: "Let them in", style: .default) { _ in
+            Task { @MainActor in
+                let r = await self.call("POST", "/v1/ask/\(ask)", ["accept": true, "metaId": Playback.shared.meta?.id ?? ""])
+                guard r.ok else {
+                    Playback.shared.control("note", value: r.v["error"] as? String ?? "that ask ran out")
+                    return
+                }
+                self.host()
+                Playback.shared.control("note", value: "\(name) is on your couch")
+            }
+        })
+        top.present(a, animated: true)
+    }
+
+    private func host() {
+        guard !hosting, following == nil, let me = Account.shared.personId else { return }
+        hosting = true
+        drops = 0
+        watch()
+        connect(me)
+        session(on: true)
+        beat?.cancel()
+        beat = Task { [weak self] in
+            var n = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, self.hosting else { return }
+                n += 1
+                if n % 10 == 0 { self.send(["k": "ping", "c": Date().timeIntervalSince1970 * 1000]) }
+                // where this player is, twice a second (the server passes it to everyone)
+                self.report()
+            }
+        }
+    }
+
+    private var lastReport: (pos: Double, paused: Bool, video: String, at: Date)?
+    private func report() {
+        let pb = Playback.shared
+        guard hosting, let m = pb.meta, let p = CouchMPVPlayer.current else { return }
+        let s = p.moment
+        let video = pb.episode?.id ?? m.id
+        // only when something changed, or once a second while it plays
+        if let l = lastReport, l.video == video, l.paused == s.paused, Date().timeIntervalSince(l.at) < 1,
+           abs((l.pos + (s.paused ? 0 : Date().timeIntervalSince(l.at))) - s.pos) < 0.75 { return }
+        lastReport = (s.pos, s.paused, video, .now)
+        var tag: [String: Any] = ["t": String((pb.stream?.title ?? pb.stream?.name ?? "").prefix(80))]
+        if let u = pb.stream?.url, u.count < 480 { tag["u"] = u }
+        let sk = (try? JSONSerialization.data(withJSONObject: tag)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        send(["k": "s", "v": video, "m": m.id, "ty": m.type.rawValue, "ti": m.name, "sk": sk, "p": s.pos, "pa": s.paused,
+              "st": s.buffering && !s.paused, "du": s.duration, "sh": false, "lag": rtt / 2 * 1000])
+    }
+
+    /// The host's side of the line: who's here, who's behind, what a guest with the remote asked.
+    private func hostGot(_ d: [String: Any]) {
+        switch d["k"] as? String {
+        case "guests":
+            let list = d["list"] as? [[String: Any]] ?? []
+            guests = list.compactMap { $0["name"] as? String }
+            // someone's still loading: the couch waits for them, then carries on
+            let behind = list.first { ($0["live"] as? Bool ?? false) && ($0["buf"] as? Bool ?? false) }?["name"] as? String
+            if let behind, heldFor == nil, CouchMPVPlayer.current?.moment.paused == false {
+                heldFor = behind
+                Playback.shared.control("pause", value: true)
+                Playback.shared.control("note", value: "waiting for \(behind)…")
+            } else if behind == nil, heldFor != nil {
+                heldFor = nil
+                Playback.shared.control("pause", value: false)
+            }
+            if list.isEmpty, !guests.isEmpty { guests = [] }
+        case "left":
+            Playback.shared.control("note", value: "\(d["name"] as? String ?? "someone") left your couch")
+        case "cmd":
+            let action = d["action"] as? String ?? d["a"] as? String ?? ""
+            let pos = (d["pos"] as? NSNumber)?.doubleValue ?? (d["p"] as? NSNumber)?.doubleValue
+            switch action {
+            case "pause": Playback.shared.control("pause", value: true)
+            case "play": Playback.shared.control("pause", value: false)
+            case "seek": if let pos { Playback.shared.control("seek", value: pos) }
+            default: break
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: on a couch: reactions, a line of chat, the walkie-talkie
+
+    private var extras: [NSObjectProtocol] = []
+    private func session(on: Bool) {
+        Playback.shared.control("session", value: on)
+        chat?.cancel()
+        chat = nil
+        extras.forEach { NotificationCenter.default.removeObserver($0) }
+        extras = []
+        guard on else {
+            Voice.shared.send = nil
+            Voice.shared.end()
+            return
+        }
+        Voice.shared.send = { [weak self] v in self?.send(v) }
+        let nc = NotificationCenter.default
+        extras.append(nc.addObserver(forName: .init("couch.player.couch"), object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Together.shared.menu() }
+        })
+        extras.append(nc.addObserver(forName: .init("couch.player.talk"), object: nil, queue: .main) { n in
+            let on = n.userInfo?["on"] as? Bool ?? false
+            MainActor.assumeIsolated { Voice.shared.talk(on) }
+        })
+        // (the player may have opened a moment after: say again that a couch is on)
+        extras.append(nc.addObserver(forName: .init("couch.player.ready"), object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if Together.shared.inSession { Playback.shared.control("session", value: true) } }
+        })
+        chatLast = 0
+        chat = Task { [weak self] in
+            var first = true
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(2500))
+                guard let self, let room = self.room else { return }
+                let v = await self.call("GET", "/v1/react/\(room)?since=\(self.chatLast)").v
+                let me = Account.shared.personId
+                for r in v["reactions"] as? [[String: Any]] ?? [] {
+                    // (what was said before you sat down isn't news)
+                    guard !first, r["who"] as? String != me else { continue }
+                    let name = r["name"] as? String ?? "someone"
+                    if let t = r["text"] as? String, !t.isEmpty {
+                        Playback.shared.control("note", value: "\(name): \(t)")
+                    } else if let e = r["emoji"] as? String, !e.isEmpty {
+                        Playback.shared.control("note", value: "\(name)  \(e)")
+                    }
+                }
+                if let l = (v["last"] as? NSNumber)?.intValue { self.chatLast = max(self.chatLast, l) }
+                first = false
+            }
+        }
+    }
+
+    /// The couch button in the player: react, say something, leave.
+    private func menu() {
+        guard let top = Playback.top(), let room else { return }
+        let with = following?.name ?? (guests.isEmpty ? "your couch" : guests.joined(separator: ", "))
+        let a = UIAlertController(title: hosting ? "On your couch: \(with)" : "Watching with \(with)", message: nil, preferredStyle: .alert)
+        for e in ["😂", "😮", "😭", "🔥", "❤️", "👏"] {
+            a.addAction(UIAlertAction(title: e, style: .default) { _ in
+                Task { @MainActor in
+                    _ = await self.call("POST", "/v1/react/\(room)", ["emoji": e])
+                    Playback.shared.control("note", value: "you  \(e)")
+                }
+            })
+        }
+        a.addAction(UIAlertAction(title: "Say something…", style: .default) { _ in
+            let t = UIAlertController(title: "Say something", message: nil, preferredStyle: .alert)
+            t.addTextField { $0.placeholder = "to everyone on the couch"; $0.autocapitalizationType = .sentences }
+            t.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            t.addAction(UIAlertAction(title: "Send", style: .default) { _ in
+                let words = String((t.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+                guard !words.isEmpty else { return }
+                Task { @MainActor in
+                    let r = await self.call("POST", "/v1/react/\(room)", ["text": words])
+                    Playback.shared.control("note", value: r.ok ? "you: \(words)" : (r.v["error"] as? String ?? "couldn't send that"))
+                }
+            })
+            Playback.top()?.present(t, animated: true)
+        })
+        if hosting {
+            a.addAction(UIAlertAction(title: "End the couch for everyone", style: .destructive) { _ in self.leave() })
+        } else {
+            a.addAction(UIAlertAction(title: "Leave the couch", style: .destructive) { _ in self.leave() })
+        }
+        a.addAction(UIAlertAction(title: "Close", style: .cancel))
+        top.present(a, animated: true)
     }
 
     /// Play what the host is on, from where they are.
@@ -215,7 +425,7 @@ final class Together {
 
     private func connect(_ host: String) {
         Task {
-            guard following?.host == host, let tok = await Account.shared.token(),
+            guard room == host, let tok = await Account.shared.token(),
                   let enc = tok.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                   let url = URL(string: crewURL.replacingOccurrences(of: "https://", with: "wss://") + "/v1/room/\(host)/ws?t=\(enc)") else { return }
             let ws = URLSession.shared.webSocketTask(with: url)
@@ -227,10 +437,18 @@ final class Together {
                 drops = 0
                 if case .string(let t) = msg, let data = t.data(using: .utf8), let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { got(d) }
             }
-            guard socket === ws, let with = following, with.host == host else { return }
+            guard socket === ws, room == host else { return }
             socket = nil
-            // the line went: is the couch still there?
             drops += 1
+            if hosting {
+                // my own couch: just pick the line up again (a few tries)
+                if drops > 8 { stop(tell: true); return }
+                try? await Task.sleep(for: .seconds(2))
+                if hosting { connect(host) }
+                return
+            }
+            guard let with = following else { return }
+            // the line went: is the couch still there?
             let (ok, v) = await call("GET", "/v1/room/\(host)")
             guard following == with else { return }
             if (ok && v["room"] as? [String: Any] == nil) || drops > 6 {
@@ -251,6 +469,20 @@ final class Together {
     }
 
     private func got(_ d: [String: Any]) {
+        // someone's voice (the walkie-talkie)
+        if d["k"] as? String == "v" {
+            if let f = d["f"] as? String, let data = d["d"] as? String { Voice.shared.heard(from: f, data) }
+            return
+        }
+        if hosting {
+            if d["k"] as? String == "pong", let c = (d["c"] as? NSNumber)?.doubleValue {
+                let r = Date().timeIntervalSince1970 - c / 1000
+                if r > 0, r < 5 { rtt = rtt * 0.7 + r * 0.3 }
+            } else {
+                hostGot(d)
+            }
+            return
+        }
         switch d["k"] as? String {
         case "s":
             take(d)
@@ -367,6 +599,13 @@ final class Together {
     }
 
     private func steer(_ action: String, _ pos: Double) {
+        // (the host's own pause or skip goes out with the next report, at once)
+        if hosting {
+            if action == "play" { heldFor = nil }
+            lastReport = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.report() }
+            return
+        }
         guard let with = following, !switching else { return }
         if canControl {
             holdUntil = Date().addingTimeInterval(1.5)
@@ -392,7 +631,25 @@ final class Together {
     func leave() { stop(tell: true) }
 
     private func stop(tell: Bool) {
+        if hosting {
+            // my couch: tell everyone it's over
+            hosting = false
+            send(["k": "bye"])
+            guests = []
+            heldFor = nil
+            lastReport = nil
+            beat?.cancel()
+            beat = nil
+            let ws = socket
+            socket = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ws?.cancel(with: .normalClosure, reason: nil) }
+            watchers.forEach { NotificationCenter.default.removeObserver($0) }
+            watchers = []
+            session(on: false)
+            return
+        }
         guard let with = following else { return }
+        session(on: false)
         following = nil
         hostState = nil
         canControl = false

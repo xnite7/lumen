@@ -12,6 +12,7 @@ struct CouchApp: App {
         URLCache.shared = URLCache(memoryCapacity: 32 << 20, diskCapacity: 256 << 20)
         Store.shared.start()
         Devices.shared.start()
+        Together.shared.listen()
     }
 
     var body: some Scene {

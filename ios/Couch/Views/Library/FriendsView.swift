@@ -60,8 +60,12 @@ struct FriendsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         person(f)
                         if let w = f.watching {
-                            Label([w.title, w.episode].compactMap { $0 }.joined(separator: " · ") + (w.paused ? "  (paused)" : ""), systemImage: "play.fill")
-                                .font(.caption).foregroundStyle(GameTint.green).lineLimit(1)
+                            HStack(spacing: 8) {
+                                Label([w.title, w.episode].compactMap { $0 }.joined(separator: " · ") + (w.paused ? "  (paused)" : ""), systemImage: "play.fill")
+                                    .font(.caption).foregroundStyle(GameTint.green).lineLimit(1)
+                                Spacer(minLength: 4)
+                                JoinButton(member: w)
+                            }
                         }
                     }
                     .contextMenu { menu(f) }

@@ -1180,6 +1180,7 @@ export class Crew {
       this.pushRoom(hostId, server);
       this.roster(hostId);
     }
+    let voiceAt = 0, voiceN = 0;
     server.addEventListener("message", (ev: MessageEvent) => {
       let d: any;
       try {
@@ -1192,6 +1193,28 @@ export class Crew {
         try {
           server.send(JSON.stringify({ k: "pong", c: num(d.c) }));
         } catch {}
+        return;
+      }
+      // the walkie-talkie: a short piece of someone's voice, passed straight on to everyone else on the couch
+      // (nothing is kept; at most 30 pieces a second from one person)
+      if (d?.k === "v") {
+        if (!this.rooms.get(hostId)) return;
+        const now = Date.now();
+        if (now - voiceAt > 1000) { voiceAt = now; voiceN = 0; }
+        if (++voiceN > 30) return;
+        const data = typeof d.d === "string" && d.d.length <= 8000 && /^[A-Za-z0-9+/=]*$/.test(d.d) ? d.d : "";
+        const msg = JSON.stringify({ k: "v", f: who.id, n: who.name, d: data, q: num(d.q), e: !!d.e });
+        if (!isHost) {
+          try {
+            s.host?.send(msg);
+          } catch {}
+        }
+        for (const ws of s.guests.keys()) {
+          if (ws === server) continue;
+          try {
+            ws.send(msg);
+          } catch {}
+        }
         return;
       }
       if (isHost && d?.k === "s") {

@@ -196,6 +196,8 @@ final class CouchMPVPlayer: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(loadNew(_:)), name: Note.load, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(control(_:)), name: Note.control, object: nil)
         Self.current = self
+        buildCouch()
+        NotificationCenter.default.post(name: .init("couch.player.ready"), object: nil)
         rating = config["rating"] as? Int ?? 0
         updateRating()
     }
@@ -203,6 +205,8 @@ final class CouchMPVPlayer: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         rotate(to: .landscape)
+        // (over the controls, so the couch buttons can always be reached)
+        view.bringSubviewToFront(couchStack)
     }
 
     override func viewDidLayoutSubviews() {
@@ -512,6 +516,55 @@ final class CouchMPVPlayer: UIViewController {
         NotificationCenter.default.post(name: Note.user, object: nil, userInfo: ["action": action, "pos": at])
     }
 
+    // on a couch (watch together): the couch button (react, chat, leave) and hold-to-talk
+    private var duckFrom: Double?
+    private let couchStack = UIStackView()
+    private func buildCouch() {
+        couchStack.axis = .vertical
+        couchStack.spacing = 12
+        couchStack.isHidden = true
+        couchStack.translatesAutoresizingMaskIntoConstraints = false
+        func round(_ symbol: String, _ label: String) -> UIButton {
+            var c = UIButton.Configuration.plain()
+            c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
+            c.baseForegroundColor = .warmWhite
+            c.background.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+            c.background.cornerRadius = 23
+            let b = UIButton(configuration: c)
+            b.accessibilityLabel = label
+            b.widthAnchor.constraint(equalToConstant: 46).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 46).isActive = true
+            return b
+        }
+        let couch = round("person.2.fill", "The couch: react, say something, leave")
+        couch.addTarget(self, action: #selector(couchTapped), for: .touchUpInside)
+        let talk = round("mic.fill", "Hold to talk")
+        talk.addTarget(self, action: #selector(talkDown(_:)), for: .touchDown)
+        talk.addTarget(self, action: #selector(talkUp(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        couchStack.addArrangedSubview(couch)
+        couchStack.addArrangedSubview(talk)
+        view.addSubview(couchStack)
+        NSLayoutConstraint.activate([
+            couchStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
+            couchStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
+    @objc private func couchTapped() {
+        haptic(.light)
+        NotificationCenter.default.post(name: .init("couch.player.couch"), object: nil)
+    }
+    @objc private func talkDown(_ b: UIButton) {
+        haptic(.medium)
+        b.configuration?.background.backgroundColor = UIColor.white
+        b.configuration?.baseForegroundColor = .black
+        NotificationCenter.default.post(name: .init("couch.player.talk"), object: nil, userInfo: ["on": true])
+    }
+    @objc private func talkUp(_ b: UIButton) {
+        b.configuration?.background.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        b.configuration?.baseForegroundColor = .warmWhite
+        NotificationCenter.default.post(name: .init("couch.player.talk"), object: nil, userInfo: ["on": false])
+    }
+
     /// a line that comes and goes at the top ("watching with Mari")
     private var noteLabel: UILabel?
     private func note(_ text: String) {
@@ -743,6 +796,19 @@ final class CouchMPVPlayer: UIViewController {
             if let by = u["value"] as? Double { command(["seek", String(Int(by)), "relative"]) }
         case "speed":
             if let v = u["value"] as? Double { command(["set", "speed", String(format: "%.3f", v)]) }
+        case "duck":
+            // someone's talking on the couch: the film dips, then comes back
+            let on = u["value"] as? Bool ?? false
+            if on, duckFrom == nil {
+                let now = Double(getString("volume") ?? "100") ?? 100
+                duckFrom = now
+                command(["set", "volume", String(format: "%.0f", now * 0.35)])
+            } else if !on, let was = duckFrom {
+                duckFrom = nil
+                command(["set", "volume", String(format: "%.0f", was)])
+            }
+        case "session":
+            couchStack.isHidden = !(u["value"] as? Bool ?? false)
         case "note":
             if let t = u["value"] as? String { note(t) }
         case "next":
