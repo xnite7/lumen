@@ -18,7 +18,16 @@ struct CouchApp: App {
     var body: some Scene {
         WindowGroup {
             Gate { RootView() }
-                .overlay { if intro { IntroView { intro = false } } }
+                .overlay {
+                    if intro {
+                        // (the filmed intro when the app carries one, else the drawn one)
+                        if let film = Bundle.main.url(forResource: "intro", withExtension: "mp4") {
+                            IntroFilm(url: film) { intro = false }
+                        } else {
+                            IntroView { intro = false }
+                        }
+                    }
+                }
                 .preferredColorScheme(.dark)
                 .tint(.white)
         }

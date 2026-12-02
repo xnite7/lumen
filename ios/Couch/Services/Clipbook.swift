@@ -49,11 +49,27 @@ final class Clipbook {
         clips.insert(c, at: 0)
         if clips.count > 200 { clips.removeLast(clips.count - 200) }
         save()
+        SyncExtras.shared.touch("clip:\(c.id)")
+    }
+
+    /// a clip kept (or deleted) on another device
+    func syncPut(_ c: SavedClip) {
+        if let i = clips.firstIndex(where: { $0.id == c.id }) { clips[i] = c } else {
+            clips.append(c)
+            clips.sort { $0.made > $1.made }
+        }
+        save()
+    }
+    func syncDrop(_ id: String) {
+        guard clips.contains(where: { $0.id == id }) else { return }
+        clips.removeAll { $0.id == id }
+        save()
     }
 
     func remove(_ c: SavedClip) {
         clips.removeAll { $0.id == c.id }
         save()
+        SyncExtras.shared.touch("clip:\(c.id)", gone: true)
     }
 
     /// Open that title at the clip's start.

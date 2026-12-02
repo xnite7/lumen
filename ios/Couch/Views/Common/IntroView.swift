@@ -39,6 +39,53 @@ enum Intro {
     }
 }
 
+/// The intro as a film (when the app carries one): it plays once, full
+/// screen, and fades into the app as it ends.
+struct IntroFilm: View {
+    let url: URL
+    let done: () -> Void
+    @State private var player = AVPlayer()
+    @State private var out = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            FilmLayer(player: player).ignoresSafeArea()
+        }
+        .opacity(out ? 0 : 1)
+        .accessibilityHidden(true)
+        .task {
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+            let item = AVPlayerItem(url: url)
+            player.replaceCurrentItem(with: item)
+            player.isMuted = true
+            player.play()
+            Intro.sound()
+            let length = (try? await item.asset.load(.duration).seconds) ?? 4
+            try? await Task.sleep(for: .seconds(max(1, min(8, length) - 0.45)))
+            withAnimation(.easeIn(duration: 0.45)) { out = true }
+            try? await Task.sleep(for: .seconds(0.5))
+            player.pause()
+            done()
+        }
+    }
+
+    private struct FilmLayer: UIViewRepresentable {
+        let player: AVPlayer
+        final class V: UIView {
+            override class var layerClass: AnyClass { AVPlayerLayer.self }
+        }
+        func makeUIView(context: Context) -> V {
+            let v = V()
+            v.backgroundColor = .black
+            (v.layer as? AVPlayerLayer)?.player = player
+            (v.layer as? AVPlayerLayer)?.videoGravity = .resizeAspectFill
+            return v
+        }
+        func updateUIView(_ v: V, context: Context) {}
+    }
+}
+
 struct IntroView: View {
     let done: () -> Void
     @State private var frames: [UIImage] = []

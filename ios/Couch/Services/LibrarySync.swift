@@ -69,9 +69,13 @@ final class LibrarySync {
             cursor = 0
             raw = [:]
             Library.shared.resend()
+            SyncExtras.shared.resend()
         }
         for _ in 0..<40 {
-            let out = Library.shared.outgoing(raw: raw, limit: 150)
+            let titles = Library.shared.outgoing(raw: raw, limit: 150)
+            // (your lists, clips and what you watched ride along)
+            let more = SyncExtras.shared.outgoing(limit: 40)
+            let out = titles + more
             guard let tok = await Account.shared.token() else { return }
             var r = URLRequest(url: URL(string: crewURL + "/v1/me/lib")!)
             r.httpMethod = "POST"
@@ -82,17 +86,21 @@ final class LibrarySync {
             r.httpBody = try? JSONSerialization.data(withJSONObject: ["since": cursor, "items": out.map { ["id": $0.id, "m": $0.m, "d": $0.d] }])
             guard let (d, res) = try? await Net.session.data(for: r), (res as? HTTPURLResponse)?.statusCode == 200,
                   let v = try? JSONSerialization.jsonObject(with: d) as? [String: Any], account == Account.shared.personId else { return }
-            for it in out { raw[it.id] = it.d }
-            Library.shared.sent(out)
+            for it in titles { raw[it.id] = it.d }
+            Library.shared.sent(titles)
+            SyncExtras.shared.sent(more)
             let got: [(id: String, m: Int, d: [String: Any])] = ((v["items"] as? [[String: Any]]) ?? []).compactMap { it in
-                guard let id = it["id"] as? String, let m = (it["m"] as? NSNumber)?.intValue, let rec = it["d"] as? [String: Any], rec["_id"] as? String == id else { return nil }
+                guard let id = it["id"] as? String, let m = (it["m"] as? NSNumber)?.intValue, let rec = it["d"] as? [String: Any],
+                      SyncExtras.handles(id) || rec["_id"] as? String == id else { return nil }
                 return (id, m, rec)
             }
-            for it in got { raw[it.id] = it.d }
-            Library.shared.take(got)
+            let theirs = got.filter { !SyncExtras.handles($0.id) }
+            for it in theirs { raw[it.id] = it.d }
+            Library.shared.take(theirs)
+            SyncExtras.shared.take(got.filter { SyncExtras.handles($0.id) })
             cursor = (v["now"] as? NSNumber)?.intValue ?? cursor
             keep()
-            if out.count < 150, v["more"] as? Bool != true { break }
+            if titles.count < 150, more.count < 40, v["more"] as? Bool != true { break }
         }
     }
 }

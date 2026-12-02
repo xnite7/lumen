@@ -48,8 +48,16 @@ final class History {
     func watchedHere(_ p: Progress) {
         guard p.position > 120 || p.finished else { return }
         here[p.meta.id] = WatchedTitle(id: p.meta.id, type: p.meta.type, name: p.meta.name, at: .now, episodes: nil, minutes: p.duration > 0 ? Int(p.duration / 60) : nil)
+        SyncExtras.shared.note("hist:\(p.meta.id)")
         // (the player reports every few seconds: don't write the file each time)
         if Date().timeIntervalSince(lastSave) > 60 { save() }
+    }
+
+    /// something watched on another device of yours
+    func syncPut(_ w: WatchedTitle) {
+        if let mine = here[w.id], mine.at >= w.at { return }
+        here[w.id] = w
+        save()
     }
 
     /// Everything watched in a year, oldest first.

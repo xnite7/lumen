@@ -124,6 +124,7 @@ final class Library {
             // My List holds everything: off it means off your other lists too
             for i in lists.indices where lists[i].items.contains(where: { $0.id == m.id }) {
                 lists[i].items.removeAll { $0.id == m.id }
+                SyncExtras.shared.touch("list:\(lists[i].id)")
                 if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
             }
         }
@@ -191,6 +192,7 @@ final class Library {
         lists.append(l)
         if let m, !inList(m.id) { toggleList(m) }
         save()
+        SyncExtras.shared.touch("list:\(l.id)")
         return l
     }
     func isIn(_ list: CouchList, _ id: String) -> Bool { lists.first { $0.id == list.id }?.items.contains { $0.id == id } ?? false }
@@ -204,11 +206,13 @@ final class Library {
             if !inList(m.id) { toggleList(m) }
         }
         save()
+        SyncExtras.shared.touch("list:\(list.id)")
         if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
     }
     func deleteList(_ list: CouchList) {
         lists.removeAll { $0.id == list.id }
         save()
+        SyncExtras.shared.touch("list:\(list.id)", gone: true)
         if list.shared { Task { await ListShare.remove(list.id) } }
     }
     func rename(_ list: CouchList, _ name: String) {
@@ -216,6 +220,7 @@ final class Library {
         guard !n.isEmpty, let i = lists.firstIndex(where: { $0.id == list.id }) else { return }
         lists[i].name = n
         save()
+        SyncExtras.shared.touch("list:\(list.id)")
         if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
     }
     /// Public (a link, and on your page) or private. Returns what went wrong, or nil.
@@ -231,14 +236,17 @@ final class Library {
         if let j = lists.firstIndex(where: { $0.id == list.id }) {
             lists[j].isPublic = on
             save()
+            SyncExtras.shared.touch("list:\(list.id)")
         }
         return nil
     }
     /// a copy of someone's shared list, as a list of your own
     func adopt(name: String, items: [MetaPreview]) {
         guard lists.count < 50 else { return }
-        lists.append(CouchList(id: UUID().uuidString, name: String(name.prefix(40)), items: items))
+        let made = CouchList(id: UUID().uuidString, name: String(name.prefix(40)), items: items)
+        lists.append(made)
         save()
+        SyncExtras.shared.touch("list:\(made.id)")
     }
 
     // MARK: progress
@@ -491,6 +499,18 @@ final class Library {
             changed = true
         }
         if changed { save() }
+    }
+
+    /// a list of yours as another device has it now
+    func syncPut(list l: CouchList) {
+        if let i = lists.firstIndex(where: { $0.id == l.id }) { lists[i] = l } else if lists.count < 50 { lists.append(l) }
+        save()
+    }
+    /// a list deleted on another device
+    func syncDrop(list id: String) {
+        guard lists.contains(where: { $0.id == id }) else { return }
+        lists.removeAll { $0.id == id }
+        save()
     }
 
     /// signed in as someone else: everything here is new to their library
