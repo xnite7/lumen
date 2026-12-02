@@ -54,7 +54,7 @@ final class Devices {
                 await Crew.shared.announce()
                 // quick while something is playing somewhere, relaxed otherwise
                 let busy = playingElsewhere != nil || Playback.shared.isOpen
-                try? await Task.sleep(for: .seconds(busy ? 2.5 : 8))
+                try? await Task.sleep(for: .seconds(busy ? 2.5 : 4))
             }
         }
     }
