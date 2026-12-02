@@ -1,77 +1,329 @@
-// My Lists: what you saved. My List (it holds everything) as a grid, your
-// own lists above it as cards, and what's coming up for the shows you follow.
+// My Lists: what you saved. One list at a time (pick it from the name at
+// the top: My List, which holds everything, or one of your own), shown the
+// way you like: as lines, a grid of posters, a honeycomb of bubbles that
+// swell as they near the middle (like the Apple Watch's apps), or a deck
+// of cards to flick through when you can't decide.
 
 import SwiftUI
 
 struct MyListsView: View {
+    enum Look: String, CaseIterable {
+        case lines, grid, bubbles, cards
+        var symbol: String {
+            switch self {
+            case .lines: "list.bullet"
+            case .grid: "square.grid.3x3.fill"
+            case .bubbles: "circle.hexagongrid.fill"
+            case .cards: "rectangle.stack.fill"
+            }
+        }
+        var name: String {
+            switch self {
+            case .lines: "List"
+            case .grid: "Grid"
+            case .bubbles: "Bubbles"
+            case .cards: "Cards"
+            }
+        }
+    }
+
     @State private var lib = Library.shared
     @State private var coming = ComingUp.shared
     @State private var newList = false
     @State private var listName = ""
-    private let cols = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)]
+    @AppStorage("lists.look") private var lookRaw = Look.grid.rawValue
+    /// "" = My List, else one of your own lists
+    @AppStorage("lists.which") private var which = ""
+    private var look: Look { Look(rawValue: lookRaw) ?? .grid }
+    private let cols = [GridItem(.adaptive(minimum: 96, maximum: 160), spacing: 10)]
+
+    private var own: CouchList? { lib.lists.first { $0.id == which } }
+    private var items: [MetaPreview] { own?.items ?? lib.myList }
+    private var name: String { own?.name ?? "My List" }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Your lists").font(.rowTitle)
-                        Spacer()
-                        Button { listName = ""; newList = true } label: { Label("New", systemImage: "plus").font(.subheadline.weight(.semibold)) }
-                    }
-                    if lib.lists.isEmpty {
-                        Text("Make a list (\"Halloween\", \"with dad\"), fill it from any title's save button, and make it public to share it.")
-                            .font(.footnote).foregroundStyle(Theme.dim)
-                    }
-                    ForEach(lib.lists) { l in
-                        NavigationLink(value: Page.list(l.id)) { ListCard(name: l.name, items: l.items, shared: l.shared) }
-                            .buttonStyle(PressScale())
-                    }
-                }
-                .padding(.horizontal, Theme.pad)
-
-                if !coming.items.isEmpty { ComingUpSection(items: coming.items) }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("My List").font(.rowTitle)
-                        Text("\(lib.myList.count)").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint)
-                    }
-                    .padding(.horizontal, Theme.pad)
-                    if lib.myList.isEmpty {
-                        Text("Tap the bookmark on any title and it lands here.")
-                            .font(.footnote).foregroundStyle(Theme.dim).padding(.horizontal, Theme.pad)
-                    }
-                    LazyVGrid(columns: cols, spacing: 12) {
-                        ForEach(lib.myList) { m in
-                            NavigationLink(value: m) {
-                                Art(url: m.posterURL)
-                                    .aspectRatio(2 / 3, contentMode: .fill)
-                                    .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
-                            }
-                            .buttonStyle(PressScale())
-                            .contextMenu { TitleMenu(meta: m) }
-                            .accessibilityLabel(m.name)
-                        }
-                    }
-                    .padding(.horizontal, Theme.pad)
+        VStack(spacing: 0) {
+            header
+            if items.isEmpty {
+                ContentUnavailableView(own == nil ? "Nothing saved yet" : "This list is empty", systemImage: "bookmark",
+                                       description: Text(own == nil ? "Tap the bookmark on any title and it lands here." : "Fill it from any title's save button."))
+                    .frame(maxHeight: .infinity)
+            } else {
+                switch look {
+                case .lines: lines
+                case .grid: grid
+                case .bubbles: Bubbles(items: items)
+                case .cards: Deck(items: items).id(which)
                 }
             }
-            .padding(.vertical, 12)
         }
         .background(Theme.bg)
         .navigationTitle("My Lists")
-        .topFade()
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
         .task { await coming.refresh() }
+        .onChange(of: lib.lists.map(\.id)) { _, ids in if !which.isEmpty, !ids.contains(which) { which = "" } }
+        .alert("New list", isPresented: $newList) {
+            TextField("Halloween, with dad…", text: $listName)
+            Button("Create") {
+                if let l = lib.newList(listName) {
+                    which = l.id
+                    HUD.show("text.badge.plus", "Made \"\(l.name)\"")
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    /// Which list (a menu on its name), and how to look at it.
+    private var header: some View {
+        HStack(spacing: 10) {
+            Menu {
+                Picker("List", selection: $which) {
+                    Label("My List", systemImage: "bookmark.fill").tag("")
+                    ForEach(lib.lists) { l in Label(l.name, systemImage: l.shared ? "link" : "list.bullet").tag(l.id) }
+                }
+                Divider()
+                Button { listName = ""; newList = true } label: { Label("New list", systemImage: "plus") }
+                if let own { Button { Router.shared.lists.append(Page.list(own.id)) } label: { Label("Rename, share…", systemImage: "ellipsis.circle") } }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(name).font(.title2.weight(.bold)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.dim)
+                    Text("\(items.count)").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint)
+                }
+                .foregroundStyle(.white)
+            }
+            Spacer(minLength: 8)
+            // how to look at it
+            HStack(spacing: 2) {
+                ForEach(Look.allCases, id: \.self) { l in
+                    Button { withAnimation(.snappy) { lookRaw = l.rawValue } } label: {
+                        Image(systemName: l.symbol).font(.system(size: 14, weight: .semibold))
+                            .frame(width: 36, height: 32)
+                            .foregroundStyle(look == l ? .black : .white.opacity(0.75))
+                            .background { if look == l { Capsule().fill(.white) } }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(l.name)
+                    .accessibilityAddTraits(look == l ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .glass(Capsule())
+            .sensoryFeedback(.selection, trigger: lookRaw)
+        }
+        .padding(.horizontal, Theme.pad)
+        .padding(.vertical, 10)
+    }
+
+    private func remove(_ m: MetaPreview) {
+        withAnimation(.snappy) {
+            if let own { lib.toggle(m, in: own) } else { lib.toggleList(m) }
+        }
+    }
+
+    private var lines: some View {
+        List {
+            ForEach(items) { m in
+                NavigationLink(value: m) {
+                    HStack(spacing: 12) {
+                        Art(url: m.posterURL).frame(width: 46, height: 69).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(m.name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            Text(([m.type == .movie ? "Movie" : "Series", m.year].filter { !$0.isEmpty } + (m.genres ?? []).prefix(1)).joined(separator: " · "))
+                                .font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                            if let p = lib.resume(m.id), !p.finished {
+                                ProgressBar(value: p.fraction).frame(width: 90, height: 3).clipShape(Capsule())
+                            }
+                        }
+                    }
+                }
+                .listRowBackground(Theme.bg)
+                .swipeActions(edge: .trailing) { Button("Remove", role: .destructive) { remove(m) } }
+                .contextMenu { TitleMenu(meta: m) }
+            }
+            if own == nil, !coming.items.isEmpty {
+                ComingUpSection(items: coming.items).listRowInsets(EdgeInsets()).listRowBackground(Theme.bg).listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+
+    private var grid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                LazyVGrid(columns: cols, spacing: 12) {
+                    ForEach(items) { m in
+                        NavigationLink(value: m) {
+                            Art(url: m.posterURL)
+                                .aspectRatio(2 / 3, contentMode: .fill)
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+                        }
+                        .buttonStyle(PressScale())
+                        .contextMenu { TitleMenu(meta: m) }
+                        .accessibilityLabel(m.name)
+                    }
+                }
+                .padding(.horizontal, Theme.pad)
+                if own == nil, !coming.items.isEmpty { ComingUpSection(items: coming.items) }
+            }
+            .padding(.bottom, 20)
+        }
         .refreshable {
             await coming.refresh(force: true)
             await Simkl.shared.sync(force: true)
         }
-        .alert("New list", isPresented: $newList) {
-            TextField("Halloween, with dad…", text: $listName)
-            Button("Create") { if let l = lib.newList(listName) { HUD.show("text.badge.plus", "Made \"\(l.name)\"") } }
-            Button("Cancel", role: .cancel) {}
+    }
+}
+
+/// The honeycomb: round posters in offset rows, scrolling every way; each
+/// swells as it nears the middle of the screen and shrinks toward the edges.
+private struct Bubbles: View {
+    let items: [MetaPreview]
+    private let size: CGFloat = 92
+
+    var body: some View {
+        GeometryReader { g in
+            // as near to square as the count allows, a little wider than tall
+            let per = max(3, Int((Double(items.count) * 1.3).squareRoot().rounded(.up)))
+            let rows = stride(from: 0, to: items.count, by: per).map { Array(items[$0..<min($0 + per, items.count)]) }
+            let mid = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
+            let reach = max(g.size.width, g.size.height) * 0.62
+            ScrollView([.horizontal, .vertical], showsIndicators: false) {
+                VStack(alignment: .leading, spacing: -size * 0.14) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                        HStack(spacing: 6) {
+                            ForEach(row) { m in
+                                NavigationLink(value: m) {
+                                    Art(url: m.posterURL, px: 300).frame(width: size, height: size).clipShape(Circle())
+                                        .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
+                                }
+                                .buttonStyle(PressScale())
+                                .contextMenu { TitleMenu(meta: m) }
+                                .accessibilityLabel(m.name)
+                                .visualEffect { c, p in
+                                    let f = p.frame(in: .scrollView)
+                                    let d = hypot(f.midX - mid.x, f.midY - mid.y)
+                                    let k = max(0, 1 - d / reach)
+                                    return c.scaleEffect(0.42 + 0.66 * k * k).opacity(0.35 + 0.65 * k)
+                                }
+                            }
+                        }
+                        // (every other row sits half a bubble along: the honeycomb)
+                        .padding(.leading, r.isMultiple(of: 2) ? 0 : (size + 6) / 2)
+                    }
+                }
+                .padding(.horizontal, g.size.width * 0.38)
+                .padding(.vertical, g.size.height * 0.3)
+            }
+            .defaultScrollAnchor(.center)
         }
+    }
+}
+
+/// A deck to flick through: right to open the one on top, left for the next.
+private struct Deck: View {
+    let items: [MetaPreview]
+    @State private var at = 0
+    @State private var drag: CGSize = .zero
+    @State private var router = Router.shared
+
+    var body: some View {
+        let n = items.count
+        VStack(spacing: 18) {
+            GeometryReader { g in
+                let w = min(g.size.width - 64, (g.size.height - 10) * 2 / 3)
+                ZStack {
+                    // the next two underneath, then the one on top
+                    ForEach((0..<min(3, n)).reversed(), id: \.self) { k in
+                        let m = items[(at + k) % n]
+                        let top = k == 0
+                        Art(url: m.posterURL, px: 1000)
+                            .frame(width: w, height: w * 1.5)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                            .overlay(alignment: .top) {
+                                if top, abs(drag.width) > 30 {
+                                    Label(drag.width > 0 ? "Open" : "Next", systemImage: drag.width > 0 ? "play.fill" : "arrow.uturn.right")
+                                        .font(.headline.weight(.heavy))
+                                        .padding(.horizontal, 14).frame(height: 40)
+                                        .background(drag.width > 0 ? GameTint.green : Color(white: 0.25), in: Capsule())
+                                        .foregroundStyle(drag.width > 0 ? .black : .white)
+                                        .padding(.top, 18)
+                                        .opacity(min(1, Double(abs(drag.width)) / 110))
+                                }
+                            }
+                            .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
+                            .scaleEffect(1 - CGFloat(k) * 0.05)
+                            .offset(y: CGFloat(k) * 14)
+                            .offset(top ? drag : .zero)
+                            .rotationEffect(.degrees(top ? Double(drag.width) / 18 : 0))
+                            .id(m.id)
+                            .accessibilityLabel(m.name)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture()
+                        .onChanged { drag = $0.translation }
+                        .onEnded { v in
+                            if v.translation.width > 110 {
+                                open()
+                            } else if v.translation.width < -110 {
+                                next()
+                            } else {
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { drag = .zero }
+                            }
+                        }
+                )
+                .onTapGesture { open() }
+            }
+            let m = items[at % n]
+            VStack(spacing: 4) {
+                Text(m.name).font(.headline).lineLimit(1)
+                Text(([m.type == .movie ? "Movie" : "Series", m.year].filter { !$0.isEmpty } + (m.genres ?? []).prefix(2)).joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(Theme.dim).lineLimit(1)
+            }
+            .padding(.horizontal, Theme.pad)
+            HStack(spacing: 26) {
+                round("xmark", "Next") { next() }
+                Button {
+                    Task { if let d = try? await Cinemeta.shared.meta(m.type, m.id) { await Playback.shared.play(d) } }
+                } label: {
+                    Image(systemName: "play.fill").font(.system(size: 24, weight: .bold)).frame(width: 68, height: 68)
+                        .background(.white, in: Circle()).foregroundStyle(.black)
+                }
+                .buttonStyle(PressScale())
+                .accessibilityLabel("Play \(m.name)")
+                round("info", "Details") { open() }
+            }
+            .padding(.bottom, 96)
+        }
+        .padding(.top, 6)
+        .sensoryFeedback(.impact(weight: .light), trigger: at)
+    }
+
+    private func round(_ symbol: String, _ label: String, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .bold)).frame(width: 52, height: 52).glass(Circle())
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(.white)
+        .accessibilityLabel(label)
+    }
+
+    private func next() {
+        withAnimation(.easeIn(duration: 0.2)) { drag = CGSize(width: -520, height: 30) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            drag = .zero
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { at = (at + 1) % max(1, items.count) }
+        }
+    }
+    private func open() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { drag = .zero }
+        router.lists.append(items[at % max(1, items.count)])
     }
 }

@@ -16,7 +16,7 @@ enum Theme {
 extension Font {
     static let billboardTitle = Font.system(size: 34, weight: .heavy, design: .default)
     // text styles, so everything follows the reader's text size (Dynamic Type)
-    static let rowTitle = Font.title3.weight(.bold)
+    static let rowTitle = Font.system(size: 19, weight: .semibold)
     static let meta = Font.footnote.weight(.medium)
 }
 
@@ -222,5 +222,33 @@ extension View {
             ], startPoint: .top, endPoint: .bottom)
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// couch Pro, by someone's name or picture: a gold seal.
+struct ProBadge: View {
+    var size: CGFloat = 16
+    var body: some View {
+        Image(systemName: "checkmark.seal.fill")
+            .font(.system(size: size, weight: .bold))
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.black, GameTint.gold)
+            .background(Circle().fill(Theme.bg).padding(1))
+            .accessibilityLabel("couch Pro")
+    }
+}
+
+/// A title's first mood word ("Tense", "Feel-good"), from the couch server; asked once per title.
+@MainActor
+enum Moods {
+    private static var known: [String: String] = [:]
+    private static var asked: Set<String> = []
+    static func top(_ m: MetaPreview) async -> String? {
+        if let k = known[m.id] { return k.isEmpty ? nil : k }
+        guard m.id.hasPrefix("tt"), asked.insert(m.id).inserted, let u = URL(string: "\(crewURL)/extras?id=\(m.id)&type=\(m.type.rawValue)") else { return nil }
+        struct E: Decodable { let mood: [String]? }
+        let word = (try? await Net.json(u, as: E.self))?.mood?.first ?? ""
+        known[m.id] = word
+        return word.isEmpty ? nil : word
     }
 }

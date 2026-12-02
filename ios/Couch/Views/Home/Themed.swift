@@ -1,0 +1,250 @@
+// The rows on Home with a character of their own: wide cards with the
+// title's logo stitched along the foot, rows with a point of view ("I
+// Don't Trust That Man"), the series on your list you still haven't
+// started (each as its first episode, ready to play), a row picked for
+// you, and the two signs between rows for Clips and the scenes game.
+
+import SwiftUI
+
+/// A wide card: the backdrop, with the title's logo along its foot.
+struct WideCard: View {
+    let meta: MetaPreview
+    @Environment(\.horizontalSizeClass) private var size
+
+    var body: some View {
+        let w: CGFloat = size == .regular ? 300 : 232
+        NavigationLink(value: meta) {
+            ZStack(alignment: .bottom) {
+                Color.clear
+                    .frame(width: w, height: w * 9 / 16)
+                    .overlay { Art(url: meta.backdropURL, fallback: meta.posterURL) }
+                    .clipped()
+                    .footBlur(0.55, darken: 0.45)
+                SmallLogo(meta: meta, maxWidth: w * 0.56, maxHeight: 40)
+                    .padding(.bottom, 10)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+            .contextMenu { TitleMenu(meta: meta) }
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel(meta.name)
+    }
+}
+
+/// A row with a point of view: a name, a symbol, and the titles that fit it
+/// (looked up by name in the catalogue the first time, then kept).
+struct Themed: Identifiable {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let names: [(String, Kind)]
+    var id: String { title }
+
+    static let all: [Themed] = [
+        Themed(title: "I Don't Trust That Man", symbol: "eye.trianglebadge.exclamationmark.fill", tint: GameTint.red, names: [
+            ("You", .series), ("Ozark", .series), ("Power", .series), ("Lucifer", .series), ("Dexter", .series), ("Mindhunter", .series),
+            ("Hannibal", .series), ("Fool Me Once", .series), ("The Night Agent", .series), ("Gone Girl", .movie), ("Nightcrawler", .movie),
+        ]),
+        Themed(title: "One More Episode (It's 3 AM)", symbol: "moon.zzz.fill", tint: GameTint.violet, names: [
+            ("Breaking Bad", .series), ("Prison Break", .series), ("Squid Game", .series), ("Severance", .series), ("The Bear", .series),
+            ("Money Heist", .series), ("Peaky Blinders", .series), ("The Last of Us", .series), ("Stranger Things", .series), ("Dark", .series),
+        ]),
+        Themed(title: "Rich People Behaving Badly", symbol: "dollarsign.circle.fill", tint: GameTint.gold, names: [
+            ("Succession", .series), ("The White Lotus", .series), ("Big Little Lies", .series), ("Billions", .series), ("Gossip Girl", .series),
+            ("Saltburn", .movie), ("The Wolf of Wall Street", .movie), ("Knives Out", .movie), ("The Great Gatsby", .movie), ("Triangle of Sadness", .movie),
+        ]),
+        Themed(title: "The Plan Was Perfect", symbol: "lock.open.fill", tint: GameTint.flame, names: [
+            ("Ocean's Eleven", .movie), ("Heat", .movie), ("Inside Man", .movie), ("The Italian Job", .movie), ("Baby Driver", .movie),
+            ("The Town", .movie), ("Now You See Me", .movie), ("Logan Lucky", .movie), ("Lupin", .series), ("Kaleidoscope", .series),
+        ]),
+        Themed(title: "Small Town, Big Secrets", symbol: "house.lodge.fill", tint: GameTint.green, names: [
+            ("Twin Peaks", .series), ("Mare of Easttown", .series), ("Broadchurch", .series), ("Sharp Objects", .series), ("True Detective", .series),
+            ("Riverdale", .series), ("Wayward Pines", .series), ("Prisoners", .movie), ("Three Billboards Outside Ebbing, Missouri", .movie), ("Fargo", .series),
+        ]),
+        Themed(title: "Bring Tissues", symbol: "drop.fill", tint: Color(red: 0.45, green: 0.72, blue: 1), names: [
+            ("The Notebook", .movie), ("Me Before You", .movie), ("Marley & Me", .movie), ("The Fault in Our Stars", .movie), ("Coco", .movie),
+            ("Up", .movie), ("A Star Is Born", .movie), ("Manchester by the Sea", .movie), ("This Is Us", .series), ("Normal People", .series),
+        ]),
+        Themed(title: "Turn Your Brain Off", symbol: "bolt.fill", tint: GameTint.flame, names: [
+            ("John Wick", .movie), ("Fast Five", .movie), ("Mad Max: Fury Road", .movie), ("Bullet Train", .movie), ("Nobody", .movie),
+            ("Bad Boys", .movie), ("The Meg", .movie), ("Top Gun: Maverick", .movie), ("Reacher", .series), ("The Boys", .series),
+        ]),
+    ]
+
+    /// Three a day (a different three tomorrow).
+    static var today: [Themed] {
+        let day = Int(Date().timeIntervalSince1970 / 86400)
+        return (0..<3).map { all[(day + $0 * 2) % all.count] }
+    }
+
+    private static var file: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("themed-1.json") }
+
+    /// The titles of a row (from the kept copy, else looked up now, a few at a time).
+    @MainActor func items() async -> [MetaPreview] {
+        var kept = (try? JSONDecoder().decode([String: [MetaPreview]].self, from: Data(contentsOf: Self.file))) ?? [:]
+        if let have = kept[title], have.count >= 5 { return have }
+        var found: [Int: MetaPreview] = [:]
+        await withTaskGroup(of: (Int, MetaPreview?).self) { g in
+            for (i, n) in names.enumerated() {
+                g.addTask {
+                    let hits = await Cinemeta.shared.search(n.0).filter { $0.type == n.1 }
+                    let same = hits.first { $0.name.compare(n.0, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+                    return (i, same ?? hits.first { $0.name.localizedCaseInsensitiveContains(n.0) })
+                }
+            }
+            for await (i, m) in g { if let m { found[i] = m } }
+        }
+        var seen = Set<String>()
+        let out = names.indices.compactMap { found[$0] }.filter { seen.insert($0.id).inserted }
+        if out.count >= 5 {
+            kept = (try? JSONDecoder().decode([String: [MetaPreview]].self, from: Data(contentsOf: Self.file))) ?? kept
+            kept[title] = out
+            if let d = try? JSONEncoder().encode(kept) { try? d.write(to: Self.file, options: .atomic) }
+        }
+        return out
+    }
+}
+
+/// A series on your list you haven't started, as its first episode: a still
+/// from it with Play and its length, then the show's logo, "S1:E1 - name",
+/// what kind of show it is, and a menu (the episode, share, the show).
+struct FreshStartCard: View {
+    let detail: MetaDetail
+    let first: Episode
+    @Environment(\.horizontalSizeClass) private var size
+
+    private var meta: MetaPreview { detail.preview }
+    private var line: String { "S\(first.season ?? 1):E\(first.episode ?? 1) - \(first.label)" }
+    /// "53m", from the show's running time
+    private var length: String? {
+        guard let n = (detail.runtime ?? "").split(whereSeparator: { !$0.isNumber }).first.flatMap({ Int($0) }), n > 0 else { return nil }
+        return "\(n)m"
+    }
+    private var link: URL { URL(string: "\(crewURL)/t/series/\(detail.id)")! }
+
+    var body: some View {
+        let w: CGFloat = size == .regular ? 320 : 250
+        VStack(alignment: .leading, spacing: 7) {
+            Button {
+                Task { await Playback.shared.play(detail, episode: first) }
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    Color.clear
+                        .frame(width: w, height: w * 9 / 16)
+                        .overlay { Art(url: first.thumbnail.flatMap(URL.init(string:)) ?? meta.backdropURL, fallback: meta.backdropURL) }
+                        .clipped()
+                    HStack(spacing: 6) {
+                        if let length { Text(length).font(.caption.weight(.semibold)).monospacedDigit() }
+                        Image(systemName: "play.fill").font(.system(size: 12, weight: .bold))
+                    }
+                    .padding(.horizontal, 11).frame(height: 32)
+                    .glass(Capsule())
+                    .padding(9)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+            }
+            .buttonStyle(PressScale())
+            .accessibilityLabel("Play \(detail.name), season 1 episode 1")
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    SmallLogo(meta: meta, maxWidth: 110, maxHeight: 30)
+                    Text(line).font(.caption.weight(.medium)).lineLimit(1)
+                    if let g = detail.genres?.prefix(2), !g.isEmpty {
+                        Text(g.joined(separator: " · ")).font(.caption.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    Section("\(detail.name)\n\(line)") {
+                        Button {
+                            // the title's page, on this episode
+                            Router.shared.focus = (detail.id, first.season ?? 1)
+                            Router.shared.home.append(meta)
+                        } label: { Label("Episode details", systemImage: "list.bullet.rectangle") }
+                        ShareLink(item: link, message: Text(detail.name)) { Label("Share", systemImage: "square.and.arrow.up") }
+                        Button { Router.shared.home.append(meta) } label: { Label("Show info", systemImage: "info.circle") }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)).frame(width: 34, height: 30).contentShape(Rectangle())
+                }
+                .foregroundStyle(Theme.dim)
+                .accessibilityLabel("More about \(detail.name)")
+            }
+        }
+        .frame(width: w, alignment: .leading)
+        .foregroundStyle(.white)
+    }
+}
+
+/// A sign between rows for another part of the app: a moving picture, a few words, a way in.
+struct PromoCard: View {
+    let video: String
+    let eyebrow: String
+    let title: String
+    let words: String
+    let button: String
+    let symbol: String
+    let go: () -> Void
+    @State private var playing = false
+    @State private var shown = false
+
+    var body: some View {
+        Button(action: go) {
+            ZStack(alignment: .bottomLeading) {
+                Color(white: 0.08)
+                if let u = Bundle.main.url(forResource: video, withExtension: "mp4") {
+                    LoopingVideo(url: u, active: shown, playing: $playing, muted: true)
+                        .opacity(playing ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.4), value: playing)
+                        .allowsHitTesting(false)
+                }
+                LinearGradient(stops: [.init(color: .black.opacity(0.9), location: 0), .init(color: .black.opacity(0.55), location: 0.45), .init(color: .clear, location: 0.85)],
+                               startPoint: .leading, endPoint: .trailing)
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(eyebrow, systemImage: symbol).font(.caption2.weight(.heavy)).kerning(0.6).foregroundStyle(.white.opacity(0.75))
+                    Text(title).font(.title3.weight(.heavy)).lineLimit(2)
+                    Text(words).font(.footnote).foregroundStyle(.white.opacity(0.8)).lineLimit(2).frame(maxWidth: 230, alignment: .leading)
+                    Text(button).font(.footnote.weight(.bold)).foregroundStyle(.black)
+                        .padding(.horizontal, 14).frame(height: 32).background(.white, in: Capsule())
+                        .padding(.top, 4)
+                }
+                .multilineTextAlignment(.leading)
+                .padding(16)
+            }
+            .frame(height: 168)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(.white)
+        .padding(.horizontal, Theme.pad)
+        // (it only plays while it's on screen)
+        .onScrollVisibilityChange(threshold: 0.3) { shown = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// The symbol that goes before a row's name, for the rows that deserve one.
+func rowSymbol(_ title: String) -> (String, Color)? {
+    let t = title.lowercased()
+    if t.hasPrefix("continue watching") { return ("play.circle.fill", .white) }
+    if t == "my list" { return ("bookmark.fill", .white) }
+    if t.hasPrefix("trending") { return ("flame.fill", GameTint.flame) }
+    if t.hasPrefix("top 10") { return ("trophy.fill", GameTint.gold) }
+    if t.hasPrefix("coming soon") { return ("calendar", .white) }
+    if t.hasPrefix("best rated") { return ("star.fill", GameTint.gold) }
+    if t.hasPrefix("new ") { return ("sparkles", GameTint.gold) }
+    if t.hasPrefix("from the couch") || t.hasPrefix("from your friends") { return ("sofa.fill", .white) }
+    if t.hasPrefix("horror") { return ("theatermasks.fill", GameTint.red) }
+    if t.hasPrefix("comedy") { return ("face.smiling.inverse", GameTint.gold) }
+    if t.hasPrefix("romance") { return ("heart.fill", GameTint.red) }
+    if t.hasPrefix("sci-fi") { return ("sparkle.magnifyingglass", GameTint.violet) }
+    if t.hasPrefix("action") { return ("bolt.fill", GameTint.flame) }
+    if t.hasPrefix("documentary") { return ("globe.europe.africa.fill", GameTint.green) }
+    if t.hasPrefix("animation") { return ("paintpalette.fill", GameTint.violet) }
+    if t.hasPrefix("thriller") { return ("eye.fill", .white) }
+    return nil
+}

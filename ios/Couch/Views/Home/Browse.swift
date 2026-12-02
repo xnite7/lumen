@@ -226,7 +226,7 @@ struct NotificationsView: View {
                 if !invites.isEmpty { PartiesSection(parties: invites) }
                 if !out.isEmpty { ComingUpSection(items: out) }
                 if !said.isEmpty {
-                    Shelf(title: "What they're saying") {
+                    Shelf(title: "Activities") {
                         ForEach(said.prefix(12)) { a in
                             NavigationLink(value: a.title) { ActivityCard(said: a) }.buttonStyle(PressScale()).foregroundStyle(.white)
                         }

@@ -35,6 +35,8 @@ final class Router {
     var search = NavigationPath()
     var me = NavigationPath()
     var lists = NavigationPath()
+    /// a title's page asked to open on a season (from "Episode details"): (title id, season)
+    var focus: (String, Int)?
     var clips = NavigationPath()
     /// a moment someone shared (couch://title/…?at=…), waiting on that title's page
     var moment: Moment?
@@ -131,6 +133,8 @@ struct RootView: View {
     @State private var playback = Playback.shared
     @State private var devices = Devices.shared
     @State private var listName = ""
+    /// your picture, cut to a circle at the size a tab's icon is drawn
+    @State private var face: UIImage?
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -151,11 +155,28 @@ struct RootView: View {
                 NavigationStack(path: $router.lists) { MyListsView().withDestinations() }
             }
             // your own page, in the spot off to the side
-            Tab("Me", systemImage: "person.crop.circle.fill", value: AppTab.me, role: .search) {
+            Tab(value: AppTab.me, role: .search) {
                 NavigationStack(path: $router.me) { MyPage().withDestinations() }
+            } label: {
+                // (your picture, when you have one)
+                Label { Text("Me") } icon: {
+                    if let face { Image(uiImage: face) } else { Image(systemName: "person.crop.circle.fill") }
+                }
             }
         }
         .overlay(alignment: .top) { StatusBlur() }
+        .task(id: Account.shared.discord?.avatar ?? "") {
+            guard let a = Account.shared.discord?.avatar, let u = URL(string: a), let img = await Pictures.shared.image(u, px: 128) else {
+                face = nil
+                return
+            }
+            let side: CGFloat = 28
+            let round = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+                UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).addClip()
+                img.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+            }
+            face = round.withRenderingMode(.alwaysOriginal)
+        }
         // the widgets read what the app last wrote: write it again once Pro is
         // known and whenever the app comes forward (else they stay "locked" or stale)
         .onChange(of: Account.shared.pro, initial: true) { _, _ in Library.shared.refreshWidgets() }

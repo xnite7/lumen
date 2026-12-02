@@ -44,6 +44,12 @@ struct HomeView: View {
     @State private var floating = false
     @State private var words = ""
     @FocusState private var typing: Bool
+    /// rows with a point of view (three a day) and their titles
+    @State private var themed: [(Themed, [MetaPreview])] = []
+    /// series on your list you haven't started: the show and its first episode
+    @State private var fresh: [(MetaDetail, Episode)] = []
+    /// picked for you, from what you watched last
+    @State private var forYou: [MetaPreview] = []
 
     var body: some View {
         if sources.any {
@@ -92,13 +98,13 @@ struct HomeView: View {
                     Theme.card.frame(height: 520).overlay(CouchLoader())
                 }
                 if filter == .all, !lib.continueWatching.isEmpty {
-                    Shelf(title: "Continue Watching") {
+                    Shelf(title: "Continue Watching", symbol: "play.circle.fill") {
                         ForEach(lib.continueWatching, id: \.meta.id) { ContinueCard(p: $0) }
                     }
                 }
                 let talk = said.filter { matches($0.title) }
                 if !talk.isEmpty {
-                    Shelf(title: Account.shared.crew ? "From the couch" : "From your friends") {
+                    Shelf(title: Account.shared.crew ? "From the couch" : "From your friends", symbol: "sofa.fill") {
                         ForEach(talk.prefix(20)) { a in
                             NavigationLink(value: a.title) { ActivityCard(said: a) }
                                 .buttonStyle(PressScale())
@@ -109,17 +115,35 @@ struct HomeView: View {
                 }
                 let mine = lib.myList.filter(matches)
                 if !mine.isEmpty {
-                    Shelf(title: "My List") { ForEach(mine) { PosterCard(meta: $0) } }
+                    Shelf(title: "My List", symbol: "bookmark.fill") { ForEach(mine) { PosterCard(meta: $0) } }
+                }
+                // the shows you saved and never started: one tap from episode one
+                if filter != .movies, !fresh.isEmpty {
+                    Shelf(title: "Still Haven't Started", symbol: "hourglass", tint: GameTint.gold) {
+                        ForEach(fresh, id: \.0.id) { FreshStartCard(detail: $0.0, first: $0.1) }
+                    }
+                }
+                let picks = forYou.filter(matches)
+                if picks.count >= 4 {
+                    Shelf(title: "We Think You'll Love These", symbol: "hand.thumbsup.fill", tint: GameTint.green) { ForEach(picks) { WideCard(meta: $0) } }
                 }
                 let services = extra.filter { $0.kind == "service" && $0.items.filter(matches).count >= 4 }
                 ForEach(extra.filter { $0.kind != "service" }) { r in
                     let items = r.items.filter(matches)
                     if r.kind == "top10", items.count >= 6 {
-                        Shelf(title: r.title) {
+                        Shelf(title: r.title, symbol: "trophy.fill", tint: GameTint.gold) {
                             ForEach(Array(items.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
                         }
+                    } else if r.key == "trend", items.count >= 4 {
+                        // what everyone's on this week: wide, each with its logo
+                        Shelf(title: r.title, symbol: "flame.fill", tint: GameTint.flame) { ForEach(items) { WideCard(meta: $0) } }
                     } else if r.kind != "top10", items.count >= 4 {
-                        Shelf(title: r.title) { ForEach(items) { PosterCard(meta: $0) } }
+                        Shelf(title: r.title, symbol: rowSymbol(r.title)?.0, tint: rowSymbol(r.title)?.1 ?? .white) { ForEach(items) { PosterCard(meta: $0) } }
+                    }
+                    // a sign for Clips after the first of these rows
+                    if r.id == extra.first(where: { $0.kind != "service" })?.id, router.scenes {
+                        PromoCard(video: "promo-clips", eyebrow: "CLIPS", title: "Can't pick? Flick.", words: "Famous scenes, one swipe after another, until something grabs you.",
+                                  button: "Open Clips", symbol: "play.rectangle.on.rectangle.fill") { router.tab = .play }
                     }
                 }
                 if !services.isEmpty {
@@ -155,8 +179,23 @@ struct HomeView: View {
                         ForEach(Array(top.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
                     }
                 }
-                ForEach(rows) { r in
-                    Shelf(title: r.title) { ForEach(r.items) { PosterCard(meta: $0) } }
+                ForEach(Array(rows.enumerated()), id: \.element.id) { n, r in
+                    Shelf(title: r.title, symbol: rowSymbol(r.title)?.0, tint: rowSymbol(r.title)?.1 ?? .white) { ForEach(r.items) { PosterCard(meta: $0) } }
+                    // between the plain rows: a row with a point of view, and the sign for the game
+                    if n < themed.count, sources.openEnded {
+                        let t = themed[n]
+                        let items = t.1.filter(matches)
+                        if items.count >= 4 {
+                            Shelf(title: t.0.title, symbol: t.0.symbol, tint: t.0.tint) {
+                                // (the second of them wide, for a change of pace)
+                                ForEach(items) { m in if n == 1 { WideCard(meta: m) } else { PosterCard(meta: m) } }
+                            }
+                        }
+                    }
+                    if n == 2, router.scenes {
+                        PromoCard(video: "promo-game", eyebrow: "SCENES", title: "Name the film in 5 seconds", words: "Five famous scenes a day. The less you watch, the more you score.",
+                                  button: "Play today's five", symbol: "gamecontroller.fill") { router.tab = .play; router.clips.append(Page.game) }
+                    }
                 }
                 if failed {
                     ContentUnavailableView {
@@ -195,18 +234,24 @@ struct HomeView: View {
                         .onTapGesture { typing = false }
                     SearchView(afloat: $words)
                         .padding(.top, 66)
+                        // a flick up (or down) with nothing typed, or the results pulled well past their top: done searching
+                        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { v in
+                            if words.isEmpty, abs(v.translation.height) > 70, abs(v.translation.height) > abs(v.translation.width) * 1.5 { closeSearch() }
+                        })
+                        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < -90 } action: { _, far in
+                            if far { closeSearch() }
+                        }
                 }
                 .transition(.opacity)
             }
         }
-        // (only the bar that's showing is there at all, and the scrolled one takes
-        // every tap on its strip, so nothing behind it can be pressed through it)
+        // the bar is always there (couch's mark, Search, the bell); the chips sit under it at the
+        // top of the page and lift away as it scrolls
         .overlay(alignment: .top) {
-            ZStack(alignment: .top) {
-                if bar || floating {
-                    topBar.transition(.move(edge: .top).combined(with: .opacity))
-                } else {
-                    headBar.transition(.move(edge: .top).combined(with: .opacity))
+            VStack(spacing: 0) {
+                headBar
+                if bar && !floating {
+                    chips.transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
             .animation(.snappy, value: bar)
@@ -214,100 +259,42 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
         .task(id: Account.shared.personId ?? "") { said = await Crew.shared.said() }
+        .task(id: sources.stamp) { await loadExtras() }
     }
 
-    /// Floating glass at the top: the All / Movies / Series switch, and Search.
-    /// Pulling Home down pulls that same Search button open into a search
-    /// bar across the top; let go once it's full and Search opens.
-    private var topBar: some View {
-        let p = floating ? 1 : min(1, max(0, pull / searchAt))
-        let ready = !floating && pull >= searchAt
-        // (eases in: slow to start, then it opens out)
-        let e = p * p * (3 - 2 * p)
-        return GeometryReader { g in
-            let full = max(44, g.size.width - 32)
-            ZStack(alignment: .topTrailing) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        // Series / Movies narrow the page (tap again for everything)
-                        ForEach([Filter.series, .movies], id: \.self) { f in
-                            Button { withAnimation(.snappy) { filter = filter == f ? .all : f } } label: {
-                                chip(f.rawValue, on: filter == f)
-                            }
-                            .buttonStyle(PressScale())
-                            .accessibilityAddTraits(filter == f ? .isSelected : [])
-                        }
-                        NavigationLink(value: Page.newHot) { chip("New & Hot", on: false) }.buttonStyle(PressScale())
-                        Menu {
-                            ForEach(genreList, id: \.self) { g in
-                                Button(g) { router.home.append(Page.category(g)) }
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("Categories")
-                                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-                            }
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 15).frame(height: 38)
-                            .foregroundStyle(.white)
-                            .glass(Capsule())
-                        }
+    /// Series / Movies / New & Hot / Categories: under the bar while the page is at its top.
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // Series / Movies narrow the page (tap again for everything)
+                ForEach([Filter.series, .movies], id: \.self) { f in
+                    Button { withAnimation(.snappy) { filter = filter == f ? .all : f } } label: {
+                        chip(f.rawValue, on: filter == f)
                     }
-                    .padding(.leading, 16)
-                    .padding(.trailing, 70)
+                    .buttonStyle(PressScale())
+                    .accessibilityAddTraits(filter == f ? .isSelected : [])
                 }
-                // (the chips fade out before they reach the Search button)
-                .mask {
-                    HStack(spacing: 0) {
-                        Rectangle()
-                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 30)
-                        Color.clear.frame(width: 58)
+                NavigationLink(value: Page.newHot) { chip("New & Hot", on: false) }.buttonStyle(PressScale())
+                Menu {
+                    ForEach(genreList, id: \.self) { g in
+                        Button(g) { router.home.append(Page.category(g)) }
                     }
-                }
-                .frame(height: 44)
-                .opacity(1 - min(1, Double(p) * 2.2))
-                .scaleEffect(1 - 0.08 * e)
-                .allowsHitTesting(p < 0.1)
-
-                HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold))
-                        .frame(width: 20)
-                        .symbolEffect(.bounce, value: ready)
-                    if floating {
-                        // the same bar, now the field
-                        TextField("Search movies, series, people", text: $words)
-                            .focused($typing)
-                            .font(.subheadline)
-                            .submitLabel(.search)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                        Button { closeSearch() } label: {
-                            Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(.white.opacity(0.6))
-                        }
-                        .accessibilityLabel("Close search")
-                    } else if p > 0.3 {
-                        Text(ready ? "Let go to search" : "Search movies, series, people")
-                            .font(.subheadline.weight(ready ? .semibold : .regular))
-                            .lineLimit(1)
-                            .opacity(ready ? 1 : Double((p - 0.3) / 0.7) * 0.75)
-                            .contentTransition(.opacity)
-                        Spacer(minLength: 0)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Categories")
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                     }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 15).frame(height: 38)
+                    .foregroundStyle(.white)
+                    .glass(Capsule())
                 }
-                .padding(.horizontal, 12 + 2 * e)
-                .frame(width: 44 + (full - 44) * e, height: 44 + 2 * e, alignment: .leading)
-                .clipped()
-                .glass(Capsule(), tint: ready ? .white.opacity(0.22) : nil)
-                .contentShape(Capsule())
-                .onTapGesture { if !floating { openSearch() } }
-                .foregroundStyle(.white)
-                .accessibilityLabel("Search")
-                .accessibilityAddTraits(floating ? [] : .isButton)
-                .padding(.trailing, 16)
             }
-            .padding(.top, 6)
+            .padding(.horizontal, 16)
         }
-        .frame(height: 60)
+        .frame(height: 46)
+        // (pulling down for Search: they make way)
+        .opacity(1 - min(1, Double(pull / searchAt) * 2.2))
     }
 
     private func chip(_ text: String, on: Bool) -> some View {
@@ -317,36 +304,94 @@ struct HomeView: View {
             .glass(Capsule(), tint: on ? .white.opacity(0.92) : nil)
     }
 
-    /// Past the chips: couch's mark and the page's name on the left; Search
-    /// and what's new for you on the right.
+    /// The bar: couch's mark and the page's name on the left; Search and
+    /// what's new for you on the right. Pulling Home down pulls the Search
+    /// button open into a search bar across the top; let go once it's full
+    /// (or tap it) and Search opens, the same bar now the field.
     private var headBar: some View {
-        HStack(spacing: 10) {
-            Image("Mark").resizable().scaledToFit().frame(width: 30, height: 30).foregroundStyle(.white)
-            Text(filter == .all ? "Home" : filter.rawValue).font(.title2.weight(.bold))
-            Spacer()
-            Button { openSearch() } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44).glass(Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel("Search")
-            Button { router.home.append(Page.notifications) } label: {
-                Image(systemName: "bell.fill").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).glass(Circle())
-                    .overlay(alignment: .topTrailing) {
-                        let n = Friends.shared.incoming.count + Crew.shared.parties.filter { $0.mine == nil }.count
-                        if n > 0 {
-                            Text("\(n)").font(.caption2.weight(.bold)).padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
-                                .background(GameTint.red, in: Capsule())
+        let p = floating ? 1 : min(1, max(0, pull / searchAt))
+        let ready = !floating && pull >= searchAt
+        // (eases in: slow to start, then it opens out)
+        let e = p * p * (3 - 2 * p)
+        return GeometryReader { g in
+            let full = max(44, g.size.width - 32)
+            // the bell gives its place to the bar as it opens
+            let bell: CGFloat = 54 * (1 - e)
+            ZStack(alignment: .topTrailing) {
+                HStack(spacing: 10) {
+                    Image("Mark").resizable().scaledToFit().frame(width: 30, height: 30).foregroundStyle(.white)
+                    Text(filter == .all ? "Home" : filter.rawValue).font(.title2.weight(.bold))
+                    Spacer()
+                }
+                .frame(height: 44)
+                .padding(.leading, 16)
+                .opacity(1 - min(1, Double(p) * 2.2))
+                .accessibilityHidden(floating)
+
+                HStack(spacing: 0) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold))
+                            .frame(width: 20)
+                            .symbolEffect(.bounce, value: ready)
+                        if floating {
+                            // the same bar, now the field
+                            TextField("Search movies, series, people", text: $words)
+                                .focused($typing)
+                                .font(.subheadline)
+                                .submitLabel(.search)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            Button { closeSearch() } label: {
+                                Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(.white.opacity(0.6))
+                            }
+                            .accessibilityLabel("Close search")
+                        } else if p > 0.3 {
+                            Text(ready ? "Let go to search" : "Search movies, series, people")
+                                .font(.subheadline.weight(ready ? .semibold : .regular))
+                                .lineLimit(1)
+                                .opacity(ready ? 1 : Double((p - 0.3) / 0.7) * 0.75)
+                                .contentTransition(.opacity)
+                            Spacer(minLength: 0)
                         }
                     }
+                    .padding(.horizontal, 12 + 2 * e)
+                    .frame(width: 44 + (full - bell - 44) * e, height: 44 + 2 * e, alignment: .leading)
+                    .clipped()
+                    .glass(Capsule(), tint: ready ? .white.opacity(0.22) : nil)
+                    .contentShape(Capsule())
+                    .onTapGesture { if !floating { openSearch() } }
+                    .accessibilityLabel("Search")
+                    .accessibilityAddTraits(floating ? [] : .isButton)
+
+                    if !floating {
+                        Button { router.home.append(Page.notifications) } label: {
+                            Image(systemName: "bell.fill").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).glass(Circle())
+                                .overlay(alignment: .topTrailing) {
+                                    let n = Friends.shared.incoming.count + Crew.shared.parties.filter { $0.mine == nil }.count
+                                    if n > 0 {
+                                        Text("\(n)").font(.caption2.weight(.bold)).padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+                                            .background(GameTint.red, in: Capsule())
+                                    }
+                                }
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PressScale())
+                        .accessibilityLabel("Notifications")
+                        .padding(.leading, 10 * (1 - e))
+                        .frame(width: bell, alignment: .trailing)
+                        .opacity(1 - Double(e))
+                        .clipped()
+                    }
+                }
+                .padding(.trailing, 16)
             }
-            .accessibilityLabel("Notifications")
+            .foregroundStyle(.white)
+            .padding(.top, 6)
         }
-        .buttonStyle(PressScale())
-        .foregroundStyle(.white)
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .frame(height: 60, alignment: .top)
+        .frame(height: 60)
+        // (the strip takes every tap on it, so nothing behind the bar can be pressed through it)
         .contentShape(Rectangle())
+        .onTapGesture {}
     }
 
     /// Search opens where you are: the bar stays put and becomes the field.
@@ -358,6 +403,40 @@ struct HomeView: View {
         typing = false
         withAnimation(.snappy(duration: 0.3)) { floating = false }
         words = ""
+    }
+
+    /// The rows of Home's own making: the ones with a point of view, the
+    /// series you saved and never started, and the picks from what you watched.
+    private func loadExtras() async {
+        guard sources.openEnded else {
+            themed = []; fresh = []; forYou = []
+            return
+        }
+        // never started: series on My List with no spot and nothing watched (the newest saves first)
+        let waiting = lib.myList.filter { m in m.type == .series && m.id.hasPrefix("tt") && lib.resume(m.id) == nil && !lib.hasSeen(m) }.prefix(8)
+        var starts: [(MetaDetail, Episode)] = []
+        for m in waiting {
+            guard let d = try? await Cinemeta.shared.meta(.series, m.id), let s = d.seasons.first(where: { $0 > 0 }),
+                  let e = d.episodes(s).first, e.isOut else { continue }
+            starts.append((d, e))
+        }
+        fresh = starts
+        // for you: more like the last few things you watched or saved
+        var seeds: [MetaPreview] = []
+        var have = Set<String>()
+        for m in lib.continueWatching.map(\.meta) + lib.myList where have.insert(m.id).inserted && seeds.count < 3 { seeds.append(m) }
+        var picks: [MetaPreview] = []
+        var seen = Set(lib.myList.map(\.id)).union(lib.continueWatching.map(\.meta.id))
+        for m in seeds {
+            guard let d = try? await Cinemeta.shared.meta(m.type, m.id) else { continue }
+            for x in await Cinemeta.shared.similar(d).prefix(8) where seen.insert(x.id).inserted { picks.append(x) }
+        }
+        forYou = Array(picks.shuffled().prefix(14))
+        var out: [(Themed, [MetaPreview])] = []
+        for t in Themed.today {
+            let items = await t.items()
+            if items.count >= 5 { out.append((t, items)); themed = out }
+        }
     }
 
     /// The server builds these a bit at a time: ask again while it's still filling.
@@ -443,6 +522,7 @@ struct Billboard: View {
     var pull: CGFloat = 0
     @State private var lib = Library.shared
     @State private var playback = Playback.shared
+    @State private var mood: String?
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
@@ -465,12 +545,22 @@ struct Billboard: View {
             ClipSoundButton()
                 .padding(.trailing, 14).padding(.bottom, 190)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-            VStack(spacing: 14) {
-                NavigationLink(value: meta) {
-                    TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
+            VStack(spacing: 12) {
+                VStack(spacing: 6) {
+                    NavigationLink(value: meta) {
+                        TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
+                    }
+                    // Movie or Series (bold), its mood, then what kind
+                    (Text(meta.type == .movie ? "Movie" : "Series").fontWeight(.bold).foregroundStyle(.white)
+                     + Text((([mood].compactMap { $0 }) + (meta.genres ?? []).prefix(2)).map { "  ·  " + $0 }.joined()).foregroundStyle(.white.opacity(0.82)))
+                        .font(.meta)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, Theme.pad)
                 }
-                if let g = meta.genres, !g.isEmpty {
-                    Text(g.prefix(3).joined(separator: "  ·  ")).font(.meta).foregroundStyle(.white.opacity(0.85))
+                .task(id: meta.id) {
+                    mood = nil
+                    mood = await Moods.top(meta)
                 }
                 HStack(spacing: 10) {
                     Button {
@@ -533,22 +623,26 @@ struct ActivityCard: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .frame(width: 236, height: 87, alignment: .topLeading)
+                // (as wide as the words need: a few words make a narrow card, a long thought a wide one)
+                .frame(width: min(244, max(150, 96 + CGFloat(max(t.count, said.title.name.count)) * 3.4)), height: 87, alignment: .topLeading)
+                .padding(9)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else {
-                HStack(alignment: .top, spacing: 10) {
-                    Art(url: said.title.posterURL).frame(width: 58, height: 87).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    VStack(alignment: .leading, spacing: 5) {
-                        who
-                        if let r = said.rating, r > 0 { Stars(score: r, size: 10) }
-                        Spacer(minLength: 0)
-                    }
+                // a score with no words: the poster, their face on its corner, the stars under it
+                VStack(spacing: 6) {
+                    Art(url: said.title.posterURL).frame(width: 70, height: 105)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) {
+                            AsyncImage(url: said.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.25)) }
+                                .frame(width: 24, height: 24).clipShape(Circle())
+                                .overlay(Circle().stroke(Theme.bg, lineWidth: 2))
+                                .offset(x: 5, y: 5)
+                        }
+                    if let r = said.rating, r > 0 { Stars(score: r, size: 9) }
+                    Text(said.name).font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).frame(width: 74)
                 }
-                .frame(height: 87, alignment: .topLeading)
-                .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .padding(9)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(said.name) on \(said.title.name)")
     }

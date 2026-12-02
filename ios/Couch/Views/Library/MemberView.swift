@@ -14,11 +14,7 @@ struct MemberView: View {
     @State private var ring = false
 
     /// What tops the page: the one they picked if they have it, else the other.
-    private var bannerURL: URL? {
-        let discord = page?.banner.flatMap(URL.init(string:))
-        let top = page?.taste.top?.backdropURL
-        return page?.bannerPick == "top" ? (top ?? discord) : (discord ?? top)
-    }
+    private var bannerURL: URL? { page?.bannerURL }
 
     /// The banner stays at the top of the screen: pulled down, more of it
     /// shows until it's all there, and only then does it grow.
@@ -40,7 +36,10 @@ struct MemberView: View {
                     .frame(width: 76, height: 76).clipShape(Circle())
                     .overlay(Circle().stroke(Theme.bg, lineWidth: 3))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(page?.name ?? person.name).font(.title2.weight(.heavy)).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(page?.name ?? person.name).font(.title2.weight(.heavy)).lineLimit(1)
+                        if Crew.shared.couchers.contains(person.id) { ProBadge(size: 17) }
+                    }
                     if let s = page?.stats.prefix(3), !s.isEmpty {
                         Text(s.map { "\($0.1) \($0.0)" }.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.dim).lineLimit(1)
                     }
@@ -164,6 +163,7 @@ struct MemberView: View {
             }
         }
         .task {
+            if Crew.shared.couchers.isEmpty, Account.shared.crew { _ = await Crew.shared.people() }
             page = await Crew.shared.page(person)
             // (a friend from outside the Discord server: the page is their name and the lists they made public)
             if page == nil, !person.id.allSatisfy(\.isNumber) { page = MemberPage(name: person.name, avatar: person.avatar) }

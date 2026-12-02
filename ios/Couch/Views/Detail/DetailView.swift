@@ -332,6 +332,12 @@ struct DetailView: View {
             meta = m
             if m.type == .series {
                 season = playback.upNext(m)?.season ?? m.seasons.first ?? 1
+                // (asked to open on an episode: that season, its episodes showing)
+                if let f = Router.shared.focus, f.0 == m.id {
+                    Router.shared.focus = nil
+                    if m.seasons.contains(f.1) { season = f.1 }
+                    section = .episodes
+                }
             }
             if m.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(m.id)&type=\(m.type.rawValue)") {
                 Task { extras = try? await Net.json(u, as: Extras.self) }

@@ -23,7 +23,7 @@ struct LibraryView: View {
                 // your crew: everyone with the couchers' role (when you have it too) and your friends, as one
                 let mine: [CrewPerson] = people + friends.friends.filter { f in !people.contains { $0.id == f.id } }.map { CrewPerson(id: $0.id, name: $0.name, avatar: $0.avatar) }
                 if !mine.isEmpty {
-                    Shelf(title: "Your crew") {
+                    Shelf(title: "") {
                         ForEach(mine) { p in
                             NavigationLink(value: Page.member(p)) {
                                 VStack(spacing: 6) {
@@ -34,6 +34,7 @@ struct LibraryView: View {
                                     .overlay {
                                         if crew.watching.contains(where: { $0.id == p.id }) || friends.watching.contains(where: { $0.id == p.id }) { Circle().strokeBorder(GameTint.green, lineWidth: 2.5) }
                                     }
+                                    .overlay(alignment: .bottomTrailing) { if crew.couchers.contains(p.id) { ProBadge(size: 18).offset(x: 2, y: 2) } }
                                     Text(p.name).font(.caption.weight(.semibold)).lineLimit(1).frame(width: 76)
                                 }
                             }
@@ -44,7 +45,7 @@ struct LibraryView: View {
                 }
                 // what they said lately
                 if !said.isEmpty {
-                    Shelf(title: "What they're saying") {
+                    Shelf(title: "Activities") {
                         ForEach(said.prefix(20)) { a in
                             NavigationLink(value: a.title) { ActivityCard(said: a) }
                                 .buttonStyle(PressScale())

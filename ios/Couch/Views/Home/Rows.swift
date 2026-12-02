@@ -8,15 +8,21 @@ import UIKit
 struct Shelf<Content: View>: View {
     let title: String
     var subtitle: String? = nil
+    /// an SF Symbol before the name, for the rows that have a character of their own
+    var symbol: String? = nil
+    var tint: Color = .white
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.rowTitle)
-                if let subtitle { Text(subtitle).font(.meta).foregroundStyle(Theme.faint) }
+            if !title.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    if let symbol { Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(tint).symbolRenderingMode(.hierarchical) }
+                    Text(title).font(.rowTitle)
+                    if let subtitle { Text(subtitle).font(.meta).foregroundStyle(Theme.faint) }
+                }
+                .padding(.horizontal, Theme.pad)
             }
-            .padding(.horizontal, Theme.pad)
             // (rows don't clip: a lifted poster can rise out of its row)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 10) { content }
@@ -32,7 +38,8 @@ struct Shelf<Content: View>: View {
 /// A 2:3 poster that opens the title.
 struct PosterCard: View {
     let meta: MetaPreview
-    var width: CGFloat = 116
+    /// (2:3, the picture centred and cropped to fit)
+    var width: CGFloat = 103
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
@@ -189,17 +196,18 @@ struct RankCard: View {
 
     var body: some View {
         NavigationLink(value: meta) {
-            HStack(alignment: .bottom, spacing: -12) {
+            HStack(alignment: .bottom, spacing: rank >= 10 ? -30 : -24) {
                 Text("\(rank)")
-                    .font(.system(size: 112, weight: .heavy).width(.condensed))
+                    .font(.system(size: 112, weight: .black).width(.condensed))
                     .foregroundStyle(.black)
                     .shadow(color: .white.opacity(0.9), radius: 0.6)
                     .shadow(color: .white.opacity(0.9), radius: 0.6)
                     .offset(y: 16)
                     .frame(minWidth: 64)
                 Art(url: meta.posterURL)
-                    .frame(width: 104, height: 156)
+                    .frame(width: 93, height: 139)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+                    .shadow(color: .black.opacity(0.55), radius: 5, x: -3)
             }
             .clipped()
         }

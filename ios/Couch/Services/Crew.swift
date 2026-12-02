@@ -42,6 +42,8 @@ final class Crew {
     static let shared = Crew()
     private(set) var watching: [CrewMember] = []
     private(set) var parties: [WatchParty] = []
+    /// everyone with the couchers' role (they have couch Pro): for the badge by their name
+    private(set) var couchers: Set<String> = []
     private var loaded = Date.distantPast
     private var sent = Date.distantPast
 
@@ -241,6 +243,12 @@ struct MemberPage {
     /// their Discord banner, and which they chose to top their page ("discord" or "top")
     var banner: String?
     var bannerPick: String?
+    /// What tops the page: the one they picked if they have it, else the other.
+    var bannerURL: URL? {
+        let discord = banner.flatMap(URL.init(string:))
+        let top = taste.top?.backdropURL
+        return bannerPick == "top" ? (top ?? discord) : (discord ?? top)
+    }
     var taste = Taste()
     /// how far they are in a series they're on: title id → (episodes watched, episodes in all)
     var reach: [String: (Int, Int)] = [:]
@@ -298,6 +306,7 @@ extension Crew {
     func people() async -> [CrewPerson] {
         guard let v = await requestPublic("GET", "/v1/people"), let rows = v["people"] as? [[String: Any]] else { return [] }
         let me = Account.shared.discord?.id
+        couchers = Set(rows.compactMap { $0["id"] as? String })
         return rows.compactMap { p in
             guard let id = p["id"] as? String, id != me else { return nil }
             return CrewPerson(id: id, name: p["name"] as? String ?? "someone", avatar: p["avatar"] as? String)

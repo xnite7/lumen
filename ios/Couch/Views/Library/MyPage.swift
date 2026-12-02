@@ -11,6 +11,12 @@ struct MyPage: View {
     @State private var clipbook = Clipbook.shared
     @State private var naming = false
     @State private var wrapped = false
+    @State private var banner: URL?
+    /// Wrapped is for the end of the year: December (and the first week after), once there's a year to tell
+    private var wrappedOut: Bool {
+        let c = Calendar.current.dateComponents([.month, .day], from: .now)
+        return c.month == 12 && history.year(year).count >= 5
+    }
 
     private var year: Int { Calendar.current.component(.year, from: .now) }
     private var name: String { account.discord?.name ?? account.couch?.name ?? (friends.name.isEmpty ? "You" : friends.name) }
@@ -20,6 +26,18 @@ struct MyPage: View {
         let mins = watched.reduce(0) { n, w in n + (w.type == .movie ? (w.minutes ?? 110) : max(1, w.episodes ?? 1) * (w.minutes ?? 45)) }
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                // your banner (the one your page shows everyone), pinned to the top like on anyone's page
+                if let banner {
+                    GeometryReader { g in
+                        let pull = max(0, g.frame(in: .scrollView).minY)
+                        Art(url: banner, px: 1400)
+                            .frame(width: g.size.width + Theme.pad * 2, height: 150 + pull + 60)
+                            .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom))
+                            .offset(x: -Theme.pad, y: -pull - 60)
+                    }
+                    .frame(height: 96)
+                    .transition(.opacity)
+                }
                 // who you are
                 HStack(spacing: 14) {
                     AsyncImage(url: account.discord?.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
@@ -82,10 +100,12 @@ struct MyPage: View {
                     }
                     Button { if account.pro { Router.shared.me.append(Page.month) } else { Router.shared.paywall = true } } label: { row("Your month", "calendar", locked: !account.pro) }
                         .buttonStyle(PressScale())
-                    Button { if account.pro { wrapped = true } else { Router.shared.paywall = true } } label: {
-                        row("Your \(String(year)) wrapped", "sparkles", locked: !account.pro, glow: true)
+                    if wrappedOut {
+                        Button { if account.pro { wrapped = true } else { Router.shared.paywall = true } } label: {
+                            row("Your \(String(year)) wrapped", "sparkles", locked: !account.pro, glow: true)
+                        }
+                        .buttonStyle(PressScale())
                     }
-                    .buttonStyle(PressScale())
                 }
             }
             .padding(Theme.pad)
@@ -103,6 +123,11 @@ struct MyPage: View {
             }
         }
         .task { await friends.refresh() }
+        .task(id: account.discord?.id ?? "") {
+            guard let d = account.discord else { banner = nil; return }
+            let url = await Crew.shared.page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar))?.bannerURL
+            withAnimation(.easeInOut(duration: 0.3)) { banner = url }
+        }
         .sheet(isPresented: $naming) { NameSheet().task { await friends.refresh(force: true) } }
         .fullScreenCover(isPresented: $wrapped) { WrappedView() }
     }
