@@ -337,6 +337,26 @@ struct SourcesView: View {
     @State private var link = ""
     @State private var busy = false
     @State private var error: String?
+    /// the sources channel on the midnite Discord (only for people who are in the server)
+    @State private var channel: URL?
+    @State private var owner = false
+    @State private var postChannel = ""
+    @State private var postLink = ""
+    @State private var posting = false
+
+    static func api(_ method: String, _ path: String, _ body: [String: Any]? = nil) async -> [String: Any] {
+        guard Account.shared.discord != nil, let tok = await Account.shared.token() else { return [:] }
+        var r = URLRequest(url: URL(string: crewURL + path)!)
+        r.httpMethod = method
+        r.cachePolicy = .reloadIgnoringLocalCacheData
+        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+        if let body {
+            r.setValue("application/json", forHTTPHeaderField: "content-type")
+            r.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        guard let (d, _) = try? await Net.session.data(for: r) else { return [:] }
+        return ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]) ?? [:]
+    }
 
     var body: some View {
         List {
@@ -356,6 +376,49 @@ struct SourcesView: View {
                      ? "Add the address of your own media server or addon. couch asks it for streams when you press Play."
                      : "Play uses the first source that has the title. Drag to reorder.")
             }
+            // in the midnite Discord server: where sources are handed out
+            if let channel {
+                Section {
+                    Link(destination: channel) {
+                        HStack(spacing: 12) {
+                            Image("DiscordMark").resizable().scaledToFit().frame(width: 22, height: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Sources on the midnite Discord").font(.headline)
+                                Text("Opens the sources channel. Tap the button there and it comes back here to add it.").font(.caption).foregroundStyle(Theme.dim)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right").font(.footnote.weight(.bold)).foregroundStyle(Theme.faint)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                }
+            }
+            // the server's owner: put the "Add to couch" button in a channel
+            if owner {
+                Section {
+                    TextField("Channel link or id", text: $postChannel).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Source link (https://…/manifest.json)", text: $postLink).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button(posting ? "Posting…" : "Post the button there") {
+                        posting = true
+                        Task {
+                            let r = await Self.api("POST", "/v1/me/sources-post", ["channel": postChannel, "link": postLink])
+                            posting = false
+                            if let u = (r["url"] as? String).flatMap(URL.init(string:)) {
+                                channel = u
+                                postLink = ""
+                                HUD.show("checkmark.circle.fill", "Posted. That's the sources channel now")
+                            } else {
+                                error = r["error"] as? String ?? "couldn't post that"
+                            }
+                        }
+                    }
+                    .disabled(posting || postChannel.isEmpty || postLink.isEmpty)
+                } header: {
+                    Text("Owner")
+                } footer: {
+                    Text("The bot posts a card with an \"Add to couch\" button in that channel, and that channel becomes the one the button above opens for members. The link isn't shown in the card.")
+                }
+            }
             Section {
                 Button { adding = true } label: { Label("Add a source", systemImage: "plus") }
                 if !sources.list.contains(where: { $0.base == demoSource }) {
@@ -374,6 +437,11 @@ struct SourcesView: View {
             }
         }
         .navigationTitle("Sources")
+        .task(id: Account.shared.discord?.id ?? "") {
+            let r = await Self.api("GET", "/v1/me/sources-channel")
+            channel = (r["url"] as? String).flatMap(URL.init(string:))
+            owner = r["owner"] as? Bool ?? false
+        }
         .toolbar { if !sources.list.isEmpty { EditButton() } }
         .alert("Add a source", isPresented: $adding) {
             TextField("https://…", text: $link)

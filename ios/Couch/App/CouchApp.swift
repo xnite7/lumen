@@ -17,7 +17,7 @@ struct CouchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            Gate { RootView() }
                 .overlay { if intro { IntroView { intro = false } } }
                 .preferredColorScheme(.dark)
                 .tint(.white)

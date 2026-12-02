@@ -516,6 +516,14 @@ export default {
     if (url.pathname === "/terms" || url.pathname === "/tos") {
       return new Response(TERMS_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
+    // a short link to a source someone posted (the Discord button): on to the "add a source" page, the source in the part of the address that stays in the browser
+    const sl = url.pathname.match(/^\/add\/([a-z0-9]{6,16})$/);
+    if (sl) {
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/src?id=${sl[1]}`));
+      const v: any = r.ok ? await r.json() : null;
+      if (!v?.link) return new Response("that link isn't there any more", { status: 404 });
+      return new Response(null, { status: 302, headers: { location: `/add#${encodeURIComponent(v.link)}`, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+    }
     // a public list's page (and its data, for the app)
     const pl = url.pathname.match(/^\/list\/([A-Za-z0-9-]{8,40})(\.json)?$/);
     if (pl) {
@@ -1336,6 +1344,18 @@ export class Crew {
     }
     return this.owner.id === id;
   }
+  /** is this person in the Discord server? (asked of Discord, kept ten minutes) */
+  members2 = new Map<string, { in: boolean; at: number }>();
+  async inServer(id: string): Promise<boolean> {
+    if (!/^\d+$/.test(id) || !this.env.GUILD_ID || !this.env.DISCORD_BOT_TOKEN) return false;
+    const k = this.members2.get(id);
+    if (k && Date.now() - k.at < 600_000) return k.in;
+    const r = await fetch(`https://discord.com/api/guilds/${this.env.GUILD_ID}/members/${id}`, { headers: { authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}` } });
+    if (!r.ok && r.status !== 404) return k?.in ?? false;
+    this.members2.set(id, { in: r.ok, at: Date.now() });
+    if (this.members2.size > 5000) this.members2.clear();
+    return r.ok;
+  }
   /** Discord's own look for someone: banner and display-name style (an hour) */
   looks = new Map<string, { v: any; at: number }>();
   async discordLook(id: string): Promise<any> {
@@ -1774,6 +1794,10 @@ export class Crew {
       const l = await this.accounts.publicList(url.searchParams.get("id") ?? "");
       return l ? json(l) : json({ error: "gone" }, 404);
     }
+    if (url.pathname === "/internal/src") {
+      const link = await this.storage.get<string>(`src:${url.searchParams.get("id") ?? ""}`);
+      return link ? json({ link }) : json({ error: "gone" }, 404);
+    }
     if (url.pathname === "/internal/extras") return json(await extras(this.storage, this.env.TMDB_KEY, url.searchParams.get("type") ?? "movie", url.searchParams.get("id") ?? ""));
     if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
     if (url.pathname === "/internal/game-clip") {
@@ -1945,6 +1969,43 @@ export class Crew {
       const devices = [...mine.values()].map((v) => ({ id: v.id, name: v.name, kind: v.kind, playing: v.playing, at: v.at, me: v.id === id }));
       // (lib: the library's change count, so a device knows at once there's something to fetch)
       return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000), lib: (await this.libIndex(who.id)).seq });
+    }
+    // where sources are handed out: a channel on the Discord server, for the people who are in it
+    if (req.method === "GET" && url.pathname === "/v1/me/sources-channel") {
+      const ch = await this.storage.get<string>("sources:channel");
+      if (!ch || !this.env.GUILD_ID || !/^\d+$/.test(who.id)) return json({ url: null, owner: await this.isOwner(who.id) });
+      return json({ url: (await this.inServer(who.id)) ? `https://discord.com/channels/${this.env.GUILD_ID}/${ch}` : null, owner: await this.isOwner(who.id) });
+    }
+    // the server's owner: put the "add to couch" button in a channel (the bot posts it), and make that the sources channel
+    if (req.method === "POST" && url.pathname === "/v1/me/sources-post") {
+      if (!(await this.isOwner(who.id))) return json({ error: "only the server's owner" }, 403);
+      const b: any = await req.json().catch(() => ({}));
+      const channel = typeof b.channel === "string" ? (b.channel.match(/(\d{15,22})\/?$/)?.[1] ?? "") : "";
+      const link = typeof b.link === "string" ? b.link.trim().replace(/^stremio:\/\//i, "https://") : "";
+      if (!channel) return json({ error: "paste the channel's link (or its id)" }, 400);
+      if (!/^https:\/\/[^\s]{8,3000}$/.test(link)) return json({ error: "that isn't a source link (it starts with https://)" }, 400);
+      const id = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => (x % 36).toString(36)).join("");
+      await this.storage.put(`src:${id}`, link);
+      const r = await fetch(`https://discord.com/api/channels/${channel}/messages`, {
+        method: "POST",
+        headers: { authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          embeds: [{
+            title: str(b.title, 100) ?? "Add the couch source",
+            description: str(b.words, 600) ?? "Tap the button on the phone or computer where couch is installed. couch opens and asks before it adds anything.",
+            color: 0x0b0b0c,
+            thumbnail: { url: "https://midnite.club/couch.png" },
+          }],
+          components: [{ type: 1, components: [{ type: 2, style: 5, label: "Add to couch", url: `https://midnite.club/add/${id}` }] }],
+        }),
+      });
+      if (!r.ok) {
+        await this.storage.delete(`src:${id}`);
+        const why: any = await r.json().catch(() => ({}));
+        return json({ error: r.status === 403 || r.status === 404 ? "the bot can't post in that channel (check it can see it and send messages there)" : `discord said no: ${why?.message ?? r.status}` }, 400);
+      }
+      await this.storage.put("sources:channel", channel);
+      return json({ ok: true, url: `https://discord.com/channels/${this.env.GUILD_ID}/${channel}` });
     }
     if (req.method === "POST" && url.pathname === "/v1/me/lib") return this.libSync(who.id, await req.json().catch(() => ({})));
     // notifications: this phone's token, which kinds are on, whose bells are on
