@@ -11,6 +11,8 @@ enum Theme {
     static let faint = Color.white.opacity(0.38)
     static let posterRadius: CGFloat = 5
     static let pad: CGFloat = 20
+    /// where a row of posters starts from the screen's edge (closer than the page's own margin)
+    static let row: CGFloat = 12
 }
 
 extension Font {

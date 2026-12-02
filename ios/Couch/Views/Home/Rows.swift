@@ -14,7 +14,7 @@ struct Shelf<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if !title.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     // (always white, whatever tint was asked for)
@@ -22,12 +22,12 @@ struct Shelf<Content: View>: View {
                     Text(title).font(.rowTitle)
                     if let subtitle { Text(subtitle).font(.meta).foregroundStyle(Theme.faint) }
                 }
-                .padding(.horizontal, Theme.pad)
+                .padding(.horizontal, Theme.row)
             }
             // (rows don't clip: a lifted poster can rise out of its row)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) { content }
-                    .padding(.horizontal, Theme.pad)
+                    .padding(.horizontal, Theme.row)
                     .scrollTargetLayout()
             }
             .scrollTargetBehavior(.viewAligned)
@@ -40,7 +40,7 @@ struct Shelf<Content: View>: View {
 struct PosterCard: View {
     let meta: MetaPreview
     /// (2:3, the picture centred and cropped to fit)
-    var width: CGFloat = 103
+    var width: CGFloat = 107
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.zoomSpace) private var zoom
 

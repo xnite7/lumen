@@ -93,9 +93,9 @@ struct HomeView: View {
 
     private var catalogue: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 20) {
                 // (room above the billboard, so the bar and the chips sit on the page and not on the artwork)
-                Color.clear.frame(height: 64).padding(.bottom, -24)
+                Color.clear.frame(height: 64).padding(.bottom, -20)
                 if let f = featured {
                     Billboard(meta: f, active: !scrolled, pull: pull)
                         .padding(.bottom, -10)
