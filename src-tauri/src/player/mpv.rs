@@ -787,6 +787,24 @@ impl Mpv {
                 mpv.command("seek", &[&format!("{to:.3}"), mode])
             }
             "volume" => mpv.set_property("volume", num("value").unwrap_or(100.0)),
+            // someone's talking on the couch: the film dips to make room, then comes back to where it was
+            "duck" => {
+                static BASE: Mutex<Option<f64>> = Mutex::new(None);
+                let mut b = BASE.lock();
+                if a.get("on").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    if b.is_none() {
+                        let v = mpv.get_property::<f64>("volume").unwrap_or(100.0);
+                        *b = Some(v);
+                        mpv.set_property("volume", v * 0.4)
+                    } else {
+                        Ok(())
+                    }
+                } else if let Some(v) = b.take() {
+                    mpv.set_property("volume", v)
+                } else {
+                    Ok(())
+                }
+            }
             "mute" => match a.get("value").and_then(|v| v.as_bool()) {
                 Some(b) => mpv.set_property("mute", b),
                 None => mpv.command("cycle", &["mute"]),

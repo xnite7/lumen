@@ -39,6 +39,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 tokio = { version = "1", features = ["sync", "time"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 raw-window-handle = "0.6"
+# the couch's walkie-talkie: the microphone in, friends' voices out
+cpal = "0.15"
 
 [profile.release]
 # quick beta builds: parallel codegen, no link-time optimisation

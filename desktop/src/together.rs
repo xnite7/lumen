@@ -124,6 +124,7 @@ struct Line {
 
 impl Drop for Line {
     fn drop(&mut self) {
+        crate::voice::set_line(None);
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -136,6 +137,8 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
     let open = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let (rtt2, open2, stop2) = (rtt.clone(), open.clone(), stop.clone());
+    // (the walkie-talkie sends down this same line)
+    crate::voice::set_line(Some(out_tx.clone()));
     couch::rt::spawn(async move {
         let t0 = Instant::now();
         let mut retry = 0u32;
@@ -176,6 +179,11 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
                                         *g = *g * 0.7 + r * 0.3;
                                     }
                                 }
+                                continue;
+                            }
+                            // a piece of someone's voice: straight to the speakers
+                            if d["k"] == "v" {
+                                crate::voice::heard(d["f"].as_str().unwrap_or(""), d["d"].as_str().unwrap_or(""));
                                 continue;
                             }
                             if in_tx.unbounded_send(d).is_err() { break; }

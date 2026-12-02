@@ -25,6 +25,7 @@ mod views;
 mod seen;
 mod tour;
 mod devices;
+mod voice;
 #[cfg(target_os = "macos")]
 mod macapp;
 
@@ -660,6 +661,11 @@ impl Root {
     /// keys: space play/pause, arrows seek/volume, f full screen, esc back
     fn key_up(&mut self, e: &gpui::KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         // typing in a box (chat, search, a review): its keys are just letters
+        // V let go: done talking (wherever the focus went meanwhile)
+        if e.keystroke.key == "v" {
+            voice::talk(false);
+            return;
+        }
         if e.keystroke.key != "space" || self.route != Route::Player || !self.focus.is_focused(window) {
             return;
         }
@@ -821,6 +827,13 @@ impl Root {
                 "l" => Some(10.),
                 _ => None,
             };
+            // V, held: the walkie-talkie (on a couch with friends)
+            if k == "v" {
+                if !e.is_held && voice::on_couch() {
+                    voice::talk(true);
+                }
+                return;
+            }
             // space: a tap plays / pauses, held it's 2× until let go (decided on release)
             if k == "space" {
                 if !e.is_held {
