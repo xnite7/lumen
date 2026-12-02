@@ -88,7 +88,7 @@ export class Social {
     /** end couch's access to an Apple sign-in */
     private revokeApple: (token: string) => Promise<boolean> = async () => false,
     /** a notification for someone's phone (friend requests) */
-    private tell: (to: string, kind: "friends", title: string, body: string) => void = () => {},
+    private tell: (to: string, kind: "friends", title: string, body: string, more?: Record<string, unknown>) => void = () => {},
     /** someone (not in the crew) sat down to watch something new */
     private started: (id: string, name: string, w: Record<string, unknown>) => void = () => {},
   ) {}
@@ -520,7 +520,7 @@ export class Social {
         e.friends.push(t.id);
         o.friends.push(who.id);
         await this.storage.put({ [`fr:${who.id}`]: e, [`fr:${t.id}`]: o, [`acct:${who.id}`]: mine });
-        this.tell(t.id, "friends", mine.name, "is your friend on couch now");
+        this.tell(t.id, "friends", mine.name, "is your friend on couch now", { img: mine.avatar });
         return j({ ok: true, friends: true });
       }
       if (e.out.includes(t.id)) return j({ ok: true });
@@ -529,7 +529,7 @@ export class Social {
       e.out.push(t.id);
       o.in.push(who.id);
       await this.storage.put({ [`fr:${who.id}`]: e, [`fr:${t.id}`]: o, [`acct:${who.id}`]: mine });
-      this.tell(t.id, "friends", mine.name, "wants to be friends on couch");
+      this.tell(t.id, "friends", mine.name, "wants to be friends on couch", { cat: "FRIEND_ASK", from: who.id, img: mine.avatar });
       return j({ ok: true });
     }
 
@@ -546,7 +546,7 @@ export class Social {
       if (!o.friends.includes(who.id)) o.friends.push(who.id);
       const mine = await me();
       await this.storage.put({ [`fr:${who.id}`]: e, [`fr:${t.id}`]: o, [`acct:${who.id}`]: mine });
-      this.tell(t.id, "friends", mine.name, "accepted your friend request");
+      this.tell(t.id, "friends", mine.name, "accepted your friend request", { img: mine.avatar });
       return j({ ok: true });
     }
 

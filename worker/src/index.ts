@@ -906,7 +906,7 @@ p{color:#9C8A96;margin:18px 24px 0}
 
 /** one of your own devices (couch on a PC, a Mac, an iPhone), Spotify-style */
 /** a phone's Live Activity push tokens: one to start a card, and one per card it has up (by the device the card is about) */
-type Live = { start?: string; from?: string; started?: number; acts: Record<string, { token: string; video: string; at: number }> };
+type Live = { start?: string; /** to start a watch party's countdown */ party?: string; from?: string; started?: number; acts: Record<string, { token: string; video: string; at: number }> };
 type Dev = {
   id: string;
   name: string;
@@ -1005,12 +1005,12 @@ export class Crew {
   // and "X is watching Y" for the people whose bell you switched on.
   // push:<id> = { tokens, off: kinds switched off, crew }; bell:<id> = who wants to hear when <id> watches
 
-  async notify(to: string, kind: NoteKind, title: string, body: string, url?: string) {
+  async notify(to: string, kind: NoteKind, title: string, body: string, url?: string, more?: Record<string, unknown>) {
     const p = await this.storage.get<Pushes>(`push:${to}`);
     if (!p?.tokens.length || p.off?.includes(kind)) return;
     let dead = false;
     for (const t of [...p.tokens]) {
-      const st = await alertPush(this.env, t, { title, body, url, thread: kind });
+      const st = await alertPush(this.env, t, { title, body, url, thread: kind, more });
       // (a phone that removed the app, or a build that talks to Apple's other door)
       if (st === 410 || st === 400) {
         p.tokens = p.tokens.filter((x) => x !== t);
@@ -1034,7 +1034,10 @@ export class Crew {
     const ep = str(w.episode, 200);
     const metaId = str(w.metaId, 100);
     const url = metaId && /^tt\d+$/.test(metaId) ? `couch://title/${str(w.type, 20) === "series" ? "series" : "movie"}/${metaId}` : undefined;
-    for (const to of bells.slice(0, 200)) await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url);
+    // (the banner shows the title's poster, and offers to join them or open the title)
+    const poster = str(w.poster, 500) ?? (metaId && /^tt\d+$/.test(metaId) ? `https://images.metahub.space/poster/medium/${metaId}/img` : undefined);
+    const more = { cat: "WATCHING", from: id, fromName: name, img: poster };
+    for (const to of bells.slice(0, 200)) await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url, more);
   }
 
   /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
@@ -1325,7 +1328,7 @@ export class Crew {
       (id) => this.members.get(id),
       (id) => this.isOwner(id),
       (t) => appleRevoke(env, t),
-      (to, kind, title, body) => void this.notify(to, kind, title, body).catch(() => {}),
+      (to, kind, title, body, more) => void this.notify(to, kind, title, body, undefined, more).catch(() => {}),
       (id, name, w) => void this.sat(id, name, w).catch(() => {}),
     );
     this.game = new Game(state.storage, async (id, title, year) => {
@@ -1439,10 +1442,30 @@ export class Crew {
       const list = ((await this.storage.get<Party[]>("parties")) ?? []).filter((x) => x.at > now - 4 * 3600_000).slice(-99);
       list.push(party);
       await this.storage.put("parties", list);
+      // within eight hours (as long as a countdown may run): it starts ticking on their Lock Screen and in the Island
+      if (at > Date.now() && at - Date.now() < 8 * 3600_000) {
+        const to = invited === "all" ? ((await this.storage.get<string[]>("pushers")) ?? []) : invited;
+        for (const x of [who.id, ...to.filter((y: string) => y !== who.id)].slice(0, 300)) {
+          const l = await this.liveOf(x);
+          if (!l.party) continue;
+          const st = await livePush(this.env, l.party, {
+            event: "start",
+            "content-state": { at: appleDate(at), going: 1 },
+            "stale-date": Math.floor(at / 1000) + 900,
+            "attributes-type": "PartyAttributes",
+            attributes: { partyId: party.id, title: t.name ?? "a film", host: who.name, metaId: t.id.match(/^tt\d+/)?.[0] ?? t.id, type: t.type },
+            alert: { title: `${who.name} is hosting a watch party`, body: t.name ?? "a film" },
+          }).catch(() => 0);
+          if (st === 410 || st === 400) {
+            l.party = undefined;
+            await this.storage.put(`live:${x}`, l);
+          }
+        }
+      }
       // the people asked along hear about it (everyone in the crew with a phone, when it's open to all)
       {
         const to = invited === "all" ? ((await this.storage.get<string[]>("pushers")) ?? []) : invited;
-        for (const x of to.slice(0, 300)) if (x !== who.id) void this.notify(x, "parties", `${who.name} is hosting a watch party`, `${t.name ?? "a film"}: open couch to say if you're in`, "couch://tab/home").catch(() => {});
+        for (const x of to.slice(0, 300)) if (x !== who.id) void this.notify(x, "parties", `${who.name} is hosting a watch party`, `${t.name ?? "a film"}: are you in?`, "couch://tab/home", { cat: "PARTY", party: party.id, img: t.poster ?? (/^tt\d+/.test(t.id) ? `https://images.metahub.space/poster/medium/${t.id.match(/^tt\d+/)![0]}/img` : undefined) }).catch(() => {});
       }
       return json({ party });
     }
@@ -2057,6 +2080,7 @@ export class Crew {
       const tok = (x: unknown) => (typeof x === "string" && /^[0-9a-f]{32,400}$/i.test(x) ? x.toLowerCase() : undefined);
       if (typeof b.from === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.from)) l.from = b.from;
       if (tok(b.start)) l.start = tok(b.start);
+      if (tok(b.party)) l.party = tok(b.party);
       const dev = typeof b.device === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.device) ? b.device : null;
       if (dev && tok(b.activity)) l.acts[dev] = { token: tok(b.activity)!, video: str(b.video, 120) ?? "", at: Date.now() };
       if (dev && b.ended === true) delete l.acts[dev];
