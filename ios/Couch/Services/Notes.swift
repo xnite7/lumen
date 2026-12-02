@@ -182,6 +182,12 @@ final class CouchDelegate: NSObject, UIApplicationDelegate {
     }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
 
+    /// iPhone: upright everywhere; sideways only while the player is up
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .pad { return .all }
+        return CouchMPVPlayer.current != nil ? .allButUpsideDown : .portrait
+    }
+
     /// (a scene delegate, for the quick actions on the app's icon)
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let c = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)

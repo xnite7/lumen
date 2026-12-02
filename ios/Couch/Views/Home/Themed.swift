@@ -195,13 +195,13 @@ struct PromoCard: View {
             ZStack(alignment: .bottomLeading) {
                 Color(white: 0.08)
                 if let u = Bundle.main.url(forResource: video, withExtension: "mp4") {
-                    LoopingVideo(url: u, active: shown, playing: $playing, muted: true)
+                    LoopingVideo(url: u, active: shown, playing: $playing, muted: true, fill: true)
                         .opacity(playing ? 1 : 0)
                         .animation(.easeInOut(duration: 0.4), value: playing)
                         .allowsHitTesting(false)
                 }
-                LinearGradient(stops: [.init(color: .black.opacity(0.9), location: 0), .init(color: .black.opacity(0.55), location: 0.45), .init(color: .clear, location: 0.85)],
-                               startPoint: .leading, endPoint: .trailing)
+                LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.6), location: 0.65), .init(color: .black.opacity(0.92), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 5) {
                     Label(eyebrow, systemImage: symbol).font(.caption2.weight(.heavy)).kerning(0.6).foregroundStyle(.white.opacity(0.75))
                     Text(title).font(.title3.weight(.heavy)).lineLimit(2)
@@ -211,40 +211,18 @@ struct PromoCard: View {
                         .padding(.top, 4)
                 }
                 .multilineTextAlignment(.leading)
-                .padding(16)
+                .padding(.horizontal, Theme.pad).padding(.bottom, 18)
             }
-            .frame(height: 168)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+            // (square, edge to edge)
+            .frame(maxWidth: .infinity)
+            .aspectRatio(1, contentMode: .fit)
+            .clipped()
         }
         .buttonStyle(PressScale())
         .foregroundStyle(.white)
-        .padding(.horizontal, Theme.pad)
         // (it only plays while it's on screen)
         .onScrollVisibilityChange(threshold: 0.3) { shown = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
-}
-
-/// The symbol that goes before a row's name, for the rows that deserve one.
-func rowSymbol(_ title: String) -> (String, Color)? {
-    let t = title.lowercased()
-    if t.hasPrefix("continue watching") { return ("play.circle.fill", .white) }
-    if t == "my list" { return ("bookmark.fill", .white) }
-    if t.hasPrefix("trending") { return ("flame.fill", GameTint.flame) }
-    if t.hasPrefix("top 10") { return ("trophy.fill", GameTint.gold) }
-    if t.hasPrefix("coming soon") { return ("calendar", .white) }
-    if t.hasPrefix("best rated") { return ("star.fill", GameTint.gold) }
-    if t.hasPrefix("new ") { return ("sparkles", GameTint.gold) }
-    if t.hasPrefix("from the couch") || t.hasPrefix("from your friends") { return ("sofa.fill", .white) }
-    if t.hasPrefix("horror") { return ("theatermasks.fill", GameTint.red) }
-    if t.hasPrefix("comedy") { return ("face.smiling.inverse", GameTint.gold) }
-    if t.hasPrefix("romance") { return ("heart.fill", GameTint.red) }
-    if t.hasPrefix("sci-fi") { return ("sparkle.magnifyingglass", GameTint.violet) }
-    if t.hasPrefix("action") { return ("bolt.fill", GameTint.flame) }
-    if t.hasPrefix("documentary") { return ("globe.europe.africa.fill", GameTint.green) }
-    if t.hasPrefix("animation") { return ("paintpalette.fill", GameTint.violet) }
-    if t.hasPrefix("thriller") { return ("eye.fill", .white) }
-    return nil
 }

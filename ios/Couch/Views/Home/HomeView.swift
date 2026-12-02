@@ -92,19 +92,22 @@ struct HomeView: View {
     private var catalogue: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
+                // (room above the billboard, so the bar and the chips sit on the page and not on the artwork)
+                Color.clear.frame(height: 64).padding(.bottom, -28)
                 if let f = featured {
                     Billboard(meta: f, active: !scrolled, pull: pull)
+                        .padding(.bottom, -10)
                 } else if loading {
                     Theme.card.frame(height: 520).overlay(CouchLoader())
                 }
                 if filter == .all, !lib.continueWatching.isEmpty {
-                    Shelf(title: "Continue Watching", symbol: "play.circle.fill") {
+                    Shelf(title: "Continue Watching") {
                         ForEach(lib.continueWatching, id: \.meta.id) { ContinueCard(p: $0) }
                     }
                 }
                 let talk = said.filter { matches($0.title) }
                 if !talk.isEmpty {
-                    Shelf(title: Account.shared.crew ? "From the couch" : "From your friends", symbol: "sofa.fill") {
+                    Shelf(title: Account.shared.crew ? "From the couch" : "From your friends") {
                         ForEach(talk.prefix(20)) { a in
                             NavigationLink(value: a.title) { ActivityCard(said: a) }
                                 .buttonStyle(PressScale())
@@ -115,11 +118,11 @@ struct HomeView: View {
                 }
                 let mine = lib.myList.filter(matches)
                 if !mine.isEmpty {
-                    Shelf(title: "My List", symbol: "bookmark.fill") { ForEach(mine) { PosterCard(meta: $0) } }
+                    Shelf(title: "My List") { ForEach(mine) { PosterCard(meta: $0) } }
                 }
                 // the shows you saved and never started: one tap from episode one
                 if filter != .movies, !fresh.isEmpty {
-                    Shelf(title: "Still Haven't Started", symbol: "hourglass", tint: GameTint.gold) {
+                    Shelf(title: "Still Haven't Started") {
                         ForEach(fresh, id: \.0.id) { FreshStartCard(detail: $0.0, first: $0.1) }
                     }
                 }
@@ -131,14 +134,14 @@ struct HomeView: View {
                 ForEach(extra.filter { $0.kind != "service" }) { r in
                     let items = r.items.filter(matches)
                     if r.kind == "top10", items.count >= 6 {
-                        Shelf(title: r.title, symbol: "trophy.fill", tint: GameTint.gold) {
+                        Shelf(title: r.title) {
                             ForEach(Array(items.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
                         }
                     } else if r.key == "trend", items.count >= 4 {
                         // what everyone's on this week: wide, each with its logo
                         Shelf(title: r.title, symbol: "flame.fill", tint: GameTint.flame) { ForEach(items) { WideCard(meta: $0) } }
                     } else if r.kind != "top10", items.count >= 4 {
-                        Shelf(title: r.title, symbol: rowSymbol(r.title)?.0, tint: rowSymbol(r.title)?.1 ?? .white) { ForEach(items) { PosterCard(meta: $0) } }
+                        Shelf(title: r.title) { ForEach(items) { PosterCard(meta: $0) } }
                     }
                     // a sign for Clips after the first of these rows
                     if r.id == extra.first(where: { $0.kind != "service" })?.id, router.scenes {
@@ -180,7 +183,7 @@ struct HomeView: View {
                     }
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { n, r in
-                    Shelf(title: r.title, symbol: rowSymbol(r.title)?.0, tint: rowSymbol(r.title)?.1 ?? .white) { ForEach(r.items) { PosterCard(meta: $0) } }
+                    Shelf(title: r.title) { ForEach(r.items) { PosterCard(meta: $0) } }
                     // between the plain rows: a row with a point of view, and the sign for the game
                     if n < themed.count, sources.openEnded {
                         let t = themed[n]
@@ -570,19 +573,19 @@ struct Billboard: View {
                     } label: {
                         Label(lib.resume(meta.id) != nil ? "Resume" : "Play", systemImage: "play.fill")
                     }
-                    .buttonStyle(PillButton())
+                    .buttonStyle(GlassPill())
                     Button {
                         withAnimation(.snappy) { lib.toggleList(meta) }
                     } label: {
                         Label("My List", systemImage: lib.inList(meta.id) ? "checkmark" : "plus")
                             .contentTransition(.symbolEffect(.replace))
                     }
-                    .buttonStyle(PillButton(primary: false))
+                    .buttonStyle(GlassPill(primary: false))
                 }
                 .frame(maxWidth: 420)
                 .padding(.horizontal, Theme.pad)
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, 2)
         }
         .frame(height: h)
     }

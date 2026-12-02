@@ -25,19 +25,22 @@ struct MyPage: View {
         let watched = history.year(year)
         let mins = watched.reduce(0) { n, w in n + (w.type == .movie ? (w.minutes ?? 110) : max(1, w.episodes ?? 1) * (w.minutes ?? 45)) }
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                // your banner (the one your page shows everyone), pinned to the top like on anyone's page
-                if let banner {
-                    GeometryReader { g in
-                        let pull = max(0, g.frame(in: .scrollView).minY)
-                        Art(url: banner, px: 1400)
-                            .frame(width: g.size.width + Theme.pad * 2, height: 150 + pull + 60)
-                            .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom))
-                            .offset(x: -Theme.pad, y: -pull - 60)
-                    }
-                    .frame(height: 96)
-                    .transition(.opacity)
+            // your banner (the one your page shows everyone), from the very top of the screen; pulled down, more of it shows
+            if let banner {
+                GeometryReader { g in
+                    let pull = max(0, g.frame(in: .scrollView).minY)
+                    Color(white: 0.1)
+                        .frame(width: g.size.width, height: 190 + pull)
+                        .overlay { Art(url: banner, px: 1400) }
+                        .clipped()
+                        .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom))
+                        .offset(y: -pull)
                 }
+                .frame(height: 190)
+                .padding(.bottom, -64)
+                .transition(.opacity)
+            }
+            VStack(alignment: .leading, spacing: 22) {
                 // who you are
                 HStack(spacing: 14) {
                     AsyncImage(url: account.discord?.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
@@ -114,7 +117,10 @@ struct MyPage: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.bg)
-        .navigationTitle("Me")
+        // (with a banner the page starts under the clock, like anyone's page)
+        .ignoresSafeArea(edges: banner != nil ? .top : [])
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationTitle(banner != nil ? "" : "Me")
         .navigationBarTitleDisplayMode(.inline)
         .topFade()
         .toolbar {

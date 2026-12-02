@@ -178,48 +178,134 @@ struct MyListsView: View {
     }
 }
 
-/// The honeycomb: round posters in offset rows, scrolling every way; each
-/// swells as it nears the middle of the screen and shrinks toward the edges.
+/// The honeycomb, like the Apple Watch's apps: round posters packed in
+/// offset rows that you push around with a finger. They swell toward the
+/// middle of the screen and shrink and crowd in toward its edges, and the
+/// sheet glides on after you let go. Endless (the switch, top right): it
+/// wraps round in every direction, so there's no edge to reach.
 private struct Bubbles: View {
     let items: [MetaPreview]
-    private let size: CGFloat = 92
+    @AppStorage("lists.bubbles.endless") private var endless = true
+    @State private var at: CGSize = .zero
+    @State private var from: CGSize = .zero
+    @State private var glide: Task<Void, Never>?
+    @State private var router = Router.shared
+    private let size: CGFloat = 104
+    private var dx: CGFloat { size * 0.86 }
+    private var dy: CGFloat { size * 0.75 }
+
+    /// columns in one turn of the sheet (as near to square as the count allows)
+    private var per: Int { max(2, Int(Double(items.count).squareRoot().rounded(.up))) }
+    private var rows: Int { max(1, Int((Double(items.count) / Double(per)).rounded(.up))) }
+
+    private func item(_ c: Int, _ r: Int) -> MetaPreview? {
+        if endless {
+            let i = ((r % rows) + rows) % rows * per + ((c % per) + per) % per
+            return items[i % items.count]
+        }
+        guard c >= 0, c < per, r >= 0, r < rows, r * per + c < items.count else { return nil }
+        return items[r * per + c]
+    }
 
     var body: some View {
         GeometryReader { g in
-            // as near to square as the count allows, a little wider than tall
-            let per = max(3, Int((Double(items.count) * 1.3).squareRoot().rounded(.up)))
-            let rows = stride(from: 0, to: items.count, by: per).map { Array(items[$0..<min($0 + per, items.count)]) }
             let mid = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
-            let reach = max(g.size.width, g.size.height) * 0.62
-            ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                VStack(alignment: .leading, spacing: -size * 0.14) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
-                        HStack(spacing: 6) {
-                            ForEach(row) { m in
-                                NavigationLink(value: m) {
-                                    Art(url: m.posterURL, px: 300).frame(width: size, height: size).clipShape(Circle())
-                                        .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
-                                }
-                                .buttonStyle(PressScale())
-                                .contextMenu { TitleMenu(meta: m) }
-                                .accessibilityLabel(m.name)
-                                .visualEffect { c, p in
-                                    let f = p.frame(in: .scrollView)
-                                    let d = hypot(f.midX - mid.x, f.midY - mid.y)
-                                    let k = max(0, 1 - d / reach)
-                                    return c.scaleEffect(0.42 + 0.66 * k * k).opacity(0.35 + 0.65 * k)
-                                }
+            let reach = hypot(g.size.width, g.size.height) / 2
+            // which cells are near the screen right now
+            let c0 = Int(((-at.width - mid.x) / dx).rounded(.down)) - 1
+            let c1 = Int(((-at.width + mid.x) / dx).rounded(.up)) + 1
+            let r0 = Int(((-at.height - mid.y) / dy).rounded(.down)) - 1
+            let r1 = Int(((-at.height + mid.y) / dy).rounded(.up)) + 1
+            ZStack {
+                ForEach(Array(r0...r1), id: \.self) { r in
+                    ForEach(Array(c0...c1), id: \.self) { c in
+                        if let m = item(c, r) {
+                            // where it sits on the flat sheet, measured from the middle of the screen
+                            let fx = CGFloat(c) * dx + (r.isMultiple(of: 2) ? 0 : dx / 2) + at.width
+                            let fy = CGFloat(r) * dy + at.height
+                            let d = min(1.25, hypot(fx, fy) / reach)
+                            // the lens: big in the middle, smaller and drawn inward toward the edges
+                            let scale = max(0.16, 1.12 - 0.92 * d * d)
+                            let squeeze = 1 - 0.2 * d * d
+                            Button { router.lists.append(m) } label: {
+                                Art(url: m.posterURL, px: 320).frame(width: size, height: size).clipShape(Circle())
+                                    .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1))
                             }
+                            .buttonStyle(.plain)
+                            .contextMenu { TitleMenu(meta: m) }
+                            .accessibilityLabel(m.name)
+                            .scaleEffect(scale)
+                            .opacity(Double(min(1, 0.25 + scale)))
+                            .position(x: mid.x + fx * squeeze, y: mid.y + fy * squeeze)
+                            .zIndex(Double(scale))
                         }
-                        // (every other row sits half a bubble along: the honeycomb)
-                        .padding(.leading, r.isMultiple(of: 2) ? 0 : (size + 6) / 2)
                     }
                 }
-                .padding(.horizontal, g.size.width * 0.38)
-                .padding(.vertical, g.size.height * 0.3)
             }
-            .defaultScrollAnchor(.center)
+            .frame(width: g.size.width, height: g.size.height)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { v in
+                        glide?.cancel()
+                        at = hold(CGSize(width: from.width + v.translation.width, height: from.height + v.translation.height), g.size)
+                    }
+                    .onEnded { v in
+                        from = at
+                        // it glides on, slowing, the way a real thing would
+                        var vx = (v.predictedEndTranslation.width - v.translation.width) * 4
+                        var vy = (v.predictedEndTranslation.height - v.translation.height) * 4
+                        glide?.cancel()
+                        glide = Task { @MainActor in
+                            var last = Date()
+                            while !Task.isCancelled, abs(vx) + abs(vy) > 14 {
+                                try? await Task.sleep(for: .milliseconds(16))
+                                let now = Date()
+                                let dt = min(0.05, now.timeIntervalSince(last))
+                                last = now
+                                at = hold(CGSize(width: at.width + vx * dt, height: at.height + vy * dt), g.size)
+                                from = at
+                                let slow = pow(0.05, dt)
+                                vx *= slow
+                                vy *= slow
+                            }
+                        }
+                    }
+            )
+            .overlay(alignment: .topTrailing) {
+                Toggle(isOn: $endless.animation(.snappy)) {
+                    Image(systemName: "infinity").font(.system(size: 14, weight: .bold))
+                }
+                .toggleStyle(.switch)
+                .tint(GameTint.green)
+                .fixedSize()
+                .padding(.horizontal, 12).frame(height: 40)
+                .glass(Capsule())
+                .padding(.trailing, Theme.pad).padding(.top, 4)
+                .accessibilityLabel("Endless")
+            }
+            .onChange(of: endless) { _, _ in
+                glide?.cancel()
+                at = centred()
+                from = at
+            }
+            .onAppear {
+                at = centred()
+                from = at
+            }
+            .clipped()
         }
+    }
+
+    /// the middle of the sheet in the middle of the screen
+    private func centred() -> CGSize {
+        CGSize(width: -CGFloat(per - 1) * dx / 2, height: -CGFloat(rows - 1) * dy / 2)
+    }
+    /// with an edge (endless off): the sheet can't be pushed off the screen
+    private func hold(_ p: CGSize, _ screen: CGSize) -> CGSize {
+        guard !endless else { return p }
+        let w = CGFloat(per - 1) * dx, h = CGFloat(rows - 1) * dy
+        return CGSize(width: min(screen.width * 0.3, max(-w - screen.width * 0.3, p.width)), height: min(screen.height * 0.3, max(-h - screen.height * 0.3, p.height)))
     }
 }
 
@@ -237,8 +323,10 @@ private struct Deck: View {
                 let w = min(g.size.width - 64, (g.size.height - 10) * 2 / 3)
                 ZStack {
                     // the next two underneath, then the one on top
-                    ForEach((0..<min(3, n)).reversed(), id: \.self) { k in
-                        let m = items[(at + k) % n]
+                    // (each card is its title, so the one underneath simply becomes the top one: nothing is swapped in front)
+                    let shown = Array((0..<min(3, n)).map { (k: $0, m: items[(at + $0) % n]) })
+                    ForEach(shown, id: \.m.id) { card in
+                        let k = card.k, m = card.m
                         let top = k == 0
                         Art(url: m.posterURL, px: 1000)
                             .frame(width: w, height: w * 1.5)
@@ -260,7 +348,9 @@ private struct Deck: View {
                             .offset(y: CGFloat(k) * 14)
                             .offset(top ? drag : .zero)
                             .rotationEffect(.degrees(top ? Double(drag.width) / 18 : 0))
-                            .id(m.id)
+                            .zIndex(Double(10 - k))
+                            // (a card leaving has already flown off; one arriving slips in at the back)
+                            .transition(.asymmetric(insertion: .opacity, removal: .identity))
                             .accessibilityLabel(m.name)
                     }
                 }
@@ -318,8 +408,13 @@ private struct Deck: View {
     private func next() {
         withAnimation(.easeIn(duration: 0.2)) { drag = CGSize(width: -520, height: 30) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            drag = .zero
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { at = (at + 1) % max(1, items.count) }
+            // the card that flew off goes; the next one is already there and just comes forward
+            var t = Transaction(animation: .spring(response: 0.35, dampingFraction: 0.8))
+            t.disablesAnimations = false
+            withTransaction(t) {
+                at = (at + 1) % max(1, items.count)
+                drag = .zero
+            }
         }
     }
     private func open() {

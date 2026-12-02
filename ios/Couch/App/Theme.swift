@@ -9,7 +9,7 @@ enum Theme {
     static let line = Color.white.opacity(0.1)
     static let dim = Color.white.opacity(0.6)
     static let faint = Color.white.opacity(0.38)
-    static let posterRadius: CGFloat = 8
+    static let posterRadius: CGFloat = 5
     static let pad: CGFloat = 20
 }
 
@@ -41,6 +41,26 @@ struct PillButton: ButtonStyle {
             }
             .opacity(c.isPressed ? 0.75 : 1)
             .scaleEffect(c.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.15), value: c.isPressed)
+    }
+}
+
+/// The billboard's two buttons: full capsules of Liquid Glass, bigger words, snug.
+struct GlassPill: ButtonStyle {
+    var primary = true
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label
+            .font(.system(size: 18, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 8)
+            .frame(height: 46)
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(primary ? Color.black : Color.white)
+            .glass(Capsule(), tint: primary ? .white.opacity(0.92) : nil)
+            .contentShape(Capsule())
+            .opacity(c.isPressed ? 0.8 : 1)
+            .scaleEffect(c.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.15), value: c.isPressed)
     }
 }

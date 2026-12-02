@@ -14,10 +14,11 @@ struct Shelf<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 7) {
             if !title.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    if let symbol { Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(tint).symbolRenderingMode(.hierarchical) }
+                    // (always white, whatever tint was asked for)
+                    if let symbol { Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white) }
                     Text(title).font(.rowTitle)
                     if let subtitle { Text(subtitle).font(.meta).foregroundStyle(Theme.faint) }
                 }
@@ -200,8 +201,9 @@ struct RankCard: View {
                 Text("\(rank)")
                     .font(.system(size: 112, weight: .black).width(.condensed))
                     .foregroundStyle(.black)
-                    .shadow(color: .white.opacity(0.9), radius: 0.6)
-                    .shadow(color: .white.opacity(0.9), radius: 0.6)
+                    .shadow(color: .white, radius: 0.9)
+                    .shadow(color: .white, radius: 0.9)
+                    .shadow(color: .white.opacity(0.9), radius: 0.7)
                     .offset(y: 16)
                     .frame(minWidth: 64)
                 Art(url: meta.posterURL)
