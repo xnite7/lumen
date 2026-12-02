@@ -47,8 +47,44 @@ export class Rows {
     return out;
   }
 
+  /** The streaming services of a country: the well-known ones first, then
+   *  whatever else people subscribe to there (TMDB's own list for the country,
+   *  in its order), so the UAE gets its regional services and the US gets its
+   *  own. Shops (rent or buy), channels sold inside another app, and the
+   *  with-ads doubles of a service are left out. Kept a month. */
+  private async services(cc: string): Promise<[number, string][]> {
+    const k = `rows:svc:${cc}`;
+    const have = await this.storage.get<{ at: number; list: [number, string][] }>(k);
+    if (have && Date.now() - have.at < 30 * 86400_000) return have.list;
+    const [m, t] = [await this.tmdb("/watch/providers/movie", `&watch_region=${cc}`), await this.tmdb("/watch/providers/tv", `&watch_region=${cc}`)];
+    if (!m && !t) return have?.list ?? SERVICES;
+    const seen = new Map<number, { name: string; rank: number }>();
+    const art: Record<string, string> = {};
+    for (const p of [...(m?.results ?? []), ...(t?.results ?? [])]) {
+      if (typeof p?.provider_id !== "number" || typeof p.provider_name !== "string") continue;
+      if (typeof p.logo_path === "string") art[String(p.provider_id)] = `${IMG}/w154${p.logo_path}`;
+      const rank = Number(p.display_priorities?.[cc] ?? p.display_priority ?? 999);
+      const old = seen.get(p.provider_id);
+      if (!old || rank < old.rank) seen.set(p.provider_id, { name: p.provider_name, rank });
+    }
+    const shop = /^(apple tv|apple tv store|google play|amazon video|youtube|microsoft store|rakuten tv|fandango|vudu|sky store|chili|plex|kanopy|hoopla)\b|amazon channel|apple tv channel|roku|with ads|\bads\b|\bkids\b|free with ads/i;
+    const core = SERVICES.filter(([id]) => seen.has(id));
+    const rest = [...seen.entries()]
+      .filter(([id, v]) => !SERVICES.some(([c]) => c === id) && !shop.test(v.name) && v.name !== "Apple TV")
+      .sort((a, b) => a[1].rank - b[1].rank)
+      .slice(0, Math.max(0, 16 - core.length))
+      .map(([id, v]) => [id, v.name] as [number, string]);
+    const list = [...core, ...rest];
+    if (list.length) await this.storage.put(k, { at: Date.now(), list });
+    // (their logos, alongside the ones already kept)
+    const kept = await this.storage.get<{ at: number; logos: Record<string, string> }>("rows:logos");
+    await this.storage.put("rows:logos", { at: kept?.at ?? Date.now(), logos: { ...(kept?.logos ?? {}), ...art } });
+    return list.length ? list : SERVICES;
+  }
+
   /** the lists for a country: kept ones while fresh, the rest fetched as far as the budget goes */
   private async lists(cc: string, region: string): Promise<List[]> {
+    const services = await this.services(cc);
     const k = `rows:${cc}`;
     const have = ((await this.storage.get<List[]>(k)) ?? []).filter((l) => l && Array.isArray(l.items));
     const by = new Map(have.map((l) => [l.key, l]));
@@ -64,10 +100,10 @@ export class Rows {
         const today = new Date().toISOString().slice(0, 10);
         return v && this.raw({ results: (v.results ?? []).filter((x: any) => String(x.release_date ?? "") > today) }, "movie").slice(0, 14);
       } },
-      ...SERVICES.map(([id, name]) => ({
+      ...services.map(([id, name]) => ({
         key: `svc${id}`, title: `On ${name}`, kind: "service" as const, service: name,
         get: async () => {
-          const q = `&with_watch_providers=${id}&watch_region=${cc}&sort_by=popularity.desc`;
+          const q = `&with_watch_providers=${id}&watch_region=${cc}&with_watch_monetization_types=flatrate%7Cfree%7Cads&sort_by=popularity.desc`;
           const [m, s] = [await this.tmdb("/discover/movie", q), await this.tmdb("/discover/tv", q)];
           if (!m && !s) return null;
           // films and shows, turn about
@@ -137,7 +173,8 @@ export class Rows {
     const lists = await this.lists(cc, region === "United Arab Emirates" ? "the UAE" : region);
     const logos = lists.some((l) => l.kind === "service") ? await this.logos(cc) : {};
     const ids = await this.imdb(lists.flatMap((l) => l.items));
-    let filling = lists.length < 4 + SERVICES.length && this.left <= 0;
+    // (more services than one call can fetch: the rest come with the next asks)
+    let filling = this.left <= 1;
     const rows: any[] = [];
     for (const l of lists) {
       const items = l.items
