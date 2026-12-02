@@ -110,6 +110,9 @@ private func link(_ item: WidgetItem) -> URL {
 struct Card: View {
     let item: WidgetItem
     var hero = false
+    /// the big card's buttons: Play, and (when it isn't your own list) add to My List
+    var canSave = false
+    var saved = false
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -140,6 +143,26 @@ struct Card: View {
                 }
             }
             .padding(hero ? 12 : 9)
+            .padding(.trailing, hero ? (canSave ? 76 : 40) : 0)
+            if hero {
+                HStack(spacing: 8) {
+                    if canSave {
+                        Button(intent: SaveFromWidgetIntent(id: item.id, kind: item.type, name: item.title)) {
+                            Image(systemName: saved ? "checkmark" : "plus").font(.system(size: 13, weight: .bold))
+                                .frame(width: 30, height: 30).background(.white.opacity(0.22), in: Circle())
+                        }
+                        .accessibilityLabel(saved ? "On My List" : "Add to My List")
+                    }
+                    Button(intent: PlayFromWidgetIntent(id: item.id, kind: item.type)) {
+                        Image(systemName: "play.fill").font(.system(size: 12, weight: .bold))
+                            .frame(width: 30, height: 30).background(.white, in: Circle()).foregroundStyle(.black)
+                    }
+                    .accessibilityLabel("Play \(item.title)")
+                }
+                .buttonStyle(.plain)
+                .padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
         }
         .foregroundStyle(.white)
     }
@@ -277,6 +300,48 @@ struct ListWidgetView: View {
     }
 
     var body: some View {
+        switch family {
+        case .accessoryRectangular, .accessoryCircular, .accessoryInline: lock
+        default: home
+        }
+    }
+
+    /// On the Lock Screen (and beside the clock): the title that leads, small.
+    @ViewBuilder private var lock: some View {
+        let all = items(entry.snap, entry.source)
+        let first = all.isEmpty ? nil : all[entry.lead % all.count]
+        let name = entry.source == .party ? (entry.snap.party?.title ?? "No watch party") : (first?.title ?? "couch")
+        Group {
+            switch family {
+            case .accessoryInline:
+                Label(name, systemImage: entry.source == .party ? "party.popper.fill" : "play.fill")
+            case .accessoryCircular:
+                if let f = first, f.progress > 0 {
+                    Gauge(value: min(1, f.progress)) { Image(systemName: "play.fill") }.gaugeStyle(.accessoryCircularCapacity)
+                } else {
+                    ZStack {
+                        AccessoryWidgetBackground()
+                        Image("Mark").resizable().scaledToFit().padding(11)
+                    }
+                }
+            default:
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.source.label).font(.system(size: 10, weight: .heavy)).kerning(0.6).opacity(0.7)
+                    Text(name).font(.headline).lineLimit(1)
+                    if entry.source == .party, let p = entry.snap.party {
+                        Text(p.at, style: .relative).font(.caption).lineLimit(1)
+                    } else if let f = first {
+                        if f.progress > 0 { ProgressView(value: min(1, f.progress)).tint(.white) } else { Text(f.subtitle).font(.caption).opacity(0.8).lineLimit(1) }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .widgetURL(entry.source == .party ? URL(string: "couch://tab/home") : first.map(link))
+        .containerBackground(for: .widget) { Color.clear }
+    }
+
+    @ViewBuilder private var home: some View {
         // from the title that leads now, round to the start again
         let all = items(entry.snap, entry.source)
         let list = all.isEmpty ? [] : Array((all + all)[(entry.lead % all.count)..<(entry.lead % all.count + all.count)])
@@ -292,11 +357,11 @@ struct ListWidgetView: View {
                     switch family {
                     case .systemSmall:
                         // one title, edge to edge
-                        Card(item: list[0], hero: true).widgetURL(link(list[0]))
+                        Card(item: list[0], hero: true, canSave: entry.source == .trending, saved: entry.snap.saved?.contains(list[0].id) ?? false).widgetURL(link(list[0]))
                     case .systemMedium:
                         // one big, the next beside it
                         HStack(spacing: 0) {
-                            Link(destination: link(list[0])) { Card(item: list[0], hero: true) }
+                            Link(destination: link(list[0])) { Card(item: list[0], hero: true, canSave: entry.source == .trending, saved: entry.snap.saved?.contains(list[0].id) ?? false) }
                             if list.count > 1 {
                                 Link(destination: link(list[1])) { Card(item: list[1]) }
                                     .frame(width: 124)
@@ -306,7 +371,7 @@ struct ListWidgetView: View {
                     default:
                         // one across the top, the next ones as lines
                         VStack(spacing: 0) {
-                            Link(destination: link(list[0])) { Card(item: list[0], hero: true) }
+                            Link(destination: link(list[0])) { Card(item: list[0], hero: true, canSave: entry.source == .trending, saved: entry.snap.saved?.contains(list[0].id) ?? false) }
                             if list.count > 1 {
                                 VStack(spacing: 10) {
                                     ForEach(list.dropFirst().prefix(2)) { i in Link(destination: link(i)) { RowCard(item: i) } }
@@ -334,7 +399,7 @@ struct CouchWidget: Widget {
         }
         .configurationDisplayName("couch")
         .description("Continue Watching, My List, Trending or the next watch party. Hold the widget and choose Edit Widget to pick.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
         .contentMarginsDisabled()
     }
 }

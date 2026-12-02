@@ -136,6 +136,12 @@ final class Crew {
         return true
     }
 
+    /// (from the buttons on a watch party's notification)
+    func rsvp(id: String, _ yes: Bool) async {
+        _ = await request("POST", "/v1/party/\(id)/rsvp", ["yes": yes])
+        await refresh(force: true)
+    }
+
     func rsvp(_ party: WatchParty, _ yes: Bool) async {
         let me = Account.shared.discord?.id
         if let v = await request("POST", "/v1/party/\(party.id)/rsvp", ["yes": yes]), let p = v["party"] as? [String: Any],

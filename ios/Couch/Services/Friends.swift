@@ -129,6 +129,12 @@ final class Friends {
         return v["error"] as? String ?? (code == 0 ? "couldn't reach the couch server" : "that didn't work")
     }
 
+    /// (from the button on a friend request's notification)
+    func accept(id: String) async {
+        _ = await call("POST", "/friends/accept", ["id": id])
+        await refresh(force: true)
+    }
+
     func accept(_ f: Friend) async {
         _ = await call("POST", "/friends/accept", ["id": f.id])
         await refresh(force: true)

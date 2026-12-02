@@ -46,6 +46,8 @@ struct WidgetSnapshot: Codable {
     /// what's popular right now (from the couch server)
     var trending: [WidgetItem]?
     var party: WidgetParty?
+    /// ids on My List (so a widget's "+" shows a tick for what's already there)
+    var saved: [String]?
 
     static let empty = WidgetSnapshot(pro: false, continueWatching: [], myList: [], updated: .distantPast)
 
@@ -202,6 +204,45 @@ struct RemotePlayPauseIntent: AudioPlaybackIntent {
         NotificationCenter.default.post(name: .init("couch.remote.toggle"), object: nil)
         // (long enough for the app to reach the couch server before it's put back to sleep)
         try? await Task.sleep(for: .seconds(3))
+        return .result()
+    }
+}
+
+/// The widget's Play button: opens couch and plays that title.
+struct PlayFromWidgetIntent: AppIntent {
+    static var title: LocalizedStringResource = "Play"
+    static var isDiscoverable = false
+    static var openAppWhenRun = true
+    @Parameter(title: "Title id") var id: String
+    @Parameter(title: "Kind") var kind: String
+    init() {}
+    init(id: String, kind: String) {
+        self.id = id
+        self.kind = kind
+    }
+    @MainActor func perform() async throws -> some IntentResult {
+        CouchGo.send("couch://watch/\(kind)/\(id)")
+        return .result()
+    }
+}
+
+/// The widget's "+" button: onto My List (or off it), without opening couch.
+/// (Runs in the app, in the background: the list is the app's to change.)
+struct SaveFromWidgetIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Add to My List"
+    static var isDiscoverable = false
+    @Parameter(title: "Title id") var id: String
+    @Parameter(title: "Kind") var kind: String
+    @Parameter(title: "Name") var name: String
+    init() {}
+    init(id: String, kind: String, name: String) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+    }
+    @MainActor func perform() async throws -> some IntentResult {
+        NotificationCenter.default.post(name: .init("couch.intent.save"), object: nil, userInfo: ["id": id, "kind": kind, "name": name])
+        try? await Task.sleep(for: .seconds(1))
         return .result()
     }
 }

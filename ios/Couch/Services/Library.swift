@@ -576,7 +576,7 @@ final class Library {
             if let p = next {
                 party = WidgetParty(id: p.id, metaId: p.title.id, type: p.title.type.rawValue, title: p.title.name, host: p.hostName, at: p.at, going: p.going.count, imageFile: await picture(p.title))
             }
-            WidgetSnapshot(pro: pro, continueWatching: a, myList: b, updated: .now, trending: c, party: party).save()
+            WidgetSnapshot(pro: pro, continueWatching: a, myList: b, updated: .now, trending: c, party: party, saved: mine.map(\.id)).save()
             // (old pictures nothing shows any more: cleared out now and then)
             let used = Set((a + b + c).compactMap(\.imageFile) + [party?.imageFile].compactMap { $0 })
             if let all = try? FileManager.default.contentsOfDirectory(atPath: Shared.folder.path) {

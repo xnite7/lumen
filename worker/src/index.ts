@@ -1005,12 +1005,12 @@ export class Crew {
   // and "X is watching Y" for the people whose bell you switched on.
   // push:<id> = { tokens, off: kinds switched off, crew }; bell:<id> = who wants to hear when <id> watches
 
-  async notify(to: string, kind: NoteKind, title: string, body: string, url?: string) {
+  async notify(to: string, kind: NoteKind, title: string, body: string, url?: string, more?: Record<string, unknown>) {
     const p = await this.storage.get<Pushes>(`push:${to}`);
     if (!p?.tokens.length || p.off?.includes(kind)) return;
     let dead = false;
     for (const t of [...p.tokens]) {
-      const st = await alertPush(this.env, t, { title, body, url, thread: kind });
+      const st = await alertPush(this.env, t, { title, body, url, thread: kind, more });
       // (a phone that removed the app, or a build that talks to Apple's other door)
       if (st === 410 || st === 400) {
         p.tokens = p.tokens.filter((x) => x !== t);
@@ -1034,7 +1034,10 @@ export class Crew {
     const ep = str(w.episode, 200);
     const metaId = str(w.metaId, 100);
     const url = metaId && /^tt\d+$/.test(metaId) ? `couch://title/${str(w.type, 20) === "series" ? "series" : "movie"}/${metaId}` : undefined;
-    for (const to of bells.slice(0, 200)) await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url);
+    // (the banner shows the title's poster, and offers to join them or open the title)
+    const poster = str(w.poster, 500) ?? (metaId && /^tt\d+$/.test(metaId) ? `https://images.metahub.space/poster/medium/${metaId}/img` : undefined);
+    const more = { cat: "WATCHING", from: id, fromName: name, img: poster };
+    for (const to of bells.slice(0, 200)) await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url, more);
   }
 
   /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
@@ -1325,7 +1328,7 @@ export class Crew {
       (id) => this.members.get(id),
       (id) => this.isOwner(id),
       (t) => appleRevoke(env, t),
-      (to, kind, title, body) => void this.notify(to, kind, title, body).catch(() => {}),
+      (to, kind, title, body, more) => void this.notify(to, kind, title, body, undefined, more).catch(() => {}),
       (id, name, w) => void this.sat(id, name, w).catch(() => {}),
     );
     this.game = new Game(state.storage, async (id, title, year) => {
@@ -1442,7 +1445,7 @@ export class Crew {
       // the people asked along hear about it (everyone in the crew with a phone, when it's open to all)
       {
         const to = invited === "all" ? ((await this.storage.get<string[]>("pushers")) ?? []) : invited;
-        for (const x of to.slice(0, 300)) if (x !== who.id) void this.notify(x, "parties", `${who.name} is hosting a watch party`, `${t.name ?? "a film"}: open couch to say if you're in`, "couch://tab/home").catch(() => {});
+        for (const x of to.slice(0, 300)) if (x !== who.id) void this.notify(x, "parties", `${who.name} is hosting a watch party`, `${t.name ?? "a film"}: are you in?`, "couch://tab/home", { cat: "PARTY", party: party.id, img: t.poster ?? (/^tt\d+/.test(t.id) ? `https://images.metahub.space/poster/medium/${t.id.match(/^tt\d+/)![0]}/img` : undefined) }).catch(() => {});
       }
       return json({ party });
     }

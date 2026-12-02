@@ -82,6 +82,48 @@ final class Router {
         if c.scenes, wantsPlay { tab = .play }
     }
 
+    /// An IMDb id: it's a film or a show; whichever the catalogue has.
+    private func find(id: String) async {
+        if let m = try? await Cinemeta.shared.meta(.movie, id) { open(m.preview) }
+        else if let m = try? await Cinemeta.shared.meta(.series, id) { open(m.preview) }
+        else { HUD.show("questionmark.circle", "couch couldn't find that title") }
+    }
+    /// Any other page (Netflix, a review, a trailer): its name, tidied, looked up in the catalogue.
+    private func find(page: URL) async {
+        HUD.show("magnifyingglass", "Looking that up…")
+        var r = URLRequest(url: page)
+        r.timeoutInterval = 10
+        r.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "user-agent")
+        var name = ""
+        if let (d, _) = try? await URLSession.shared.data(for: r), let html = String(data: d.prefix(200_000), encoding: .utf8) ?? String(data: d.prefix(200_000), encoding: .isoLatin1) {
+            for pattern in [#"<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']"#, #"<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']"#, #"<title[^>]*>([^<]+)</title>"#] {
+                if let m = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]).firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+                   let g = Range(m.range(at: 1), in: html) {
+                    name = String(html[g])
+                    break
+                }
+            }
+        }
+        // "Watch Dark | Netflix Official Site", "Dark (TV Series 2017-2020) - IMDb", "Dark - Rotten Tomatoes"
+        name = name.replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&#x27;", with: "'").replacingOccurrences(of: "&#39;", with: "'").replacingOccurrences(of: "&quot;", with: "\"")
+        if let cut = name.range(of: #"\s*[|\-–—:]\s*(Netflix|IMDb|Rotten Tomatoes|Prime Video|Disney\+|Apple TV|Max|Hulu|YouTube|Letterboxd|Wikipedia|JustWatch|TMDB|Trakt).*$"#, options: [.regularExpression, .caseInsensitive]) { name.removeSubrange(cut) }
+        name = name.replacingOccurrences(of: #"^Watch\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"\s*\((TV (Mini )?Series|Video|TV Movie)?\s*\d{4}[^)]*\)"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.count >= 2 else {
+            HUD.show("questionmark.circle", "couch couldn't tell which title that is")
+            return
+        }
+        let hits = await Cinemeta.shared.search(name)
+        if let pick = hits.first(where: { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) ?? hits.first {
+            open(pick)
+        } else {
+            // nothing by that exact name: Search, with it typed in
+            tab = .home
+            HUD.show("questionmark.circle", "Nothing called \"\(name)\"")
+        }
+    }
+
     /// a page, on top of wherever you are
     func push(_ p: Page) {
         if searching { search.append(p); return }
@@ -124,6 +166,22 @@ final class Router {
             }
         case "pro":
             paywall = true
+        case "watch":
+            // play this title (a widget's Play button, a notification's)
+            if parts.count >= 2, let k = Kind(rawValue: parts[0]) {
+                let id = (parts[1].removingPercentEncoding ?? parts[1]).components(separatedBy: ":")[0]
+                Task {
+                    if let m = try? await Cinemeta.shared.meta(k, id) { await Playback.shared.play(m) } else { open(MetaPreview(id: id, type: k, name: "")) }
+                }
+            }
+        case "find":
+            // a link shared to couch: an IMDb id, or a page whose name says which title it is
+            let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            if let id = q?.first(where: { $0.name == "id" })?.value, id.hasPrefix("tt") {
+                Task { await find(id: id) }
+            } else if let u = q?.first(where: { $0.name == "u" })?.value.flatMap(URL.init(string:)) {
+                Task { await find(page: u) }
+            }
         case "continue":
             // what you were last watching, playing
             guard let p = Library.shared.continueWatching.first else {
@@ -233,6 +291,17 @@ struct RootView: View {
         // Siri, Shortcuts, the Action button, Control Center, the icon's quick actions
         .onReceive(NotificationCenter.default.publisher(for: CouchGo.note)) { _ in
             if let u = CouchGo.take() { router.handle(u) }
+        }
+        // a widget's "+" (the app is woken in the background for it)
+        .onReceive(NotificationCenter.default.publisher(for: .init("couch.intent.save"))) { n in
+            guard let id = n.userInfo?["id"] as? String, let k = Kind(rawValue: n.userInfo?["kind"] as? String ?? "") else { return }
+            Library.shared.toggleList(MetaPreview(id: id, type: k, name: n.userInfo?["name"] as? String ?? ""))
+        }
+        // Handoff: a title open on your other iPhone or iPad
+        .onContinueUserActivity("com.midnite.couch.title") { a in
+            if let id = a.userInfo?["id"] as? String, let k = Kind(rawValue: a.userInfo?["type"] as? String ?? "") {
+                router.open(MetaPreview(id: id, type: k, name: a.title ?? ""))
+            }
         }
         // a title tapped in the iPhone's own search
         .onContinueUserActivity(CSSearchableItemActionType) { a in

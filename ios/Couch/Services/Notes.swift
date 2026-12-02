@@ -51,6 +51,16 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
     /// At launch and whenever who's signed in changes.
     func start() async {
         UNUserNotificationCenter.current().delegate = self
+        // the buttons under each kind of banner (press and hold it, or pull it down)
+        func act(_ id: String, _ title: String, open: Bool = false, bad: Bool = false) -> UNNotificationAction {
+            UNNotificationAction(identifier: id, title: title, options: (open ? [.foreground] : []).union(bad ? [.destructive] : []))
+        }
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: "FRIEND_ASK", actions: [act("ACCEPT", "Accept"), act("LATER", "Not now")], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "WATCHING", actions: [act("JOIN", "Join them", open: true), act("OPEN", "See the title", open: true)], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "PARTY", actions: [act("IN", "I'm in"), act("OUT", "Can't make it")], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "EPISODE", actions: [act("PLAY", "Play", open: true), act("OPEN", "See the show", open: true)], intentIdentifiers: []),
+        ])
         let s = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         allowed = s == .notDetermined ? nil : (s == .authorized || s == .provisional || s == .ephemeral)
         if allowed == true { UIApplication.shared.registerForRemoteNotifications() }
@@ -147,7 +157,13 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
             n.body = "\(u.episode.code) is out" + (u.episode.label.isEmpty ? "" : ": \(u.episode.label)")
             n.sound = .default
             n.threadIdentifier = "episodes"
-            n.userInfo = ["url": "couch://title/series/\(u.show.id)"]
+            n.categoryIdentifier = "EPISODE"
+            n.userInfo = ["url": "couch://title/series/\(u.show.id)", "watch": "couch://watch/series/\(u.show.id)"]
+            // (the show's poster on the banner, when it's already on the phone)
+            let poster = Shared.folder.appendingPathComponent("w-\(u.show.id.replacingOccurrences(of: ":", with: "_")).jpg")
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("ep-\(u.episode.id.replacingOccurrences(of: ":", with: "_")).jpg")
+            if FileManager.default.fileExists(atPath: poster.path), (try? FileManager.default.copyItem(at: poster, to: copy)) != nil,
+               let a = try? UNNotificationAttachment(identifier: "poster", url: copy) { n.attachments = [a] }
             let when = cal.dateComponents([.year, .month, .day, .hour, .minute], from: at)
             try? await c.add(UNNotificationRequest(identifier: "ep-\(u.episode.id)", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
         }
@@ -160,16 +176,37 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
         [.banner, .sound, .list]
     }
 
-    /// tapped: go where it points
+    /// tapped, or one of its buttons pressed
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let link = response.notification.request.content.userInfo["url"] as? String
+        let info = response.notification.request.content.userInfo
+        let link = info["url"] as? String
+        let watch = info["watch"] as? String
+        let from = info["from"] as? String
+        let fromName = info["fromName"] as? String
+        let party = info["party"] as? String
         let thread = response.notification.request.content.threadIdentifier
+        let action = response.actionIdentifier
         await MainActor.run {
-            if let link, let u = URL(string: link) {
-                Router.shared.handle(u)
-            } else if thread == "friends" || thread == "parties" {
-                Router.shared.tab = .home
-                Router.shared.home.append(Page.notifications)
+            switch action {
+            case "ACCEPT":
+                if let from { Task { await Friends.shared.accept(id: from) } }
+            case "LATER":
+                break
+            case "IN", "OUT":
+                if let party { Task { await Crew.shared.rsvp(id: party, action == "IN") } }
+            case "JOIN":
+                // ask to sit on their couch (they still have to let you in)
+                if let from { Together.shared.ask(CrewMember(id: from, name: fromName ?? "them", avatar: nil, title: nil, episode: nil, metaId: nil, type: nil, background: nil, paused: false, pos: 0, duration: 0)) }
+            case "PLAY":
+                if let u = (watch ?? link).flatMap(URL.init(string:)) { Router.shared.handle(u) }
+            default:
+                // the banner itself (or "see the title"): where it points
+                if let link, let u = URL(string: link) {
+                    Router.shared.handle(u)
+                } else if thread == "friends" || thread == "parties" {
+                    Router.shared.tab = .home
+                    Router.shared.home.append(Page.notifications)
+                }
             }
         }
     }

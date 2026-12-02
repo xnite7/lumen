@@ -67,7 +67,7 @@ export async function livePush(env: E, token: string, aps: Record<string, unknow
 export const appleDate = (ms: number) => ms / 1000 - 978307200;
 
 /** One ordinary notification (a banner) to the app on a phone. Same answers as livePush. */
-export async function alertPush(env: E, token: string, n: { title: string; body: string; url?: string; thread?: string }): Promise<number> {
+export async function alertPush(env: E, token: string, n: { title: string; body: string; url?: string; thread?: string; more?: Record<string, unknown> }): Promise<number> {
   if (!/^[0-9a-f]{32,400}$/i.test(token)) return 0;
   const jwt = await provider(env);
   if (!jwt) return 0;
@@ -83,7 +83,12 @@ export async function alertPush(env: E, token: string, n: { title: string; body:
         "apns-expiration": String(Math.floor(Date.now() / 1000) + 3600),
         "content-type": "application/json",
       },
-      body: JSON.stringify({ aps: { alert: { title: n.title, body: n.body }, sound: "default", "thread-id": n.thread ?? "couch" }, url: n.url }),
+      // (category: which buttons the banner gets; mutable-content: the phone may add the picture named in "img")
+      body: JSON.stringify({
+        aps: { alert: { title: n.title, body: n.body }, sound: "default", "thread-id": n.thread ?? "couch", category: typeof n.more?.cat === "string" ? n.more.cat : undefined, "mutable-content": n.more?.img ? 1 : undefined },
+        url: n.url,
+        ...(n.more ?? {}),
+      }),
     });
     if (r.status === 403) kept = null;
     await r.body?.cancel();

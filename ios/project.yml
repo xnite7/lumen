@@ -33,6 +33,10 @@ targets:
         product: MPVKit
       - target: CouchWidgets
         embed: true
+      - target: CouchNotify
+        embed: true
+      - target: CouchShare
+        embed: true
     entitlements:
       path: Couch/Couch.entitlements
       properties:
@@ -53,6 +57,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes: [audio]
+        NSUserActivityTypes: [com.midnite.couch.title]
         UIApplicationShortcutItems:
           - UIApplicationShortcutItemType: couch://tab/search
             UIApplicationShortcutItemTitle: Search
@@ -116,5 +121,51 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.midnite.couch.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+  # puts the picture on a notification's banner (a poster, a friend's face)
+  CouchNotify:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: CouchNotify
+    info:
+      path: CouchNotify/Info.plist
+      properties:
+        CFBundleDisplayName: couch
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.midnite.couch.notify
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+  # "couch" in the share sheet: a link to a title opens it in couch
+  CouchShare:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: CouchShare
+    info:
+      path: CouchShare/Info.plist
+      properties:
+        CFBundleDisplayName: couch
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.midnite.couch.share
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
