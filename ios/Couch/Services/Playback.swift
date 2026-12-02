@@ -188,6 +188,8 @@ final class Playback {
             self.endActivity()
             self.observers.forEach { NotificationCenter.default.removeObserver($0) }
             self.observers = []
+            // got to the end of it: one more toward asking what you think of couch
+            if self.lastDur > 600, self.lastPos / self.lastDur > 0.9 { Rating.finishedOne() }
         }
         on("couch.player.episode") { [weak self] u in
             guard let self, let id = u["id"] as? String, let e = self.meta?.videos?.first(where: { $0.id == id }) else { return }

@@ -153,7 +153,8 @@ final class Crew {
     /// Tell the crew what's on here (every ~10 s while playing; once more when it stops).
     func announce() async {
         // couchers tell the crew (friends see it too); everyone else tells just their friends
-        guard Account.shared.isPerson, share else { return }
+        // (a Focus can keep what you're watching to yourself while it's on)
+        guard Account.shared.isPerson, share, !UserDefaults.standard.bool(forKey: "focus.private") else { return }
         let crew = Account.shared.crew
         let path = crew ? "/v1/presence" : "/v1/me/presence"
         let pb = Playback.shared

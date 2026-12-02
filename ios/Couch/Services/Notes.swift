@@ -106,20 +106,39 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
             r = await call("GET", "/v1/me/push")
         }
         guard r.ok else { return }
-        if let k = r.v["kinds"] as? [String: Bool] { kinds = k }
+        // (while a Focus holds some back, the server's copy isn't your own settings: keep what's here)
+        if held.isEmpty, let k = r.v["kinds"] as? [String: Bool] { kinds = k } else if let k = UserDefaults.standard.dictionary(forKey: "notes.kinds") as? [String: Bool] { kinds = k }
         if let b = r.v["bells"] as? [String] { bells = Set(b) }
     }
 
     func set(_ k: Kind, _ on: Bool) {
         kinds[k.rawValue] = on
-        var all: [String: Bool] = [:]
-        for x in Kind.allCases { all[x.rawValue] = self.on(x) }
+        UserDefaults.standard.set(kinds, forKey: "notes.kinds")
         Task {
             if on { await ask() }
-            var body: [String: Any] = ["kinds": all]
-            if let token, allowed == true { body["token"] = token }
-            _ = await call("PUT", "/v1/me/push", body)
+            await send()
         }
+    }
+
+    /// what a Focus is holding back for now (your own switches stay as you set them)
+    private(set) var held: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "notes.held") ?? [])
+
+    /// A Focus came on or went off (see FocusFilter): these kinds of banner wait until it's over.
+    func hold(_ kinds: Set<Kind>) async {
+        let now = Set(kinds.map(\.rawValue))
+        guard now != held else { return }
+        held = now
+        UserDefaults.standard.set(Array(now), forKey: "notes.held")
+        await send()
+    }
+
+    /// The server sends a kind only if its switch is on and no Focus is holding it.
+    private func send() async {
+        var all: [String: Bool] = [:]
+        for x in Kind.allCases { all[x.rawValue] = on(x) && !held.contains(x.rawValue) }
+        var body: [String: Any] = ["kinds": all]
+        if let token, allowed == true { body["token"] = token }
+        _ = await call("PUT", "/v1/me/push", body)
     }
 
     /// Tell me when this person watches something.
@@ -171,9 +190,10 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: UNUserNotificationCenterDelegate
 
-    /// (with the app open, a banner still shows)
+    /// (with the app open, a banner still shows; unless a Focus is holding that kind back: then it waits in the list, silently)
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+        let held = Set(UserDefaults.standard.stringArray(forKey: "notes.held") ?? [])
+        return held.contains(notification.request.content.threadIdentifier) ? [.list] : [.banner, .sound, .list]
     }
 
     /// tapped, or one of its buttons pressed
