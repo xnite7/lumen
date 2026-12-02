@@ -101,6 +101,10 @@ struct MyPage: View {
                         }
                         .buttonStyle(PressScale())
                     }
+                    NavigationLink(value: Page.myLists) {
+                        row("My Lists", "bookmark.fill", badge: lib.myList.isEmpty ? nil : "\(lib.myList.count)")
+                    }
+                    .buttonStyle(PressScale())
                     Button { if account.pro { Router.shared.me.append(Page.month) } else { Router.shared.paywall = true } } label: { row("Your month", "calendar", locked: !account.pro) }
                         .buttonStyle(PressScale())
                     if wrappedOut {

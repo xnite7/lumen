@@ -209,12 +209,15 @@ struct Header: View {
                 .foregroundStyle(.white.opacity(0.92))
                 .shadow(color: .black.opacity(0.7), radius: 3)
             Spacer(minLength: 4)
+            // couch's mark, on its own, with a soft shade behind so it reads on any picture
             Image("Mark").resizable().scaledToFit()
                 .foregroundStyle(.white)
-                .padding(4)
-                .frame(width: 24, height: 24)
-                .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 0.5))
+                .frame(width: 26, height: 26)
+                .background {
+                    RadialGradient(colors: [.black.opacity(0.55), .black.opacity(0.25), .clear], center: .center, startRadius: 2, endRadius: 30)
+                        .frame(width: 64, height: 64)
+                        .blur(radius: 6)
+                }
         }
         .padding(.horizontal, 11)
         .padding(.top, 10)

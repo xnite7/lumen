@@ -93,9 +93,9 @@ struct HomeView: View {
 
     private var catalogue: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 24) {
                 // (room above the billboard, so the bar and the chips sit on the page and not on the artwork)
-                Color.clear.frame(height: 64).padding(.bottom, -28)
+                Color.clear.frame(height: 64).padding(.bottom, -24)
                 if let f = featured {
                     Billboard(meta: f, active: !scrolled, pull: pull)
                         .padding(.bottom, -10)
@@ -225,9 +225,9 @@ struct HomeView: View {
             if abs(p - pull) > 0.5 { pull = p }
             let u = y > 12
             if u != under { under = u }
-            // the chips belong to the top of the page: past them, the bar with the page's name takes over
-            let top = y < 110
-            if top != bar { bar = top }
+            // the chips: there at the top of the page; further down they leave as you scroll on and come back as soon as you scroll up a little
+            let show = y < 110 ? true : (y < old - 6 ? true : (y > old + 6 ? false : bar))
+            if show != bar { bar = show }
         }
         // let go past the mark: Search opens (Home loads by itself; there's nothing to "refresh")
         .onScrollPhaseChange { old, new in

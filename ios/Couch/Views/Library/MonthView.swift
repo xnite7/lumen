@@ -72,6 +72,15 @@ struct MonthView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.bg)
+        .simultaneousGesture(DragGesture(minimumDistance: 28).onEnded { v in
+            // (from the very edge it's the way back, not a month)
+            guard v.startLocation.x > 28, abs(v.translation.width) > 70, abs(v.translation.width) > abs(v.translation.height) * 1.6 else { return }
+            let d = v.translation.width < 0 ? 1 : -1
+            if d > 0, Calendar.current.isDate(month, equalTo: .now, toGranularity: .month) { return }
+            withAnimation(.snappy) { step(d) }
+        })
+        .background(EdgeBackOnly())
+        .sensoryFeedback(.selection, trigger: month)
         .navigationTitle("Your month")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -160,4 +169,29 @@ struct MonthCard: View {
         .frame(width: 1200, height: 630)
         .environment(\.colorScheme, .dark)
     }
+}
+
+/// On this page a sideways swipe means something of its own, so going back
+/// is from the screen's left edge only (iOS 26 would otherwise take a swipe
+/// from anywhere as "back"). Put right again when the page leaves.
+private struct EdgeBackOnly: UIViewControllerRepresentable {
+    final class Holder: UIViewController {
+        private var was: Bool?
+        private var swipe: UIGestureRecognizer? {
+            guard let nav = navigationController, nav.responds(to: Selector(("interactiveContentPopGestureRecognizer"))) else { return nil }
+            return nav.value(forKey: "interactiveContentPopGestureRecognizer") as? UIGestureRecognizer
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let s = swipe else { return }
+            was = s.isEnabled
+            s.isEnabled = false
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            if let was { swipe?.isEnabled = was }
+        }
+    }
+    func makeUIViewController(context: Context) -> Holder { Holder() }
+    func updateUIViewController(_ vc: Holder, context: Context) {}
 }

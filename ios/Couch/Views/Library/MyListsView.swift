@@ -85,7 +85,7 @@ struct MyListsView: View {
                 }
                 Divider()
                 Button { listName = ""; newList = true } label: { Label("New list", systemImage: "plus") }
-                if let own { Button { Router.shared.lists.append(Page.list(own.id)) } label: { Label("Rename, share…", systemImage: "ellipsis.circle") } }
+                if let own { Button { Router.shared.push(Page.list(own.id)) } label: { Label("Rename, share…", systemImage: "ellipsis.circle") } }
             } label: {
                 HStack(spacing: 6) {
                     Text(name).font(.title2.weight(.bold)).lineLimit(1)
@@ -227,7 +227,7 @@ private struct Bubbles: View {
                             // the lens: big in the middle, smaller and drawn inward toward the edges
                             let scale = max(0.16, 1.12 - 0.92 * d * d)
                             let squeeze = 1 - 0.2 * d * d
-                            Button { router.lists.append(m) } label: {
+                            Button { router.open(m) } label: {
                                 Art(url: m.posterURL, px: 320).frame(width: size, height: size).clipShape(Circle())
                                     .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1))
                             }
@@ -419,6 +419,6 @@ private struct Deck: View {
     }
     private func open() {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { drag = .zero }
-        router.lists.append(items[at % max(1, items.count)])
+        router.open(items[at % max(1, items.count)])
     }
 }

@@ -82,6 +82,18 @@ final class Router {
         if c.scenes, wantsPlay { tab = .play }
     }
 
+    /// a page, on top of wherever you are
+    func push(_ p: Page) {
+        if searching { search.append(p); return }
+        switch tab {
+        case .me: me.append(p)
+        case .library: library.append(p)
+        case .lists: lists.append(p)
+        case .play: clips.append(p)
+        default: home.append(p)
+        }
+    }
+
     func open(_ m: MetaPreview) {
         if searching { search.append(m); return }
         switch tab {
@@ -172,9 +184,6 @@ struct RootView: View {
             }
             Tab("My couch", systemImage: "sofa.fill", value: AppTab.library) {
                 NavigationStack(path: $router.library) { LibraryView().withDestinations() }
-            }
-            Tab("My Lists", systemImage: "bookmark.fill", value: AppTab.lists) {
-                NavigationStack(path: $router.lists) { MyListsView().withDestinations() }
             }
             // your own page, in the spot off to the side
             Tab(value: AppTab.me, role: .search) {
@@ -366,6 +375,7 @@ extension View {
                 case .newHot: NewHotView()
                 case .category(let g): CategoryView(genre: g)
                 case .collection(let c): CollectionView(key: c)
+                case .myLists: MyListsView()
                 case .notifications: NotificationsView()
                 case .game: GameHomeView()
                 }
@@ -386,6 +396,8 @@ enum Page: Hashable {
     case category(String)
     /// a collection (Holiday Season, Home of Anime): its name
     case collection(String)
+    /// My Lists (from your page)
+    case myLists
     case notifications
     case game
 }
