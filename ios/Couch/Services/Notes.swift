@@ -53,7 +53,10 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().delegate = self
         // the buttons under each kind of banner (press and hold it, or pull it down)
         func act(_ id: String, _ title: String, open: Bool = false, bad: Bool = false) -> UNNotificationAction {
-            UNNotificationAction(identifier: id, title: title, options: (open ? [.foreground] : []).union(bad ? [.destructive] : []))
+            var o: UNNotificationActionOptions = []
+            if open { o.insert(.foreground) }
+            if bad { o.insert(.destructive) }
+            return UNNotificationAction(identifier: id, title: title, options: o)
         }
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "FRIEND_ASK", actions: [act("ACCEPT", "Accept"), act("LATER", "Not now")], intentIdentifiers: []),
