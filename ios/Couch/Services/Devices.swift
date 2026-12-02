@@ -48,6 +48,18 @@ final class Devices {
 
     func start() {
         guard loop == nil else { return }
+        // the Control Center button: play or pause what the computer is playing (the app may be in the background)
+        NotificationCenter.default.addObserver(forName: .init("couch.remote.toggle"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                await self.tick(force: true)
+                guard let d = self.playingElsewhere else { return }
+                let want = !d.paused
+                self.pending = (d.id, want, .now)
+                self.playingElsewhere?.paused = want
+                _ = await self.request("POST", "/v1/me/device/\(d.id)/cmd", ["cmd": want ? "pause" : "play", "from": self.me])
+            }
+        }
         loop = Task {
             while !Task.isCancelled {
                 await tick()
@@ -71,8 +83,8 @@ final class Devices {
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
     }
 
-    private func tick() async {
-        guard Account.shared.known, UIApplication.shared.applicationState == .active || Playback.shared.isOpen else { return }
+    private func tick(force: Bool = false) async {
+        guard Account.shared.known, force || UIApplication.shared.applicationState == .active || Playback.shared.isOpen else { return }
         let pb = Playback.shared
         var body: [String: Any] = ["id": me, "name": UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone", "kind": kind]
         if pb.isOpen, let m = pb.meta {

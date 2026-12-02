@@ -181,4 +181,22 @@ final class CouchDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in Notes.shared.got(token: deviceToken) }
     }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+
+    /// (a scene delegate, for the quick actions on the app's icon)
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let c = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        c.delegateClass = CouchScene.self
+        return c
+    }
+}
+
+/// Long-press the app's icon: Search, Continue Watching, Clips. Each is a couch:// link.
+final class CouchScene: NSObject, UIWindowSceneDelegate {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        if let s = options.shortcutItem { CouchGo.send(s.type) }
+    }
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        CouchGo.send(shortcutItem.type)
+        completionHandler(true)
+    }
 }

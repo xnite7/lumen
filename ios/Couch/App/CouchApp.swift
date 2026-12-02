@@ -1,5 +1,6 @@
 // midnite™ couch for iPhone and iPad.
 
+import CoreSpotlight
 import SwiftUI
 
 @main
@@ -111,6 +112,17 @@ final class Router {
             }
         case "pro":
             paywall = true
+        case "continue":
+            // what you were last watching, playing
+            guard let p = Library.shared.continueWatching.first else {
+                tab = .home
+                return
+            }
+            Task {
+                if let m = try? await Cinemeta.shared.meta(p.meta.type, p.meta.id) {
+                    await Playback.shared.play(m, episode: m.videos?.first { $0.id == p.videoId })
+                }
+            }
         case "list":
             if let id = parts.first ?? url.pathComponents.last, id.count >= 8 { sharedList = SharedListRef(id: id) }
         case "auth":
@@ -192,6 +204,7 @@ struct RootView: View {
         .onChange(of: Account.shared.pro, initial: true) { _, _ in Library.shared.refreshWidgets() }
         .onChange(of: phase) { _, p in
             if p == .active {
+                if let u = CouchGo.take() { router.handle(u) }
                 Library.shared.refreshWidgets()
                 Task { await LibrarySync.shared.run() }
                 Task { await Crew.shared.refresh() }
@@ -208,6 +221,14 @@ struct RootView: View {
         }
         .animation(.snappy, value: devices.playingElsewhere?.id)
         .onOpenURL { router.handle($0) }
+        // Siri, Shortcuts, the Action button, Control Center, the icon's quick actions
+        .onReceive(NotificationCenter.default.publisher(for: CouchGo.note)) { _ in
+            if let u = CouchGo.take() { router.handle(u) }
+        }
+        // a title tapped in the iPhone's own search
+        .onContinueUserActivity(CSSearchableItemActionType) { a in
+            if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String, let u = URL(string: "couch://\(id)") { router.handle(u) }
+        }
         .task { await router.loadConfig() }
         .task {
             await Account.shared.restore()

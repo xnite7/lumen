@@ -1,6 +1,7 @@
 // Your library, kept on this device: My List, where you stopped in each
 // title, and what you finished. Feeds Continue Watching and the widgets.
 
+import CoreSpotlight
 import Foundation
 import Observation
 import UIKit
@@ -528,6 +529,7 @@ final class Library {
         let pro = Account.shared.pro
         let cw = Array(continueWatching.prefix(8))
         let ml = Array(myList.prefix(12))
+        let mine = Array(myList.prefix(300))
         let kept = trendingKept
         let next = Crew.shared.parties.filter { $0.at > Date().addingTimeInterval(-3 * 3600) && $0.mine != false }.min { $0.at < $1.at }
         Task.detached(priority: .utility) {
@@ -583,6 +585,21 @@ final class Library {
                 }
             }
             WidgetCenter.shared.reloadAllTimelines()
+            // the iPhone's own search finds these too (a tap opens the title's page)
+            var found: [CSSearchableItem] = []
+            var seen = Set<String>()
+            for (m, sub) in cw.map({ ($0.meta, "Continue watching · \($0.subtitle)") }) + mine.map({ ($0, $0.type == .movie ? "Movie · on My List" : "Series · on My List") }) where seen.insert(m.id).inserted {
+                let a = CSSearchableItemAttributeSet(contentType: .movie)
+                a.title = m.name
+                a.contentDescription = sub
+                a.keywords = ["couch", m.type == .movie ? "movie" : "series"] + (m.genres ?? [])
+                let file = Shared.folder.appendingPathComponent("w-\(m.id.replacingOccurrences(of: ":", with: "_")).jpg")
+                if FileManager.default.fileExists(atPath: file.path) { a.thumbnailURL = file }
+                found.append(CSSearchableItem(uniqueIdentifier: "title/\(m.type.rawValue)/\(m.id)", domainIdentifier: "library", attributeSet: a))
+            }
+            let index = CSSearchableIndex.default()
+            try? await index.deleteSearchableItems(withDomainIdentifiers: ["library"])
+            if pro || !found.isEmpty { try? await index.indexSearchableItems(found) }
         }
     }
 }

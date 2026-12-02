@@ -143,3 +143,65 @@ struct PlayHereIntent: LiveActivityIntent {
         return .result()
     }
 }
+
+// MARK: Siri, Shortcuts, the Action button, Control Center
+
+/// Hands a "go here" to the app: it opens, and goes there (kept a moment in
+/// the shared defaults in case the app wasn't running yet).
+enum CouchGo {
+    static let note = Notification.Name("couch.intent")
+    static func send(_ link: String) {
+        Shared.defaults.set(link, forKey: "intent.url")
+        Shared.defaults.set(Date().timeIntervalSince1970, forKey: "intent.at")
+        NotificationCenter.default.post(name: note, object: nil, userInfo: ["url": link])
+    }
+    /// what was asked for in the last half minute, once
+    static func take() -> URL? {
+        guard let link = Shared.defaults.string(forKey: "intent.url"), Date().timeIntervalSince1970 - Shared.defaults.double(forKey: "intent.at") < 30 else { return nil }
+        Shared.defaults.removeObject(forKey: "intent.url")
+        return URL(string: link)
+    }
+}
+
+/// "Continue watching on couch": opens couch on what you were last watching, playing.
+struct ContinueWatchingIntent: AppIntent {
+    static var title: LocalizedStringResource = "Continue Watching"
+    static var description = IntentDescription("Carries on with what you were last watching.")
+    static var openAppWhenRun = true
+    @MainActor func perform() async throws -> some IntentResult {
+        CouchGo.send("couch://continue")
+        return .result()
+    }
+}
+
+struct OpenClipsIntent: AppIntent {
+    static var title: LocalizedStringResource = "Open Clips"
+    static var description = IntentDescription("Famous scenes to flick through.")
+    static var openAppWhenRun = true
+    @MainActor func perform() async throws -> some IntentResult {
+        CouchGo.send("couch://tab/play")
+        return .result()
+    }
+}
+
+struct SearchCouchIntent: AppIntent {
+    static var title: LocalizedStringResource = "Search couch"
+    static var openAppWhenRun = true
+    @MainActor func perform() async throws -> some IntentResult {
+        CouchGo.send("couch://tab/search")
+        return .result()
+    }
+}
+
+/// Play or pause what your PC or Mac is playing (from Control Center or the
+/// Lock Screen). Runs in the app, in the background, without opening it.
+struct RemotePlayPauseIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "Play or Pause on My Computer"
+    static var description = IntentDescription("Plays or pauses what couch is playing on your PC or Mac.")
+    @MainActor func perform() async throws -> some IntentResult {
+        NotificationCenter.default.post(name: .init("couch.remote.toggle"), object: nil)
+        // (long enough for the app to reach the couch server before it's put back to sleep)
+        try? await Task.sleep(for: .seconds(3))
+        return .result()
+    }
+}

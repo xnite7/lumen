@@ -13,6 +13,8 @@ import WidgetKit
 struct CouchWidgetBundle: WidgetBundle {
     var body: some Widget {
         CouchWidget()
+        ContinueControl()
+        RemoteControl()
         NowPlayingActivity()
     }
 }
@@ -331,5 +333,33 @@ struct CouchWidget: Widget {
         .description("Continue Watching, My List, Trending or the next watch party. Hold the widget and choose Edit Widget to pick.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
+    }
+}
+
+// MARK: Control Center, the Lock Screen and the Action button
+
+/// A button that carries on with what you were watching.
+struct ContinueControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.midnite.couch.continue") {
+            ControlWidgetButton(action: ContinueWatchingIntent()) {
+                Label("Continue Watching", systemImage: "play.fill")
+            }
+        }
+        .displayName("Continue Watching")
+        .description("Carry on with what you were last watching on couch.")
+    }
+}
+
+/// A button for what your PC or Mac is playing: play or pause it from here.
+struct RemoteControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.midnite.couch.remote") {
+            ControlWidgetButton(action: RemotePlayPauseIntent()) {
+                Label("Play / Pause Computer", systemImage: "playpause.fill")
+            }
+        }
+        .displayName("Play / Pause on Computer")
+        .description("Play or pause what couch is playing on your PC or Mac.")
     }
 }
