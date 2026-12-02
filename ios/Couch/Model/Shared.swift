@@ -26,11 +26,26 @@ struct WidgetItem: Codable, Hashable, Identifiable {
     var imageFile: String?  // a downscaled backdrop saved in the App Group
 }
 
+/// The next watch party, for the widget that counts down to it.
+struct WidgetParty: Codable, Hashable {
+    var id: String
+    var metaId: String
+    var type: String
+    var title: String
+    var host: String
+    var at: Date
+    var going: Int
+    var imageFile: String?
+}
+
 struct WidgetSnapshot: Codable {
     var pro: Bool
     var continueWatching: [WidgetItem]
     var myList: [WidgetItem]
     var updated: Date
+    /// what's popular right now (from the couch server)
+    var trending: [WidgetItem]?
+    var party: WidgetParty?
 
     static let empty = WidgetSnapshot(pro: false, continueWatching: [], myList: [], updated: .distantPast)
 

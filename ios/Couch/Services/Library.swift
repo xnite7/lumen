@@ -501,34 +501,67 @@ final class Library {
 
     // MARK: widgets (Pro)
 
+    /// (the server's trending row, kept between refreshes: asked for at most every half hour)
+    private var trendingKept: (at: Date, items: [MetaPreview]) = (.distantPast, [])
+
     func refreshWidgets() {
         let pro = Account.shared.pro
-        let cw = Array(continueWatching.prefix(3))
-        let ml = Array(myList.prefix(3))
+        let cw = Array(continueWatching.prefix(8))
+        let ml = Array(myList.prefix(12))
+        let kept = trendingKept
+        let next = Crew.shared.parties.filter { $0.at > Date().addingTimeInterval(-3 * 3600) && $0.mine != false }.min { $0.at < $1.at }
         Task.detached(priority: .utility) {
-            func item(_ m: MetaPreview, sub: String, progress: Double, key: String) async -> WidgetItem {
-                let file = "w-\(key.replacingOccurrences(of: ":", with: "_")).jpg"
+            /// the title's picture, saved small where the widget can read it; nil when it couldn't be had
+            /// (so the widget draws the name on a plain card instead of an empty grey one)
+            func picture(_ m: MetaPreview) async -> String? {
+                let file = "w-\(m.id.replacingOccurrences(of: ":", with: "_")).jpg"
                 let path = Shared.folder.appendingPathComponent(file)
-                var img: UIImage?
-                if !FileManager.default.fileExists(atPath: path.path) {
-                    for u in [m.backdropURL, m.posterURL].compactMap({ $0 }) where img == nil {
-                        if let (d, r) = try? await Net.session.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200 { img = UIImage(data: d) }
-                    }
-                }
-                if let img {
+                if FileManager.default.fileExists(atPath: path.path) { return file }
+                for u in [m.backdropURL, m.posterURL].compactMap({ $0 }) {
+                    guard let (d, r) = try? await Net.session.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200, let img = UIImage(data: d) else { continue }
                     // widgets have a tight memory budget: keep it small
                     let w: CGFloat = 640
                     let size = CGSize(width: w, height: w * img.size.height / max(1, img.size.width))
-                    let small = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-                    try? small.jpegData(compressionQuality: 0.75)?.write(to: path)
+                    let fmt = UIGraphicsImageRendererFormat()
+                    fmt.scale = 1
+                    let small = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+                    if (try? small.jpegData(compressionQuality: 0.75)?.write(to: path, options: .atomic)) != nil { return file }
                 }
-                return WidgetItem(id: m.id, type: m.type.rawValue, title: m.name, subtitle: sub, progress: progress, imageFile: file)
+                return nil
+            }
+            func item(_ m: MetaPreview, sub: String, progress: Double) async -> WidgetItem {
+                WidgetItem(id: m.id, type: m.type.rawValue, title: m.name, subtitle: sub, progress: progress, imageFile: await picture(m))
             }
             var a: [WidgetItem] = []
-            for p in cw { a.append(await item(p.meta, sub: p.subtitle, progress: p.fraction, key: p.meta.id)) }
+            for p in cw { a.append(await item(p.meta, sub: p.subtitle, progress: p.fraction)) }
             var b: [WidgetItem] = []
-            for m in ml { b.append(await item(m, sub: m.year, progress: 0, key: m.id)) }
-            WidgetSnapshot(pro: pro, continueWatching: a, myList: b, updated: .now).save()
+            for m in ml { b.append(await item(m, sub: m.year, progress: 0)) }
+            // trending
+            var hot = kept.items
+            if Date().timeIntervalSince(kept.at) > 1800 {
+                struct Row: Decodable { let key: String; let kind: String; let items: [MetaPreview] }
+                struct R: Decodable { let rows: [Row] }
+                if let rows = (try? await Net.json(URL(string: crewURL + "/rows")!, as: R.self, fresh: true))?.rows,
+                   let row = rows.first(where: { $0.key.contains("trend") }) ?? rows.first(where: { $0.kind == "top10" }) ?? rows.first {
+                    hot = Array(row.items.prefix(10))
+                    let got = hot
+                    await MainActor.run { Library.shared.trendingKept = (.now, got) }
+                }
+            }
+            var c: [WidgetItem] = []
+            for m in hot { c.append(await item(m, sub: m.year, progress: 0)) }
+            var party: WidgetParty?
+            if let p = next {
+                party = WidgetParty(id: p.id, metaId: p.title.id, type: p.title.type.rawValue, title: p.title.name, host: p.hostName, at: p.at, going: p.going.count, imageFile: await picture(p.title))
+            }
+            WidgetSnapshot(pro: pro, continueWatching: a, myList: b, updated: .now, trending: c, party: party).save()
+            // (old pictures nothing shows any more: cleared out now and then)
+            let used = Set((a + b + c).compactMap(\.imageFile) + [party?.imageFile].compactMap { $0 })
+            if let all = try? FileManager.default.contentsOfDirectory(atPath: Shared.folder.path) {
+                for f in all where f.hasPrefix("w-") && f.hasSuffix(".jpg") && !used.contains(f) && all.count > 80 {
+                    try? FileManager.default.removeItem(at: Shared.folder.appendingPathComponent(f))
+                }
+            }
             WidgetCenter.shared.reloadAllTimelines()
         }
     }

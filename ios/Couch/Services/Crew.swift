@@ -94,7 +94,10 @@ final class Crew {
             }
         }
         if let v = await request("GET", "/v1/parties"), let rows = v["parties"] as? [[String: Any]] {
+            let was = parties
             parties = rows.compactMap { Self.party($0, me: me) }
+            // (the watch-party widget shows the next one)
+            if was != parties { Library.shared.refreshWidgets() }
         }
     }
 

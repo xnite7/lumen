@@ -1,43 +1,103 @@
-// Home-screen widgets (couch Pro): Continue Watching and My List. The app
-// writes a snapshot into the App Group (WidgetSnapshot) and asks WidgetKit
-// to reload; these only read it.
+// The home-screen widget (couch Pro). One widget; what it shows is picked
+// by editing it (hold the widget → Edit Widget), the way Mail's picks a
+// mailbox: Continue Watching, My List, Trending, or the next watch party.
+// A list moves on to its next title every couple of minutes, sliding over.
+// The app writes a snapshot into the App Group (WidgetSnapshot) and asks
+// WidgetKit to reload; this only reads it.
 
+import AppIntents
 import SwiftUI
 import WidgetKit
 
 @main
 struct CouchWidgetBundle: WidgetBundle {
     var body: some Widget {
-        ContinueWidget()
-        MyListWidget()
+        CouchWidget()
         NowPlayingActivity()
     }
+}
+
+enum WidgetSource: String, AppEnum {
+    case continueWatching, myList, trending, party
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "What to show"
+    static var caseDisplayRepresentations: [WidgetSource: DisplayRepresentation] = [
+        .continueWatching: "Continue Watching",
+        .myList: "My List",
+        .trending: "Trending",
+        .party: "Next watch party",
+    ]
+    /// the words at the top left of the widget
+    var label: String {
+        switch self {
+        case .continueWatching: "CONTINUE"
+        case .myList: "MY LIST"
+        case .trending: "TRENDING"
+        case .party: "WATCH PARTY"
+        }
+    }
+}
+
+struct PickSource: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "couch"
+    static var description = IntentDescription("Choose what this widget shows.")
+
+    @Parameter(title: "Show", default: .continueWatching)
+    var source: WidgetSource
 }
 
 struct SnapshotEntry: TimelineEntry {
     let date: Date
     let snap: WidgetSnapshot
+    var source: WidgetSource = .continueWatching
+    /// which title leads (a list widget moves on through its titles)
+    var lead = 0
 }
 
-struct SnapshotProvider: TimelineProvider {
+struct SnapshotProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> SnapshotEntry {
         SnapshotEntry(date: .now, snap: WidgetSnapshot(pro: true, continueWatching: [
             WidgetItem(id: "tt0110912", type: "movie", title: "Pulp Fiction", subtitle: "1994", progress: 0.4, imageFile: nil),
         ], myList: [], updated: .now))
     }
-    func getSnapshot(in context: Context, completion: @escaping (SnapshotEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : SnapshotEntry(date: .now, snap: .load()))
+    func snapshot(for configuration: PickSource, in context: Context) async -> SnapshotEntry {
+        if context.isPreview {
+            // (in the widget gallery: your own titles when there are some)
+            let real = WidgetSnapshot.load()
+            return real.continueWatching.isEmpty ? placeholder(in: context) : SnapshotEntry(date: .now, snap: real, source: configuration.source)
+        }
+        return SnapshotEntry(date: .now, snap: .load(), source: configuration.source)
     }
-    func getTimeline(in context: Context, completion: @escaping (Timeline<SnapshotEntry>) -> Void) {
-        // the app reloads us when something changes; this is just a backstop
-        completion(Timeline(entries: [SnapshotEntry(date: .now, snap: .load())], policy: .after(.now.addingTimeInterval(3600))))
+    func timeline(for configuration: PickSource, in context: Context) async -> Timeline<SnapshotEntry> {
+        let snap = WidgetSnapshot.load()
+        let src = configuration.source
+        let n = items(snap, src).count
+        // one title: nothing to move on to. More: the next one every two minutes, for
+        // two hours, then a new timeline (the app also reloads it whenever something changes)
+        guard n > 1, snap.pro, src != .party else {
+            return Timeline(entries: [SnapshotEntry(date: .now, snap: snap, source: src)], policy: .after(.now.addingTimeInterval(1800)))
+        }
+        let start = Date()
+        let entries = (0..<60).map { i in SnapshotEntry(date: start.addingTimeInterval(Double(i) * 120), snap: snap, source: src, lead: i % n) }
+        return Timeline(entries: entries, policy: .atEnd)
     }
 }
 
-private func image(_ item: WidgetItem) -> UIImage? {
-    guard let f = item.imageFile else { return nil }
-    return UIImage(contentsOfFile: Shared.folder.appendingPathComponent(f).path)
+func items(_ s: WidgetSnapshot, _ src: WidgetSource) -> [WidgetItem] {
+    switch src {
+    case .continueWatching: s.continueWatching
+    case .myList: s.myList
+    case .trending: s.trending ?? []
+    case .party: []
+    }
 }
+
+private func picture(_ file: String?) -> UIImage? {
+    guard let file else { return nil }
+    return UIImage(contentsOfFile: Shared.folder.appendingPathComponent(file).path)
+}
+
+private func image(_ item: WidgetItem) -> UIImage? { picture(item.imageFile) }
 
 private func link(_ item: WidgetItem) -> URL {
     URL(string: "couch://title/\(item.type)/\(item.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.id)")!
@@ -78,14 +138,6 @@ struct Card: View {
                 }
             }
             .padding(hero ? 12 : 9)
-            if hero {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 11, weight: .bold))
-                    .frame(width: 26, height: 26)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .padding(10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            }
         }
         .foregroundStyle(.white)
     }
@@ -144,70 +196,139 @@ struct Empty: View {
     }
 }
 
-struct ListWidgetView: View {
-    let items: [WidgetItem]
-    let pro: Bool
-    let emptyText: String
+/// Along the top of every widget: what it's showing on the left, couch's mark on the right.
+struct Header: View {
+    let label: String
+    var body: some View {
+        HStack(alignment: .center) {
+            Text(label)
+                .font(.system(size: 10, weight: .heavy))
+                .kerning(0.8)
+                .foregroundStyle(.white.opacity(0.92))
+                .shadow(color: .black.opacity(0.7), radius: 3)
+            Spacer(minLength: 4)
+            Image("Mark").resizable().scaledToFit()
+                .foregroundStyle(.white)
+                .padding(4)
+                .frame(width: 24, height: 24)
+                .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 0.5))
+        }
+        .padding(.horizontal, 11)
+        .padding(.top, 10)
+        // (a soft shade so the words read over a bright picture)
+        .background(alignment: .top) {
+            LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom).frame(height: 54).allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .allowsHitTesting(false)
+    }
+}
+
+/// The next watch party: the title, who's hosting, and a clock counting down to it.
+struct PartyView: View {
+    let party: WidgetParty
     @Environment(\.widgetFamily) var family
 
     var body: some View {
-        Group {
-            if !pro {
+        ZStack(alignment: .bottomLeading) {
+            Color(white: 0.1)
+            if let ui = picture(party.imageFile) { Color.clear.overlay { Image(uiImage: ui).resizable().scaledToFill() }.clipped() }
+            LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: .black.opacity(0.6), location: 0.62), .init(color: .black.opacity(0.92), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 3) {
+                if party.at > .now {
+                    // (the system keeps this ticking by itself)
+                    Text(party.at, style: .timer)
+                        .font(.system(size: family == .systemSmall ? 22 : 28, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                } else {
+                    Text("On now").font(.system(size: family == .systemSmall ? 20 : 26, weight: .bold, design: .rounded))
+                }
+                Text(party.title).font(.caption.weight(.semibold)).lineLimit(1)
+                Text("\(party.at.formatted(.dateTime.weekday(.abbreviated).hour().minute())) · \(party.host)" + (party.going > 1 ? " · \(party.going) in" : ""))
+                    .font(.caption2).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+            }
+            .padding(12)
+        }
+        .foregroundStyle(.white)
+        .widgetURL(URL(string: "couch://title/\(party.type)/\(party.metaId)"))
+    }
+}
+
+struct ListWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) var family
+
+    private var emptyText: String {
+        switch entry.source {
+        case .continueWatching: "start something and it shows up here"
+        case .myList: "add titles to My List"
+        case .trending: "open couch to load what's trending"
+        case .party: "no watch party planned"
+        }
+    }
+
+    var body: some View {
+        // from the title that leads now, round to the start again
+        let all = items(entry.snap, entry.source)
+        let list = all.isEmpty ? [] : Array((all + all)[(entry.lead % all.count)..<(entry.lead % all.count + all.count)])
+        ZStack {
+            if !entry.snap.pro {
                 Locked()
-            } else if items.isEmpty {
+            } else if entry.source == .party {
+                if let p = entry.snap.party { PartyView(party: p) } else { Empty(text: emptyText) }
+            } else if list.isEmpty {
                 Empty(text: emptyText)
             } else {
-                switch family {
-                case .systemSmall:
-                    // the one you're on, edge to edge
-                    Card(item: items[0], hero: true).widgetURL(link(items[0]))
-                case .systemMedium:
-                    // the one you're on, big, and the next one beside it
-                    HStack(spacing: 0) {
-                        Link(destination: link(items[0])) { Card(item: items[0], hero: true) }
-                        if items.count > 1 {
-                            Link(destination: link(items[1])) { Card(item: items[1]) }
-                                .frame(width: 124)
-                                .overlay(alignment: .leading) { Rectangle().fill(.black).frame(width: 2) }
-                        }
-                    }
-                default:
-                    // the one you're on across the top, the rest as lines
-                    VStack(spacing: 0) {
-                        Link(destination: link(items[0])) { Card(item: items[0], hero: true) }
-                        if items.count > 1 {
-                            VStack(spacing: 10) {
-                                ForEach(items.dropFirst().prefix(2)) { i in Link(destination: link(i)) { RowCard(item: i) } }
+                Group {
+                    switch family {
+                    case .systemSmall:
+                        // one title, edge to edge
+                        Card(item: list[0], hero: true).widgetURL(link(list[0]))
+                    case .systemMedium:
+                        // one big, the next beside it
+                        HStack(spacing: 0) {
+                            Link(destination: link(list[0])) { Card(item: list[0], hero: true) }
+                            if list.count > 1 {
+                                Link(destination: link(list[1])) { Card(item: list[1]) }
+                                    .frame(width: 124)
+                                    .overlay(alignment: .leading) { Rectangle().fill(.black).frame(width: 2) }
                             }
-                            .padding(12)
+                        }
+                    default:
+                        // one across the top, the next ones as lines
+                        VStack(spacing: 0) {
+                            Link(destination: link(list[0])) { Card(item: list[0], hero: true) }
+                            if list.count > 1 {
+                                VStack(spacing: 10) {
+                                    ForEach(list.dropFirst().prefix(2)) { i in Link(destination: link(i)) { RowCard(item: i) } }
+                                }
+                                .padding(12)
+                            }
                         }
                     }
                 }
+                // (moving on to the next title: it slides in from the right)
+                .id(list[0].id)
+                .transition(.push(from: .trailing))
             }
+            if entry.snap.pro { Header(label: entry.source.label) }
         }
         .containerBackground(for: .widget) { Color.black }
     }
 }
 
-struct ContinueWidget: Widget {
+struct CouchWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "continue", provider: SnapshotProvider()) { e in
-            ListWidgetView(items: e.snap.continueWatching, pro: e.snap.pro, emptyText: "start something and it shows up here")
+        // (kind "continue": the Continue Watching widgets already on a Home Screen carry on as this one)
+        AppIntentConfiguration(kind: "continue", intent: PickSource.self, provider: SnapshotProvider()) { e in
+            ListWidgetView(entry: e)
         }
-        .configurationDisplayName("Continue Watching")
-        .description("Pick up where you left off.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
-        .contentMarginsDisabled()
-    }
-}
-
-struct MyListWidget: Widget {
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "mylist", provider: SnapshotProvider()) { e in
-            ListWidgetView(items: e.snap.myList, pro: e.snap.pro, emptyText: "add titles to My List")
-        }
-        .configurationDisplayName("My List")
-        .description("What you saved for later.")
+        .configurationDisplayName("couch")
+        .description("Continue Watching, My List, Trending or the next watch party. Hold the widget and choose Edit Widget to pick.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }

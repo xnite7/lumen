@@ -163,6 +163,7 @@ struct RootView: View {
             if p == .active {
                 Library.shared.refreshWidgets()
                 Task { await LibrarySync.shared.run() }
+                Task { await Crew.shared.refresh() }
             }
             if p == .background { Account.shared.wentAway() }
         }
