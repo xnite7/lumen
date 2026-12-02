@@ -91,7 +91,7 @@ struct MemberView: View {
                         if !m.bothLoved.isEmpty { Shelf(title: "You both loved") { ForEach(m.bothLoved) { PosterCard(meta: $0) } } }
                         if !m.forYou.isEmpty { Shelf(title: "\(p.name) loved, you haven't seen") { ForEach(m.forYou) { PosterCard(meta: $0) } } }
                     }
-                    if !p.watching.isEmpty { Shelf(title: "In the middle of") { ForEach(p.watching) { ReachCard(meta: $0, reach: p.reach[$0.id]) } } }
+                    if !p.watching.isEmpty { Shelf(title: "In the middle of") { ForEach(p.watching) { ReachCard(meta: $0, reach: p.reach[$0.id], given: p.spot[$0.id], pct: p.pct[$0.id]) } } }
                     if !p.recent.isEmpty {
                         Shelf(title: "Finished lately") {
                             ForEach(Array(p.recent.enumerated()), id: \.offset) { _, r in
@@ -217,26 +217,47 @@ struct SaidCard: View {
 struct ReachCard: View {
     let meta: MetaPreview
     let reach: (Int, Int)?
+    /// "S2 · E5", when their couch says which episode
+    var given: String? = nil
+    /// how much of a film is watched, 0…100
+    var pct: Int? = nil
     @State private var spot: String?
+    private let width: CGFloat = 108
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            PosterCard(meta: meta)
+            PosterCard(meta: meta, width: width)
             if let r = reach {
                 ProgressBar(value: Double(r.0) / Double(max(1, r.1))).frame(height: 3).clipShape(Capsule())
-                Text(spot ?? "\(r.0) of \(r.1) episodes").font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).monospacedDigit()
+            } else if let pct {
+                ProgressBar(value: Double(pct) / 100).frame(height: 3).clipShape(Capsule())
+            }
+            if let line = spot ?? given ?? pct.map({ "\($0)% watched" }) ?? reach.map({ "\($0.0) of \($0.1) episodes" }) {
+                Text(line).font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).monospacedDigit()
+                    .frame(width: width, alignment: .leading)
             }
         }
-        .frame(width: 104, alignment: .leading)
+        // (no narrower than the poster: a narrower card let the posters run into each other)
+        .frame(minWidth: width, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
         .task(id: meta.id) {
-            guard let r = reach, r.0 > 0, meta.type == .series, let m = try? await Cinemeta.shared.meta(.series, meta.id) else { return }
-            // the episode they're on: count through the ones that are out, in order
+            guard meta.type == .series, let m = try? await Cinemeta.shared.meta(.series, meta.id) else { return }
             let all = (m.videos ?? []).filter { ($0.season ?? 0) > 0 }
                 .sorted { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) }
-            guard r.0 <= all.count, let s = all[r.0 - 1].season, let e = all[r.0 - 1].episode else { return }
             let seasons = Set(all.compactMap(\.season)).count
+            var s: Int?, e: Int?
+            if let g = given {
+                // "S2 · E5" from their couch
+                let n = g.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+                if n.count == 2 { s = n[0]; e = n[1] }
+            } else if let r = reach, r.0 > 0, r.0 <= all.count {
+                // the episode they're on: count through the ones that are out, in order
+                s = all[r.0 - 1].season
+                e = all[r.0 - 1].episode
+            }
+            guard let s, let e else { return }
             let inSeason = all.filter { $0.season == s }.count
-            spot = "S\(s)/\(seasons) · E\(e)/\(inSeason)"
+            spot = "S\(s)/\(max(seasons, s)) · E\(e)/\(max(inSeason, e))"
         }
         .accessibilityElement(children: .combine)
     }

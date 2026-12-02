@@ -65,7 +65,6 @@ struct ClipsFeedView: View {
         .toolbar {
             pageName
             ToolbarItemGroup(placement: .topBarTrailing) {
-                ClipSoundButton(always: true)
                 NavigationLink(value: Page.game) { Image(systemName: "gamecontroller.fill") }.accessibilityLabel("Scenes, the guessing game")
             }
         }
@@ -78,6 +77,7 @@ struct ClipsFeedView: View {
         }
         .onChange(of: router.wantsPlay) { _, w in if w, router.clips.isEmpty { router.clips.append(Page.game) } }
         .onChange(of: current) { _, id in
+            if let id, !Kept.shown.contains(id) { Kept.shown.append(id) }
             // near the end: more
             if let id, let i = items.firstIndex(where: { $0.id == id }), i >= items.count - 3 { Task { await load(more: true) } }
         }
@@ -87,36 +87,107 @@ struct ClipsFeedView: View {
     @State private var tried: Set<String> = []
     @State private var pool: [MetaPreview] = []
 
-    /// The feed is what people are watching now: what's trending and the Top
-    /// 10s where you are (from the couch server), then the most popular films
-    /// and series. Only titles that really have a scene get a page.
+    /// Titles found to have a scene, kept between launches (so the tab opens on
+    /// one at once), and what was shown lately (so it isn't the same few again).
+    private enum Kept {
+        static var file: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("clips-good.json") }
+        static func good() -> [MetaPreview] { (try? JSONDecoder().decode([MetaPreview].self, from: Data(contentsOf: file))) ?? [] }
+        static func add(_ m: MetaPreview) {
+            var l = good()
+            guard !l.contains(where: { $0.id == m.id }) else { return }
+            l.append(m)
+            if let d = try? JSONEncoder().encode(Array(l.suffix(600))) { try? d.write(to: file, options: .atomic) }
+        }
+        static func drop(_ id: String) {
+            let l = good().filter { $0.id != id }
+            if let d = try? JSONEncoder().encode(l) { try? d.write(to: file, options: .atomic) }
+        }
+        static var shown: [String] {
+            get { UserDefaults.standard.stringArray(forKey: "clips.shown") ?? [] }
+            set { UserDefaults.standard.set(Array(newValue.suffix(200)), forKey: "clips.shown") }
+        }
+    }
+
+    /// The feed. It opens at once on titles already known to have a scene
+    /// (ones you haven't been shown lately first), while more are looked for
+    /// in the background: what's trending and the Top 10s where you are, the
+    /// couch's own list of famous scenes, and the popular films and series
+    /// well past the first page, all shuffled. Only titles that really have
+    /// a scene get a page.
     private func load(more: Bool = false) async {
         guard account.pro, more || items.isEmpty, !filling else { return }
         filling = true
-        loading = true
+        loading = items.isEmpty
         defer { loading = false; filling = false }
-        if pool.isEmpty {
-            struct R: Decodable { let rows: [HomeView.ServerRow] }
-            let rows = (try? await Net.json(URL(string: crewURL + "/rows")!, as: R.self))?.rows ?? []
-            let hot = rows.filter { $0.kind == "row" || $0.kind == "top10" }.flatMap(\.items)
-            async let a = Cinemeta.shared.catalog(.movie)
-            async let b = Cinemeta.shared.catalog(.series)
-            let (m, t) = ((try? await a) ?? [], (try? await b) ?? [])
-            var mix: [MetaPreview] = []
-            for i in 0..<max(m.count, t.count) { if i < m.count { mix.append(m[i]) }; if i < t.count { mix.append(t[i]) } }
-            var seen = Set<String>()
-            // (a little shuffled within what's hot, so it isn't the same order every visit)
-            pool = (hot.shuffled() + mix.prefix(40).shuffled() + mix.dropFirst(40)).filter { $0.id.hasPrefix("tt") && seen.insert($0.id).inserted }
+        if items.isEmpty {
+            let lately = Set(Kept.shown)
+            let good = Kept.good().shuffled()
+            let first = good.filter { !lately.contains($0.id) } + good.filter { lately.contains($0.id) }
+            for m in first.prefix(5) where tried.insert(m.id).inserted {
+                items.append(m)
+                if current == nil { current = m.id }
+            }
+            if !items.isEmpty { loading = false }
         }
+        if pool.isEmpty { pool = await gather() }
+        // several at a time: most of the wait was asking about titles one by one
         var added = 0
-        for m in pool where !tried.contains(m.id) {
-            tried.insert(m.id)
-            guard await Clips.shared.url(for: m) != nil else { continue }
-            items.append(m)
-            if current == nil { current = m.id }
-            added += 1
-            if added >= 6 { break }
+        var rest = pool.filter { !tried.contains($0.id) }[...]
+        while added < 6, !rest.isEmpty {
+            let batch = Array(rest.prefix(5))
+            rest = rest.dropFirst(5)
+            batch.forEach { tried.insert($0.id) }
+            let hits = await withTaskGroup(of: MetaPreview?.self) { g -> [MetaPreview] in
+                for m in batch { g.addTask { await Clips.shared.url(for: m) != nil ? m : nil } }
+                var l: [MetaPreview] = []
+                for await h in g { if let h { l.append(h) } }
+                return l
+            }
+            for m in batch where hits.contains(where: { $0.id == m.id }) {
+                items.append(m)
+                Kept.add(m)
+                if current == nil { current = m.id }
+                loading = false
+                added += 1
+            }
         }
+    }
+
+    /// Everything a scene might be found for, shuffled.
+    private func gather() async -> [MetaPreview] {
+        struct R: Decodable { let rows: [HomeView.ServerRow] }
+        async let rowsA = Net.json(URL(string: crewURL + "/rows")!, as: R.self)
+        // popular films and series: the first page and two more from further down, a different pair each visit
+        let pages = [0] + Array([100, 200, 300, 400, 500, 600].shuffled().prefix(2))
+        var cats: [MetaPreview] = []
+        await withTaskGroup(of: [MetaPreview].self) { g in
+            for skip in pages {
+                g.addTask { (try? await Cinemeta.shared.catalog(.movie, skip: skip)) ?? [] }
+                g.addTask { (try? await Cinemeta.shared.catalog(.series, skip: skip)) ?? [] }
+            }
+            for await l in g { cats += l }
+        }
+        let hot = ((try? await rowsA)?.rows ?? []).filter { $0.kind == "row" || $0.kind == "top10" }.flatMap(\.items)
+        // the couch's own list of famous scenes (ids only: named from the catalogue, a few at a time)
+        var famous: [MetaPreview] = []
+        if let tok = await Account.shared.token() {
+            var r = URLRequest(url: URL(string: crewURL + "/v1/game/feed")!)
+            r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+            struct F: Decodable { let ids: [String] }
+            if let (d, _) = try? await Net.session.data(for: r), let f = try? JSONDecoder().decode(F.self, from: d) {
+                let have = Set(cats.map(\.id))
+                let ids = f.ids.filter { !have.contains($0) }.prefix(24)
+                await withTaskGroup(of: MetaPreview?.self) { g in
+                    for id in ids { g.addTask { (try? await Cinemeta.shared.meta(.movie, id))?.preview } }
+                    for await m in g { if let m { famous.append(m) } }
+                }
+            }
+        }
+        var seen = Set<String>()
+        let lately = Set(Kept.shown)
+        let all = (hot.shuffled().prefix(12) + (famous + cats + hot).shuffled()).filter { $0.id.hasPrefix("tt") && seen.insert($0.id).inserted }
+        // (what you were shown lately goes to the back)
+        return all.filter { !lately.contains($0.id) } + all.filter { lately.contains($0.id) }
     }
 }
 
@@ -157,9 +228,12 @@ struct ReelPage: View {
                     TitleLogo(meta: meta, maxHeight: 70, maxWidth: 230)
                 }
                 .buttonStyle(PressScale())
-                if let g = meta.genres, !g.isEmpty {
-                    Text(([meta.type == .movie ? "Movie" : "Series", meta.year].filter { !$0.isEmpty } + g.prefix(2)).joined(separator: "  ·  "))
+                HStack(alignment: .bottom) {
+                    Text(([meta.type == .movie ? "Movie" : "Series", meta.year].filter { !$0.isEmpty } + (meta.genres ?? []).prefix(2)).joined(separator: "  ·  "))
                         .font(.footnote).foregroundStyle(.white.opacity(0.8))
+                    Spacer(minLength: 8)
+                    // (sound, right above My List)
+                    ClipSoundButton(always: true)
                 }
                 HStack(spacing: 10) {
                     Button {

@@ -410,7 +410,7 @@ type React = { n: number; who: string; name: string; avatar?: string; emoji: str
 type Act = { id: string; who: string; name: string; avatar?: string; kind: "review" | "rating" | "finished"; title: { id: string; type: string; name: string; poster?: string; background?: string; logo?: string }; rating?: number; text?: string; at: number };
 type Fav = { id: string; type: string; name: string; poster?: string; at: number };
 /** one title on someone's profile */
-type PItem = { id: string; type: string; name: string; poster?: string; background?: string; logo?: string; rating?: number; at?: number; eps?: [number, number] };
+type PItem = { id: string; type: string; name: string; poster?: string; background?: string; logo?: string; rating?: number; at?: number; eps?: [number, number]; /** where they are: "S2 · E5" */ spot?: string; /** how much of a film is watched, 0-100 */ pct?: number };
 /** what someone's couch publishes about them (from their Simkl, or their couch library) */
 type Follow = { kind: "person" | "studio"; id: number; name: string; img?: string };
 type Taste = { ids: string[]; ratings: Record<string, number>; loved: PItem[] };
@@ -1430,7 +1430,8 @@ export class Crew {
           if (!t) continue;
           const r = num((x as any).rating);
           const e = Array.isArray((x as any).eps) ? [num((x as any).eps[0]), num((x as any).eps[1])] as [number, number] : undefined;
-          out.push({ ...t, rating: r >= 1 && r <= 10 ? Math.round(r) : undefined, at: num((x as any).at) || undefined, eps: e });
+          const pct = num((x as any).pct);
+          out.push({ ...t, rating: r >= 1 && r <= 10 ? Math.round(r) : undefined, at: num((x as any).at) || undefined, eps: e, spot: str((x as any).spot, 24), pct: pct > 0 && pct <= 100 ? Math.round(pct) : undefined });
         }
         return out;
       };

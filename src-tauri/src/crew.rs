@@ -714,7 +714,13 @@ fn profile_snapshot(core: &Core) -> Value {
         }
         let at = crate::library::parse_iso(st["lastWatched"].as_str().or(i["_mtime"].as_str()).unwrap_or(""));
         let eps = st["watchedIds"].as_array().map(|a| a.len());
-        let row = json!({ "id": i["_id"], "type": i["type"], "name": i["name"], "poster": i["poster"], "background": i["background"], "logo": i["logo"], "at": at, "eps": eps.map(|n| json!([n, 0])) });
+        // where they are: the episode they're on, or how much of the film is watched
+        let series = i["type"] == "series";
+        let (se, ep) = (st["season"].as_i64().unwrap_or(0), st["episode"].as_i64().unwrap_or(0));
+        let spot = (series && se > 0 && ep > 0 && !st["video_id"].is_null()).then(|| format!("S{se} · E{ep}"));
+        let (pos, dur) = (st["timeOffset"].as_i64().unwrap_or(0), st["duration"].as_i64().unwrap_or(0));
+        let pct = (!series && pos > 0 && dur > 0).then(|| (pos * 100 / dur).clamp(1, 100));
+        let row = json!({ "id": i["_id"], "type": i["type"], "name": i["name"], "poster": i["poster"], "background": i["background"], "logo": i["logo"], "at": at, "eps": eps.map(|n| json!([n, 0])), "spot": spot, "pct": pct });
         if done { recent.push(row) } else if going { watching.push(row) } else { plan.push(row) }
     }
     for v in [&mut watching, &mut recent, &mut plan] {
