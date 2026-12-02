@@ -35,6 +35,9 @@ private enum Note {
     static let pick = Notification.Name("couch.player.pick")
     /// { start, end }: a moment kept from the Clip panel
     static let clip = Notification.Name("couch.player.clip")
+    /// { action: pause | play | seek, pos }: what the person did by hand
+    /// (watch together passes it on to the host)
+    static let user = Notification.Name("couch.player.user")
 }
 
 /// couch's colours (match the app's tokens)
@@ -78,6 +81,11 @@ private struct Track {
 final class CouchMPVPlayer: UIViewController {
     /// url, title, subtitle, artwork, startAt, headers, subLangs, audioLangs
     @objc var config: NSDictionary = [:]
+
+    /// the player on screen (watch together reads the moment from it)
+    private(set) static weak var current: CouchMPVPlayer?
+    /// where it is right now: fresher than the once-a-second progress note
+    var moment: (pos: Double, duration: Double, paused: Bool, buffering: Bool) { (pos, duration, paused, buffering) }
 
     private var metalLayer = MPVMetalLayer()
     private var mpv: OpaquePointer?
@@ -140,7 +148,7 @@ final class CouchMPVPlayer: UIViewController {
     private var clipFrom: Double = 0
     private let brightness = UISlider()
     private let brightnessBox = UIView()
-    private let spinner = UIActivityIndicatorView(style: .large)
+    private let spinner = CouchLoaderView()
     private let errorLabel = UILabel()
     private let episodesPanel = UIView()
     /// "watch next", at the credits of a film or the last episode out
@@ -187,6 +195,7 @@ final class CouchMPVPlayer: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(loadNew(_:)), name: Note.load, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(control(_:)), name: Note.control, object: nil)
+        Self.current = self
         rating = config["rating"] as? Int ?? 0
         updateRating()
     }
@@ -479,20 +488,60 @@ final class CouchMPVPlayer: UIViewController {
 
     @objc private func togglePause() {
         haptic(.light)
+        did(paused ? "play" : "pause", pos)
         setFlag("pause", !paused)
         scheduleHide()
     }
 
     @objc private func skipBack() {
         haptic(.light)
+        did("seek", max(0, pos - Double(skipBy)))
         command(["seek", "-\(skipBy)", "relative"])
         scheduleHide()
     }
 
     @objc private func skipForward() {
         haptic(.light)
+        did("seek", pos + Double(skipBy))
         command(["seek", "\(skipBy)", "relative"])
         scheduleHide()
+    }
+
+    /// something done by hand (not by the sync)
+    private func did(_ action: String, _ at: Double) {
+        NotificationCenter.default.post(name: Note.user, object: nil, userInfo: ["action": action, "pos": at])
+    }
+
+    /// a line that comes and goes at the top ("watching with Mari")
+    private var noteLabel: UILabel?
+    private func note(_ text: String) {
+        noteLabel?.removeFromSuperview()
+        let l = UILabel()
+        l.text = "  \(text)  "
+        l.font = .systemFont(ofSize: 14, weight: .semibold)
+        l.textColor = .warmWhite
+        l.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        l.layer.cornerRadius = 15
+        l.layer.masksToBounds = true
+        l.textAlignment = .center
+        l.translatesAutoresizingMaskIntoConstraints = false
+        l.alpha = 0
+        view.addSubview(l)
+        NSLayoutConstraint.activate([
+            l.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            l.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 14),
+            l.heightAnchor.constraint(equalToConstant: 30),
+            l.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.7),
+        ])
+        noteLabel = l
+        UIView.animate(withDuration: 0.2) { l.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak l] in
+            guard let l else { return }
+            UIView.animate(withDuration: 0.4, animations: { l.alpha = 0 }) { _ in
+                l.removeFromSuperview()
+                if self?.noteLabel === l { self?.noteLabel = nil }
+            }
+        }
     }
 
     @objc private func close() {
@@ -628,6 +677,7 @@ final class CouchMPVPlayer: UIViewController {
     @objc private func sliderEnded() {
         scrubbing = false
         guard duration > 0 else { return }
+        did("seek", Double(slider.value) * duration)
         command(["seek", String(Double(slider.value) * duration), "absolute"])
         haptic(.light)
         scheduleHide()
@@ -691,6 +741,10 @@ final class CouchMPVPlayer: UIViewController {
             if let t = u["value"] as? Double { command(["seek", String(format: "%.3f", t), "absolute"]) }
         case "skip":
             if let by = u["value"] as? Double { command(["seek", String(Int(by)), "relative"]) }
+        case "speed":
+            if let v = u["value"] as? Double { command(["set", "speed", String(format: "%.3f", v)]) }
+        case "note":
+            if let t = u["value"] as? String { note(t) }
         case "next":
             nextTapped()
         case "still":
@@ -1397,11 +1451,9 @@ final class CouchMPVPlayer: UIViewController {
         episodesPanel.addSubview(episodesTable)
         view.addSubview(episodesPanel)
 
-        spinner.color = .warmWhite
-        spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(spinner)
-        spinner.startAnimating()
+        spinner.start()
 
         errorLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         errorLabel.textColor = .warmWhite
@@ -1452,6 +1504,7 @@ final class CouchMPVPlayer: UIViewController {
             episodesTable.topAnchor.constraint(equalTo: episodesPanel.topAnchor, constant: 8), episodesTable.bottomAnchor.constraint(equalTo: episodesPanel.bottomAnchor),
 
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            spinner.widthAnchor.constraint(equalToConstant: 112), spinner.heightAnchor.constraint(equalToConstant: 80),
             errorLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             errorLabel.topAnchor.constraint(equalTo: centre.bottomAnchor, constant: 28),
             errorLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.8),
@@ -1486,7 +1539,7 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private func updateSpinner() {
-        if buffering && errorLabel.isHidden { spinner.startAnimating() } else { spinner.stopAnimating() }
+        if buffering && errorLabel.isHidden { spinner.start() } else { spinner.stop() }
         playButton.superview?.alpha = buffering ? 0 : 1
     }
 

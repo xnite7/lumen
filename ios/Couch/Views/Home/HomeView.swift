@@ -89,7 +89,7 @@ struct HomeView: View {
                 if let f = featured {
                     Billboard(meta: f, active: !scrolled, pull: pull)
                 } else if loading {
-                    Theme.card.frame(height: 520).overlay(ProgressView())
+                    Theme.card.frame(height: 520).overlay(CouchLoader())
                 }
                 if filter == .all, !lib.continueWatching.isEmpty {
                     Shelf(title: "Continue Watching") {

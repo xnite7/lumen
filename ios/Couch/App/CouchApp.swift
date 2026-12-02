@@ -239,7 +239,10 @@ struct RootView: View {
         }
         .overlay {
             if playback.finding != nil {
-                ProgressView("finding a stream…")
+                VStack(spacing: 10) {
+                    CouchLoader(width: 96)
+                    Text("finding a stream…").font(.footnote).foregroundStyle(.secondary)
+                }
                     .padding(22)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .transition(.opacity)

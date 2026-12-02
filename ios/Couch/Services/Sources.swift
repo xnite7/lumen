@@ -147,6 +147,19 @@ final class Sources {
         return out
     }
 
+    /// The release a watch-together host is on, if one of your sources has it:
+    /// the same link, else the same name (a debrid link differs per account).
+    func matching(_ type: Kind, _ id: String, tag: [String: Any]?) async -> Stream? {
+        guard let tag else { return nil }
+        var all: [Stream] = []
+        for await (_, r) in streams(type, id) {
+            if case .success(let l) = r { all += l }
+        }
+        if let u = tag["u"] as? String, let m = all.first(where: { $0.url == u }) { return m }
+        guard let t = tag["t"] as? String, !t.isEmpty else { return nil }
+        return all.first { String(($0.title ?? $0.name ?? "").prefix(80)) == t }
+    }
+
     func best(_ type: Kind, _ id: String, like previous: Stream? = nil) async -> Stream? {
         var bySource: [String: [Stream]] = [:]
         for await (s, r) in streams(type, id) {

@@ -147,7 +147,7 @@ struct SearchView: View {
             }
             Text(genre.map { "\($0) \(kind.label)" } ?? "Recommended Movies & Series").font(.rowTitle).padding(.horizontal, Theme.pad)
             if genreItems.isEmpty {
-                ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                CouchLoader().frame(maxWidth: .infinity).padding(.top, 40)
             } else {
                 list(Array(genreItems.prefix(40)))
             }

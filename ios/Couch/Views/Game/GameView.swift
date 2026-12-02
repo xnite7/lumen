@@ -32,7 +32,7 @@ struct GameHomeView: View {
                         Button("Try again") { Task { await load() } }.buttonStyle(.bordered)
                     }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+                    CouchLoader().frame(maxWidth: .infinity).padding(.top, 60)
                 }
             }
             .padding(Theme.pad)

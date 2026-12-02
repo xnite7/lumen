@@ -22,7 +22,7 @@ struct NewHotView: View {
                             HotCard(meta: m, rank: on.kind == "top10" ? i + 1 : nil, soon: on.kind == "soon")
                         }
                     } else if loading {
-                        ProgressView().padding(.top, 80)
+                        CouchLoader().padding(.top, 80)
                     } else {
                         ContentUnavailableView("Nothing here right now", systemImage: "flame", description: Text("Add a source that can play any title and this fills up."))
                             .padding(.top, 60)
@@ -141,7 +141,7 @@ struct CategoryView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .padding(.horizontal, Theme.pad)
                 } else if loading {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
+                    CouchLoader().frame(maxWidth: .infinity).padding(.top, 80)
                 }
                 if !films.isEmpty { Shelf(title: "\(genre) Movies") { ForEach(films) { PosterCard(meta: $0) } } }
                 if !series.isEmpty { Shelf(title: "\(genre) Series") { ForEach(series) { PosterCard(meta: $0) } } }

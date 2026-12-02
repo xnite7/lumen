@@ -139,7 +139,7 @@ struct MemberView: View {
                 } else if failed {
                     ContentUnavailableView("couldn't load this page", systemImage: "wifi.slash")
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    CouchLoader().frame(maxWidth: .infinity).padding(.top, 40)
                 }
             }
             .padding(.bottom, 12)

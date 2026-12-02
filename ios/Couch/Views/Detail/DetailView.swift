@@ -41,7 +41,7 @@ struct DetailView: View {
                 } else if failed {
                     ContentUnavailableView("couldn't load this title", systemImage: "wifi.slash").padding(.top, 40)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    CouchLoader().frame(maxWidth: .infinity).padding(.top, 40)
                 }
             }
             .padding(.bottom, 40)

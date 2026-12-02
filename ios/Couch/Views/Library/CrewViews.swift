@@ -33,13 +33,41 @@ struct WatchingNowRow: View {
                     }
                 }
                 .frame(width: 230, alignment: .leading)
-                if let p = m.preview {
-                    NavigationLink(value: p) { card }.buttonStyle(PressScale())
-                } else {
-                    card
+                ZStack(alignment: .topTrailing) {
+                    if let p = m.preview {
+                        NavigationLink(value: p) { card }.buttonStyle(PressScale())
+                    } else {
+                        card
+                    }
+                    JoinButton(member: m).padding(8)
                 }
             }
         }
+    }
+}
+
+/// Watch together: ask to sit on their couch (same film, same moment).
+struct JoinButton: View {
+    let member: CrewMember
+    @State private var together = Together.shared
+
+    var body: some View {
+        let asking = together.asking?.host == member.id
+        let there = together.following?.host == member.id
+        Button {
+            if asking { together.cancelAsk() } else if !there { together.ask(member) }
+        } label: {
+            HStack(spacing: 5) {
+                if asking { ProgressView().controlSize(.mini).tint(.white) } else { Image(systemName: there ? "checkmark" : "person.2.fill") }
+                Text(asking ? "Asking…" : there ? "Together" : "Join")
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10).frame(height: 28)
+            .glass(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!asking && (together.asking != nil || together.following != nil))
+        .accessibilityLabel(asking ? "Cancel asking \(member.name)" : "Watch together with \(member.name)")
     }
 }
 

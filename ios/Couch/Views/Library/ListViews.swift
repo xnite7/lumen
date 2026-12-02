@@ -266,7 +266,7 @@ struct SharedListView: View {
                 ContentUnavailableView("This list isn't public", systemImage: "lock", description: Text("Its owner made it private, or took it down."))
                     .padding(.top, 60)
             } else {
-                ProgressView().padding(.top, 60).frame(maxWidth: .infinity)
+                CouchLoader().padding(.top, 60).frame(maxWidth: .infinity)
             }
         }
         .background(Theme.bg)

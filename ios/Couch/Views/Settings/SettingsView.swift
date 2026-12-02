@@ -98,14 +98,14 @@ struct SettingsView: View {
             }
 
             // one line per account: tap it to link (or, once linked, to refresh it);
-            // swipe a linked one left to unlink
+            // swipe a linked one right to unlink
             Section {
                 // couch account (Sign in with Apple)
                 if let c = account.couch {
                     Button { naming = true } label: {
                         accountRow("apple.logo", c.name, c.handle.map { "@\($0)" } ?? "Tap to pick a couch name")
                     }
-                    .swipeActions(edge: .trailing) {
+                    .swipeActions(edge: .leading) {
                         Button("Sign out") { Task { await account.signOutCouch() } }.tint(.gray)
                     }
                 } else {
@@ -145,7 +145,7 @@ struct SettingsView: View {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(GameTint.green)
                         }
                     }
-                    .swipeActions(edge: .trailing) {
+                    .swipeActions(edge: .leading) {
                         Button("Unlink", role: .destructive) { account.signOut() }
                     }
                 } else {
@@ -190,7 +190,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(simkl.syncing || linking)
-                    .swipeActions(edge: .trailing) {
+                    .swipeActions(edge: .leading) {
                         Button("Unlink", role: .destructive) { simkl.disconnect() }
                     }
                 } else {
@@ -213,7 +213,7 @@ struct SettingsView: View {
             } header: {
                 Text("Accounts")
             } footer: {
-                Text("All optional. Swipe a linked account left to unlink it.")
+                Text("All optional. Swipe a linked account to the right to unlink it.")
             }
 
             // what others see of you

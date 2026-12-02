@@ -14,6 +14,23 @@ struct ClipsFeedView: View {
     @State private var sound = ClipSound.shared
     @State private var filling = false
 
+    private var nameText: some View {
+        Text("Clips").font(.title2.weight(.bold)).foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.5), radius: 6)
+            .fixedSize()
+            .allowsHitTesting(false)
+    }
+
+    /// the page's name in the bar itself, so it sits on the buttons' line
+    /// (without the glass capsule a bar item gets on iOS 26)
+    @ToolbarContentBuilder private var pageName: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { nameText }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { nameText }
+        }
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -26,7 +43,7 @@ struct ClipsFeedView: View {
                     Button("See couch Pro") { router.paywall = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
                 }
             } else if items.isEmpty {
-                if loading { ProgressView() } else {
+                if loading { CouchLoader() } else {
                     ContentUnavailableView("No clips right now", systemImage: "film", description: Text("Try again in a little while."))
                 }
             } else {
@@ -45,13 +62,8 @@ struct ClipsFeedView: View {
                 .ignoresSafeArea()
             }
         }
-        .overlay(alignment: .topLeading) {
-            Text("Clips").font(.title2.weight(.bold)).foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.5), radius: 6)
-                .padding(.leading, Theme.pad).padding(.top, 6)
-                .allowsHitTesting(false)
-        }
         .toolbar {
+            pageName
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ClipSoundButton(always: true)
                 NavigationLink(value: Page.game) { Image(systemName: "gamecontroller.fill") }.accessibilityLabel("Scenes, the guessing game")
