@@ -38,9 +38,12 @@ struct TopFade: ViewModifier {
 
 struct TopBlur: View {
     var height: CGFloat = 56
+    /// how far down it stays fully blurred before it fades out (nil: fading all the way, the light touch behind the clock)
+    var hold: CGFloat? = nil
     var body: some View {
         Rectangle().fill(.ultraThinMaterial)
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.5), .init(color: .clear, location: 1)],
+            .mask(LinearGradient(stops: hold.map { [.init(color: .black, location: 0), .init(color: .black, location: $0), .init(color: .clear, location: 1)] }
+                                    ?? [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.5), .init(color: .clear, location: 1)],
                                  startPoint: .top, endPoint: .bottom))
             .frame(height: height)
             .ignoresSafeArea(edges: .top)

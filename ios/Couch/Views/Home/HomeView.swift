@@ -186,7 +186,7 @@ struct HomeView: View {
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)
-        .overlay(alignment: .top) { TopBlur(height: 124).opacity(under ? 1 : 0).animation(.easeInOut(duration: 0.25), value: under) }
+        .overlay(alignment: .top) { TopBlur(height: 150, hold: 0.8).opacity(under ? 1 : 0).animation(.easeInOut(duration: 0.25), value: under) }
         // Search afloat: Home blurs behind, results come up under the same bar
         .overlay {
             if floating {
