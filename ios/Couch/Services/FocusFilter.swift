@@ -6,13 +6,15 @@
 import AppIntents
 import Foundation
 
+// (Every switch starts off: when a Focus ends, iOS runs the filter once more
+// with everything at its starting value, and that's what lets go again.)
 struct CouchFocusFilter: SetFocusFilterIntent {
     static var title: LocalizedStringResource = "couch"
     static var description: IntentDescription? = IntentDescription("Choose what couch holds back while this Focus is on.")
 
-    @Parameter(title: "Hold friend requests", default: true)
+    @Parameter(title: "Hold friend requests", default: false)
     var friends: Bool
-    @Parameter(title: "Hold \"a friend is watching\"", default: true)
+    @Parameter(title: "Hold \"a friend is watching\"", default: false)
     var watching: Bool
     @Parameter(title: "Hold watch party invitations", default: false)
     var parties: Bool
