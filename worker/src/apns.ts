@@ -65,3 +65,30 @@ export async function livePush(env: E, token: string, aps: Record<string, unknow
 
 /** Seconds since 2001, which is how the app's dates travel in a Live Activity's state. */
 export const appleDate = (ms: number) => ms / 1000 - 978307200;
+
+/** One ordinary notification (a banner) to the app on a phone. Same answers as livePush. */
+export async function alertPush(env: E, token: string, n: { title: string; body: string; url?: string; thread?: string }): Promise<number> {
+  if (!/^[0-9a-f]{32,400}$/i.test(token)) return 0;
+  const jwt = await provider(env);
+  if (!jwt) return 0;
+  try {
+    const r = await fetch(`https://api.push.apple.com/3/device/${token}`, {
+      method: "POST",
+      headers: {
+        authorization: `bearer ${jwt}`,
+        "apns-topic": "com.midnite.couch",
+        "apns-push-type": "alert",
+        "apns-priority": "10",
+        // (news of a friend sitting down is stale in an hour)
+        "apns-expiration": String(Math.floor(Date.now() / 1000) + 3600),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ aps: { alert: { title: n.title, body: n.body }, sound: "default", "thread-id": n.thread ?? "couch" }, url: n.url }),
+    });
+    if (r.status === 403) kept = null;
+    await r.body?.cancel();
+    return r.status;
+  } catch {
+    return 0;
+  }
+}

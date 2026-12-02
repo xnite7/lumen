@@ -26,7 +26,7 @@ import { Social, appleSubject, cleanName } from "./social";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
 import { extras } from "./extras";
-import { livePush, appleDate, pushReady } from "./apns";
+import { livePush, alertPush, appleDate, pushReady } from "./apns";
 import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
@@ -235,6 +235,10 @@ async function gpui(url: URL, env: Env): Promise<Response> {
 
 /** pro: clip previews etc. crew: the midnite social side. Missing = true
  *  (sessions from the old gate: everyone there had the role). */
+type LibIndex = { seq: number; ids: Record<string, number> };
+type NoteKind = "friends" | "parties" | "watching";
+const NOTE_KINDS: NoteKind[] = ["friends", "parties", "watching"];
+type Pushes = { tokens: string[]; off?: NoteKind[]; crew?: boolean };
 type Who = { id: string; name: string; avatar?: string; pro?: boolean; crew?: boolean };
 // short on purpose: a session is re-earned from Discord every couple of
 // minutes, so someone kicked from the server is out right away
@@ -406,7 +410,7 @@ type React = { n: number; who: string; name: string; avatar?: string; emoji: str
 type Act = { id: string; who: string; name: string; avatar?: string; kind: "review" | "rating" | "finished"; title: { id: string; type: string; name: string; poster?: string; background?: string; logo?: string }; rating?: number; text?: string; at: number };
 type Fav = { id: string; type: string; name: string; poster?: string; at: number };
 /** one title on someone's profile */
-type PItem = { id: string; type: string; name: string; poster?: string; background?: string; logo?: string; rating?: number; at?: number; eps?: [number, number] };
+type PItem = { id: string; type: string; name: string; poster?: string; background?: string; logo?: string; rating?: number; at?: number; eps?: [number, number]; /** where they are: "S2 · E5" */ spot?: string; /** how much of a film is watched, 0-100 */ pct?: number };
 /** what someone's couch publishes about them (from their Simkl, or their couch library) */
 type Follow = { kind: "person" | "studio"; id: number; name: string; img?: string };
 type Taste = { ids: string[]; ratings: Record<string, number>; loved: PItem[] };
@@ -511,6 +515,14 @@ export default {
     }
     if (url.pathname === "/terms" || url.pathname === "/tos") {
       return new Response(TERMS_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
+    }
+    // a short link to a source someone posted (the Discord button): on to the "add a source" page, the source in the part of the address that stays in the browser
+    const sl = url.pathname.match(/^\/add\/([a-z0-9]{6,16})$/);
+    if (sl) {
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/src?id=${sl[1]}`));
+      const v: any = r.ok ? await r.json() : null;
+      if (!v?.link) return new Response("that link isn't there any more", { status: 404 });
+      return new Response(null, { status: 302, headers: { location: `/add#${encodeURIComponent(v.link)}`, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
     }
     // a public list's page (and its data, for the app)
     const pl = url.pathname.match(/^\/list\/([A-Za-z0-9-]{8,40})(\.json)?$/);
@@ -919,6 +931,112 @@ export class Crew {
     }
     return l;
   }
+  // ---- your library, the same on every device: My List, where you stopped,
+  // what you've watched. Each title is one record (the shape the PC app
+  // keeps: Stremio's LibraryItem), newest edit wins per title. A device sends
+  // what changed and gets back what changed elsewhere since it last asked;
+  // "since" is the server's own count, so clocks that disagree can't lose an edit
+  // between pulls (the edit times only settle who wins).
+  // libx:<id> = { seq, ids: { title: seq when it last changed } }; lib:<id>:<title> = { m, d }
+
+  libx = new Map<string, LibIndex>();
+  async libIndex(who: string): Promise<LibIndex> {
+    let x = this.libx.get(who);
+    if (!x) {
+      x = (await this.storage.get<LibIndex>(`libx:${who}`)) ?? { seq: 0, ids: {} };
+      this.libx.set(who, x);
+      if (this.libx.size > 3000) this.libx.delete(this.libx.keys().next().value!);
+    }
+    return x;
+  }
+
+  async libSync(who: string, b: any): Promise<Response> {
+    const x = await this.libIndex(who);
+    const since = Math.max(0, Math.floor(num(b?.since)));
+    const sent: { id: string; m: number; d: unknown }[] = [];
+    for (const it of Array.isArray(b?.items) ? b.items.slice(0, 200) : []) {
+      const id = typeof it?.id === "string" && it.id.length <= 120 && /^[\w:.\-]+$/.test(it.id) ? it.id : null;
+      const m = Math.floor(num(it?.m));
+      if (!id || m <= 0 || !it.d || typeof it.d !== "object") continue;
+      if (JSON.stringify(it.d).length > 16_000) continue;
+      // (an edit stamped in the future would win forever: no later than now)
+      sent.push({ id, m: Math.min(m, Date.now() + 60_000), d: it.d });
+    }
+    const took = new Set<string>();
+    if (sent.length) {
+      const have = new Map<string, { m: number; d: unknown }>();
+      for (let i = 0; i < sent.length; i += 100) {
+        const got = await this.storage.get<{ m: number; d: unknown }>(sent.slice(i, i + 100).map((y) => `lib:${who}:${y.id}`));
+        for (const [k, v] of got) have.set(k, v);
+      }
+      const puts: Record<string, unknown> = {};
+      for (const it of sent) {
+        const old = have.get(`lib:${who}:${it.id}`);
+        if (old && old.m >= it.m) continue;
+        if (!old && Object.keys(x.ids).length >= 5000) continue;
+        x.seq += 1;
+        x.ids[it.id] = x.seq;
+        puts[`lib:${who}:${it.id}`] = { m: it.m, d: it.d };
+        took.add(it.id);
+      }
+      if (took.size) {
+        puts[`libx:${who}`] = x;
+        const keys = Object.keys(puts);
+        for (let i = 0; i < keys.length; i += 100) await this.storage.put(Object.fromEntries(keys.slice(i, i + 100).map((k) => [k, puts[k]])));
+      }
+    }
+    // what changed elsewhere since this device last asked (oldest first, a page at a time)
+    const due = Object.entries(x.ids).filter(([id, q]) => q > since && !took.has(id)).sort((a, b) => a[1] - b[1]);
+    const page = due.slice(0, 300);
+    const items: { id: string; m: number; d: unknown }[] = [];
+    for (let i = 0; i < page.length; i += 100) {
+      const got = await this.storage.get<{ m: number; d: unknown }>(page.slice(i, i + 100).map(([id]) => `lib:${who}:${id}`));
+      for (const [id] of page.slice(i, i + 100)) {
+        const v = got.get(`lib:${who}:${id}`);
+        if (v) items.push({ id, m: v.m, d: v.d });
+      }
+    }
+    const more = due.length > page.length;
+    // (with more to come, the next ask starts after this page; else from the newest change)
+    return json({ now: more ? page[page.length - 1][1] : x.seq, items, more });
+  }
+
+  // ---- notifications (banners on the phone): friend requests, watch parties,
+  // and "X is watching Y" for the people whose bell you switched on.
+  // push:<id> = { tokens, off: kinds switched off, crew }; bell:<id> = who wants to hear when <id> watches
+
+  async notify(to: string, kind: NoteKind, title: string, body: string, url?: string) {
+    const p = await this.storage.get<Pushes>(`push:${to}`);
+    if (!p?.tokens.length || p.off?.includes(kind)) return;
+    let dead = false;
+    for (const t of [...p.tokens]) {
+      const st = await alertPush(this.env, t, { title, body, url, thread: kind });
+      // (a phone that removed the app, or a build that talks to Apple's other door)
+      if (st === 410 || st === 400) {
+        p.tokens = p.tokens.filter((x) => x !== t);
+        dead = true;
+      }
+    }
+    if (dead) await this.storage.put(`push:${to}`, p);
+  }
+
+  /** who was last told that someone sat down to what (so a pause and play isn't news twice) */
+  satTold = new Map<string, { what: string; at: number }>();
+  async sat(id: string, name: string, w: Record<string, unknown>) {
+    const what = str(w.metaId, 100) ?? str(w.title, 200) ?? "";
+    const last = this.satTold.get(id);
+    if (!what || (last && last.what === what && Date.now() - last.at < 4 * 3600_000)) return;
+    this.satTold.set(id, { what, at: Date.now() });
+    if (this.satTold.size > 5000) this.satTold.clear();
+    const bells = (await this.storage.get<string[]>(`bell:${id}`)) ?? [];
+    if (!bells.length) return;
+    const title = str(w.title, 200) ?? "something";
+    const ep = str(w.episode, 200);
+    const metaId = str(w.metaId, 100);
+    const url = metaId && /^tt\d+$/.test(metaId) ? `couch://title/${str(w.type, 20) === "series" ? "series" : "movie"}/${metaId}` : undefined;
+    for (const to of bells.slice(0, 200)) await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url);
+  }
+
   /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
   async livePlaying(who: string, id: string, name: string, kind: string, prev: Dev["playing"] | undefined | null, now: Dev["playing"] | undefined | null) {
     if (!pushReady(this.env)) return;
@@ -1070,6 +1188,7 @@ export class Crew {
       this.pushRoom(hostId, server);
       this.roster(hostId);
     }
+    let voiceAt = 0, voiceN = 0;
     server.addEventListener("message", (ev: MessageEvent) => {
       let d: any;
       try {
@@ -1082,6 +1201,28 @@ export class Crew {
         try {
           server.send(JSON.stringify({ k: "pong", c: num(d.c) }));
         } catch {}
+        return;
+      }
+      // the walkie-talkie: a short piece of someone's voice, passed straight on to everyone else on the couch
+      // (nothing is kept; at most 30 pieces a second from one person)
+      if (d?.k === "v") {
+        if (!this.rooms.get(hostId)) return;
+        const now = Date.now();
+        if (now - voiceAt > 1000) { voiceAt = now; voiceN = 0; }
+        if (++voiceN > 30) return;
+        const data = typeof d.d === "string" && d.d.length <= 8000 && /^[A-Za-z0-9+/=]*$/.test(d.d) ? d.d : "";
+        const msg = JSON.stringify({ k: "v", f: who.id, n: who.name, d: data, q: num(d.q), e: !!d.e });
+        if (!isHost) {
+          try {
+            s.host?.send(msg);
+          } catch {}
+        }
+        for (const ws of s.guests.keys()) {
+          if (ws === server) continue;
+          try {
+            ws.send(msg);
+          } catch {}
+        }
         return;
       }
       if (isHost && d?.k === "s") {
@@ -1179,7 +1320,14 @@ export class Crew {
   constructor(state: DurableObjectState, env: Env) {
     this.storage = state.storage;
     this.env = env;
-    this.accounts = new Social(state.storage, (id) => this.members.get(id), (id) => this.isOwner(id), (t) => appleRevoke(env, t));
+    this.accounts = new Social(
+      state.storage,
+      (id) => this.members.get(id),
+      (id) => this.isOwner(id),
+      (t) => appleRevoke(env, t),
+      (to, kind, title, body) => void this.notify(to, kind, title, body).catch(() => {}),
+      (id, name, w) => void this.sat(id, name, w).catch(() => {}),
+    );
     this.game = new Game(state.storage, async (id, title, year) => {
       const p = await clipPick(env, id, title, year);
       return p === undefined ? null : !!p;
@@ -1195,6 +1343,18 @@ export class Crew {
       else return false;
     }
     return this.owner.id === id;
+  }
+  /** is this person in the Discord server? (asked of Discord, kept ten minutes) */
+  members2 = new Map<string, { in: boolean; at: number }>();
+  async inServer(id: string): Promise<boolean> {
+    if (!/^\d+$/.test(id) || !this.env.GUILD_ID || !this.env.DISCORD_BOT_TOKEN) return false;
+    const k = this.members2.get(id);
+    if (k && Date.now() - k.at < 600_000) return k.in;
+    const r = await fetch(`https://discord.com/api/guilds/${this.env.GUILD_ID}/members/${id}`, { headers: { authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}` } });
+    if (!r.ok && r.status !== 404) return k?.in ?? false;
+    this.members2.set(id, { in: r.ok, at: Date.now() });
+    if (this.members2.size > 5000) this.members2.clear();
+    return r.ok;
   }
   /** Discord's own look for someone: banner and display-name style (an hour) */
   looks = new Map<string, { v: any; at: number }>();
@@ -1279,6 +1439,11 @@ export class Crew {
       const list = ((await this.storage.get<Party[]>("parties")) ?? []).filter((x) => x.at > now - 4 * 3600_000).slice(-99);
       list.push(party);
       await this.storage.put("parties", list);
+      // the people asked along hear about it (everyone in the crew with a phone, when it's open to all)
+      {
+        const to = invited === "all" ? ((await this.storage.get<string[]>("pushers")) ?? []) : invited;
+        for (const x of to.slice(0, 300)) if (x !== who.id) void this.notify(x, "parties", `${who.name} is hosting a watch party`, `${t.name ?? "a film"}: open couch to say if you're in`, "couch://tab/home").catch(() => {});
+      }
       return json({ party });
     }
     const pm2 = p.match(/^\/v1\/party\/([a-z0-9]{4,16})(\/rsvp)?$/);
@@ -1308,7 +1473,8 @@ export class Crew {
           if (!t) continue;
           const r = num((x as any).rating);
           const e = Array.isArray((x as any).eps) ? [num((x as any).eps[0]), num((x as any).eps[1])] as [number, number] : undefined;
-          out.push({ ...t, rating: r >= 1 && r <= 10 ? Math.round(r) : undefined, at: num((x as any).at) || undefined, eps: e });
+          const pct = num((x as any).pct);
+          out.push({ ...t, rating: r >= 1 && r <= 10 ? Math.round(r) : undefined, at: num((x as any).at) || undefined, eps: e, spot: str((x as any).spot, 24), pct: pct > 0 && pct <= 100 ? Math.round(pct) : undefined });
         }
         return out;
       };
@@ -1628,6 +1794,10 @@ export class Crew {
       const l = await this.accounts.publicList(url.searchParams.get("id") ?? "");
       return l ? json(l) : json({ error: "gone" }, 404);
     }
+    if (url.pathname === "/internal/src") {
+      const link = await this.storage.get<string>(`src:${url.searchParams.get("id") ?? ""}`);
+      return link ? json({ link }) : json({ error: "gone" }, 404);
+    }
     if (url.pathname === "/internal/extras") return json(await extras(this.storage, this.env.TMDB_KEY, url.searchParams.get("type") ?? "movie", url.searchParams.get("id") ?? ""));
     if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
     if (url.pathname === "/internal/game-clip") {
@@ -1646,6 +1816,13 @@ export class Crew {
     // couch accounts and friends (for everyone signed in, couchers or not)
     if (url.pathname.startsWith("/v1/me/")) {
       const r = await this.accounts.handle(req, url.pathname.slice("/v1/me".length), who);
+      // (an account deleted: its library and notification records go with it)
+      if (r?.ok && req.method === "DELETE" && url.pathname === "/v1/me/account") {
+        const x = await this.libIndex(who.id);
+        const keys = [...Object.keys(x.ids).map((id) => `lib:${who.id}:${id}`), `libx:${who.id}`, `push:${who.id}`, `bells:${who.id}`];
+        for (let i = 0; i < keys.length; i += 100) await this.storage.delete(keys.slice(i, i + 100));
+        this.libx.delete(who.id);
+      }
       if (r) return r;
     }
 
@@ -1711,6 +1888,7 @@ export class Crew {
         await this.touchPerson(who);
       }
       const w = b.watching && typeof b.watching === "object" ? b.watching : null;
+      if (w && this.members.get(id)?.watching?.metaId !== str(w.metaId, 100)) void this.sat(id, who.name, w).catch(() => {});
       this.members.set(id, {
         id,
         name: who.name,
@@ -1776,11 +1954,101 @@ export class Crew {
       };
       const cmds = prev?.cmds ?? [];
       mine.set(id, d);
+      // one place at a time: something starting here stops what your other devices play
+      // (so nobody joins you on a film you've left for another)
+      if (d.playing && (!prev?.playing || (prev.playing.videoId ?? prev.playing.metaId) !== (d.playing.videoId ?? d.playing.metaId))) {
+        for (const [k, v] of mine) {
+          if (k === id || !v.playing || Date.now() - v.at > 60_000) continue;
+          // (the same film on both for a moment is a hand-over, which stops the old one itself)
+          if (!v.cmds.some((c) => c.cmd === "stop" && Date.now() - c.at < 10_000)) v.cmds.push({ cmd: "stop", from: id, at: Date.now() });
+        }
+      }
       await this.livePlaying(who.id, id, d.name, d.kind, prev?.playing, d.playing).catch(() => {});
       // gone quiet for a minute: not online anymore
       for (const [k, v] of mine) if (Date.now() - v.at > 60_000) mine.delete(k);
       const devices = [...mine.values()].map((v) => ({ id: v.id, name: v.name, kind: v.kind, playing: v.playing, at: v.at, me: v.id === id }));
-      return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000) });
+      // (lib: the library's change count, so a device knows at once there's something to fetch)
+      return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000), lib: (await this.libIndex(who.id)).seq });
+    }
+    // where sources are handed out: a channel on the Discord server, for the people who are in it
+    if (req.method === "GET" && url.pathname === "/v1/me/sources-channel") {
+      const ch = await this.storage.get<string>("sources:channel");
+      if (!ch || !this.env.GUILD_ID || !/^\d+$/.test(who.id)) return json({ url: null, owner: await this.isOwner(who.id) });
+      return json({ url: (await this.inServer(who.id)) ? `https://discord.com/channels/${this.env.GUILD_ID}/${ch}` : null, owner: await this.isOwner(who.id) });
+    }
+    // the server's owner: put the "add to couch" button in a channel (the bot posts it), and make that the sources channel
+    if (req.method === "POST" && url.pathname === "/v1/me/sources-post") {
+      if (!(await this.isOwner(who.id))) return json({ error: "only the server's owner" }, 403);
+      const b: any = await req.json().catch(() => ({}));
+      const channel = typeof b.channel === "string" ? (b.channel.match(/(\d{15,22})\/?$/)?.[1] ?? "") : "";
+      const link = typeof b.link === "string" ? b.link.trim().replace(/^stremio:\/\//i, "https://") : "";
+      if (!channel) return json({ error: "paste the channel's link (or its id)" }, 400);
+      if (!/^https:\/\/[^\s]{8,3000}$/.test(link)) return json({ error: "that isn't a source link (it starts with https://)" }, 400);
+      const id = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => (x % 36).toString(36)).join("");
+      await this.storage.put(`src:${id}`, link);
+      const r = await fetch(`https://discord.com/api/channels/${channel}/messages`, {
+        method: "POST",
+        headers: { authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          embeds: [{
+            title: str(b.title, 100) ?? "Add the couch source",
+            description: str(b.words, 600) ?? "Tap the button on the phone or computer where couch is installed. couch opens and asks before it adds anything.",
+            color: 0x0b0b0c,
+            thumbnail: { url: "https://midnite.club/couch.png" },
+          }],
+          components: [{ type: 1, components: [{ type: 2, style: 5, label: "Add to couch", url: `https://midnite.club/add/${id}` }] }],
+        }),
+      });
+      if (!r.ok) {
+        await this.storage.delete(`src:${id}`);
+        const why: any = await r.json().catch(() => ({}));
+        return json({ error: r.status === 403 || r.status === 404 ? "the bot can't post in that channel (check it can see it and send messages there)" : `discord said no: ${why?.message ?? r.status}` }, 400);
+      }
+      await this.storage.put("sources:channel", channel);
+      return json({ ok: true, url: `https://discord.com/channels/${this.env.GUILD_ID}/${channel}` });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/me/lib") return this.libSync(who.id, await req.json().catch(() => ({})));
+    // notifications: this phone's token, which kinds are on, whose bells are on
+    if (url.pathname === "/v1/me/push") {
+      const p = (await this.storage.get<Pushes>(`push:${who.id}`)) ?? { tokens: [] };
+      if (req.method === "PUT") {
+        const b: any = await req.json().catch(() => ({}));
+        const tok = (x: unknown) => (typeof x === "string" && /^[0-9a-f]{32,200}$/i.test(x) ? x.toLowerCase() : undefined);
+        const t = tok(b.token);
+        if (t && !p.tokens.includes(t)) p.tokens = [...p.tokens, t].slice(-4);
+        const gone = tok(b.forget);
+        if (gone) p.tokens = p.tokens.filter((x) => x !== gone);
+        if (b.kinds && typeof b.kinds === "object") p.off = NOTE_KINDS.filter((k) => b.kinds[k] === false);
+        p.crew = !!who.crew;
+        await this.storage.put(`push:${who.id}`, p);
+        // (who a party open to the whole crew goes out to)
+        const all = (await this.storage.get<string[]>("pushers")) ?? [];
+        const want = !!who.crew && p.tokens.length > 0;
+        if (want !== all.includes(who.id)) await this.storage.put("pushers", want ? [...all, who.id].slice(-2000) : all.filter((x) => x !== who.id));
+      }
+      const bells: string[] = [];
+      for (const id of ((await this.storage.get<string[]>(`bells:${who.id}`)) ?? [])) bells.push(id);
+      return json({ kinds: Object.fromEntries(NOTE_KINDS.map((k) => [k, !p.off?.includes(k)])), bells, ready: pushReady(this.env) });
+    }
+    // a person's bell: tell me when they sit down to watch something (friends, or crew to crew)
+    if (req.method === "PUT" && url.pathname === "/v1/me/bell") {
+      const b: any = await req.json().catch(() => ({}));
+      const id = typeof b.id === "string" && /^[A-Za-z0-9-]{3,40}$/.test(b.id) && b.id !== who.id ? b.id : null;
+      if (!id) return json({ error: "who?" }, 400);
+      const on = b.on === true;
+      if (on) {
+        const crew = !!who.crew && !!((await this.storage.get<Record<string, Person>>("people")) ?? {})[id];
+        if (!crew && !(await this.accounts.friends(who.id, id))) return json({ error: "only for your friends" }, 403);
+      }
+      const mine = ((await this.storage.get<string[]>(`bells:${who.id}`)) ?? []).filter((x) => x !== id);
+      const theirs = ((await this.storage.get<string[]>(`bell:${id}`)) ?? []).filter((x) => x !== who.id);
+      if (on) {
+        if (mine.length >= 100) return json({ error: "that's a lot of bells" }, 400);
+        mine.push(id);
+        theirs.push(who.id);
+      }
+      await this.storage.put({ [`bells:${who.id}`]: mine, [`bell:${id}`]: theirs.slice(-500) });
+      return json({ ok: true, on });
     }
     // a phone's Live Activity push tokens (so the "playing on your PC" card keeps up with the app shut)
     if (req.method === "POST" && url.pathname === "/v1/me/live") {

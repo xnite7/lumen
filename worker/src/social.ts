@@ -87,7 +87,16 @@ export class Social {
     private isAdmin: (id: string) => Promise<boolean> = async () => false,
     /** end couch's access to an Apple sign-in */
     private revokeApple: (token: string) => Promise<boolean> = async () => false,
+    /** a notification for someone's phone (friend requests) */
+    private tell: (to: string, kind: "friends", title: string, body: string) => void = () => {},
+    /** someone (not in the crew) sat down to watch something new */
+    private started: (id: string, name: string, w: Record<string, unknown>) => void = () => {},
   ) {}
+
+  /** are these two friends? (who may ask to be told when the other watches) */
+  async friends(a: string, b: string): Promise<boolean> {
+    return (await this.edges(a)).friends.includes(b);
+  }
 
   private acct = (id: string) => this.storage.get<Account>(`acct:${id}`);
   private async edges(id: string): Promise<Edges> {
@@ -451,6 +460,7 @@ export class Social {
       if (!w) this.on.delete(who.id);
       else {
         if (!this.on.has(who.id) && this.on.size >= 5000) return j({ ok: false });
+        if (this.on.get(who.id)?.watching?.metaId !== s(w.metaId, 100)) this.started(who.id, who.name, w);
         this.on.set(who.id, {
           watching: { title: s(w.title, 200), year: typeof w.year === "number" ? w.year : undefined, poster: s(w.poster, 500), background: s(w.background, 500), episode: s(w.episode, 200), metaId: s(w.metaId, 100), type: s(w.type, 20) },
           paused: !!b.paused,
@@ -510,6 +520,7 @@ export class Social {
         e.friends.push(t.id);
         o.friends.push(who.id);
         await this.storage.put({ [`fr:${who.id}`]: e, [`fr:${t.id}`]: o, [`acct:${who.id}`]: mine });
+        this.tell(t.id, "friends", mine.name, "is your friend on couch now");
         return j({ ok: true, friends: true });
       }
       if (e.out.includes(t.id)) return j({ ok: true });
@@ -518,6 +529,7 @@ export class Social {
       e.out.push(t.id);
       o.in.push(who.id);
       await this.storage.put({ [`fr:${who.id}`]: e, [`fr:${t.id}`]: o, [`acct:${who.id}`]: mine });
+      this.tell(t.id, "friends", mine.name, "wants to be friends on couch");
       return j({ ok: true });
     }
 
@@ -532,7 +544,9 @@ export class Social {
       o.out = o.out.filter((x) => x !== who.id);
       if (!e.friends.includes(t.id)) e.friends.push(t.id);
       if (!o.friends.includes(who.id)) o.friends.push(who.id);
-      await this.storage.put({ [`fr:${who.id}`]: e, [`fr:${t.id}`]: o, [`acct:${who.id}`]: await me() });
+      const mine = await me();
+      await this.storage.put({ [`fr:${who.id}`]: e, [`fr:${t.id}`]: o, [`acct:${who.id}`]: mine });
+      this.tell(t.id, "friends", mine.name, "accepted your friend request");
       return j({ ok: true });
     }
 
