@@ -6,12 +6,28 @@ const API = "https://api.themoviedb.org/3";
 const KEEP = 7 * 24 * 3600_000;
 
 type Part = { id: string; type: "movie"; name: string; poster?: string; releaseInfo?: string };
-export type Extras = { tagline?: string; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
+export type Extras = { tagline?: string; age?: string; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
+
+// How old you should be, the short way ("16+"), from the US rating.
+const AGES: Record<string, string> = {
+  G: "All", "TV-G": "All", "TV-Y": "All", PG: "7+", "TV-PG": "7+", "TV-Y7": "7+", "PG-13": "13+", "TV-14": "13+", R: "16+", "NC-17": "18+", "TV-MA": "18+",
+};
+function age(kind: string, full: any): string | undefined {
+  let cert = "";
+  if (kind === "tv") {
+    const all: any[] = full.content_ratings?.results ?? [];
+    cert = String((all.find((r) => r?.iso_3166_1 === "US") ?? all[0])?.rating ?? "");
+  } else {
+    const us: any[] = (full.release_dates?.results ?? []).find((r: any) => r?.iso_3166_1 === "US")?.release_dates ?? [];
+    cert = String(us.map((d) => d?.certification).find((c) => c) ?? "");
+  }
+  return AGES[cert.trim().toUpperCase()];
+}
 
 export async function extras(storage: DurableObjectStorage, key: string | undefined, type: string, id: string): Promise<Extras> {
   const none: Extras = { mood: [], at: 0 };
   if (!key || !/^tt\d{5,10}$/.test(id)) return none;
-  const k = `ex2:${id}`;
+  const k = `ex3:${id}`;
   const have = await storage.get<Extras>(k);
   if (have && Date.now() - have.at < KEEP) return have;
   const get = async (path: string, params = ""): Promise<any | null> => {
@@ -29,12 +45,13 @@ export async function extras(storage: DurableObjectStorage, key: string | undefi
   const kind = hit && found.tv_results?.includes(hit) ? "tv" : "movie";
   let out: Extras = { mood: [], at: Date.now() };
   if (hit && typeof hit.id === "number") {
-    const full = await get(`/${kind}/${hit.id}`, "&append_to_response=keywords");
+    const full = await get(`/${kind}/${hit.id}`, `&append_to_response=keywords,${kind === "tv" ? "content_ratings" : "release_dates"}`);
     if (!full) return have ?? none;
     const words: any[] = (kind === "tv" ? full.keywords?.results : full.keywords?.keywords) ?? [];
     const tagline = typeof full.tagline === "string" ? full.tagline.trim().slice(0, 200) : "";
     out = {
       tagline: tagline || undefined,
+      age: age(kind, full),
       mood: words.map((w) => String(w?.name ?? "").trim().slice(0, 40)).filter(Boolean).slice(0, 12),
       at: Date.now(),
     };

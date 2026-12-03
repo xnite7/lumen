@@ -89,7 +89,12 @@ export class Rows {
     const have = ((await this.storage.get<List[]>(k)) ?? []).filter((l) => l && Array.isArray(l.items));
     const by = new Map(have.map((l) => [l.key, l]));
     const want: { key: string; title: string; kind: List["kind"]; service?: string; get: () => Promise<Raw[] | null> }[] = [
-      { key: "trend", title: "Trending This Week", kind: "row", get: async () => { const v = await this.tmdb("/trending/all/week"); return v && this.raw(v); } },
+      { key: "trend", title: "Trending This Week", kind: "row", get: async () => {
+        const v = await this.tmdb("/trending/all/week");
+        // (only what's out: a film everyone's talking about that hasn't opened yet can't be watched)
+        const now = new Date().toISOString().slice(0, 10);
+        return v && this.raw({ results: (v.results ?? []).filter((x: any) => { const d = String(x.release_date ?? x.first_air_date ?? ""); return d && d <= now; }) });
+      } },
       { key: "topm", title: `Top 10 Movies in ${region}`, kind: "top10", get: async () => { const v = await this.tmdb("/movie/popular", `&region=${cc}`); return v && this.raw(v, "movie").slice(0, 10); } },
       { key: "tops", title: `Top 10 Series in ${region}`, kind: "top10", get: async () => {
         const v = await this.tmdb("/discover/tv", `&watch_region=${cc}&with_watch_monetization_types=flatrate&sort_by=popularity.desc`);

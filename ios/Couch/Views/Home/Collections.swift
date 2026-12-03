@@ -9,86 +9,158 @@
 // Home, and from a "Collection" card at the head of a row.
 
 import SwiftUI
+import UIKit
 
 /// The preview row.
 struct PreviewRow: View {
     let title: String
     let items: [MetaPreview]
-    @State private var pick: String?
+    /// the card in the white frame (the row's scroll position): it's the one on the screen
+    @State private var at: String?
     @State private var inView = false
+    /// what's under each title's name: "Thriller • 8 Episodes • 16+"
+    @State private var facts: [String: String] = [:]
+    @State private var sound = ClipSound.shared
     @Environment(\.horizontalSizeClass) private var size
 
-    private var current: MetaPreview? { items.first { $0.id == pick } ?? items.first }
+    private var current: MetaPreview? { items.first { $0.id == at } ?? items.first }
+    private var cardW: CGFloat { size == .regular ? 240 : 176 }
+    private var cardH: CGFloat { cardW * 9 / 16 }
+
+    /// to the next (or the one before), as a swipe on the screen asks
+    private func step(_ by: Int) {
+        guard let m = current, let i = items.firstIndex(of: m), items.indices.contains(i + by) else { return }
+        withAnimation(.snappy) { at = items[i + by].id }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.rowTitle).padding(.horizontal, Theme.pad)
+            Text(title).font(.rowTitle).padding(.horizontal, Theme.row)
             if let m = current {
                 // the screen: a scene from the picked title (its artwork until it starts)
                 Color.black
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { ClipBackdrop(meta: m, active: inView).id(m.id) }
                     .clipped()
-                    .overlay(alignment: .bottomTrailing) { ClipSoundButton(always: true).padding(10) }
-                    .onScrollVisibilityChange(threshold: 0.7) { inView = $0 }
-                NavigationLink(value: m) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text(m.name).font(.title3.weight(.bold)).lineLimit(1)
-                            Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.dim)
+                    .overlay(alignment: .bottomTrailing) {
+                        // the speaker once a scene is playing; how long is left of it, under that
+                        VStack(alignment: .trailing, spacing: 6) {
+                            ClipSoundButton(compact: true)
+                            if let left = sound.left, sound.live > 0 {
+                                Text("\(Int(left) / 60):\(String(format: "%02d", Int(left) % 60))")
+                                    .font(.caption2.weight(.semibold)).monospacedDigit()
+                                    .padding(.horizontal, 8).frame(height: 22)
+                                    .glass(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .contentTransition(.numericText())
+                            }
                         }
-                        Text(([m.type == .movie ? "Movie" : "Series", m.year].filter { !$0.isEmpty } + (m.genres ?? []).prefix(2)).joined(separator: "  •  "))
-                            .font(.subheadline.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                        .padding(10)
+                        .animation(.easeOut(duration: 0.25), value: sound.live > 0)
                     }
-                    .padding(.horizontal, Theme.pad)
+                    .contentShape(Rectangle())
+                    // a tap opens the title; a swipe goes to the next or the one before
+                    .onTapGesture { Router.shared.open(m) }
+                    .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { v in
+                        guard abs(v.translation.width) > 50, abs(v.translation.width) > abs(v.translation.height) * 1.4 else { return }
+                        step(v.translation.width < 0 ? 1 : -1)
+                    })
+                    .onScrollVisibilityChange(threshold: 0.7) { inView = $0 }
+                    .accessibilityLabel("Preview of \(m.name)")
+                    .accessibilityAddTraits(.isButton)
+                NavigationLink(value: m) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(m.name).font(.subheadline.weight(.bold)).lineLimit(1)
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .regular)).foregroundStyle(Theme.dim)
+                        }
+                        Text(facts[m.id] ?? (m.genres?.first ?? (m.type == .movie ? "Movie" : "Series")))
+                            .font(.caption.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                            .contentTransition(.opacity)
+                    }
+                    .padding(.horizontal, Theme.row)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .task(id: m.id) { await learn(m) }
             }
+            // the cards slide under a white frame that stays put: whichever is in it is on the screen
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 10) {
+                LazyHStack(spacing: 6) {
                     ForEach(items) { m in
-                        let on = m.id == current?.id
-                        let w: CGFloat = size == .regular ? 240 : 176
                         Button {
-                            // picked already: on to its page; else it takes the screen
-                            if on { Router.shared.home.append(m) } else { withAnimation(.snappy) { pick = m.id } }
+                            // in the frame already: on to its page; else it slides into the frame
+                            if m.id == current?.id { Router.shared.open(m) } else { withAnimation(.snappy) { at = m.id } }
                         } label: {
                             ZStack(alignment: .bottom) {
-                                Color.clear.frame(width: w, height: w * 9 / 16)
+                                Color.clear.frame(width: cardW, height: cardH)
                                     .overlay { Art(url: m.backdropURL, fallback: m.posterURL) }
                                     .clipped()
                                     .footBlur(0.5, darken: 0.4)
-                                SmallLogo(meta: m, maxWidth: w * 0.6, maxHeight: 30).padding(.bottom, 8)
+                                SmallLogo(meta: m, maxWidth: cardW * 0.6, maxHeight: 30).padding(.bottom, 8)
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius + 2, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius + 2, style: .continuous).strokeBorder(.white.opacity(on ? 1 : 0), lineWidth: 2.5))
-                            .padding(2)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                         }
                         .buttonStyle(PressScale())
                         .contextMenu { TitleMenu(meta: m) }
                         .accessibilityLabel(m.name)
-                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityAddTraits(m.id == current?.id ? .isSelected : [])
                     }
                 }
-                .padding(.horizontal, Theme.pad - 2)
                 .scrollTargetLayout()
             }
+            // (room after the last card, so it too can slide all the way into the frame)
+            .contentMargins(.leading, Theme.row, for: .scrollContent)
+            .contentMargins(.trailing, max(Theme.row, UIScreen.main.bounds.width - cardW - Theme.row), for: .scrollContent)
             .scrollTargetBehavior(.viewAligned)
-            .scrollClipDisabled()
-            .sensoryFeedback(.selection, trigger: pick)
+            .scrollPosition(id: $at, anchor: .leading)
+            .frame(height: cardH)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: Theme.posterRadius + 2, style: .continuous)
+                    .strokeBorder(.white, lineWidth: 2.5)
+                    .frame(width: cardW + 4, height: cardH + 4)
+                    .padding(.leading, Theme.row - 2)
+                    .allowsHitTesting(false)
+            }
+            .sensoryFeedback(.selection, trigger: at)
         }
         // not every title has a scene to play: start on the first of the leading few that does
         .task(id: items.first?.id) {
-            guard pick == nil else { return }
+            guard at == nil else { return }
             for m in items.prefix(4) {
                 if await Clips.shared.url(for: m) != nil {
-                    if pick == nil, m.id != items.first?.id { pick = m.id }
+                    if at == nil, m.id != items.first?.id { at = m.id }
                     return
                 }
             }
         }
+    }
+
+    /// What goes under a title's name: its first genre, how much of it there is
+    /// (episodes for one season, seasons for more, a film's length), and how old you should be.
+    private func learn(_ m: MetaPreview) async {
+        guard facts[m.id] == nil else { return }
+        var parts: [String] = []
+        let d = try? await Cinemeta.shared.meta(m.type, m.id)
+        if let g = (d?.genres ?? m.genres)?.first { parts.append(g) }
+        if let d {
+            if m.type == .series {
+                let seasons = d.seasons.filter { $0 > 0 }
+                if seasons.count > 1 {
+                    parts.append("\(seasons.count) Seasons")
+                } else if let s = seasons.first {
+                    let n = d.episodes(s).count
+                    if n > 0 { parts.append(n == 1 ? "1 Episode" : "\(n) Episodes") }
+                }
+            } else if let n = (d.runtime ?? "").split(whereSeparator: { !$0.isNumber }).first.flatMap({ Int($0) }), n > 0 {
+                parts.append(n >= 60 ? "\(n / 60)h \(n % 60)m" : "\(n)m")
+            }
+        }
+        if m.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(m.id)&type=\(m.type.rawValue)"),
+           let x = try? await Net.json(u, as: DetailView.Extras.self), let age = x.age {
+            parts.append(age)
+        }
+        if !parts.isEmpty { withAnimation(.easeOut(duration: 0.2)) { facts[m.id] = parts.joined(separator: "  •  ") } }
     }
 }
 

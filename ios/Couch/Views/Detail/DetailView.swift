@@ -24,6 +24,8 @@ struct DetailView: View {
     struct Extras: Decodable {
         struct Collection: Decodable { let name: String; let items: [MetaPreview] }
         let tagline: String?
+        /// how old you should be ("16+")
+        var age: String?
         let mood: [String]?
         let collection: Collection?
     }

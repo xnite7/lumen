@@ -35,21 +35,26 @@ struct WideCard: View {
     }
 }
 
-/// A tall card (1:2), for a row that should stand out: the poster, cropped tall.
+/// A tall card (1:2), for a row that should stand out: the title's artwork
+/// cropped tall, with its logo at the foot.
 struct TallCard: View {
     let meta: MetaPreview
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.zoomSpace) private var zoom
 
     var body: some View {
-        let w: CGFloat = size == .regular ? 200 : 156
+        let w: CGFloat = size == .regular ? 210 : 162
         NavigationLink(value: meta) {
             ZStack(alignment: .bottom) {
                 Color.clear
                     .frame(width: w, height: w * 2)
-                    .overlay { Art(url: meta.posterURL, px: 700) }
+                    .overlay { Art(url: meta.backdropURL, fallback: meta.posterURL, px: 1400) }
                     .clipped()
+                LinearGradient(stops: [.init(color: .clear, location: 0.55), .init(color: .black.opacity(0.75), location: 1)], startPoint: .top, endPoint: .bottom)
+                SmallLogo(meta: meta, maxWidth: w * 0.78, maxHeight: 64)
+                    .padding(.bottom, 16)
             }
+            .frame(width: w, height: w * 2)
             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             .zoomSource(meta.id, in: zoom)
             .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))

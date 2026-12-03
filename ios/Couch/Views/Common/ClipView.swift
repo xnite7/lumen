@@ -15,19 +15,23 @@ final class ClipSound {
     /// the one clip that may play: the last one to come on screen. Any other
     /// (the page underneath, another tab) holds still, so two never play at once.
     var owner: UUID?
+    /// seconds left of the clip that's playing (nil: none is)
+    var left: Double?
 }
 
 /// The speaker on a clip: sound on or off, for every clip until you change it.
 struct ClipSoundButton: View {
     @State private var sound = ClipSound.shared
     var always = false
+    /// a smaller one, for the corner of a preview
+    var compact = false
 
     var body: some View {
         if always || sound.live > 0 {
             Button { sound.on.toggle() } label: {
                 Image(systemName: sound.on ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 36, height: 36)
+                    .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                    .frame(width: compact ? 28 : 36, height: compact ? 28 : 36)
                     .glass(Circle())
                     .contentTransition(.symbolEffect(.replace))
             }
@@ -57,7 +61,7 @@ struct ClipBackdrop: View {
         ZStack {
             Art(url: meta.backdropURL, fallback: meta.posterURL, px: 1400)
             if let url {
-                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on)
+                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on, left: { if on { sound.left = $0 } })
                     .opacity(playing ? 1 : 0)
                     .animation(.easeInOut(duration: 0.8), value: playing)
             }
@@ -73,11 +77,12 @@ struct ClipBackdrop: View {
             guard now != counted else { return }
             counted = now
             sound.live += now ? 1 : -1
+            if !now { sound.left = nil }
         }
         .onDisappear {
             shown = false
             if sound.owner == me { sound.owner = nil }
-            if counted { counted = false; sound.live -= 1 }
+            if counted { counted = false; sound.live -= 1; sound.left = nil }
         }
         .task(id: meta.id) {
             playing = false
@@ -98,22 +103,27 @@ struct LoopingVideo: UIViewRepresentable {
     var muted = true
     /// fill the frame (cropping), or show the whole picture
     var fill = true
+    /// told how many seconds of the clip are left, as it plays
+    var left: ((Double) -> Void)? = nil
 
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
         v.onPlaying = { playing = $0 }
+        v.onLeft = left
         v.load(url)
         return v
     }
 
     func updateUIView(_ v: PlayerView, context: Context) {
         if v.url != url { v.load(url) }
+        v.onLeft = left
         v.player.isMuted = muted || !active
         (v.layer as? AVPlayerLayer)?.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         active ? v.player.play() : v.player.pause()
     }
 
     static func dismantleUIView(_ v: PlayerView, coordinator: ()) {
+        v.stopTicker()
         v.player.pause()
         v.player.removeAllItems()
     }
@@ -124,6 +134,8 @@ struct LoopingVideo: UIViewRepresentable {
         var looper: AVPlayerLooper?
         var url: URL?
         var onPlaying: ((Bool) -> Void)?
+        var onLeft: ((Double) -> Void)?
+        private var ticker: Any?
         private var watch: NSKeyValueObservation?
 
         override init(frame: CGRect) {
@@ -139,7 +151,15 @@ struct LoopingVideo: UIViewRepresentable {
                 let on = p.timeControlStatus == .playing
                 DispatchQueue.main.async { self?.onPlaying?(on) }
             }
+            ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
+                let now = t.seconds
+                MainActor.assumeIsolated {
+                    guard let self, let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 else { return }
+                    self.onLeft?(max(0, d - now))
+                }
+            }
         }
+        func stopTicker() { if let ticker { player.removeTimeObserver(ticker) }; ticker = nil }
         required init?(coder: NSCoder) { fatalError() }
 
         func load(_ u: URL) {

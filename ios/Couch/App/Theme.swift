@@ -18,7 +18,7 @@ enum Theme {
 extension Font {
     static let billboardTitle = Font.system(size: 34, weight: .heavy, design: .default)
     // text styles, so everything follows the reader's text size (Dynamic Type)
-    static let rowTitle = Font.system(size: 19, weight: .semibold)
+    static let rowTitle = Font.system(size: 17, weight: .bold)
     static let meta = Font.footnote.weight(.medium)
 }
 
