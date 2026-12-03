@@ -218,7 +218,7 @@ struct ClipCard: View {
                 Color.clear.frame(width: 210, height: 118)
                     .overlay { Art(url: clip.meta.backdropURL, fallback: clip.meta.posterURL) }
                     .clipped()
-                    .footBlur(0.45, darken: 0.35)
+                    .footBlur(0.3, darken: 0.2)
                 SmallLogo(meta: clip.meta, maxWidth: 92, maxHeight: 32, onArt: true).padding(9)
                 Label("\(clip.length)s", systemImage: "scissors")
                     .font(.caption2.weight(.bold))
@@ -262,7 +262,7 @@ struct RecentCard: View {
                     Color.clear.frame(width: 224, height: 124)
                         .overlay { CleanArt(meta: meta) }
                         .clipped()
-                        .footBlur(0.45, darken: 0.35)
+                        .footBlur(0.3, darken: 0.2)
                     SmallLogo(meta: meta, maxWidth: 104, maxHeight: 34, onArt: true).padding(9)
                 }
                 // (not finished: how far in, and how much is left)

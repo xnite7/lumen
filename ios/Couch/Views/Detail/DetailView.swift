@@ -95,7 +95,7 @@ struct DetailView: View {
                     let w = v.translation.width, h = v.translation.height
                     if abs(w) + abs(h) < 30 { pullFromTop = atTop }
                     // (as soon as it's clearly a "back": no waiting for the finger to lift, or for the page to settle in)
-                    let edge = v.startLocation.x < 40 && w > 56 && abs(h) < w
+                    let edge = v.startLocation.x < 64 && w > 44 && abs(h) < w * 0.8
                     let down = pullFromTop && h > 90 && abs(w) < h * 0.6
                     if edge || down { leave() }
                 }
@@ -103,11 +103,11 @@ struct DetailView: View {
         )
         .blur(radius: haze)
         .onAppear {
-            depth?.pulse += 1; Router.shared.titleOpened()
+            Router.shared.titleOpened()
             guard level == 0 else { return }
             level = Router.shared.level
-            haze = 18
-            withAnimation(.easeOut(duration: 0.48)) { haze = 0 }
+            haze = 12
+            withAnimation(.easeOut(duration: 0.34)) { haze = 0 }
         }
         .onChange(of: isPresented) { _, on in
             if !on { withAnimation(.easeIn(duration: 0.3)) { haze = 16 } }

@@ -204,7 +204,7 @@ struct HomeView: View {
                         let t = themed[n]
                         let items = t.1.filter(matches)
                         if items.count >= 4 {
-                            Shelf(title: t.0.title, symbol: t.0.symbol, tint: t.0.tint) {
+                            Shelf(title: t.0.title, symbol: t.0.symbol, tint: t.0.tint, snap: n != 2) {
                                 // (one of them tall, for a change of pace; never right beside another row that stands out)
                                 ForEach(items) { m in if n == 2 { TallCard(meta: m) } else { PosterCard(meta: m) } }
                             }
@@ -283,7 +283,8 @@ struct HomeView: View {
             .background {
                 // (a deep blur with no grey in it; only a little dark so the white words read)
                 ClearBlur(radius: 30)
-                    .overlay(Color.black.opacity(0.22))
+                    // (a little light in it, so the bar stands off the page)
+                    .overlay(Color.white.opacity(0.07))
                     .ignoresSafeArea(edges: .top)
                     .opacity(under && !floating ? 1 : 0)
                     .animation(.easeInOut(duration: 0.25), value: under)
@@ -329,22 +330,22 @@ struct HomeView: View {
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                     }
                     .font(.system(size: 15, weight: .semibold))
-                    .padding(.horizontal, 16).frame(height: 40)
+                    .padding(.horizontal, 16).frame(height: 44)
                     .foregroundStyle(.white)
                     .glass(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
             .padding(.horizontal, 12)
         }
-        .frame(height: 40)
-        .padding(.top, 6).padding(.bottom, 14)
+        .frame(height: 44)
+        .padding(.top, 0).padding(.bottom, 12)
         // (pulling down for Search: they make way)
         .opacity(1 - min(1, Double(pull / searchAt) * 2.2))
     }
 
     private func chip(_ text: String, on: Bool) -> some View {
         Text(text).font(.system(size: 15, weight: .semibold))
-            .padding(.horizontal, 16).frame(height: 40)
+            .padding(.horizontal, 16).frame(height: 44)
             .foregroundStyle(on ? Color.black : Color.white)
             // (glass: the page bends and shines through it; the one that's on is glass lit white)
             .glass(RoundedRectangle(cornerRadius: 10, style: .continuous), tint: on ? Color.white.opacity(0.92) : nil)
@@ -444,9 +445,9 @@ struct HomeView: View {
                 .padding(.trailing, open ? 16 : 12)
             }
             .foregroundStyle(.white)
-            .padding(.top, open ? 10 : 6)
+            .padding(.top, open ? 3 : 1)
         }
-        .frame(height: open ? 70 : 58)
+        .frame(height: open ? 58 : 50)
         // (the strip takes every tap on it, so nothing behind the bar can be pressed through it)
         .contentShape(Rectangle())
         .onTapGesture {}

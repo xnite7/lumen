@@ -13,6 +13,7 @@ struct EpisodesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 0) {
             Menu {
                 Picker("Season", selection: $season) {
                     ForEach(meta.seasons, id: \.self) { s in
@@ -25,6 +26,21 @@ struct EpisodesSection: View {
                     Image(systemName: "chevron.down").font(.system(size: 13, weight: .bold))
                 }
                 .foregroundStyle(.white)
+            }
+            // the whole season, watched (or not) in one go
+            let seen = lib.seasonWatched(meta, season)
+            Spacer(minLength: 8)
+            Button {
+                withAnimation(.snappy) { lib.setSeasonWatched(meta, season, !seen) }
+                HUD.show(seen ? "eye.slash" : "checkmark.circle.fill", seen ? "Season marked unwatched" : "Season marked watched")
+            } label: {
+                Label(seen ? "Watched" : "Mark season watched", systemImage: seen ? "checkmark.circle.fill" : "checkmark.circle")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 11).frame(height: 32)
+                    .glass(Capsule())
+            }
+            .buttonStyle(PressScale())
+            .foregroundStyle(seen ? Theme.dim : .white)
             }
             .padding(.horizontal, Theme.pad)
 
@@ -78,7 +94,19 @@ struct EpisodesSection: View {
                         Text(when(e)).font(.caption).foregroundStyle(Theme.faint)
                     }
                     Spacer(minLength: 0)
-                    if lib.isWatched(e.id) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.dim) }
+                    if lib.isWatched(e.id) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.dim)
+                    } else if let p = lib.resume(meta.id), p.videoId == e.id, p.fraction > 0.01 {
+                        // in the middle of it: call it finished
+                        Image(systemName: "checkmark.circle").font(.system(size: 20)).foregroundStyle(.white)
+                            .frame(width: 40, height: 44).contentShape(Rectangle())
+                            .onTapGesture {
+                                withAnimation(.snappy) { lib.finish(meta.id) }
+                                HUD.show("checkmark.circle.fill", "Episode marked finished")
+                            }
+                            .accessibilityLabel("Mark as finished")
+                            .accessibilityAddTraits(.isButton)
+                    }
                 }
                 if let a = e.about, !a.isEmpty {
                     Text(a).font(.footnote).foregroundStyle(Theme.dim).lineLimit(3)
@@ -111,7 +139,9 @@ struct EpisodesSection: View {
     @ViewBuilder
     private func menu(_ e: Episode) -> some View {
         Button { pickStream(e) } label: { Label("Choose stream", systemImage: "list.bullet") }
-        if lib.isWatched(e.id) {
+        if let p = lib.resume(meta.id), p.videoId == e.id, !lib.isWatched(e.id) {
+            Button { lib.finish(meta.id) } label: { Label("Mark as finished", systemImage: "checkmark.circle") }
+        } else if lib.isWatched(e.id) {
             Button { lib.markWatched(e.id, false) } label: { Label("Mark as unwatched", systemImage: "eye.slash") }
         } else {
             Button { lib.markWatched(e.id, true) } label: { Label("Mark as watched", systemImage: "checkmark") }

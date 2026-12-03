@@ -11,10 +11,12 @@ struct Shelf<Content: View>: View {
     /// an SF Symbol before the name, for the rows that have a character of their own
     var symbol: String? = nil
     var tint: Color = .white
+    /// the row stops on a card's edge (off for the tall ones: they glide)
+    var snap = true
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 7) {
             if !title.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     // (always white, whatever tint was asked for)
@@ -30,9 +32,17 @@ struct Shelf<Content: View>: View {
                     .padding(.horizontal, Theme.row)
                     .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned)
+            .modifier(Glide(snap: snap))
             .scrollClipDisabled()
         }
+    }
+}
+
+/// Stops on a card's edge, or wherever it comes to rest.
+private struct Glide: ViewModifier {
+    let snap: Bool
+    func body(content: Content) -> some View {
+        if snap { content.scrollTargetBehavior(.viewAligned) } else { content }
     }
 }
 
@@ -93,6 +103,12 @@ struct TitleMenu: View {
             }
             Button { Router.shared.newListFor = meta } label: { Label("New list…", systemImage: "plus") }
         } label: { Label("Add to a list", systemImage: lib.inList(meta.id) ? "bookmark.fill" : "bookmark") }
+        if let p = lib.resume(meta.id), !p.finished, p.fraction > 0.01 {
+            Button {
+                lib.finish(meta.id)
+                HUD.show("checkmark.circle.fill", p.season != nil ? "Episode marked finished" : "\(meta.name) marked finished")
+            } label: { Label("Mark as finished", systemImage: "checkmark.circle") }
+        }
         if meta.type == .movie {
             Button {
                 let was = lib.isWatched(meta.id)

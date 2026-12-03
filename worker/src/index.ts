@@ -829,6 +829,8 @@ async function clipStatus(env: Env, imdb: string, tryDownload = false, req?: Req
     error: r.error,
     clips: r.clips.length,
     fields: c ? Object.keys(c).sort() : [],
+    // (what a clip's subtitles look like, so previews can show them)
+    subsLooksLike: c ? { type: Array.isArray(c.subtitles) ? "array" : typeof c.subtitles, sample: JSON.stringify(c.subtitles ?? null).slice(0, 400), langs: c.sub_langs } : null,
     downloadLooksLike: c?.download ? (/^https?:/.test(String(c.download)) ? "url" : "key") : "none",
     sample: c ? { slug: c.slug, duration: c.duration, views: c.views, imdb: c.imdb, movie: c.movie_title, year: c.movie_year } : null,
     download,

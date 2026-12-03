@@ -83,7 +83,7 @@ struct TallCard: View {
 
     var body: some View {
         let w: CGFloat = size == .regular ? 210 : 162
-        NavigationLink(value: meta) {
+        Button { Router.shared.open(meta) } label: {
             ZStack(alignment: .bottom) {
                 Color.clear
                     .frame(width: w, height: w * 2)
@@ -97,10 +97,10 @@ struct TallCard: View {
             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             .zoomSource(meta.id, in: zoom)
             .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
-            .contextMenu { TitleMenu(meta: meta) }
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
+        .contextMenu { TitleMenu(meta: meta) }
         .accessibilityLabel(meta.name)
     }
 }

@@ -39,7 +39,7 @@ struct PreviewRow: View {
     @State private var pageW: CGFloat = UIScreen.main.bounds.width
     @Environment(\.horizontalSizeClass) private var size
     private var current: MetaPreview? { items.first { $0.id == at } ?? items.first }
-    private var cardW: CGFloat { size == .regular ? 240 : 176 }
+    private var cardW: CGFloat { size == .regular ? 216 : 154 }
     private var cardH: CGFloat { cardW * 9 / 16 }
 
     private var step: CGFloat { cardW + 6 }
@@ -63,8 +63,8 @@ struct PreviewRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.rowTitle).padding(.horizontal, Theme.row)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.rowTitle).padding(.horizontal, Theme.row).padding(.bottom, -1)
             if let m = current {
                 // the screen: one page a title, a scene playing on the one that's in front (artwork on the rest).
                 // it's a strip like any other: slide it and the next title's picture comes in beside this one
@@ -123,10 +123,10 @@ struct PreviewRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(m.name).font(.subheadline.weight(.bold)).lineLimit(1)
-                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .regular)).foregroundStyle(Theme.dim)
+                            Image(systemName: "chevron.right").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.dim)
                         }
                         Text(facts[m.id] ?? (m.genres?.first ?? (m.type == .movie ? "Movie" : "Series")))
-                            .font(.caption.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.dim).lineLimit(1)
                             .contentTransition(.opacity)
                     }
                     .padding(.horizontal, Theme.row)
@@ -134,6 +134,7 @@ struct PreviewRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.top, -3)
                 .task(id: m.id) { await learn(m) }
             }
             // the cards slide under a white frame that stays put: whichever is in it is on the screen

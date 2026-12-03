@@ -203,6 +203,7 @@ private struct Bubbles: View {
     private var dy: CGFloat { size * 0.92 }
     /// a finger is pushing the sheet (so letting go isn't a tap on whatever is under it)
     @State private var moving = false
+    @State private var centre = ""
 
     /// columns in one turn of the sheet (as near to square as the count allows)
     private var per: Int { max(2, Int(Double(items.count).squareRoot().rounded(.up))) }
@@ -267,6 +268,7 @@ private struct Bubbles: View {
                                 vx *= slow
                                 vy *= slow
                             }
+                            if !Task.isCancelled { settle(g.size) }
                         }
                     }
             )
@@ -282,6 +284,11 @@ private struct Bubbles: View {
                 .padding(.trailing, Theme.pad).padding(.top, 4)
                 .accessibilityLabel("Endless")
             }
+            .onChange(of: at) { _, _ in
+                let c = cell()
+                if c != centre { centre = c }
+            }
+            .sensoryFeedback(.selection, trigger: centre)
             .onChange(of: endless) { _, _ in
                 glide?.cancel()
                 at = centred()
@@ -298,7 +305,9 @@ private struct Bubbles: View {
     /// One bubble, through the lens: big in the middle, smaller and drawn inward toward the edges.
     private func bubble(_ m: MetaPreview, fx: CGFloat, fy: CGFloat, reach: CGFloat, mid: CGPoint) -> some View {
         let d: CGFloat = min(1.25, hypot(fx, fy) / reach)
-        let scale: CGFloat = max(0.2, 1.0 - 0.8 * d * d)
+        // (the one in the middle stands out from its neighbours)
+        let near: CGFloat = max(0, 1 - hypot(fx, fy) / (dx * 0.85))
+        let scale: CGFloat = max(0.2, 1.0 - 0.8 * d * d) * (1 + 0.3 * near * near * (3 - 2 * near))
         let squeeze: CGFloat = 1 - 0.24 * d * d
         let fade: Double = Double(min(1, 0.25 + scale))
         return Art(url: m.posterURL, px: 320).frame(width: size, height: size).clipShape(Circle())
@@ -313,6 +322,22 @@ private struct Bubbles: View {
             .opacity(fade)
             .position(x: mid.x + fx * squeeze, y: mid.y + fy * squeeze)
             .zIndex(Double(scale))
+    }
+
+    /// which bubble is nearest the middle: "column,row"
+    private func cell() -> String {
+        let r = Int((-at.height / dy).rounded())
+        let c = Int(((-at.width - (r.isMultiple(of: 2) ? 0 : dx / 2)) / dx).rounded())
+        return "\(c),\(r)"
+    }
+    /// the sheet comes to rest with a bubble dead centre (a little snap)
+    private func settle(_ screen: CGSize) {
+        let r = (-at.height / dy).rounded()
+        let off: CGFloat = Int(r).isMultiple(of: 2) ? 0 : dx / 2
+        let c = ((-at.width - off) / dx).rounded()
+        let to = hold(CGSize(width: -(c * dx + off), height: -r * dy), screen)
+        withAnimation(.spring(duration: 0.38, bounce: 0.35)) { at = to }
+        from = to
     }
 
     /// the middle of the sheet in the middle of the screen

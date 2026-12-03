@@ -492,65 +492,113 @@ private struct WithCouchBar: ViewModifier {
 }
 
 /// couch's tab bar: a dark pane of glass with the light of the page caught along its top edge.
+/// Tap a tab, or press and slide along the bar: the lit pill follows your thumb.
 struct CouchTabBar: View {
     let face: UIImage?
     @State private var router = Router.shared
+    @State private var width: CGFloat = 0
+    /// a finger is on the bar
+    @State private var pressing = false
+    /// the tab the press began on, and whether it has slid off it since
+    @State private var began: AppTab?
+    @State private var slid = false
+    @Namespace private var pill
 
-    private func item(_ tab: AppTab, _ name: String, _ symbol: String, picture: UIImage? = nil) -> some View {
-        let on = router.tab == tab
-        return Button {
-            if on {
-                // (on the tab you're in: back to its first page)
-                switch tab { case .home: router.home = .init(); case .play: router.clips = .init(); case .library: router.library = .init(); case .me: router.me = .init(); case .lists: router.lists = .init() }
+    private var tabs: [AppTab] { router.scenes ? [.home, .play, .library, .me] : [.home, .library, .me] }
+
+    private func name(_ t: AppTab) -> String {
+        switch t { case .home: "Home"; case .play: "Clips"; case .library: "My couch"; case .me: "Me"; case .lists: "Lists" }
+    }
+    private func home(_ t: AppTab) {
+        switch t { case .home: router.home = .init(); case .play: router.clips = .init(); case .library: router.library = .init(); case .me: router.me = .init(); case .lists: router.lists = .init() }
+    }
+    private func tab(at x: CGFloat) -> AppTab {
+        let n = CGFloat(tabs.count)
+        let i = Int(((x - 6) / max(1, (width - 12) / n)).rounded(.down))
+        return tabs[min(max(i, 0), tabs.count - 1)]
+    }
+
+    @ViewBuilder private func icon(_ t: AppTab, on: Bool) -> some View {
+        switch t {
+        case .library:
+            // (couch's own mark: in outline, filled when you're there)
+            Image(on ? "CouchTabFill" : "CouchTabLine").resizable().scaledToFit().frame(width: 30, height: 21)
+        case .me:
+            if let face {
+                Image(uiImage: face).resizable().frame(width: 24, height: 24).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white.opacity(on ? 0.95 : 0), lineWidth: 1.5))
             } else {
-                router.tab = tab
+                Image(systemName: "person.crop.circle").font(.system(size: 21)).symbolVariant(on ? .fill : .none)
             }
-        } label: {
-            VStack(spacing: 3) {
-                Group {
-                    if let picture {
-                        Image(uiImage: picture).resizable().frame(width: 24, height: 24).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white.opacity(on ? 0.95 : 0), lineWidth: 1.5))
-                    } else {
-                        Image(systemName: symbol).font(.system(size: 21, weight: .regular)).symbolVariant(on ? .fill : .none)
-                    }
-                }
-                .frame(height: 26)
-                Text(name).font(.system(size: 10.5, weight: .medium))
-            }
-            .foregroundStyle(on ? .white : .white.opacity(0.55))
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background { if on { Capsule().fill(.white.opacity(0.1)) } }
-            .contentShape(Rectangle())
+        case .play:
+            Image(systemName: "play.rectangle.on.rectangle").font(.system(size: 20)).symbolVariant(on ? .fill : .none)
+        default:
+            Image(systemName: "house").font(.system(size: 21)).symbolVariant(on ? .fill : .none)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func item(_ t: AppTab) -> some View {
+        let on = router.tab == t
+        return VStack(spacing: 3) {
+            icon(t, on: on).frame(height: 26)
+            Text(name(t)).font(.system(size: 10.5, weight: .medium))
+        }
+        .foregroundStyle(on ? .white : .white.opacity(0.55))
+        .frame(maxWidth: .infinity)
+        .frame(height: 50)
+        .background {
+            if on {
+                // (the lit pill: glass, a touch bigger under your thumb)
+                Color.clear.glass(Capsule(), tint: .white.opacity(0.07))
+                    .matchedGeometryEffect(id: "pill", in: pill)
+                    .scaleEffect(pressing ? 1.09 : 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name(t))
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { if on { home(t) } else { router.tab = t } }
     }
 
     var body: some View {
         HStack(spacing: 2) {
-            item(.home, "Home", "house")
-            if router.scenes { item(.play, "Clips", "play.rectangle.on.rectangle") }
-            item(.library, "My couch", "sofa")
-            item(.me, "Me", "person.crop.circle", picture: face)
+            ForEach(tabs, id: \.self) { item($0) }
         }
         .padding(.horizontal, 6)
         .frame(height: 62)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background {
             ZStack {
                 ClearBlur(radius: 26).clipShape(Capsule())
-                Capsule().fill(.black.opacity(0.62))
-                // (the page's light, caught along the top edge)
-                Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.04), .clear], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                Capsule().fill(.black.opacity(0.58))
+                // the page's light, caught on the top of the bar: a soft glow under the rim, and the rim itself
+                Capsule().fill(LinearGradient(stops: [.init(color: .white.opacity(0.13), location: 0), .init(color: .white.opacity(0.03), location: 0.22), .init(color: .clear, location: 0.5)], startPoint: .top, endPoint: .bottom))
+                Capsule().strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.42), location: 0), .init(color: .white.opacity(0.08), location: 0.35), .init(color: .white.opacity(0.02), location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
         }
+        .contentShape(Capsule())
+        // one press for the whole bar: a tap picks, a slide carries the pill along with it
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    let t = tab(at: v.location.x)
+                    if began == nil { began = router.tab; slid = false; pressing = true }
+                    if abs(v.translation.width) > 8 { slid = true }
+                    if t != router.tab { router.tab = t }
+                }
+                .onEnded { v in
+                    // (a plain tap on the tab you were already in: back to its first page)
+                    if !slid, let b = began, tab(at: v.location.x) == b { home(b) }
+                    began = nil; pressing = false
+                }
+        )
         .frame(maxWidth: 420)
         .padding(.horizontal, 36)
         .padding(.bottom, 2)
-        .animation(.snappy(duration: 0.22), value: router.tab)
+        .animation(.spring(duration: 0.3, bounce: 0.25), value: router.tab)
+        .animation(.spring(duration: 0.25, bounce: 0.4), value: pressing)
     }
 }
 
@@ -587,15 +635,17 @@ private struct TabArrive: ViewModifier {
 private struct Destinations: ViewModifier {
     @Namespace private var zoom
     @State private var depth = ZoomDepth()
-    @State private var haze: CGFloat = 0
+    @State private var haze: CGFloat = 1
     func body(content: Content) -> some View {
         content
             // a breath of blur on the screen you're leaving, as a title's page grows out of its poster:
             // it comes and goes with the zoom itself, so there's nothing left over to clear on the way back
-            .blur(radius: haze)
-            .onChange(of: depth.pulse) { _, _ in
-                haze = 9
-                withAnimation(.easeOut(duration: 0.5)) { haze = 0 }
+            .scaleEffect(haze)
+            .onChange(of: Router.shared.depth) { old, new in
+                // (back from a page: the screen settles into place, with a little give)
+                guard new < old, !UIAccessibility.isReduceMotionEnabled else { return }
+                haze = 0.965
+                withAnimation(.spring(duration: 0.75, bounce: 0.55)) { haze = 1 }
             }
             // (couch draws its own tab bar: the room it takes is always there, so nothing jumps when it comes and goes)
             .toolbar(.hidden, for: .tabBar)

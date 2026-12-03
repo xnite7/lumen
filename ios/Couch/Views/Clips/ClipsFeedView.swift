@@ -222,6 +222,7 @@ struct ReelPage: View {
         .accessibilityLabel(label)
     }
 
+    @State private var choosing = false
     var body: some View {
         ZStack {
             // the scene fills the whole screen (cropped at the sides), its art until it starts
@@ -302,9 +303,12 @@ struct ReelPage: View {
                     VStack(spacing: 14) {
                         side(sound.on ? "speaker.wave.2" : "speaker.slash", sound.on ? "Mute" : "Unmute") { sound.on.toggle() }
                         side(lib.inList(meta.id) ? "checkmark" : "plus", "My List") {
-                            let was = lib.inList(meta.id)
-                            withAnimation(.snappy) { lib.toggleList(meta) }
-                            HUD.show(was ? "bookmark.slash" : "bookmark.fill", was ? "Removed from My List" : "Saved to My List")
+                            // saved to My List, and the sheet comes up for your other lists
+                            if !lib.inList(meta.id) {
+                                withAnimation(.snappy) { lib.toggleList(meta) }
+                                HUD.show("bookmark.fill", "Saved to My List")
+                            }
+                            choosing = true
                         }
                         if let u = URL(string: "\(crewURL)/t/\(meta.type.rawValue)/\(meta.id)") {
                             ShareLink(item: u) {
@@ -340,6 +344,7 @@ struct ReelPage: View {
                             SmallLogo(meta: meta, maxWidth: 76, maxHeight: 24).frame(height: 26)
                         }
                         .frame(width: 78)
+                        .padding(.bottom, 12)
                     }
                     .buttonStyle(PressScale())
                     .accessibilityLabel("Go to \(meta.name)")
@@ -349,6 +354,7 @@ struct ReelPage: View {
             .padding(.bottom, 100)
         }
         .foregroundStyle(.white)
+        .sheet(isPresented: $choosing) { SaveSheet(meta: meta) }
         // how old you should be, in the corner as the scene starts
         .overlay(alignment: .topTrailing) {
             if let age, ageOn {

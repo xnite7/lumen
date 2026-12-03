@@ -379,6 +379,38 @@ final class Library {
         save()
     }
 
+    /// What you're in the middle of, called done: the film, or the episode you were on.
+    func finish(_ metaId: String) {
+        guard let p = progress[metaId] else { return }
+        watched.insert(p.videoId)
+        progress[metaId] = nil
+        var done = p
+        done.position = max(1, p.duration); done.duration = max(1, p.duration)
+        Simkl.shared.watched(done)
+        touch(metaId, p.meta)
+        save()
+    }
+    /// A whole season's episodes (the ones that are out) watched, or not.
+    func setSeasonWatched(_ m: MetaDetail, _ season: Int, _ on: Bool) {
+        let all = m.episodes(season).filter(\.isOut)
+        guard !all.isEmpty else { return }
+        if on {
+            watched.formUnion(all.map(\.id))
+            if let p = progress[m.id], p.season == season { progress[m.id] = nil }
+            for e in all {
+                Simkl.shared.watched(Progress(meta: m.preview, videoId: e.id, season: season, episode: e.episode, episodeTitle: nil, position: 1, duration: 1, updated: .now))
+            }
+        } else {
+            watched.subtract(all.map(\.id))
+        }
+        touch(m.id, m.preview)
+        save()
+    }
+    func seasonWatched(_ m: MetaDetail, _ season: Int) -> Bool {
+        let all = m.episodes(season).filter(\.isOut)
+        return !all.isEmpty && all.allSatisfy { watched.contains($0.id) }
+    }
+
     func markWatched(_ videoId: String, _ on: Bool) {
         if on { watched.insert(videoId) } else { watched.remove(videoId) }
         touch(Self.title(of: videoId))
