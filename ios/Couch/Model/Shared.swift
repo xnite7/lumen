@@ -131,7 +131,7 @@ struct PlayerControlIntent: LiveActivityIntent {
 /// the other device is.
 @available(iOS 17.0, *)
 struct PlayHereIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Play on this iPhone"
+    static var title: LocalizedStringResource = "Play here"
     static var isDiscoverable = false
     static var openAppWhenRun = true
 
@@ -199,7 +199,7 @@ struct SearchCouchIntent: AppIntent {
 /// Lock Screen). Runs in the app, in the background, without opening it.
 struct RemotePlayPauseIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play or Pause on My Computer"
-    static var description = IntentDescription("Plays or pauses what couch is playing on your PC or Mac.")
+    static var description = IntentDescription("Plays or pauses what couch is playing on your computer.")
     @MainActor func perform() async throws -> some IntentResult {
         NotificationCenter.default.post(name: .init("couch.remote.toggle"), object: nil)
         // (long enough for the app to reach the couch server before it's put back to sleep)

@@ -429,6 +429,6 @@ struct RemoteControl: ControlWidget {
             }
         }
         .displayName("Play / Pause on Computer")
-        .description("Play or pause what couch is playing on your PC or Mac.")
+        .description("Play or pause what couch is playing on your computer.")
     }
 }
