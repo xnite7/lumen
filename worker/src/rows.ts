@@ -36,12 +36,16 @@ export class Rows {
     }
   }
 
-  private raw(v: any, t?: "movie" | "tv"): Raw[] {
+  /// (only what's out, unless asked for what's coming: nothing you can't watch yet belongs in a row)
+  private raw(v: any, t?: "movie" | "tv", coming = false): Raw[] {
     const out: Raw[] = [];
+    const now = new Date().toISOString().slice(0, 10);
     for (const x of Array.isArray(v?.results) ? v.results : []) {
       const type = t ?? (x.media_type === "tv" ? "tv" : x.media_type === "movie" ? "movie" : null);
       const name = x.title ?? x.name;
       if (!type || typeof x.id !== "number" || !name || !x.poster_path || x.adult) continue;
+      const date = String(x.release_date ?? x.first_air_date ?? "");
+      if (!coming && (!date || date > now)) continue;
       out.push({ t: type, id: x.id, name: String(name).slice(0, 200), poster: x.poster_path, backdrop: x.backdrop_path ?? undefined, year: String(x.release_date ?? x.first_air_date ?? "").slice(0, 4) || undefined });
     }
     return out;
@@ -89,7 +93,12 @@ export class Rows {
     const have = ((await this.storage.get<List[]>(k)) ?? []).filter((l) => l && Array.isArray(l.items));
     const by = new Map(have.map((l) => [l.key, l]));
     const want: { key: string; title: string; kind: List["kind"]; service?: string; get: () => Promise<Raw[] | null> }[] = [
-      { key: "trend", title: "Trending This Week", kind: "row", get: async () => { const v = await this.tmdb("/trending/all/week"); return v && this.raw(v); } },
+      { key: "trend", title: "Trending This Week", kind: "row", get: async () => {
+        const v = await this.tmdb("/trending/all/week");
+        // (only what's out: a film everyone's talking about that hasn't opened yet can't be watched)
+        const now = new Date().toISOString().slice(0, 10);
+        return v && this.raw({ results: (v.results ?? []).filter((x: any) => { const d = String(x.release_date ?? x.first_air_date ?? ""); return d && d <= now; }) });
+      } },
       { key: "topm", title: `Top 10 Movies in ${region}`, kind: "top10", get: async () => { const v = await this.tmdb("/movie/popular", `&region=${cc}`); return v && this.raw(v, "movie").slice(0, 10); } },
       { key: "tops", title: `Top 10 Series in ${region}`, kind: "top10", get: async () => {
         const v = await this.tmdb("/discover/tv", `&watch_region=${cc}&with_watch_monetization_types=flatrate&sort_by=popularity.desc`);
@@ -98,7 +107,7 @@ export class Rows {
       { key: "soon", title: "Coming Soon", kind: "soon" as const, get: async () => {
         const v = await this.tmdb("/movie/upcoming", `&region=${cc}`);
         const today = new Date().toISOString().slice(0, 10);
-        return v && this.raw({ results: (v.results ?? []).filter((x: any) => String(x.release_date ?? "") > today) }, "movie").slice(0, 14);
+        return v && this.raw({ results: (v.results ?? []).filter((x: any) => String(x.release_date ?? "") > today) }, "movie", true).slice(0, 14);
       } },
       ...services.map(([id, name]) => ({
         key: `svc${id}`, title: `On ${name}`, kind: "service" as const, service: name,

@@ -103,6 +103,8 @@ export class Game {
     private storage: Storage,
     private hasClip: HasClip,
   ) {}
+  /** told when a game ends (so friends can be dared to beat it) */
+  onFinish?: (r: { user: string; name: string; avatar?: string; mode: "daily" | "endless"; score: number; best: boolean; rank: number | null }) => void;
 
   // ---- runs: in memory while this object is awake, and in storage so a
   // game survives it going to sleep (it does after a minute or two of quiet)
@@ -279,6 +281,7 @@ export class Game {
     const s = await this.stats(run.user);
     const row: Row = { id: run.user, name: run.name, avatar: run.avatar, score: run.score };
     s.played++;
+    let best = false;
     if (run.mode === "daily") {
       await this.storage.put(`gd:${run.day}:${run.user}`, { score: run.score, results: run.results });
       if (s.last !== run.day) {
@@ -288,13 +291,23 @@ export class Game {
       }
       if (run.ranked) await this.post(`gl:${run.day}`, row, true);
     } else {
+      best = run.score > s.run;
       s.run = Math.max(s.run, run.score);
       if (run.ranked && run.score > 0) await this.post("gl:run", row, true);
     }
     await this.storage.put(`gs:${run.user}`, s);
     const b = await this.board(run.mode === "daily" ? `gl:${run.day}` : "gl:run");
     const i = b.findIndex((x) => x.id === run.user);
+    try { this.onFinish?.({ user: run.user, name: run.name, avatar: run.avatar, mode: run.mode, score: run.score, best, rank: i < 0 ? null : i + 1 }); } catch {}
     return { mode: run.mode, score: run.score, right: run.right, rounds: run.rounds.length, results: run.results, streak: s.streak, bestRun: s.run, rank: i < 0 ? null : i + 1 };
+  }
+
+  /** someone's game, for their page: their bests, and whether the endless crown is theirs */
+  async card(user: string): Promise<{ bestRun: number; streak: number; today: number | null; crown: boolean; played: number }> {
+    const day = new Date().toISOString().slice(0, 10);
+    const [s, mine, runs] = await Promise.all([this.stats(user), this.storage.get<{ score: number }>(`gd:${day}:${user}`), this.board("gl:run")]);
+    const alive = s.last === day || s.last === dayBefore(day);
+    return { bestRun: s.run, streak: alive ? s.streak : 0, today: mine ? mine.score : null, crown: runs.length > 0 && runs[0].id === user && runs[0].score > 0, played: s.played };
   }
 
   /** which film a round's video is (only the worker asks, for the owner of the game) */

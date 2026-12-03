@@ -236,8 +236,8 @@ async function gpui(url: URL, env: Env): Promise<Response> {
 /** pro: clip previews etc. crew: the midnite social side. Missing = true
  *  (sessions from the old gate: everyone there had the role). */
 type LibIndex = { seq: number; ids: Record<string, number> };
-type NoteKind = "friends" | "parties" | "watching";
-const NOTE_KINDS: NoteKind[] = ["friends", "parties", "watching"];
+type NoteKind = "friends" | "parties" | "watching" | "game";
+const NOTE_KINDS: NoteKind[] = ["friends", "parties", "watching", "game"];
 type Pushes = { tokens: string[]; off?: NoteKind[]; crew?: boolean };
 type Who = { id: string; name: string; avatar?: string; pro?: boolean; crew?: boolean };
 // short on purpose: a session is re-earned from Discord every couple of
@@ -407,16 +407,18 @@ type Room = { host: string; metaId: string; type: string; videoId: string; title
 type Cmd = { from: string; name: string; action: "pause" | "play" | "seek"; pos?: number; at: number };
 type React = { n: number; who: string; name: string; avatar?: string; emoji: string; text?: string; at: number };
 /** one line of the crew's activity: a review, a rating, or "finished X" */
-type Act = { id: string; who: string; name: string; avatar?: string; kind: "review" | "rating" | "finished"; title: { id: string; type: string; name: string; poster?: string; background?: string; logo?: string }; rating?: number; text?: string; at: number };
+type Act = { id: string; who: string; name: string; avatar?: string; kind: "review" | "rating" | "finished" | "game"; /** a game: what they scored, and at what */ score?: number; mode?: string; title: { id: string; type: string; name: string; poster?: string; background?: string; logo?: string }; rating?: number; text?: string; at: number };
 type Fav = { id: string; type: string; name: string; poster?: string; at: number };
 /** one title on someone's profile */
 type PItem = { id: string; type: string; name: string; poster?: string; background?: string; logo?: string; rating?: number; at?: number; eps?: [number, number]; /** where they are: "S2 · E5" */ spot?: string; /** how much of a film is watched, 0-100 */ pct?: number };
 /** what someone's couch publishes about them (from their Simkl, or their couch library) */
 type Follow = { kind: "person" | "studio"; id: number; name: string; img?: string };
 type Taste = { ids: string[]; ratings: Record<string, number>; loved: PItem[] };
-type Profile = { watching: PItem[]; recent: PItem[]; plan: PItem[]; follows?: Follow[]; taste?: Taste; stats: Record<string, number>; source: "simkl" | "couch"; at: number };
+type Profile = { watching: PItem[]; recent: PItem[]; plan: PItem[]; /** My List (shown to others only when they switched that on) */ list?: PItem[]; /** the genre they watch most */ fan?: string; follows?: Follow[]; taste?: Taste; stats: Record<string, number>; source: "simkl" | "couch"; at: number };
 /** the bits of their page they pick themselves */
-type Style = { accent?: string; glow?: boolean; /** what tops their page: their Discord banner, or the art of their top-rated title */ banner?: "discord" | "top" };
+/** a get-together that happened: what was watched, and who was there */
+type Past = { id: string; at: number; host: string; title: { id: string; type: string; name: string; poster?: string; background?: string; logo?: string }; people: { id: string; name: string; avatar?: string }[] };
+type Style = { accent?: string; glow?: boolean; /** My List on their page for others to see */ list?: boolean; /** what tops their page: their Discord banner, or the art of their top-rated title */ banner?: "discord" | "top" };
 /** a watch party: a title, a time, who's invited and who's coming */
 type Party = {
   id: string;
@@ -589,7 +591,7 @@ export default {
       if (!/^tt\d{5,10}$/.test(id)) return json({ mood: [] });
       const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/extras?id=${id}&type=${url.searchParams.get("type") === "series" ? "series" : "movie"}`));
       const v: any = await r.json().catch(() => ({ mood: [] }));
-      return json({ tagline: v.tagline, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
+      return json({ tagline: v.tagline, age: v.age, backdrop: v.backdrop, service: v.service, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
     }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);
@@ -667,7 +669,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
   // only the films the scenes game uses (what ClipCafe agreed to)
   if (env.CLIPS_POOL_ONLY && !POOL_IDS.has(imdb)) return null;
   const cache = caches.default;
-  const key = new Request(`https://couch.clips/pick5/${imdb}`);
+  const key = new Request(`https://couch.clips/pick6/${imdb}`);
   const hit = await cache.match(key);
   if (hit) return (await hit.json()) as Clip;
   let pick: Clip = null;
@@ -699,7 +701,9 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
     // hardly watched at all: not the film's scenes but something filed under
     // its name (a fan-made "The Odyssey" sat under the real one's id)
-    if (fit.length && (Number(fit[0].views) || 0) < CLIP_MIN_VIEWS) break;
+    // (a film from this year or last hasn't had time to gather views: a much lower bar for it)
+    const young = !!year && /^\d{4}$/.test(year) && Number(year) >= new Date().getUTCFullYear() - 1;
+    if (fit.length && (Number(fit[0].views) || 0) < (young ? 15 : CLIP_MIN_VIEWS)) break;
     if (fit.length) {
       const c = fit[0];
       pick = { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 };
@@ -1167,6 +1171,14 @@ export class Crew {
   endRoom(hostId: string) {
     const name = this.members.get(hostId)?.name ?? "the host";
     this.toGuests(hostId, { k: "hostleft", name });
+    const room = this.rooms.get(hostId);
+    if (room && room.guests.length) {
+      const face = (id: string) => { const m: any = this.members.get(id); return { id, name: String(m?.name ?? "someone"), avatar: m?.avatar as string | undefined }; };
+      const now: any = (this.members.get(hostId) as any)?.watching ?? {};
+      void this.pastAdd({ id: `room:${hostId}:${room.metaId}:${new Date().toISOString().slice(0, 10)}`, at: Date.now(), host: hostId,
+        title: { id: room.metaId, type: room.type, name: String(room.title ?? now.name ?? ""), poster: now.poster, background: now.background, logo: now.logo },
+        people: [face(hostId), ...room.guests.slice(0, 12).map(face)] });
+    }
     this.rooms.delete(hostId);
     for (const a of this.asks.values()) if (a.to === hostId && a.status === "pending") a.status = "ended";
   }
@@ -1335,6 +1347,37 @@ export class Crew {
       const p = await clipPick(env, id, title, year);
       return p === undefined ? null : !!p;
     });
+    this.game.onFinish = (r) => void this.gameDone(r);
+  }
+
+  /** A game ended: it goes in the activity feed, and the people who'd care are dared to beat it. */
+  async gameDone(r: { user: string; name: string; avatar?: string; mode: "daily" | "endless"; score: number; best: boolean; rank: number | null }) {
+    if (r.score <= 0) return;
+    // an endless run only makes news when it's their best yet
+    if (r.mode === "endless" && !r.best) return;
+    const feed = (await this.storage.get<Act[]>("feed")) ?? [];
+    const day = new Date().toISOString().slice(0, 10);
+    const id = `game:${r.user}:${r.mode}:${r.mode === "daily" ? day : "best"}`;
+    const act: Act = { id, who: r.user, name: r.name, avatar: r.avatar, kind: "game", score: r.score, mode: r.mode, title: { id: "game", type: "game", name: r.mode === "daily" ? "Today's five" : "Endless" }, at: Date.now() };
+    await this.storage.put("feed", [act, ...feed.filter((x) => x.id !== id)].slice(0, FEED_MAX));
+    // who hears: their friends, and the crew when they're in it
+    const to = new Set<string>(await this.accounts.friendIds(r.user));
+    const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
+    if (people[r.user]) for (const k of Object.keys(people)) to.add(k);
+    to.delete(r.user);
+    const n = r.score.toLocaleString("en-US");
+    const [title, body] = r.mode === "daily"
+      ? [`${r.name} scored ${n} on today's five`, r.rank === 1 ? "Top of today's board. Think you can take it?" : "Think you can score higher?"]
+      : [`${r.name} just set a new endless best: ${n}`, r.rank === 1 ? "The crown is theirs. Go take it back." : "Can you outlast them?"];
+    for (const x of [...to].slice(0, 300)) void this.notify(x, "game", title, body, r.mode === "daily" ? "couch://play/daily" : "couch://play/endless", { from: r.user, fromName: r.name });
+  }
+
+  /** A get-together that happened is kept (the last 60), so people can look back on it. */
+  async pastAdd(x: Past) {
+    if (x.people.length < 2) return;
+    const all = (await this.storage.get<Past[]>("parties:past")) ?? [];
+    if (all.some((y) => y.id === x.id)) return;
+    await this.storage.put("parties:past", [x, ...all].slice(0, 60));
   }
   /** the Discord server's owner runs the place (reads reports); asked of Discord, kept an hour */
   owner: { id: string; at: number } | null = null;
@@ -1416,9 +1459,43 @@ export class Crew {
     // ---- watch parties
     if (p === "/v1/parties" && req.method === "GET") {
       const now = Date.now();
-      const all = ((await this.storage.get<Party[]>("parties")) ?? []).filter((x) => x.at > now - 4 * 3600_000);
+      const every = (await this.storage.get<Party[]>("parties")) ?? [];
+      const all = every.filter((x) => x.at > now - 4 * 3600_000);
+      if (all.length !== every.length) {
+        // (the ones that have been and gone: remembered with who said they'd come)
+        for (const x of every.filter((y) => y.at <= now - 4 * 3600_000)) {
+          const came = Object.entries(x.rsvp).filter(([, v]) => v.yes).map(([id, v]) => ({ id, name: v.name, avatar: v.avatar }));
+          await this.pastAdd({ id: `party:${x.id}`, at: x.at, host: x.host, title: x.title, people: [{ id: x.host, name: x.hostName, avatar: x.hostAvatar }, ...came.filter((c) => c.id !== x.host)].slice(0, 13) });
+        }
+        await this.storage.put("parties", all);
+      }
       const mine = all.filter((x) => x.host === who.id || x.invited === "all" || x.invited.includes(who.id));
       return json({ parties: mine.sort((a, b) => a.at - b.at) });
+    }
+    // the get-togethers you were at, newest first
+    if (p === "/v1/parties/past" && req.method === "GET") {
+      const all = (await this.storage.get<Past[]>("parties:past")) ?? [];
+      return json({ past: all.filter((x) => x.people.some((y) => y.id === who.id)).slice(0, 20) });
+    }
+    // the people you've watched with: what you watched together, and what each of you has seen and loved
+    // (the app mixes the two tastes into "for you and X")
+    if (p === "/v1/together" && req.method === "GET") {
+      const all = ((await this.storage.get<Past[]>("parties:past")) ?? []).filter((x) => x.people.some((y) => y.id === who.id));
+      const by = new Map<string, { id: string; name: string; avatar?: string; titles: Past["title"][]; n: number }>();
+      for (const x of all) for (const y of x.people) {
+        if (y.id === who.id) continue;
+        const e = by.get(y.id) ?? { id: y.id, name: y.name, avatar: y.avatar, titles: [], n: 0 };
+        e.n++;
+        if (x.title.id && !e.titles.some((t) => t.id === x.title.id)) e.titles.push(x.title);
+        by.set(y.id, e);
+      }
+      const top = [...by.values()].sort((a, b) => b.n - a.n).slice(0, 4);
+      const out = [];
+      for (const e of top) {
+        const prof = await this.storage.get<Profile>(`profile:${e.id}`);
+        out.push({ ...e, titles: e.titles.slice(0, 12), seen: (prof?.taste?.ids ?? []).slice(0, 600), loved: (prof?.taste?.loved ?? []).slice(0, 12) });
+      }
+      return json({ with: out });
     }
     if (p === "/v1/party" && req.method === "POST") {
       const t = title(b?.title);
@@ -1517,10 +1594,28 @@ export class Crew {
         if (/^tt\d{5,10}$/.test(k) && n >= 1 && n <= 10) tRatings[k] = Math.round(n);
       }
       const taste: Taste = { ids: tIds, ratings: tRatings, loved: items(t?.loved, 60) };
-      const prof: Profile = { watching: items(b?.watching, 30), recent: items(b?.recent, 30), plan: items(b?.plan, 30), follows, taste, stats, source: b?.source === "simkl" ? "simkl" : "couch", at: Date.now() };
+      // (another of their apps may not send these: what isn't sent stays)
+      const was = await this.storage.get<Profile>(`profile:${who.id}`);
+      const prof: Profile = { watching: items(b?.watching, 30), recent: items(b?.recent, 30), plan: items(b?.plan, 30), list: Array.isArray(b?.list) ? items(b.list, 60) : was?.list, fan: typeof b?.fan === "string" ? str(b.fan, 30) : was?.fan, follows, taste, stats, source: b?.source === "simkl" ? "simkl" : "couch", at: Date.now() };
       await this.storage.put(`profile:${who.id}`, prof);
       await this.touchPerson(who);
       return json({ ok: true });
+    }
+    // My List for their page (and whether others may see it), and the genre they watch most
+    if (p === "/v1/profile/list" && req.method === "PUT") {
+      const prof = (await this.storage.get<Profile>(`profile:${who.id}`)) ?? { watching: [], recent: [], plan: [], stats: {}, source: "couch" as const, at: Date.now() };
+      const out: PItem[] = [];
+      for (const x of Array.isArray(b?.list) ? b.list.slice(0, 60) : []) { const t = title(x); if (t) out.push(t); }
+      if (Array.isArray(b?.list)) prof.list = out;
+      if (typeof b?.fan === "string") prof.fan = str(b.fan, 30);
+      await this.storage.put(`profile:${who.id}`, prof);
+      if (typeof b?.open === "boolean") {
+        const st = (await this.storage.get<Style>(`style:${who.id}`)) ?? {};
+        st.list = b.open;
+        await this.storage.put(`style:${who.id}`, st);
+      }
+      await this.touchPerson(who);
+      return json({ ok: true, open: ((await this.storage.get<Style>(`style:${who.id}`)) ?? {}).list === true });
     }
     if (p === "/v1/profile/style" && req.method === "PUT") {
       // (one app sets the colour, another the banner: what isn't sent stays as it was)
@@ -1533,6 +1628,7 @@ export class Crew {
         accent,
         glow: has("glow") || has("accent") ? b?.glow !== false : prev.glow,
         banner: has("banner") ? (b.banner === "top" ? "top" : "discord") : prev.banner,
+        list: has("list") ? b.list === true : prev.list,
       };
       await this.storage.put(`style:${who.id}`, style);
       await this.touchPerson(who, accent ?? "");
@@ -1561,12 +1657,35 @@ export class Crew {
       ]);
       const person = people?.[id];
       const look = await this.discordLook(id);
+      const game = await this.game.card(id);
+      // what they've earned, to wear on their page
+      const badges: { key: string; label: string; symbol: string }[] = [];
+      if (game.crown) badges.push({ key: "crown", label: "Endless champion", symbol: "crown.fill" });
+      if (game.streak >= 3) badges.push({ key: "streak", label: `${game.streak}-day streak`, symbol: "flame.fill" });
+      const st = prof?.stats ?? {};
+      if ((st.movies ?? 0) >= 200) badges.push({ key: "films", label: "Film buff", symbol: "film.fill" });
+      if ((st.episodes ?? 0) >= 1000) badges.push({ key: "binge", label: "Binge watcher", symbol: "tv.fill" });
+      if (prof?.fan) badges.push({ key: "fan", label: `${prof.fan} fan`, symbol: "heart.fill" });
+      // most watched of everyone on the couch
+      const mine = (st.movies ?? 0) + (st.shows ?? 0);
+      if (mine > 0 && people && Object.keys(people).length > 1) {
+        let top = true;
+        for (const k of Object.keys(people).slice(0, 80)) {
+          if (k === id) continue;
+          const o = (await this.storage.get<Profile>(`profile:${k}`))?.stats ?? {};
+          if ((o.movies ?? 0) + (o.shows ?? 0) > mine) { top = false; break; }
+        }
+        if (top) badges.unshift({ key: "most", label: "Most watched", symbol: "trophy.fill" });
+      }
+      const open = style?.list === true || id === who.id;
       return json({
         id,
         look,
         name: person?.name,
         avatar: person?.avatar,
-        profile: prof ?? null,
+        game,
+        badges,
+        profile: prof ? { ...prof, list: open ? prof.list ?? [] : undefined } : null,
         style: style ?? {},
         favs: (favs ?? []).slice(0, 30),
         activity: (feed ?? []).filter((a) => a.who === id).slice(0, 20),
