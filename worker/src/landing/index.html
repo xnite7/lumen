@@ -842,7 +842,7 @@ ol,ul{padding:0;list-style:none}
     const a = $('.cta-win'), b = $('.cta-mac'), DMG = b && b.getAttribute('href');
     if (a && b) {
       a.classList.replace('pri', 'onart'); b.classList.replace('onart', 'pri');
-      $$('[data-dl]').forEach((el) => el.setAttribute('href', DMG));
+      $$('[data-dl], .nav-win').forEach((el) => el.setAttribute('href', DMG));
       $$('[data-exe]').forEach((el) => { el.setAttribute('href', DMG); el.lastChild.textContent = 'download couch.dmg'; });
     }
   }
