@@ -115,6 +115,27 @@ jobs:
           xcrun notarytool submit $RUNNER_TEMP/notarize.zip --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
           xcrun stapler staple $APP
           spctl --assess --type execute --verbose $APP
+      - name: Does it open?
+        run: |
+          # start the finished app the way a double-click would and watch it for a
+          # few seconds: a missing library or a bad signature shows up right here
+          # instead of on someone's Mac
+          APP=dist/couch.app
+          codesign --verify --deep --strict --verbose=2 $APP 2>&1 | tail -5 || echo "::warning::signature does not verify"
+          $APP/Contents/MacOS/couch > open.log 2>&1 &
+          PID=$!
+          sleep 12
+          if kill -0 $PID 2>/dev/null; then
+            echo "couch is still running after 12s"; kill $PID || true
+          else
+            wait $PID; CODE=$?
+            echo "COUCH-OPEN-BEGIN"; echo "exit code $CODE"; head -60 open.log
+            ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -3
+            F=$(ls -t ~/Library/Logs/DiagnosticReports/couch* 2>/dev/null | head -1)
+            [ -n "$F" ] && head -c 6000 "$F"
+            echo "COUCH-OPEN-END"
+            echo "::error::couch quit on launch (exit $CODE)"; exit 1
+          fi
       - name: DMG and zip
         run: |
           set -e
