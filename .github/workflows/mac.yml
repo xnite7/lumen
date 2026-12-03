@@ -77,6 +77,15 @@ jobs:
           chmod +x $APP/Contents/MacOS/yt-dlp $APP/Contents/MacOS/ffmpeg
           # every library they need goes inside the app
           dylibbundler -cd -of -b -x $APP/Contents/MacOS/couch -x $APP/Contents/MacOS/ffmpeg -d $APP/Contents/Frameworks/ -p @executable_path/../Frameworks/
+          # dylibbundler adds the same search path to a library once per program
+          # that uses it; macOS refuses to load a library that lists a path twice
+          # ("duplicate LC_RPATH"), which stopped couch opening at all
+          for f in $APP/Contents/MacOS/couch $APP/Contents/MacOS/ffmpeg $APP/Contents/Frameworks/*.dylib; do
+            otool -l "$f" | awk '/LC_RPATH/{r=1} r&&/ path /{print $2; r=0}' | sort | uniq -d | while read -r rp; do
+              n=$(otool -l "$f" | awk '/LC_RPATH/{r=1} r&&/ path /{print $2; r=0}' | grep -cxF "$rp")
+              while [ "$n" -gt 1 ]; do install_name_tool -delete_rpath "$rp" "$f" 2>/dev/null; n=$((n-1)); done
+            done
+          done
           # nothing left pointing at Homebrew
           if otool -L $APP/Contents/MacOS/couch $APP/Contents/Frameworks/*.dylib | grep -E "/opt/homebrew|/usr/local/(opt|Cellar)"; then echo "::error::libraries still point at Homebrew"; exit 1; fi
           du -sh $APP
