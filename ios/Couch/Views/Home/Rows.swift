@@ -145,7 +145,7 @@ struct ContinueCard: View {
                 ZStack(alignment: .bottomLeading) {
                     Color.clear
                         .frame(width: w, height: w * 9 / 16)
-                        .overlay { Art(url: art ?? p.meta.backdropURL, fallback: p.meta.posterURL) }
+                        .overlay { if let art { Art(url: art) } else { CleanArt(meta: p.meta) } }
                         .clipped()
                         // (a soft blur at the foot, not a dark band)
                         .footBlur(0.42, darken: 0.3)

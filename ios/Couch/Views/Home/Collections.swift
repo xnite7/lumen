@@ -42,6 +42,7 @@ struct PreviewRow: View {
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { ClipBackdrop(meta: m, active: inView).id(m.id) }
                     .clipped()
+                    .overlay(alignment: .topLeading) { ServiceBadge(meta: m).padding(10).id(m.id) }
                     .overlay(alignment: .bottomTrailing) {
                         // the speaker once a scene is playing; how long is left of it, under that
                         VStack(alignment: .trailing, spacing: 6) {
@@ -94,7 +95,7 @@ struct PreviewRow: View {
                         } label: {
                             ZStack(alignment: .bottom) {
                                 Color.clear.frame(width: cardW, height: cardH)
-                                    .overlay { Art(url: m.backdropURL, fallback: m.posterURL) }
+                                    .overlay { CleanArt(meta: m) }
                                     .clipped()
                                     .footBlur(0.5, darken: 0.4)
                                 SmallLogo(meta: m, maxWidth: cardW * 0.6, maxHeight: 30).padding(.bottom, 8)
@@ -156,10 +157,7 @@ struct PreviewRow: View {
                 parts.append(n >= 60 ? "\(n / 60)h \(n % 60)m" : "\(n)m")
             }
         }
-        if m.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(m.id)&type=\(m.type.rawValue)"),
-           let x = try? await Net.json(u, as: DetailView.Extras.self), let age = x.age {
-            parts.append(age)
-        }
+        if let age = (await TitleExtras.shared.get(m))?.age { parts.append(age) }
         if !parts.isEmpty { withAnimation(.easeOut(duration: 0.2)) { facts[m.id] = parts.joined(separator: "  •  ") } }
     }
 }

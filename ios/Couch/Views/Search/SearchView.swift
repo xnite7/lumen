@@ -87,7 +87,7 @@ struct SearchView: View {
                 NavigationLink(value: m) {
                     HStack(spacing: 14) {
                         Color.clear.frame(width: 138, height: 78)
-                            .overlay { Art(url: m.backdropURL, fallback: m.posterURL) }
+                            .overlay { CleanArt(meta: m) }
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(m.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)

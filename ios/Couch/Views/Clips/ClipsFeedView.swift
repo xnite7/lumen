@@ -336,9 +336,7 @@ struct ReelPage: View {
                 about = d?.description ?? meta.description
                 genres = d?.genres ?? meta.genres ?? []
             }
-            if age == nil, meta.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(meta.id)&type=\(meta.type.rawValue)") {
-                age = (try? await Net.json(u, as: DetailView.Extras.self))?.age
-            }
+            if age == nil { age = (await TitleExtras.shared.get(meta))?.age }
         }
         .contextMenu { TitleMenu(meta: meta) }
         .accessibilityElement(children: .contain)

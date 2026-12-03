@@ -75,7 +75,7 @@ struct HotCard: View {
         VStack(alignment: .leading, spacing: 10) {
             NavigationLink(value: meta) {
                 Color.clear.aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay { Art(url: meta.backdropURL, fallback: meta.posterURL) }
+                    .overlay { CleanArt(meta: meta) }
                     .clipped()
                     .overlay(alignment: .topLeading) {
                         if let rank {

@@ -26,6 +26,11 @@ struct DetailView: View {
         let tagline: String?
         /// how old you should be ("16+")
         var age: String?
+        /// its wide artwork with no title painted on it
+        var backdrop: String?
+        /// the one service it belongs to
+        struct Service: Decodable { let name: String; let logo: String? }
+        var service: Service?
         let mood: [String]?
         let collection: Collection?
     }
@@ -144,8 +149,12 @@ struct DetailView: View {
         }
         .frame(height: h)
         .overlay(alignment: .bottom) {
-            TitleLogo(meta: base, maxHeight: size == .regular ? 130 : 96, maxWidth: size == .regular ? 400 : 280)
-                .padding(.bottom, 10)
+            VStack(spacing: 10) {
+                // (whose it is, over its name: a service's own series or film)
+                ServiceBadge(meta: base, words: true, side: 20)
+                TitleLogo(meta: base, maxHeight: size == .regular ? 130 : 96, maxWidth: size == .regular ? 400 : 280)
+            }
+            .padding(.bottom, 10)
         }
         .overlay(alignment: .bottomTrailing) { ClipSoundButton().padding(.trailing, 14).padding(.bottom, 70) }
     }
@@ -374,7 +383,7 @@ struct DetailView: View {
                 }
             }
             if m.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(m.id)&type=\(m.type.rawValue)") {
-                Task { extras = try? await Net.json(u, as: Extras.self) }
+                Task { extras = await TitleExtras.shared.get(m.preview); _ = u }
             }
             similar = Sources.shared.openEnded ? await Cinemeta.shared.similar(m) : []
         } catch {

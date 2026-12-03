@@ -34,7 +34,7 @@ struct WideCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear
                     .frame(width: w, height: h)
-                    .overlay { Art(url: first?.thumbnail.flatMap(URL.init(string:)) ?? meta.backdropURL, fallback: meta.backdropURL ?? meta.posterURL) }
+                    .overlay { if let t = first?.thumbnail.flatMap(URL.init(string:)) { Art(url: t, fallback: meta.backdropURL) } else { CleanArt(meta: meta) } }
                     .clipped()
                     .overlay(alignment: .bottomTrailing) {
                         HStack(spacing: 8) {
@@ -87,7 +87,7 @@ struct TallCard: View {
             ZStack(alignment: .bottom) {
                 Color.clear
                     .frame(width: w, height: w * 2)
-                    .overlay { Art(url: meta.backdropURL, fallback: meta.posterURL, px: 1400) }
+                    .overlay { CleanArt(meta: meta, px: 1400) }
                     .clipped()
                 LinearGradient(stops: [.init(color: .clear, location: 0.55), .init(color: .black.opacity(0.75), location: 1)], startPoint: .top, endPoint: .bottom)
                 SmallLogo(meta: meta, maxWidth: w * 0.78, maxHeight: 64)

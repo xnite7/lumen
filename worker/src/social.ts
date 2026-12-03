@@ -93,6 +93,10 @@ export class Social {
     private started: (id: string, name: string, w: Record<string, unknown>) => void = () => {},
   ) {}
 
+  /** everyone this person is friends with */
+  async friendIds(id: string): Promise<string[]> {
+    return (await this.edges(id)).friends.slice(0, 300);
+  }
   /** are these two friends? (who may ask to be told when the other watches) */
   async friends(a: string, b: string): Promise<boolean> {
     return (await this.edges(a)).friends.includes(b);
