@@ -227,24 +227,9 @@ private struct Bubbles: View {
                     ForEach(Array(c0...c1), id: \.self) { c in
                         if let m = item(c, r) {
                             // where it sits on the flat sheet, measured from the middle of the screen
-                            let fx = CGFloat(c) * dx + (r.isMultiple(of: 2) ? 0 : dx / 2) + at.width
-                            let fy = CGFloat(r) * dy + at.height
-                            let d = min(1.25, hypot(fx, fy) / reach)
-                            // the lens: big in the middle, smaller and drawn inward toward the edges
-                            let scale = max(0.2, 1.0 - 0.8 * d * d)
-                            let squeeze = 1 - 0.24 * d * d
-                            Art(url: m.posterURL, px: 320).frame(width: size, height: size).clipShape(Circle())
-                                .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1))
-                                .contentShape(Circle())
-                                // (a tap, not a button: a button fires when a drag ends on it)
-                                .onTapGesture { if !moving { router.open(m) } }
-                                .contextMenu { TitleMenu(meta: m) }
-                                .accessibilityLabel(m.name)
-                                .accessibilityAddTraits(.isButton)
-                            .scaleEffect(scale)
-                            .opacity(Double(min(1, 0.25 + scale)))
-                            .position(x: mid.x + fx * squeeze, y: mid.y + fy * squeeze)
-                            .zIndex(Double(scale))
+                            let fx: CGFloat = CGFloat(c) * dx + (r.isMultiple(of: 2) ? 0 : dx / 2) + at.width
+                            let fy: CGFloat = CGFloat(r) * dy + at.height
+                            bubble(m, fx: fx, fy: fy, reach: reach, mid: mid)
                         }
                     }
                 }
@@ -304,6 +289,26 @@ private struct Bubbles: View {
             }
             .clipped()
         }
+    }
+
+    /// One bubble, through the lens: big in the middle, smaller and drawn inward toward the edges.
+    private func bubble(_ m: MetaPreview, fx: CGFloat, fy: CGFloat, reach: CGFloat, mid: CGPoint) -> some View {
+        let d: CGFloat = min(1.25, hypot(fx, fy) / reach)
+        let scale: CGFloat = max(0.2, 1.0 - 0.8 * d * d)
+        let squeeze: CGFloat = 1 - 0.24 * d * d
+        let fade: Double = Double(min(1, 0.25 + scale))
+        return Art(url: m.posterURL, px: 320).frame(width: size, height: size).clipShape(Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1))
+            .contentShape(Circle())
+            // (a tap, not a button: a button fires when a drag ends on it)
+            .onTapGesture { if !moving { router.open(m) } }
+            .contextMenu { TitleMenu(meta: m) }
+            .accessibilityLabel(m.name)
+            .accessibilityAddTraits(.isButton)
+            .scaleEffect(scale)
+            .opacity(fade)
+            .position(x: mid.x + fx * squeeze, y: mid.y + fy * squeeze)
+            .zIndex(Double(scale))
     }
 
     /// the middle of the sheet in the middle of the screen
