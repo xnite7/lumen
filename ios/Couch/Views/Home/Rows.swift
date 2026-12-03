@@ -200,9 +200,11 @@ struct RankCard: View {
 
     var body: some View {
         NavigationLink(value: meta) {
-            HStack(alignment: .bottom, spacing: rank >= 10 ? -30 : -24) {
+            HStack(alignment: .bottom, spacing: rank >= 10 ? -34 : -26) {
                 Text("\(rank)")
-                    .font(.system(size: 112, weight: .black).width(.condensed))
+                    // (wide, heavy numerals; "10" drawn tighter so it takes no more room than it must)
+                    .font(.system(size: 100, weight: .black).width(.expanded))
+                    .kerning(rank >= 10 ? -14 : 0)
                     .foregroundStyle(.black)
                     .shadow(color: .white, radius: 0.9)
                     .shadow(color: .white, radius: 0.9)

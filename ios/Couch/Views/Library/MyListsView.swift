@@ -44,7 +44,8 @@ struct MyListsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            // (above whatever is under it: a card's picture must never take the picker's taps)
+            header.zIndex(2)
             if items.isEmpty {
                 ContentUnavailableView(own == nil ? "Nothing saved yet" : "This list is empty", systemImage: "bookmark",
                                        description: Text(own == nil ? "Tap the bookmark on any title and it lands here." : "Fill it from any title's save button."))
@@ -54,7 +55,7 @@ struct MyListsView: View {
                 case .lines: lines
                 case .grid: grid
                 case .bubbles: Bubbles(items: items)
-                case .cards: Deck(items: items).id(which)
+                case .cards: Deck(items: items).id(which).clipped().contentShape(Rectangle())
                 }
             }
         }
@@ -192,9 +193,12 @@ private struct Bubbles: View {
     @State private var from: CGSize = .zero
     @State private var glide: Task<Void, Never>?
     @State private var router = Router.shared
-    private let size: CGFloat = 104
-    private var dx: CGFloat { size * 0.86 }
-    private var dy: CGFloat { size * 0.75 }
+    private let size: CGFloat = 84
+    // (a true honeycomb: neighbours touch, none sits on another)
+    private var dx: CGFloat { size * 1.06 }
+    private var dy: CGFloat { size * 0.92 }
+    /// a finger is pushing the sheet (so letting go isn't a tap on whatever is under it)
+    @State private var moving = false
 
     /// columns in one turn of the sheet (as near to square as the count allows)
     private var per: Int { max(2, Int(Double(items.count).squareRoot().rounded(.up))) }
@@ -227,15 +231,16 @@ private struct Bubbles: View {
                             let fy = CGFloat(r) * dy + at.height
                             let d = min(1.25, hypot(fx, fy) / reach)
                             // the lens: big in the middle, smaller and drawn inward toward the edges
-                            let scale = max(0.16, 1.12 - 0.92 * d * d)
-                            let squeeze = 1 - 0.2 * d * d
-                            Button { router.open(m) } label: {
-                                Art(url: m.posterURL, px: 320).frame(width: size, height: size).clipShape(Circle())
-                                    .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { TitleMenu(meta: m) }
-                            .accessibilityLabel(m.name)
+                            let scale = max(0.2, 1.0 - 0.8 * d * d)
+                            let squeeze = 1 - 0.24 * d * d
+                            Art(url: m.posterURL, px: 320).frame(width: size, height: size).clipShape(Circle())
+                                .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1))
+                                .contentShape(Circle())
+                                // (a tap, not a button: a button fires when a drag ends on it)
+                                .onTapGesture { if !moving { router.open(m) } }
+                                .contextMenu { TitleMenu(meta: m) }
+                                .accessibilityLabel(m.name)
+                                .accessibilityAddTraits(.isButton)
                             .scaleEffect(scale)
                             .opacity(Double(min(1, 0.25 + scale)))
                             .position(x: mid.x + fx * squeeze, y: mid.y + fy * squeeze)
@@ -250,10 +255,12 @@ private struct Bubbles: View {
                 DragGesture(minimumDistance: 6)
                     .onChanged { v in
                         glide?.cancel()
+                        moving = true
                         at = hold(CGSize(width: from.width + v.translation.width, height: from.height + v.translation.height), g.size)
                     }
                     .onEnded { v in
                         from = at
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { moving = false }
                         // it glides on, slowing, the way a real thing would
                         var vx = (v.predictedEndTranslation.width - v.translation.width) * 4
                         var vy = (v.predictedEndTranslation.height - v.translation.height) * 4
@@ -333,6 +340,7 @@ private struct Deck: View {
                         Art(url: m.posterURL, px: 1000)
                             .frame(width: w, height: w * 1.5)
                             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
                             .overlay(alignment: .top) {
                                 if top, abs(drag.width) > 30 {
@@ -356,10 +364,10 @@ private struct Deck: View {
                             .accessibilityLabel(m.name)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: w + 40, height: w * 1.5 + 30)
                 .contentShape(Rectangle())
                 .gesture(
-                    DragGesture()
+                    DragGesture(minimumDistance: 12)
                         .onChanged { drag = $0.translation }
                         .onEnded { v in
                             if v.translation.width > 110 {
@@ -372,6 +380,7 @@ private struct Deck: View {
                         }
                 )
                 .onTapGesture { open() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             let m = items[at % n]
             VStack(spacing: 4) {

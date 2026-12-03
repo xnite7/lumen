@@ -60,7 +60,8 @@ struct IntroFilm: View {
             player.replaceCurrentItem(with: item)
             player.isMuted = true
             player.play()
-            Intro.sound()
+            // (the sound comes in as the sign has settled, as on the PC)
+            Task { try? await Task.sleep(for: .seconds(Intro.hold)); Intro.sound() }
             let length = (try? await item.asset.load(.duration).seconds) ?? 4
             try? await Task.sleep(for: .seconds(max(1, min(8, length) - 0.45)))
             withAnimation(.easeIn(duration: 0.45)) { out = true }

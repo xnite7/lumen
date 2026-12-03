@@ -35,6 +35,34 @@ struct WideCard: View {
     }
 }
 
+/// A tall card (1:2), for a row that should stand out: the poster, cropped
+/// tall, with the title's logo at its foot.
+struct TallCard: View {
+    let meta: MetaPreview
+    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.zoomSpace) private var zoom
+
+    var body: some View {
+        let w: CGFloat = size == .regular ? 200 : 156
+        NavigationLink(value: meta) {
+            ZStack(alignment: .bottom) {
+                Color.clear
+                    .frame(width: w, height: w * 2)
+                    .overlay { Art(url: meta.posterURL, px: 700) }
+                    .clipped()
+                    .footBlur(0.3, darken: 0.4)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+            .zoomSource(meta.id, in: zoom)
+            .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+            .contextMenu { TitleMenu(meta: meta) }
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel(meta.name)
+    }
+}
+
 /// A row with a point of view: a name, a symbol, and the titles that fit it
 /// (looked up by name in the catalogue the first time, then kept).
 struct Themed: Identifiable {
@@ -186,7 +214,8 @@ struct FreshStartCard: View {
 /// A sign between rows for another part of the app: a moving picture, a few words, a way in.
 struct PromoCard: View {
     let video: String
-    let eyebrow: String
+    /// a small label over the title (nil: none)
+    let eyebrow: String?
     let title: String
     let words: String
     let button: String
@@ -207,16 +236,20 @@ struct PromoCard: View {
                 }
                 LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.6), location: 0.65), .init(color: .black.opacity(0.92), location: 1)],
                                startPoint: .top, endPoint: .bottom)
-                VStack(alignment: .leading, spacing: 5) {
-                    Label(eyebrow, systemImage: symbol).font(.caption2.weight(.heavy)).kerning(0.6).foregroundStyle(.white.opacity(0.75))
-                    Text(title).font(.title3.weight(.heavy)).lineLimit(2)
-                    Text(words).font(.footnote).foregroundStyle(.white.opacity(0.8)).lineLimit(2).frame(maxWidth: 230, alignment: .leading)
-                    Text(button).font(.footnote.weight(.bold)).foregroundStyle(.black)
-                        .padding(.horizontal, 14).frame(height: 32).background(.white, in: Capsule())
-                        .padding(.top, 4)
+                VStack(alignment: .leading, spacing: 7) {
+                    if let eyebrow {
+                        Label(eyebrow, systemImage: symbol).font(.caption2.weight(.heavy)).kerning(0.6).foregroundStyle(.white.opacity(0.75))
+                    }
+                    Text(title).font(.system(size: 34, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7)
+                        // (a soft warm fall of colour down the words)
+                        .foregroundStyle(LinearGradient(colors: [.white, Color(red: 1, green: 0.80, blue: 0.70), Color(red: 0.93, green: 0.66, blue: 0.78)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Text(words).font(.subheadline).foregroundStyle(.white.opacity(0.82)).lineLimit(2).frame(maxWidth: 280, alignment: .leading)
+                    Text(button).font(.headline.weight(.bold)).foregroundStyle(.black)
+                        .padding(.horizontal, 22).frame(height: 46).background(.white, in: Capsule())
+                        .padding(.top, 6)
                 }
                 .multilineTextAlignment(.leading)
-                .padding(.horizontal, Theme.pad).padding(.bottom, 18)
+                .padding(.horizontal, Theme.pad).padding(.bottom, 22)
             }
             // (square, edge to edge)
             .frame(maxWidth: .infinity)

@@ -73,9 +73,21 @@ struct PreviewRow: View {
                     }
                 }
                 .padding(.horizontal, Theme.pad - 2)
+                .scrollTargetLayout()
             }
+            .scrollTargetBehavior(.viewAligned)
             .scrollClipDisabled()
             .sensoryFeedback(.selection, trigger: pick)
+        }
+        // not every title has a scene to play: start on the first of the leading few that does
+        .task(id: items.first?.id) {
+            guard pick == nil else { return }
+            for m in items.prefix(4) {
+                if await Clips.shared.url(for: m) != nil {
+                    if pick == nil, m.id != items.first?.id { pick = m.id }
+                    return
+                }
+            }
         }
     }
 }

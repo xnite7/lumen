@@ -419,15 +419,25 @@ extension View {
         if let space { matchedTransitionSource(id: id, in: space) } else { self }
     }
 }
+/// Which title pages are open over a screen (so it can blur away behind them).
+@MainActor @Observable final class ZoomDepth {
+    var open = Set<UUID>()
+}
 private struct Destinations: ViewModifier {
     @Namespace private var zoom
+    @State private var depth = ZoomDepth()
     func body(content: Content) -> some View {
         content
+            // the screen you came from blurs away as a title's page grows out of its poster,
+            // and comes back into focus as the page returns to it
+            .blur(radius: depth.open.isEmpty ? 0 : 24)
+            .animation(.easeInOut(duration: 0.42), value: depth.open.isEmpty)
             .environment(\.zoomSpace, zoom)
             .navigationDestination(for: MetaPreview.self) { m in
                 DetailView(preview: m)
                     .navigationTransition(.zoom(sourceID: m.id, in: zoom))
                     .environment(\.zoomSpace, nil)
+                    .environment(depth)
             }
     }
 }

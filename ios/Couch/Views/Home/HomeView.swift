@@ -96,10 +96,10 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 // (room above the billboard, so the bar and the chips sit on the page and not on the artwork)
-                Color.clear.frame(height: 64).padding(.bottom, -20)
+                Color.clear.frame(height: 112).padding(.bottom, -20)
                 if let f = featured {
                     Billboard(meta: f, active: !scrolled, pull: pull)
-                        .padding(.bottom, -10)
+                        .padding(.bottom, 6)
                 } else if loading {
                     Theme.card.frame(height: 520).overlay(CouchLoader())
                 }
@@ -148,7 +148,7 @@ struct HomeView: View {
                     }
                     // a sign for Clips after the first of these rows
                     if r.id == extra.first(where: { $0.kind != "service" })?.id, router.scenes {
-                        PromoCard(video: "promo-clips", eyebrow: "CLIPS", title: "Can't pick? Flick.", words: "Famous scenes, one swipe after another, until something grabs you.",
+                        PromoCard(video: "promo-clips", eyebrow: nil, title: "Can't pick? Flick.", words: "Famous scenes, one swipe after another, until something grabs you.",
                                   button: "Open Clips", symbol: "play.rectangle.on.rectangle.fill") { router.tab = .play }
                     }
                 }
@@ -172,9 +172,11 @@ struct HomeView: View {
                         }
                         .sensoryFeedback(.selection, trigger: service)
                         ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 10) { ForEach(on.items.filter(matches)) { PosterCard(meta: $0) } }
-                                .padding(.horizontal, Theme.pad)
+                            LazyHStack(spacing: 8) { ForEach(on.items.filter(matches)) { PosterCard(meta: $0) } }
+                                .padding(.horizontal, Theme.row)
+                                .scrollTargetLayout()
                         }
+                        .scrollTargetBehavior(.viewAligned)
                         .scrollClipDisabled()
                         .id(on.key)
                     }
@@ -193,8 +195,8 @@ struct HomeView: View {
                         let items = t.1.filter(matches)
                         if items.count >= 4 {
                             Shelf(title: t.0.title, symbol: t.0.symbol, tint: t.0.tint) {
-                                // (the second of them wide, for a change of pace)
-                                ForEach(items) { m in if n == 1 { WideCard(meta: m) } else { PosterCard(meta: m) } }
+                                // (the first of them tall, the second wide, for a change of pace)
+                                ForEach(items) { m in if n == 0 { TallCard(meta: m) } else if n == 1 { WideCard(meta: m) } else { PosterCard(meta: m) } }
                             }
                         }
                     }
@@ -559,7 +561,7 @@ struct Billboard: View {
                         .overlay(Color.black.opacity(0.4 * min(1, Double(pull) / 78)))
                         .footBlur(0.42)
                         .overlay(LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)))
-                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.1), .init(color: .black, location: 0.18)],
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.09), .init(color: .black.opacity(0.9), location: 0.18), .init(color: .black, location: 0.26)],
                                              startPoint: .top, endPoint: .bottom))
                 }
             ClipSoundButton()
@@ -602,7 +604,7 @@ struct Billboard: View {
                 .frame(maxWidth: 420)
                 .padding(.horizontal, Theme.pad)
             }
-            .padding(.bottom, 2)
+            .padding(.bottom, 14)
         }
         .frame(height: h)
     }

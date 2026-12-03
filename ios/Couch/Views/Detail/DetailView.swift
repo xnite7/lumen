@@ -31,6 +31,13 @@ struct DetailView: View {
     @State private var section: Section?
     @State private var extras: Extras?
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
+    @Environment(ZoomDepth.self) private var depth: ZoomDepth?
+    @State private var me = UUID()
+    /// the page is at its very top (so a pull down means "back", not "scroll")
+    @State private var atTop = true
+    @State private var pullFromTop = false
 
     var body: some View {
         ScrollView {
@@ -47,6 +54,25 @@ struct DetailView: View {
             .padding(.bottom, 40)
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, v in scrolled = v }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 2 } action: { _, v in atTop = v }
+        // going back always works: a swipe in from the left edge, or a pull down from the top of the page
+        // (iOS's own gestures do this most of the time; a row that scrolls sideways or a bounce can swallow them)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { v in
+                    if abs(v.translation.width) + abs(v.translation.height) < 40 { pullFromTop = atTop }
+                }
+                .onEnded { v in
+                    let w = v.translation.width, h = v.translation.height
+                    let edge = v.startLocation.x < 36 && w > 70 && abs(h) < w
+                    let down = pullFromTop && h > 120 && abs(w) < h * 0.6
+                    pullFromTop = false
+                    if (edge || down), isPresented { dismiss() }
+                }
+        )
+        .onAppear { depth?.open.insert(me) }
+        .onChange(of: isPresented) { _, on in if !on { depth?.open.remove(me) } }
+        .onDisappear { depth?.open.remove(me) }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         // (no name up here: the logo on the page says it)
