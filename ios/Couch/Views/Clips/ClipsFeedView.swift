@@ -249,7 +249,7 @@ struct ReelPage: View {
             // a little dark at the very top; at the foot, black from the middle of the title's picture down,
             // clearing by the bottom of the buttons
             VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom).frame(height: 150)
+                LinearGradient(stops: [.init(color: .black.opacity(0.62), location: 0), .init(color: .black.opacity(0.28), location: 0.45), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 210)
                 Spacer(minLength: 0)
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 56)
                 Color.black.frame(height: 158)

@@ -86,9 +86,45 @@ enum LogoTone {
     }
 }
 
+/// A logo without the empty margin its file came with (so it lines up with what's beside it).
+enum LogoTrim {
+    private nonisolated(unsafe) static let known = NSCache<UIImage, UIImage>()
+
+    static func cut(_ img: UIImage) -> UIImage {
+        if let k = known.object(forKey: img) { return k }
+        var out = img
+        if let cg = img.cgImage, cg.width > 4, cg.height > 4, cg.width * cg.height <= 1_200_000 {
+            let w = cg.width, h = cg.height
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            if let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+                var x0 = w, x1 = -1, y0 = h, y1 = -1
+                for y in 0..<h {
+                    let row = y * w * 4
+                    for x in 0..<w where px[row + x * 4 + 3] > 20 {
+                        if x < x0 { x0 = x }
+                        if x > x1 { x1 = x }
+                        if y < y0 { y0 = y }
+                        if y > y1 { y1 = y }
+                    }
+                }
+                // (the bitmap's rows run top to bottom, as the image's do)
+                if x1 > x0, y1 > y0, (x0 > 1 || y0 > 1 || x1 < w - 2 || y1 < h - 2),
+                   let part = cg.cropping(to: CGRect(x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1)) {
+                    out = UIImage(cgImage: part, scale: img.scale, orientation: img.imageOrientation)
+                }
+            }
+        }
+        known.setObject(out, forKey: img)
+        return out
+    }
+}
+
 extension Image {
     /// a title's logo, turned white when it's one of the dark ones
-    @ViewBuilder static func logo(_ img: UIImage) -> some View {
+    @ViewBuilder static func logo(_ whole: UIImage) -> some View {
+        let img = LogoTrim.cut(whole)
         if LogoTone.dark(img) {
             Image(uiImage: img).renderingMode(.template).resizable().foregroundStyle(.white)
         } else {

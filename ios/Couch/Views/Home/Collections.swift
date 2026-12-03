@@ -149,7 +149,7 @@ struct PreviewRow: View {
                                     .overlay { CleanArt(meta: m) }
                                     .clipped()
                                     .footBlur(0.5, darken: 0.4)
-                                SmallLogo(meta: m, maxWidth: cardW * 0.6, maxHeight: 30).padding(.bottom, 8)
+                                SmallLogo(meta: m, maxWidth: cardW * 0.6, maxHeight: 30, onArt: true).padding(.bottom, 8)
                             }
                             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                         }

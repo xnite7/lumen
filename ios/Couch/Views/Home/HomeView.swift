@@ -331,8 +331,7 @@ struct HomeView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .padding(.horizontal, 16).frame(height: 40)
                     .foregroundStyle(.white)
-                    .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.2), lineWidth: 0.5))
+                    .glass(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
             .padding(.horizontal, 12)
@@ -347,8 +346,8 @@ struct HomeView: View {
         Text(text).font(.system(size: 15, weight: .semibold))
             .padding(.horizontal, 16).frame(height: 40)
             .foregroundStyle(on ? Color.black : Color.white)
-            .background(on ? Color.white.opacity(0.94) : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(on ? 0 : 0.2), lineWidth: 0.5))
+            // (glass: the page bends and shines through it; the one that's on is glass lit white)
+            .glass(RoundedRectangle(cornerRadius: 10, style: .continuous), tint: on ? Color.white.opacity(0.92) : nil)
     }
 
     /// The bar: couch's mark and the page's name on the left; Search and

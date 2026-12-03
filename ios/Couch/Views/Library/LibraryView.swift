@@ -139,7 +139,7 @@ struct PastPartyCard: View {
                         .overlay { CleanArt(meta: party.title) }
                         .clipped()
                         .footBlur(0.5, darken: 0.4)
-                    SmallLogo(meta: party.title, maxWidth: 110, maxHeight: 32).padding(9)
+                    SmallLogo(meta: party.title, maxWidth: 110, maxHeight: 32, onArt: true).padding(9)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 HStack(spacing: 8) {

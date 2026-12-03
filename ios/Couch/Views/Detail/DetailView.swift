@@ -48,12 +48,15 @@ struct DetailView: View {
     @State private var atTop = true
     @State private var pullFromTop = false
     @State private var leaving = false
+    /// the page is out of focus as it grows from its poster, and again as it shrinks back into it
+    @State private var haze: CGFloat = 0
     @State private var level = 0
 
     /// Back, now. (While the page is still zooming in, iOS drops a "back": so it's asked again once that's done.)
     private func leave() {
         guard !leaving else { return }
         leaving = true
+        withAnimation(.easeIn(duration: 0.3)) { haze = 16 }
         let r = Router.shared, was = r.level
         guard was >= level, level > 0 else { dismiss(); return }
         dismiss()
@@ -63,6 +66,8 @@ struct DetailView: View {
                 guard r.level >= was else { return }
                 r.pop()
             }
+            // (still here: back in focus)
+            if r.level >= was { withAnimation(.easeOut(duration: 0.2)) { haze = 0 } }
         }
     }
 
@@ -96,7 +101,17 @@ struct DetailView: View {
                 }
                 .onEnded { _ in pullFromTop = false; leaving = false }
         )
-        .onAppear { depth?.pulse += 1; Router.shared.titleOpened(); if level == 0 { level = Router.shared.level } }
+        .blur(radius: haze)
+        .onAppear {
+            depth?.pulse += 1; Router.shared.titleOpened()
+            guard level == 0 else { return }
+            level = Router.shared.level
+            haze = 18
+            withAnimation(.easeOut(duration: 0.48)) { haze = 0 }
+        }
+        .onChange(of: isPresented) { _, on in
+            if !on { withAnimation(.easeIn(duration: 0.3)) { haze = 16 } }
+        }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         // (no name up here: the logo on the page says it)

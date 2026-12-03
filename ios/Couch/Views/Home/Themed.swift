@@ -90,7 +90,7 @@ struct TallCard: View {
                     .overlay { CleanArt(meta: meta, px: 1400) }
                     .clipped()
                 LinearGradient(stops: [.init(color: .clear, location: 0.55), .init(color: .black.opacity(0.75), location: 1)], startPoint: .top, endPoint: .bottom)
-                SmallLogo(meta: meta, maxWidth: w * 0.78, maxHeight: 64)
+                SmallLogo(meta: meta, maxWidth: w * 0.78, maxHeight: 64, onArt: true)
                     .padding(.bottom, 16)
             }
             .frame(width: w, height: w * 2)

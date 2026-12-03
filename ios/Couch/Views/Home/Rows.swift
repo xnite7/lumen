@@ -267,10 +267,15 @@ struct SmallLogo: View {
     let meta: MetaPreview
     var maxWidth: CGFloat = 104
     var maxHeight: CGFloat = 38
+    /// it sits on the title's wide artwork: when there's none without the name painted on it, the picture says it already
+    var onArt = false
+    @State private var said = false
 
     var body: some View {
         Pic(url: meta.logoURL, px: 420) { img, bad in
-            if let img {
+            if onArt, said {
+                Color.clear.frame(width: 1, height: 1)
+            } else if let img {
                 Image.logo(img).scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottomLeading)
             } else if bad || meta.logoURL == nil {
                 Text(meta.name).font(.footnote.weight(.heavy)).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: maxWidth + 20, alignment: .leading)
@@ -280,5 +285,9 @@ struct SmallLogo: View {
         }
         .shadow(color: .black.opacity(0.6), radius: 6, y: 1)
         .accessibilityLabel(meta.name)
+        .task(id: meta.id) {
+            guard onArt else { return }
+            if let x = await TitleExtras.shared.get(meta, wait: 2.5) { said = x.backdrop == nil && meta.backdropURL != nil }
+        }
     }
 }
