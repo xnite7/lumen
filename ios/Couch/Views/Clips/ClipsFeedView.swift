@@ -200,6 +200,24 @@ struct ReelPage: View {
     @State private var none = false
     @State private var lib = Library.shared
     @State private var sound = ClipSound.shared
+    /// how far through the scene (0…1) and how long is left of it
+    @State private var done: Double = 0
+    @State private var left: Double?
+    @State private var about: String?
+    @State private var genres: [String] = []
+    @State private var age: String?
+
+    /// one of the round buttons down the right side
+    private func side(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 19, weight: .regular))
+                .frame(width: 46, height: 46)
+                .background(.black.opacity(0.45), in: Circle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel(label)
+    }
 
     var body: some View {
         ZStack {
@@ -208,9 +226,13 @@ struct ReelPage: View {
                 ZStack {
                     Art(url: meta.backdropURL, fallback: meta.posterURL, px: 1400)
                     if let url {
-                        LoopingVideo(url: url, active: active, playing: $playing, muted: !sound.on)
-                            .opacity(playing ? 1 : 0)
-                            .animation(.easeInOut(duration: 0.4), value: playing)
+                        LoopingVideo(url: url, active: active, playing: $playing, muted: !sound.on, left: { l, d in
+                            guard active else { return }
+                            left = l
+                            withAnimation(.linear(duration: 0.5)) { done = d > 0 ? 1 - l / d : 0 }
+                        })
+                        .opacity(playing ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.4), value: playing)
                     }
                 }
             }
@@ -218,48 +240,105 @@ struct ReelPage: View {
             .contentShape(Rectangle())
             .onTapGesture { sound.on.toggle() }
             // (so the words read on any frame)
-            LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0), .init(color: .clear, location: 0.2), .init(color: .clear, location: 0.5), .init(color: .black.opacity(0.85), location: 1)],
+            LinearGradient(stops: [.init(color: .black.opacity(0.4), location: 0), .init(color: .clear, location: 0.18), .init(color: .clear, location: 0.52), .init(color: .black.opacity(0.9), location: 1)],
                            startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(spacing: 14) {
                 Spacer()
-                NavigationLink(value: meta) {
-                    TitleLogo(meta: meta, maxHeight: 70, maxWidth: 230)
-                }
-                .buttonStyle(PressScale())
-                HStack(alignment: .bottom) {
-                    Text(([meta.type == .movie ? "Movie" : "Series", meta.year].filter { !$0.isEmpty } + (meta.genres ?? []).prefix(2)).joined(separator: "  ·  "))
-                        .font(.footnote).foregroundStyle(.white.opacity(0.8))
-                    Spacer(minLength: 8)
-                    // (sound, right above My List)
-                    ClipSoundButton(always: true)
-                }
-                HStack(spacing: 10) {
-                    Button {
-                        Task { if let d = try? await Cinemeta.shared.meta(meta.type, meta.id) { await Playback.shared.play(d) } }
-                    } label: { Label("Play", systemImage: "play.fill") }
-                        .buttonStyle(PillButton())
-                    Button {
-                        let was = lib.inList(meta.id)
-                        withAnimation(.snappy) { lib.toggleList(meta) }
-                        HUD.show(was ? "bookmark.slash" : "bookmark.fill", was ? "Removed from My List" : "Saved to My List")
-                    } label: {
-                        Label("My List", systemImage: lib.inList(meta.id) ? "checkmark" : "plus").contentTransition(.symbolEffect(.replace))
+                HStack(alignment: .bottom, spacing: 14) {
+                    // what it is, in words
+                    VStack(alignment: .leading, spacing: 6) {
+                        NavigationLink(value: meta) {
+                            Text(meta.name).font(.system(size: 21, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
+                        Text(([meta.type == .movie ? "Movie" : "Series"] + genres.prefix(2)).joined(separator: " \u{2022} "))
+                            .font(.system(size: 12, weight: .bold)).lineLimit(1)
+                        if let about {
+                            Text(about).font(.system(size: 15)).lineSpacing(2).lineLimit(4).multilineTextAlignment(.leading)
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.top, 2)
+                        }
                     }
-                    .buttonStyle(PillButton(primary: false))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // what you can do, down the right side
+                    VStack(spacing: 14) {
+                        side(sound.on ? "speaker.wave.2" : "speaker.slash", sound.on ? "Mute" : "Unmute") { sound.on.toggle() }
+                        side(lib.inList(meta.id) ? "checkmark" : "plus", "My List") {
+                            let was = lib.inList(meta.id)
+                            withAnimation(.snappy) { lib.toggleList(meta) }
+                            HUD.show(was ? "bookmark.slash" : "bookmark.fill", was ? "Removed from My List" : "Saved to My List")
+                        }
+                        if let u = URL(string: "\(crewURL)/t/\(meta.type.rawValue)/\(meta.id)") {
+                            ShareLink(item: u) {
+                                Image(systemName: "paperplane").font(.system(size: 19)).frame(width: 46, height: 46)
+                                    .background(.black.opacity(0.45), in: Circle())
+                            }
+                            .accessibilityLabel("Share")
+                        }
+                        // the title itself: its picture in a ring; tap to watch it
+                        Button {
+                            Task { if let d = try? await Cinemeta.shared.meta(meta.type, meta.id) { await Playback.shared.play(d) } }
+                        } label: {
+                            VStack(spacing: -10) {
+                                Art(url: meta.posterURL, px: 300).frame(width: 70, height: 70).clipShape(Circle())
+                                    .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                                    .overlay {
+                                        Image(systemName: "play.fill").font(.system(size: 15)).frame(width: 34, height: 34)
+                                            .background(.black.opacity(0.5), in: Circle())
+                                    }
+                                SmallLogo(meta: meta, maxWidth: 78, maxHeight: 26).frame(height: 28)
+                            }
+                        }
+                        .buttonStyle(PressScale())
+                        .accessibilityLabel("Play \(meta.name)")
+                    }
                 }
+                // how far through the scene, and how long is left
+                HStack(spacing: 10) {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.25)).frame(height: 2)
+                            Capsule().fill(.white).frame(width: max(0, g.size.width * done), height: 2)
+                            Circle().fill(.white).frame(width: 7, height: 7).offset(x: max(0, g.size.width * done - 3.5))
+                        }
+                        .frame(maxHeight: .infinity)
+                    }
+                    .frame(height: 10)
+                    Text(left.map { "\(Int($0) / 60):\(String(format: "%02d", Int($0) % 60))" } ?? "0:00")
+                        .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
+                        .frame(width: 34, alignment: .trailing)
+                }
+                .opacity(playing ? 1 : 0)
             }
-            .padding(.horizontal, Theme.pad)
-            .padding(.bottom, 110)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 104)
         }
         .foregroundStyle(.white)
+        // how old you should be, in the corner
+        .overlay(alignment: .topTrailing) {
+            if let age {
+                Text(age).font(.caption.weight(.bold)).padding(.horizontal, 6).frame(height: 20)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
+                    .padding(.trailing, 16).padding(.top, 64)
+            }
+        }
         .task(id: active) {
             // fetched when it's the one on screen (or about to be)
-            guard active, url == nil, !none else { return }
-            url = await Clips.shared.url(for: meta)
-            none = url == nil
+            guard active else { return }
+            if url == nil, !none {
+                url = await Clips.shared.url(for: meta)
+                none = url == nil
+            }
+            if about == nil {
+                let d = try? await Cinemeta.shared.meta(meta.type, meta.id)
+                about = d?.description ?? meta.description
+                genres = d?.genres ?? meta.genres ?? []
+            }
+            if age == nil, meta.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(meta.id)&type=\(meta.type.rawValue)") {
+                age = (try? await Net.json(u, as: DetailView.Extras.self))?.age
+            }
         }
         .contextMenu { TitleMenu(meta: meta) }
         .accessibilityElement(children: .contain)

@@ -20,6 +20,15 @@ struct MetaPreview: Codable, Hashable, Identifiable {
     var releaseInfo: String?
     var imdbRating: String?
     var genres: [String]?
+    /// when it came (or comes) out, as the catalogue gives it
+    var released: String?
+
+    /// not out yet (so it can't be watched: it stays out of every row but the calendar)
+    var unreleased: Bool {
+        if let r = released, let d = ISO8601DateFormatter.couch.date(from: r) { return d > .now }
+        if let y = Int(year), y > Calendar.current.component(.year, from: .now) { return true }
+        return false
+    }
 
     /// Metahub serves art for every IMDb id, even when the catalogue left it out.
     var posterURL: URL? { URL(string: poster ?? "https://images.metahub.space/poster/medium/\(id)/img") }

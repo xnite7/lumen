@@ -200,27 +200,40 @@ struct RankCard: View {
 
     var body: some View {
         NavigationLink(value: meta) {
-            HStack(alignment: .bottom, spacing: rank >= 10 ? -34 : -26) {
-                Text("\(rank)")
-                    // (wide, heavy numerals; "10" drawn tighter so it takes no more room than it must)
-                    .font(.system(size: 100, weight: .black).width(.expanded))
-                    .kerning(rank >= 10 ? -14 : 0)
-                    .foregroundStyle(.black)
-                    .shadow(color: .white, radius: 0.9)
-                    .shadow(color: .white, radius: 0.9)
-                    .shadow(color: .white.opacity(0.9), radius: 0.7)
-                    .offset(y: 16)
-                    .frame(minWidth: 64)
+            // the place as a tall outlined numeral, the poster standing a little over its right side
+            HStack(alignment: .bottom, spacing: rank >= 10 ? -30 : -20) {
+                OutlineNumber(n: rank)
+                    .fixedSize()
+                    .offset(y: 30)
                 Art(url: meta.posterURL)
-                    .frame(width: 93, height: 139)
+                    .frame(width: 108, height: 162)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                     .zoomSource(meta.id, in: zoom)
-                    .shadow(color: .black.opacity(0.55), radius: 5, x: -3)
             }
-            .clipped()
+            .frame(height: 162, alignment: .bottom)
         }
         .buttonStyle(PressScale())
         .contextMenu { TitleMenu(meta: meta) }
+        .accessibilityLabel("Number \(rank): \(meta.name)")
+    }
+}
+
+/// A numeral drawn as an outline only (SwiftUI's Text can't stroke).
+private struct OutlineNumber: UIViewRepresentable {
+    let n: Int
+    func makeUIView(context: Context) -> UILabel {
+        let l = UILabel()
+        l.setContentHuggingPriority(.required, for: .horizontal)
+        l.setContentHuggingPriority(.required, for: .vertical)
+        return l
+    }
+    func updateUIView(_ l: UILabel, context: Context) {
+        l.attributedText = NSAttributedString(string: "\(n)", attributes: [
+            .font: UIFont.systemFont(ofSize: 148, weight: .bold, width: .condensed),
+            .strokeColor: UIColor(white: 0.92, alpha: 1),
+            .strokeWidth: 1.3,
+            .kern: n >= 10 ? -10 : 0,
+        ])
     }
 }
 

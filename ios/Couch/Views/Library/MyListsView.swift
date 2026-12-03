@@ -55,7 +55,7 @@ struct MyListsView: View {
                 case .lines: lines
                 case .grid: grid
                 case .bubbles: Bubbles(items: items)
-                case .cards: Deck(items: items).id(which).clipped().contentShape(Rectangle())
+                case .cards: Deck(items: items).id(which)
                 }
             }
         }
@@ -387,6 +387,8 @@ private struct Deck: View {
                 .onTapGesture { open() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            // (the card in your hand passes over the words and the buttons under the pile)
+            .zIndex(3)
             let m = items[at % n]
             VStack(spacing: 4) {
                 Text(m.name).font(.headline).lineLimit(1)

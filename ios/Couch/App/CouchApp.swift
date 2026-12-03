@@ -233,20 +233,20 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $router.tab) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
-                NavigationStack(path: $router.home) { HomeView().withDestinations() }
+                NavigationStack(path: $router.home) { HomeView().withDestinations() }.modifier(TabArrive(tab: .home))
             }
             if router.scenes {
                 // Clips: scenes to flick through (the scenes game is the button at its top)
                 Tab("Clips", systemImage: "play.rectangle.on.rectangle.fill", value: AppTab.play) {
-                    NavigationStack(path: $router.clips) { ClipsFeedView().withDestinations() }
+                    NavigationStack(path: $router.clips) { ClipsFeedView().withDestinations() }.modifier(TabArrive(tab: .play))
                 }
             }
             Tab("My couch", systemImage: "sofa.fill", value: AppTab.library) {
-                NavigationStack(path: $router.library) { LibraryView().withDestinations() }
+                NavigationStack(path: $router.library) { LibraryView().withDestinations() }.modifier(TabArrive(tab: .library))
             }
             // your own page, in the spot off to the side
             Tab(value: AppTab.me, role: .search) {
-                NavigationStack(path: $router.me) { MyPage().withDestinations() }
+                NavigationStack(path: $router.me) { MyPage().withDestinations() }.modifier(TabArrive(tab: .me))
             } label: {
                 // (your picture, when you have one)
                 Label { Text("Me") } icon: {
@@ -419,6 +419,31 @@ extension View {
         if let space { matchedTransitionSource(id: id, in: space) } else { self }
     }
 }
+/// A tab's page arrives from the side you moved toward, out of a blur: going
+/// right it slides in from the right, going left from the left.
+private struct TabArrive: ViewModifier {
+    let tab: AppTab
+    @State private var shift: CGFloat = 0
+    @State private var haze: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private func place(_ t: AppTab) -> Int {
+        switch t { case .home: 0; case .play: 1; case .library: 2; case .lists: 3; case .me: 4 }
+    }
+    func body(content: Content) -> some View {
+        content
+            .offset(x: shift)
+            .blur(radius: haze)
+            .opacity(haze > 0 ? 0.7 : 1)
+            .onChange(of: Router.shared.tab) { old, new in
+                guard new == tab, old != new, !still else { return }
+                shift = place(new) > place(old) ? 34 : -34
+                haze = 12
+                withAnimation(.smooth(duration: 0.42)) { shift = 0; haze = 0 }
+            }
+    }
+}
+
 /// Which title pages are open over a screen (so it can blur away behind them).
 @MainActor @Observable final class ZoomDepth {
     var open = Set<UUID>()

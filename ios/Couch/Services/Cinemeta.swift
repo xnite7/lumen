@@ -52,7 +52,8 @@ actor Cinemeta {
         let path = extra.isEmpty ? "\(id).json" : "\(id)/\(extra.joined(separator: "&")).json"
         let key = "\(type.rawValue)/\(path)"
         if let c = catalogs[key] { return c }
-        let list = try await Net.json(URL(string: "\(base)/catalog/\(key)")!, as: Catalog.self).metas
+        // (only what's out)
+        let list = try await Net.json(URL(string: "\(base)/catalog/\(key)")!, as: Catalog.self).metas.filter { !$0.unreleased }
         catalogs[key] = list
         return list
     }

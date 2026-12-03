@@ -61,7 +61,7 @@ struct ClipBackdrop: View {
         ZStack {
             Art(url: meta.backdropURL, fallback: meta.posterURL, px: 1400)
             if let url {
-                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on, left: { if on { sound.left = $0 } })
+                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on, left: { l, _ in if on { sound.left = l } })
                     .opacity(playing ? 1 : 0)
                     .animation(.easeInOut(duration: 0.8), value: playing)
             }
@@ -103,8 +103,8 @@ struct LoopingVideo: UIViewRepresentable {
     var muted = true
     /// fill the frame (cropping), or show the whole picture
     var fill = true
-    /// told how many seconds of the clip are left, as it plays
-    var left: ((Double) -> Void)? = nil
+    /// told how many seconds of the clip are left (and how long it is), as it plays
+    var left: ((Double, Double) -> Void)? = nil
 
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
@@ -134,7 +134,7 @@ struct LoopingVideo: UIViewRepresentable {
         var looper: AVPlayerLooper?
         var url: URL?
         var onPlaying: ((Bool) -> Void)?
-        var onLeft: ((Double) -> Void)?
+        var onLeft: ((Double, Double) -> Void)?
         private var ticker: Any?
         private var watch: NSKeyValueObservation?
 
@@ -155,7 +155,7 @@ struct LoopingVideo: UIViewRepresentable {
                 let now = t.seconds
                 MainActor.assumeIsolated {
                     guard let self, let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 else { return }
-                    self.onLeft?(max(0, d - now))
+                    self.onLeft?(max(0, d - now.truncatingRemainder(dividingBy: d)), d)
                 }
             }
         }

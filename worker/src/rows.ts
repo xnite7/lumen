@@ -36,12 +36,16 @@ export class Rows {
     }
   }
 
-  private raw(v: any, t?: "movie" | "tv"): Raw[] {
+  /// (only what's out, unless asked for what's coming: nothing you can't watch yet belongs in a row)
+  private raw(v: any, t?: "movie" | "tv", coming = false): Raw[] {
     const out: Raw[] = [];
+    const now = new Date().toISOString().slice(0, 10);
     for (const x of Array.isArray(v?.results) ? v.results : []) {
       const type = t ?? (x.media_type === "tv" ? "tv" : x.media_type === "movie" ? "movie" : null);
       const name = x.title ?? x.name;
       if (!type || typeof x.id !== "number" || !name || !x.poster_path || x.adult) continue;
+      const date = String(x.release_date ?? x.first_air_date ?? "");
+      if (!coming && (!date || date > now)) continue;
       out.push({ t: type, id: x.id, name: String(name).slice(0, 200), poster: x.poster_path, backdrop: x.backdrop_path ?? undefined, year: String(x.release_date ?? x.first_air_date ?? "").slice(0, 4) || undefined });
     }
     return out;
@@ -103,7 +107,7 @@ export class Rows {
       { key: "soon", title: "Coming Soon", kind: "soon" as const, get: async () => {
         const v = await this.tmdb("/movie/upcoming", `&region=${cc}`);
         const today = new Date().toISOString().slice(0, 10);
-        return v && this.raw({ results: (v.results ?? []).filter((x: any) => String(x.release_date ?? "") > today) }, "movie").slice(0, 14);
+        return v && this.raw({ results: (v.results ?? []).filter((x: any) => String(x.release_date ?? "") > today) }, "movie", true).slice(0, 14);
       } },
       ...services.map(([id, name]) => ({
         key: `svc${id}`, title: `On ${name}`, kind: "service" as const, service: name,

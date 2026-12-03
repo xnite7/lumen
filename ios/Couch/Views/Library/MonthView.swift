@@ -8,6 +8,9 @@ struct MonthView: View {
     @State private var history = History.shared
     @State private var card: Image?
     @State private var making = false
+    /// how far the month's page has been pulled sideways (it follows your thumb)
+    @State private var pull: CGFloat = 0
+    @State private var swiping = false
 
     private var items: [WatchedTitle] { history.month(month) }
     private var films: Int { items.filter { $0.type == .movie }.count }
@@ -24,11 +27,11 @@ struct MonthView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                    Button { withAnimation(.snappy) { step(-1) } } label: { Image(systemName: "chevron.left") }
                     Spacer()
-                    Text(title).font(.title2.weight(.heavy))
+                    Text(title).font(.title2.weight(.heavy)).contentTransition(.numericText())
                     Spacer()
-                    Button { step(1) } label: { Image(systemName: "chevron.right") }
+                    Button { withAnimation(.snappy) { step(1) } } label: { Image(systemName: "chevron.right") }
                         .disabled(Calendar.current.isDate(month, equalTo: .now, toGranularity: .month))
                 }
                 .font(.headline)
@@ -38,6 +41,7 @@ struct MonthView: View {
                     stat("\(shows)", shows == 1 ? "show" : "shows", GameTint.violet)
                     stat("~\(hours)", "hours", GameTint.flame)
                 }
+                Group {
                 if items.isEmpty {
                     ContentUnavailableView("Nothing watched yet", systemImage: "calendar",
                                            description: Text(Simkl.shared.connected ? "What you watch shows up here." : "Link Simkl in Settings to bring in your whole history."))
@@ -66,19 +70,45 @@ struct MonthView: View {
                         .disabled(making)
                     }
                 }
+                }
+                // the month's page rides your thumb, and a swipe never opens what was under it
+                .offset(x: pull)
+                .opacity(1 - min(0.6, Double(abs(pull)) / 500))
+                .allowsHitTesting(!swiping)
             }
             .padding(Theme.pad)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
         .background(Theme.bg)
-        .simultaneousGesture(DragGesture(minimumDistance: 28).onEnded { v in
-            // (from the very edge it's the way back, not a month)
-            guard v.startLocation.x > 28, abs(v.translation.width) > 70, abs(v.translation.width) > abs(v.translation.height) * 1.6 else { return }
-            let d = v.translation.width < 0 ? 1 : -1
-            if d > 0, Calendar.current.isDate(month, equalTo: .now, toGranularity: .month) { return }
-            withAnimation(.snappy) { step(d) }
-        })
+        .simultaneousGesture(DragGesture(minimumDistance: 16)
+            .onChanged { v in
+                // (from the very edge it's the way back, not a month; and an up-down drag is a scroll)
+                guard v.startLocation.x > 28, swiping || abs(v.translation.width) > abs(v.translation.height) * 1.4 else { return }
+                swiping = true
+                let last = Calendar.current.isDate(month, equalTo: .now, toGranularity: .month)
+                // (nothing after this month: it gives a little and no more)
+                pull = v.translation.width < 0 && last ? v.translation.width / 4 : v.translation.width
+            }
+            .onEnded { v in
+                guard swiping else { return }
+                let w = UIScreen.main.bounds.width
+                let far = abs(pull) > 90 || abs(v.predictedEndTranslation.width) > 260
+                let d = pull < 0 ? 1 : -1
+                let can = !(d > 0 && Calendar.current.isDate(month, equalTo: .now, toGranularity: .month))
+                if far && can {
+                    // off one side, the next month in from the other
+                    withAnimation(.easeIn(duration: 0.16)) { pull = d > 0 ? -w : w }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                        withAnimation(.snappy) { step(d) }
+                        pull = d > 0 ? w : -w
+                        withAnimation(.spring(duration: 0.38, bounce: 0.12)) { pull = 0 }
+                    }
+                } else {
+                    withAnimation(.spring(duration: 0.35, bounce: 0.2)) { pull = 0 }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { swiping = false }
+            })
         .background(EdgeBackOnly())
         .sensoryFeedback(.selection, trigger: month)
         .navigationTitle("Your month")
@@ -88,6 +118,7 @@ struct MonthView: View {
     private func stat(_ n: String, _ label: String, _ tint: Color) -> some View {
         VStack(spacing: 2) {
             Text(n).font(.title2.weight(.heavy)).monospacedDigit().foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
             Text(label).font(.caption).foregroundStyle(Theme.dim)
         }
         .frame(maxWidth: .infinity)

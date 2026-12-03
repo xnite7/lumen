@@ -57,7 +57,7 @@ struct NewHotView: View {
             struct R: Decodable { let rows: [HomeView.ServerRow] }
             let all = (try? await Net.json(URL(string: crewURL + "/rows")!, as: R.self))?.rows ?? []
             // coming soon first, then what's trending, then the Top 10s
-            rows = all.filter { $0.kind == "soon" } + all.filter { $0.kind == "row" } + all.filter { $0.kind == "top10" }
+            rows = all.filter { $0.kind == "row" } + all.filter { $0.kind == "top10" }
             loading = false
         }
     }

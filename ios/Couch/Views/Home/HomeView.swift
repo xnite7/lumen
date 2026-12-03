@@ -148,8 +148,8 @@ struct HomeView: View {
                     }
                     // a sign for Clips after the first of these rows
                     if r.id == extra.first(where: { $0.kind != "service" })?.id, router.scenes {
-                        PromoCard(video: "promo-clips", eyebrow: nil, title: "Can't pick? Flick.", words: "Famous scenes, one swipe after another, until something grabs you.",
-                                  button: "Open Clips", symbol: "play.rectangle.on.rectangle.fill") { router.tab = .play }
+                        PromoCard(video: "promo-clips", eyebrow: nil, title: "Can't pick?\nFlick.", words: "Famous scenes, one swipe after another.",
+                                  button: "Watch Clips", symbol: "play.rectangle.on.rectangle.fill") { router.tab = .play }
                     }
                 }
                 if !services.isEmpty {
@@ -208,8 +208,8 @@ struct HomeView: View {
                         }
                     }
                     if n == 2, router.scenes {
-                        PromoCard(video: "promo-game", eyebrow: "SCENES", title: "Name the film in 5 seconds", words: "Five famous scenes a day. The less you watch, the more you score.",
-                                  button: "Play today's five", symbol: "gamecontroller.fill") { router.tab = .play; router.clips.append(Page.game) }
+                        PromoCard(video: "promo-game", eyebrow: nil, title: "Five scenes.\nFive seconds.", words: "Name the film before your friends do.",
+                                  button: "Play Today's Five", symbol: "gamecontroller.fill") { router.tab = .play; router.clips.append(Page.game) }
                     }
                 }
                 if failed {
@@ -240,7 +240,6 @@ struct HomeView: View {
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)
-        .overlay(alignment: .top) { TopBlur(height: 150, hold: 0.8).opacity(under ? 1 : 0).animation(.easeInOut(duration: 0.25), value: under) }
         // Search afloat: Home blurs behind, results come up under the same bar
         .overlay {
             if floating {
@@ -269,7 +268,15 @@ struct HomeView: View {
                     chips.transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .animation(.snappy, value: bar)
+            // (one sheet of blur behind the bar and the chips, there once the page has moved under them)
+            .background {
+                Rectangle().fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
+                    .overlay(Color.black.opacity(0.28))
+                    .ignoresSafeArea(edges: .top)
+                    .opacity(under && !floating ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.25), value: under)
+            }
+            .animation(.snappy(duration: 0.32), value: bar)
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
@@ -303,24 +310,27 @@ struct HomeView: View {
                         Text("Categories")
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 15).frame(height: 38)
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.horizontal, 16).frame(height: 40)
                     .foregroundStyle(.white)
-                    .glass(Capsule())
+                    .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.2), lineWidth: 0.5))
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
         }
-        .frame(height: 46)
+        .frame(height: 40)
+        .padding(.top, 4).padding(.bottom, 12)
         // (pulling down for Search: they make way)
         .opacity(1 - min(1, Double(pull / searchAt) * 2.2))
     }
 
     private func chip(_ text: String, on: Bool) -> some View {
-        Text(text).font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 15).frame(height: 38)
+        Text(text).font(.system(size: 15, weight: .semibold))
+            .padding(.horizontal, 16).frame(height: 40)
             .foregroundStyle(on ? Color.black : Color.white)
-            .glass(Capsule(), tint: on ? .white.opacity(0.92) : nil)
+            .background(on ? Color.white.opacity(0.94) : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(on ? 0 : 0.2), lineWidth: 0.5))
     }
 
     /// The bar: couch's mark and the page's name on the left; Search and
@@ -332,25 +342,29 @@ struct HomeView: View {
         let ready = !floating && pull >= searchAt
         // (eases in: slow to start, then it opens out)
         let e = p * p * (3 - 2 * p)
+        // (opened out, with the chips showing: everything on the bar a touch bigger)
+        let big: CGFloat = bar && !floating ? 1.12 : 1
         return GeometryReader { g in
             let full = max(44, g.size.width - 32)
             // the bell gives its place to the bar as it opens
-            let bell: CGFloat = 54 * (1 - e)
+            let bell: CGFloat = 50 * (1 - e)
             ZStack(alignment: .topTrailing) {
                 HStack(spacing: 10) {
-                    Image("Mark").resizable().scaledToFit().frame(width: 30, height: 30).foregroundStyle(.white)
-                    Text(filter == .all ? "Home" : filter.rawValue).font(.title2.weight(.bold))
+                    Image("Mark").resizable().scaledToFit().frame(width: 28, height: 28).foregroundStyle(.white)
+                    Text(filter == .all ? "Home" : filter.rawValue).font(.system(size: 22, weight: .bold))
                     Spacer()
                 }
                 .frame(height: 44)
-                .padding(.leading, 16)
+                .scaleEffect(big, anchor: .leading)
+                .padding(.leading, 14)
                 .opacity(1 - min(1, Double(p) * 2.2))
                 .accessibilityHidden(floating)
 
                 HStack(spacing: 0) {
                     HStack(spacing: 9) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold))
-                            .frame(width: 20)
+                        Image(systemName: "magnifyingglass").font(.system(size: 21, weight: .regular))
+                            .frame(width: 22)
+                            .scaleEffect(e > 0 ? 0.86 : big)
                             .symbolEffect(.bounce, value: ready)
                         if floating {
                             // the same bar, now the field
@@ -376,7 +390,12 @@ struct HomeView: View {
                     .padding(.horizontal, 12 + 2 * e)
                     .frame(width: 44 + (full - bell - 44) * e, height: 44 + 2 * e, alignment: .leading)
                     .clipped()
-                    .glass(Capsule(), tint: ready ? .white.opacity(0.22) : nil)
+                    // (a plain icon at rest; it grows a field around itself as it opens)
+                    .background {
+                        Capsule().fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
+                            .overlay(Capsule().fill(.white.opacity(ready ? 0.22 : 0.06)))
+                            .opacity(Double(min(1, e * 4)))
+                    }
                     .contentShape(Capsule())
                     .onTapGesture { if !floating { openSearch() } }
                     .popoverTip(PullToSearchTip(), arrowEdge: .top)
@@ -385,7 +404,8 @@ struct HomeView: View {
 
                     if !floating {
                         Button { router.home.append(Page.notifications) } label: {
-                            Image(systemName: "bell.fill").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).glass(Circle())
+                            Image(systemName: "bell").font(.system(size: 21, weight: .regular)).frame(width: 44, height: 44)
+                                .scaleEffect(big)
                                 .overlay(alignment: .topTrailing) {
                                     let n = Friends.shared.incoming.count + Crew.shared.parties.filter { $0.mine == nil }.count
                                     if n > 0 {
@@ -397,13 +417,13 @@ struct HomeView: View {
                         }
                         .buttonStyle(PressScale())
                         .accessibilityLabel("Notifications")
-                        .padding(.leading, 10 * (1 - e))
+                        .padding(.leading, 6 * (1 - e))
                         .frame(width: bell, alignment: .trailing)
                         .opacity(1 - Double(e))
                         .clipped()
                     }
                 }
-                .padding(.trailing, 16)
+                .padding(.trailing, 12)
             }
             .foregroundStyle(.white)
             .padding(.top, 6)
@@ -652,8 +672,8 @@ struct ActivityCard: View {
             } else {
                 // a score with no words: the poster, their face on its corner, the stars under it
                 VStack(spacing: 6) {
-                    Art(url: said.title.posterURL).frame(width: 70, height: 105)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Art(url: said.title.posterURL).frame(width: 58, height: 87)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(alignment: .bottomTrailing) {
                             AsyncImage(url: said.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.25)) }
                                 .frame(width: 24, height: 24).clipShape(Circle())
@@ -661,8 +681,9 @@ struct ActivityCard: View {
                                 .offset(x: 5, y: 5)
                         }
                     if let r = said.rating, r > 0 { Stars(score: r, size: 9) }
-                    Text(said.name).font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).frame(width: 74)
                 }
+                // (as tall as the cards with words beside it, so the row keeps one height)
+                .frame(width: 70, height: 105, alignment: .top)
             }
         }
         .accessibilityElement(children: .combine)

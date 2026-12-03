@@ -9,28 +9,67 @@ import SwiftUI
 /// A wide card: the backdrop, with the title's logo along its foot.
 struct WideCard: View {
     let meta: MetaPreview
+    @State private var detail: MetaDetail?
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.zoomSpace) private var zoom
 
+    /// a series' first episode (what the card is a way into)
+    private var first: Episode? {
+        guard meta.type == .series, let d = detail, let s = d.seasons.first(where: { $0 > 0 }) else { return nil }
+        return d.episodes(s).first
+    }
+    private var length: String? {
+        guard let n = (detail?.runtime ?? "").split(whereSeparator: { !$0.isNumber }).first.flatMap({ Int($0) }), n > 0 else { return nil }
+        return n >= 60 ? "\(n / 60)h \(n % 60)m" : "\(n)m"
+    }
+    private var line: String {
+        if let e = first { return "S\(e.season ?? 1):E\(e.episode ?? 1) - \(e.label)" }
+        return meta.type == .movie ? (meta.year.isEmpty ? "Movie" : meta.year) : "Series"
+    }
+
     var body: some View {
-        let w: CGFloat = size == .regular ? 300 : 232
+        let w: CGFloat = size == .regular ? 290 : 224
+        let h = (w * 0.55).rounded()
         NavigationLink(value: meta) {
-            ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
                 Color.clear
-                    .frame(width: w, height: w * 9 / 16)
-                    .overlay { Art(url: meta.backdropURL, fallback: meta.posterURL) }
+                    .frame(width: w, height: h)
+                    .overlay { Art(url: first?.thumbnail.flatMap(URL.init(string:)) ?? meta.backdropURL, fallback: meta.backdropURL ?? meta.posterURL) }
                     .clipped()
-                    .footBlur(0.55, darken: 0.45)
-                SmallLogo(meta: meta, maxWidth: w * 0.56, maxHeight: 40)
-                    .padding(.bottom, 10)
+                    .overlay(alignment: .bottomTrailing) {
+                        HStack(spacing: 8) {
+                            if let length {
+                                Text(length).font(.footnote.weight(.semibold)).shadow(color: .black.opacity(0.7), radius: 3)
+                            }
+                            Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.black)
+                                .frame(width: 30, height: 30).background(.white, in: Circle())
+                        }
+                        .padding(8)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .zoomSource(meta.id, in: zoom)
+                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 8, style: .continuous))
+                SmallLogo(meta: meta, maxWidth: w * 0.5, maxHeight: 26)
+                    .frame(height: 30, alignment: .leading)
+                    .frame(maxWidth: w - 44, alignment: .leading)
+                    .padding(.top, 9)
+                Text(line).font(.subheadline).lineLimit(1).padding(.top, 7)
+                Text((detail?.genres ?? meta.genres)?.first ?? " ").font(.caption.weight(.bold)).foregroundStyle(Theme.dim).lineLimit(1).padding(.top, 5)
             }
-            .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
-            .zoomSource(meta.id, in: zoom)
-            .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+            .frame(width: w, alignment: .leading)
             .contextMenu { TitleMenu(meta: meta) }
         }
         .buttonStyle(PressScale())
+        // the "…" beside the logo: the same menu a long press gives
+        .overlay(alignment: .topTrailing) {
+            Menu { TitleMenu(meta: meta) } label: {
+                Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 40, height: 34).contentShape(Rectangle())
+            }
+            .padding(.top, h + 6)
+            .accessibilityLabel("More")
+        }
+        .task(id: meta.id) { if detail == nil { detail = try? await Cinemeta.shared.meta(meta.type, meta.id) } }
         .accessibilityLabel(meta.name)
     }
 }
@@ -229,34 +268,43 @@ struct PromoCard: View {
 
     var body: some View {
         Button(action: go) {
-            ZStack(alignment: .bottomLeading) {
-                Color(white: 0.08)
-                if let u = Bundle.main.url(forResource: video, withExtension: "mp4") {
-                    LoopingVideo(url: u, active: shown, playing: $playing, muted: true, fill: true)
-                        .opacity(playing ? 1 : 0)
-                        .animation(.easeInOut(duration: 0.4), value: playing)
-                        .allowsHitTesting(false)
-                }
-                LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.6), location: 0.65), .init(color: .black.opacity(0.92), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                VStack(alignment: .leading, spacing: 7) {
-                    if let eyebrow {
-                        Label(eyebrow, systemImage: symbol).font(.caption2.weight(.heavy)).kerning(0.6).foregroundStyle(.white.opacity(0.75))
+            ZStack(alignment: .leading) {
+                Color.black
+                // the picture lives on the right and melts into the page on every other side
+                GeometryReader { g in
+                    if let u = Bundle.main.url(forResource: video, withExtension: "mp4") {
+                        LoopingVideo(url: u, active: shown, playing: $playing, muted: true, fill: true)
+                            .frame(width: g.size.height, height: g.size.height)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .opacity(playing ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.4), value: playing)
+                            .allowsHitTesting(false)
                     }
-                    Text(title).font(.system(size: 34, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7)
-                        // (a soft warm fall of colour down the words)
-                        .foregroundStyle(LinearGradient(colors: [.white, Color(red: 1, green: 0.80, blue: 0.70), Color(red: 0.93, green: 0.66, blue: 0.78)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Text(words).font(.subheadline).foregroundStyle(.white.opacity(0.82)).lineLimit(2).frame(maxWidth: 280, alignment: .leading)
-                    Text(button).font(.headline.weight(.bold)).foregroundStyle(.black)
-                        .padding(.horizontal, 22).frame(height: 46).background(.white, in: Capsule())
-                        .padding(.top, 6)
+                }
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0.08), .init(color: .black.opacity(0.5), location: 0.45), .init(color: .black, location: 0.75)], startPoint: .leading, endPoint: .trailing))
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2), .init(color: .black, location: 0.8), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                VStack(alignment: .leading, spacing: 0) {
+                    if let eyebrow {
+                        Text(eyebrow).font(.caption2.weight(.heavy)).kerning(1).foregroundStyle(.white.opacity(0.6)).padding(.bottom, 8)
+                    }
+                    Text(title).font(.system(size: 30, weight: .heavy)).lineSpacing(2)
+                        // (white into a dusty rose, across the words)
+                        .foregroundStyle(LinearGradient(colors: [Color(red: 0.98, green: 0.93, blue: 0.95), Color(red: 0.86, green: 0.62, blue: 0.70)], startPoint: .leading, endPoint: .trailing))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(words).font(.system(size: 15)).lineSpacing(3).foregroundStyle(.white.opacity(0.92))
+                        .frame(maxWidth: 190, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 12)
+                    Text(button).font(.system(size: 16, weight: .semibold)).foregroundStyle(.black)
+                        .padding(.horizontal, 18).frame(height: 40).background(.white, in: Capsule())
+                        .padding(.top, 18)
                 }
                 .multilineTextAlignment(.leading)
-                .padding(.horizontal, Theme.pad).padding(.bottom, 22)
+                .padding(.leading, 32)
             }
-            // (square, edge to edge)
+            // (edge to edge, no card: it's part of the page)
             .frame(maxWidth: .infinity)
-            .aspectRatio(1, contentMode: .fit)
+            .frame(height: 320)
             .clipped()
         }
         .buttonStyle(PressScale())
