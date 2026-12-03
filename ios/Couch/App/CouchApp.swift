@@ -303,19 +303,7 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) { StatusBlur() }
-        // couch's own tab bar: one dark pane of glass, that slides away under a title's page and back
-        .overlay(alignment: .bottom) {
-            CouchTabBar(face: face)
-                .offset(y: router.barHidden ? 130 : 0)
-                .opacity(router.barHidden ? 0 : 1)
-                .allowsHitTesting(!router.barHidden)
-                .animation(.timingCurve(0.2, 0.9, 0.3, 1, duration: 0.45), value: router.barHidden)
-                .ignoresSafeArea(.keyboard)
-        }
-        .onChange(of: router.depth) { _, _ in
-            // (a stack that's shorter than where its title page was: that page is gone)
-            for (t, l) in router.detailAt where router.count(t) < l { router.detailAt[t] = nil }
-        }
+        .modifier(WithCouchBar(face: face))
         // (a tick under the thumb as you change tabs)
         .sensoryFeedback(.selection, trigger: router.tab)
         .task(id: Account.shared.discord?.avatar ?? "") {
@@ -482,6 +470,27 @@ extension View {
         if let space { matchedTransitionSource(id: id, in: space) } else { self }
     }
 }
+/// couch's own tab bar over the app: it slides away under a title's page, and back.
+private struct WithCouchBar: ViewModifier {
+    let face: UIImage?
+    @State private var router = Router.shared
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                CouchTabBar(face: face)
+                    .offset(y: router.barHidden ? 130 : 0)
+                    .opacity(router.barHidden ? 0 : 1)
+                    .allowsHitTesting(!router.barHidden)
+                    .animation(.timingCurve(0.2, 0.9, 0.3, 1, duration: 0.45), value: router.barHidden)
+                    .ignoresSafeArea(.keyboard)
+            }
+            .onChange(of: router.depth) { _, _ in
+                // (a stack that's shorter than where its title page was: that page is gone)
+                for (t, l) in router.detailAt where router.count(t) < l { router.detailAt[t] = nil }
+            }
+    }
+}
+
 /// couch's tab bar: a dark pane of glass with the light of the page caught along its top edge.
 struct CouchTabBar: View {
     let face: UIImage?

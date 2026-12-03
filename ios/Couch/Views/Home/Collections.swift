@@ -37,6 +37,7 @@ struct PreviewRow: View {
     private enum Lead { case none, screen, cards }
     @State private var lead = Lead.none
     @State private var pageW: CGFloat = UIScreen.main.bounds.width
+    @Environment(\.horizontalSizeClass) private var size
     private var current: MetaPreview? { items.first { $0.id == at } ?? items.first }
     private var cardW: CGFloat { size == .regular ? 240 : 176 }
     private var cardH: CGFloat { cardW * 9 / 16 }
