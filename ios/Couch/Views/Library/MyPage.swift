@@ -21,6 +21,9 @@ struct MyPage: View {
     private var year: Int { Calendar.current.component(.year, from: .now) }
     private var name: String { account.discord?.name ?? account.couch?.name ?? (friends.name.isEmpty ? "You" : friends.name) }
 
+    /// My List is on your page for others (kept on the phone so the switch doesn't wait on the network)
+    @AppStorage("profile.listOpen") private var listOpen = false
+
     var body: some View {
         let watched = history.year(year)
         let mins = watched.reduce(0) { n, w in n + (w.type == .movie ? (w.minutes ?? 110) : max(1, w.episodes ?? 1) * (w.minutes ?? 45)) }
@@ -73,6 +76,22 @@ struct MyPage: View {
                     tile("\(friends.friends.count)", friends.friends.count == 1 ? "friend" : "friends", GameTint.violet)
                 }
 
+                // what you watched last
+                let lately = history.recent(14)
+                if !lately.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Recently Watched").font(.rowTitle)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 8) {
+                                ForEach(lately) { w in RecentCard(watched: w) }
+                            }
+                            .scrollTargetLayout()
+                        }
+                        .scrollTargetBehavior(.viewAligned)
+                        .scrollClipDisabled()
+                    }
+                }
+
                 if !clipbook.clips.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Your clips").font(.rowTitle)
@@ -105,6 +124,18 @@ struct MyPage: View {
                         row("My Lists", "bookmark.fill", badge: lib.myList.isEmpty ? nil : "\(lib.myList.count)")
                     }
                     .buttonStyle(PressScale())
+                    if account.isPerson || account.discord != nil {
+                        // My List on your page, for friends to see
+                        Toggle(isOn: Binding(get: { listOpen }, set: { on in
+                            listOpen = on
+                            Task { if let now = await Crew.shared.publishList(open: on) { listOpen = now } }
+                        })) {
+                            Label("Show My List on my page", systemImage: "eye").font(.subheadline.weight(.semibold))
+                        }
+                        .tint(GameTint.green)
+                        .padding(.horizontal, 14).frame(height: 52)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
                     Button { if account.pro { Router.shared.me.append(Page.month) } else { Router.shared.paywall = true } } label: { row("Your month", "calendar", locked: !account.pro) }
                         .buttonStyle(PressScale())
                     if wrappedOut {
@@ -133,6 +164,8 @@ struct MyPage: View {
             }
         }
         .task { await friends.refresh() }
+        // (shown to others: kept up to date as the list changes)
+        .task(id: lib.myList.count) { if listOpen { await Crew.shared.publishList() } }
         .task(id: account.discord?.id ?? "") {
             guard let d = account.discord else { banner = nil; return }
             let url = await Crew.shared.page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar))?.bannerURL
@@ -200,5 +233,33 @@ struct ClipCard: View {
         .frame(width: 210, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Clip from \(clip.meta.name)")
+    }
+}
+
+/// Something you watched lately: its artwork with its logo, and when.
+struct RecentCard: View {
+    let watched: WatchedTitle
+    private var meta: MetaPreview { MetaPreview(id: watched.id, type: watched.type, name: watched.name) }
+
+    var body: some View {
+        NavigationLink(value: meta) {
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack(alignment: .bottomLeading) {
+                    Color.clear.frame(width: 224, height: 124)
+                        .overlay { CleanArt(meta: meta) }
+                        .clipped()
+                        .footBlur(0.45, darken: 0.35)
+                    SmallLogo(meta: meta, maxWidth: 104, maxHeight: 34).padding(9)
+                }
+                Text(watched.at.formatted(.relative(presentation: .named)).capitalized)
+                    .font(.footnote).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    .padding(.horizontal, 10).frame(width: 224, height: 40, alignment: .leading)
+                    .background(Color(white: 0.1))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(PressScale())
+        .contextMenu { TitleMenu(meta: meta) }
+        .accessibilityLabel("\(watched.name), watched \(watched.at.formatted(.relative(presentation: .named)))")
     }
 }

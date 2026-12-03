@@ -251,6 +251,7 @@ struct SettingsView: View {
                             Toggle("Watch parties", isOn: Binding(get: { notes.on(.parties) }, set: { notes.set(.parties, $0) }))
                         }
                         Toggle("A friend starts watching", isOn: Binding(get: { notes.on(.watching) }, set: { notes.set(.watching, $0) }))
+                        Toggle("Friends' game scores", isOn: Binding(get: { notes.on(.game) }, set: { notes.set(.game, $0) }))
                         Toggle("New episodes", isOn: Binding(get: { notes.episodes }, set: { v in
                             notes.episodes = v
                             if v { Task { await notes.ask() } }

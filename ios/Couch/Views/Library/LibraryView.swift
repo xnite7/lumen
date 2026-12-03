@@ -10,6 +10,7 @@ struct LibraryView: View {
     @State private var account = Account.shared
     @State private var people: [CrewPerson] = []
     @State private var said: [Said] = []
+    @State private var past: [PastParty] = []
     @State private var shared: [SharedList] = []
 
     var body: some View {
@@ -43,14 +44,14 @@ struct LibraryView: View {
                         }
                     }
                 }
+                // the get-togethers that happened: what you watched, and who was there
+                if !past.isEmpty {
+                    Shelf(title: "Watched together") { ForEach(past) { PastPartyCard(party: $0) } }
+                }
                 // what they said lately
                 if !said.isEmpty {
                     Shelf(title: "Activities") {
-                        ForEach(said.prefix(20)) { a in
-                            NavigationLink(value: a.title) { ActivityCard(said: a) }
-                                .buttonStyle(PressScale())
-                                .foregroundStyle(.white)
-                        }
+                        ForEach(said.prefix(20)) { a in ActivityLink(said: a) }
                     }
                 }
                 // lists people made public
@@ -107,6 +108,7 @@ struct LibraryView: View {
             await friends.refresh()
             if account.crew, people.isEmpty { people = await crew.people() }
             said = await crew.said()
+            past = await crew.past()
             // public lists: the crew's and your friends' (a dozen people at most)
             let who = Array(Set(people.map(\.id) + friends.friends.map(\.id))).prefix(12)
             var all: [SharedList] = []
@@ -120,6 +122,48 @@ struct LibraryView: View {
             await crew.refresh(force: true)
             await friends.refresh(force: true)
             said = await crew.said()
+            past = await crew.past()
         }
+    }
+}
+
+/// A get-together that happened: what you watched, and the faces that were there.
+struct PastPartyCard: View {
+    let party: PastParty
+
+    var body: some View {
+        NavigationLink(value: party.title) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .bottomLeading) {
+                    Color.clear.frame(width: 224, height: 124)
+                        .overlay { CleanArt(meta: party.title) }
+                        .clipped()
+                        .footBlur(0.5, darken: 0.4)
+                    SmallLogo(meta: party.title, maxWidth: 110, maxHeight: 32).padding(9)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                HStack(spacing: 8) {
+                    // everyone who was there, shoulder to shoulder
+                    HStack(spacing: -9) {
+                        ForEach(party.people.prefix(6)) { p in
+                            AsyncImage(url: p.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
+                                Circle().fill(Color(white: 0.22)).overlay(Text(String(p.name.prefix(1)).uppercased()).font(.caption2.weight(.bold)))
+                            }
+                            .frame(width: 26, height: 26).clipShape(Circle())
+                            .overlay(Circle().stroke(Theme.bg, lineWidth: 2))
+                        }
+                        if party.people.count > 6 {
+                            Text("+\(party.people.count - 6)").font(.caption2.weight(.bold)).frame(width: 26, height: 26)
+                                .background(Color(white: 0.2), in: Circle()).overlay(Circle().stroke(Theme.bg, lineWidth: 2))
+                        }
+                    }
+                    Text(party.at.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                }
+            }
+            .frame(width: 224, alignment: .leading)
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(.white)
+        .accessibilityLabel("Watched \(party.title.name) with \(party.people.map(\.name).joined(separator: ", "))")
     }
 }

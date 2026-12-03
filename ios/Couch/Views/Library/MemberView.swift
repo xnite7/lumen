@@ -13,6 +13,8 @@ struct MemberView: View {
     @State private var lists: [SharedList] = []
     @State private var match: Taste.Match?
     @State private var ring = false
+    /// what you and they would both like (only when you've watched together)
+    @State private var duo: [MetaPreview] = []
 
     /// What tops the page: the one they picked if they have it, else the other.
     private var bannerURL: URL? { page?.bannerURL }
@@ -35,7 +37,16 @@ struct MemberView: View {
             HStack(alignment: .bottom, spacing: 14) {
                 AsyncImage(url: (page?.avatar ?? person.avatar).flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.2)) }
                     .frame(width: 76, height: 76).clipShape(Circle())
-                    .overlay(Circle().stroke(Theme.bg, lineWidth: 3))
+                    .overlay(Circle().stroke(page?.crowned == true ? GameTint.gold : Theme.bg, lineWidth: 3))
+                    // the endless champion wears the crown
+                    .overlay(alignment: .top) {
+                        if page?.crowned == true {
+                            Image(systemName: "crown.fill").font(.system(size: 22)).foregroundStyle(GameTint.gold)
+                                .shadow(color: .black.opacity(0.6), radius: 3)
+                                .rotationEffect(.degrees(-14)).offset(x: -16, y: -17)
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(page?.name ?? person.name).font(.title2.weight(.heavy)).lineLimit(1)
@@ -49,8 +60,24 @@ struct MemberView: View {
             }
             .padding(.horizontal, Theme.pad)
             .padding(.top, -40)
+            // what they've earned
+            if let b = page?.badges, !b.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(b) { x in
+                            Label(x.label, systemImage: x.symbol).font(.caption.weight(.bold))
+                                .padding(.horizontal, 10).frame(height: 28)
+                                .foregroundStyle(x.tint)
+                                .background(x.tint.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, Theme.pad)
+                }
+                .padding(.top, 12)
+            }
         }
         .animation(.easeInOut(duration: 0.3), value: bannerURL)
+        .animation(.spring(duration: 0.5, bounce: 0.35), value: page?.crowned)
     }
 
     /// How alike we are: a ring that fills to the match, and the word for it.
@@ -87,6 +114,25 @@ struct MemberView: View {
                 if let m = match { tasteCard(m) }
 
                 if let p = page {
+                    // their game, and a dare
+                    if p.bestRun > 0 || p.today != nil {
+                        Button { Router.shared.tab = .play; Router.shared.clips.append(Page.game) } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "gamecontroller.fill").font(.title3).foregroundStyle(GameTint.gold).frame(width: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.today.map { "Scored \($0.formatted()) on today's five" } ?? "Best endless run: \(p.bestRun.formatted())").font(.subheadline.weight(.semibold))
+                                    Text(p.today != nil ? "Think you can score higher?" : "Can you outlast them?").font(.footnote).foregroundStyle(Theme.dim)
+                                }
+                                Spacer(minLength: 0)
+                                Text("Play").font(.subheadline.weight(.bold)).foregroundStyle(.black).padding(.horizontal, 14).frame(height: 32).background(.white, in: Capsule())
+                            }
+                            .padding(14)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(PressScale())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, Theme.pad)
+                    }
                     if let m = match {
                         if !m.bothLoved.isEmpty { Shelf(title: "You both loved") { ForEach(m.bothLoved) { PosterCard(meta: $0) } } }
                         if !m.forYou.isEmpty { Shelf(title: "\(p.name) loved, you haven't seen") { ForEach(m.forYou) { PosterCard(meta: $0) } } }
@@ -124,6 +170,11 @@ struct MemberView: View {
                         }
                     }
                     if !p.plan.isEmpty { Shelf(title: "Next on their list") { ForEach(p.plan) { PosterCard(meta: $0) } } }
+                    if !p.list.isEmpty { Shelf(title: "\(p.name)'s List") { ForEach(p.list) { PosterCard(meta: $0) } } }
+                    // only you see this: what the two of you would both like (from what you've watched together, and each of your tastes)
+                    if duo.count >= 5 {
+                        Shelf(title: "For you and \(p.name)") { ForEach(duo) { PosterCard(meta: $0) } }
+                    }
                     if !lists.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Lists").font(.rowTitle)
@@ -170,6 +221,9 @@ struct MemberView: View {
             // (a friend from outside the Discord server: the page is their name and the lists they made public)
             if page == nil, !person.id.allSatisfy(\.isNumber) { page = MemberPage(name: person.name, avatar: person.avatar) }
             failed = page == nil
+            if person.id != Account.shared.discord?.id, let b = await Crew.shared.buddies().first(where: { $0.id == person.id }), !b.together.isEmpty {
+                duo = await TogetherTaste.picks(with: b)
+            }
             if person.id != Account.shared.discord?.id, let mine = await Crew.shared.myTaste(), let theirs = page?.taste {
                 withAnimation(.spring(duration: 0.5)) { match = mine.match(theirs) }
             }

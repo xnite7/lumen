@@ -77,6 +77,11 @@ final class Clipbook {
         Task {
             guard let m = try? await Cinemeta.shared.meta(c.meta.type, c.meta.id) else { return }
             await Playback.shared.play(m, episode: m.videos?.first { $0.id == c.videoId }, from: c.start)
+            // (just the moment: it stops where the clip ends; told again once the player is up)
+            for wait in [0.6, 2.0, 5.0] {
+                try? await Task.sleep(for: .seconds(wait))
+                Playback.shared.control("until", value: c.end)
+            }
         }
     }
 }

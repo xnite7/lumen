@@ -68,6 +68,13 @@ final class History {
         return by.values.sorted { $0.at < $1.at }
     }
 
+    /// The last things watched, newest first.
+    func recent(_ n: Int) -> [WatchedTitle] {
+        var by: [String: WatchedTitle] = [:]
+        for w in Array(here.values) + simkl { if let o = by[w.id], o.at > w.at { continue }; by[w.id] = w }
+        return Array(by.values.sorted { $0.at > $1.at }.prefix(n))
+    }
+
     /// Everything watched in a month (Simkl's word first, this device's for the rest), newest first.
     func month(_ m: Date) -> [WatchedTitle] {
         let cal = Calendar.current

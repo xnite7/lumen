@@ -4,6 +4,7 @@
 
 import Foundation
 import Observation
+import SwiftUI
 
 struct CrewMember: Identifiable, Hashable {
     var id: String
@@ -267,6 +268,49 @@ struct MemberPage {
     var spot: [String: String] = [:]
     /// how much of a film they've watched, 0…100
     var pct: [String: Int] = [:]
+    /// what they've earned: (key, words, symbol)
+    var badges: [Badge] = []
+    /// their game: best endless run, daily streak, today's score
+    var bestRun = 0
+    var streak = 0
+    var today: Int?
+    /// My List, when they show it
+    var list: [MetaPreview] = []
+    var crowned: Bool { badges.contains { $0.key == "crown" } }
+}
+
+/// Something earned, worn on a page.
+struct Badge: Identifiable, Hashable {
+    let key: String
+    let label: String
+    let symbol: String
+    var id: String { key }
+    var tint: Color {
+        switch key {
+        case "crown", "most": GameTint.gold
+        case "streak": GameTint.flame
+        case "fan": Color(red: 0.93, green: 0.45, blue: 0.55)
+        default: GameTint.violet
+        }
+    }
+}
+
+/// A get-together that happened: what was watched, and who was there.
+struct PastParty: Identifiable, Hashable {
+    let id: String
+    let at: Date
+    let title: MetaPreview
+    let people: [CrewPerson]
+}
+
+/// Someone you've watched with: what you watched together, what they've seen and loved.
+struct Buddy: Identifiable {
+    let id: String
+    let name: String
+    let avatar: String?
+    let together: [MetaPreview]
+    let seen: Set<String>
+    let loved: [MetaPreview]
 }
 
 /// What someone has watched and how they scored it (out of ten), for the taste match.
@@ -373,7 +417,86 @@ extension Crew {
             m.taste.loved = ((t["loved"] as? [[String: Any]]) ?? []).compactMap(title)
         }
         m.stats = ((prof["stats"] as? [String: Any]) ?? [:]).compactMap { k, x in (x as? NSNumber).map { (k, $0.intValue) } }.sorted { $0.1 > $1.1 }
+        m.badges = ((v["badges"] as? [[String: Any]]) ?? []).compactMap { b in
+            guard let k = b["key"] as? String, let l = b["label"] as? String, let s = b["symbol"] as? String else { return nil }
+            return Badge(key: k, label: l, symbol: s)
+        }
+        if let g = v["game"] as? [String: Any] {
+            m.bestRun = (g["bestRun"] as? NSNumber)?.intValue ?? 0
+            m.streak = (g["streak"] as? NSNumber)?.intValue ?? 0
+            m.today = (g["today"] as? NSNumber)?.intValue
+        }
+        m.list = list("list").compactMap(title)
         return m
+    }
+
+    private func preview(_ t: [String: Any]) -> MetaPreview? {
+        guard let id = (t["id"] as? String)?.components(separatedBy: ":").first, id.hasPrefix("tt"), let name = t["name"] as? String else { return nil }
+        let s = { (k: String) in (t[k] as? String).flatMap { $0.hasPrefix("http") ? $0 : nil } }
+        return MetaPreview(id: id, type: Kind(rawValue: t["type"] as? String ?? "movie") ?? .movie, name: name, poster: s("poster"), background: s("background"))
+    }
+
+    /// The get-togethers you were at (planned parties that happened, and watching together live), newest first.
+    func past() async -> [PastParty] {
+        guard let v = await request("GET", "/v1/parties/past"), let rows = v["past"] as? [[String: Any]] else { return [] }
+        return rows.compactMap { r in
+            guard let id = r["id"] as? String, let t = (r["title"] as? [String: Any]).flatMap(preview) else { return nil }
+            let people = ((r["people"] as? [[String: Any]]) ?? []).compactMap { p in
+                (p["id"] as? String).map { CrewPerson(id: $0, name: p["name"] as? String ?? "someone", avatar: p["avatar"] as? String) }
+            }
+            return PastParty(id: id, at: Date(timeIntervalSince1970: ((r["at"] as? NSNumber)?.doubleValue ?? 0) / 1000), title: t, people: people)
+        }
+    }
+
+    /// The people you've watched with, most often first.
+    func buddies() async -> [Buddy] {
+        guard let v = await request("GET", "/v1/together"), let rows = v["with"] as? [[String: Any]] else { return [] }
+        return rows.compactMap { r in
+            guard let id = r["id"] as? String else { return nil }
+            return Buddy(id: id, name: r["name"] as? String ?? "someone", avatar: r["avatar"] as? String,
+                         together: ((r["titles"] as? [[String: Any]]) ?? []).compactMap(preview),
+                         seen: Set(((r["seen"] as? [String]) ?? []).map { $0.components(separatedBy: ":")[0] }),
+                         loved: ((r["loved"] as? [[String: Any]]) ?? []).compactMap(preview))
+        }
+    }
+
+    /// My List on your page: sent as it is now, with whether others may see it. Says what the server holds.
+    @discardableResult
+    func publishList(open: Bool? = nil) async -> Bool? {
+        var body: [String: Any] = ["list": Library.shared.myList.prefix(60).map { ["id": $0.id, "type": $0.type.rawValue, "name": $0.name] }]
+        if let open { body["open"] = open }
+        return (await request("PUT", "/v1/profile/list", body))?["open"] as? Bool
+    }
+}
+
+/// What two people would both like: more like what they watched together and
+/// what each loves, less anything either has already seen.
+@MainActor
+enum TogetherTaste {
+    private static var made: [String: [MetaPreview]] = [:]
+
+    static func picks(with b: Buddy) async -> [MetaPreview] {
+        if let m = made[b.id] { return m }
+        let lib = Library.shared
+        let mine = lib.myList + lib.continueWatching.map(\.meta)
+        var seen = b.seen.union(mine.map(\.id)).union(b.together.map(\.id))
+        // the seeds, turn about: together first (it's the taste you share), then theirs, then yours
+        var seeds: [MetaPreview] = []
+        let lanes = [Array(b.together.prefix(3)), Array(b.loved.prefix(2)), Array(mine.prefix(2))]
+        for i in 0..<3 { for l in lanes where l.indices.contains(i) && !seeds.contains(l[i]) { seeds.append(l[i]) } }
+        var rows: [[MetaPreview]] = []
+        for s in seeds.prefix(6) {
+            guard let d = try? await Cinemeta.shared.meta(s.type, s.id) else { continue }
+            rows.append(await Cinemeta.shared.similar(d).filter { !$0.unreleased })
+        }
+        var out: [MetaPreview] = []
+        var i = 0
+        while out.count < 16, rows.contains(where: { $0.indices.contains(i) }) {
+            for r in rows where r.indices.contains(i) && seen.insert(r[i].id).inserted { out.append(r[i]) }
+            i += 1
+        }
+        made[b.id] = out
+        return out
     }
 }
 
@@ -387,8 +510,17 @@ struct Said: Identifiable, Hashable {
     var rating: Int?
     var text: String?
     var at: Date
+    /// a game they played: what they scored, and at which ("daily" or "endless")
+    var score: Int?
+    var mode: String?
+    var isGame: Bool { score != nil }
 
     static func from(_ a: [String: Any]) -> Said? {
+        if a["kind"] as? String == "game", let who = a["who"] as? String, let score = (a["score"] as? NSNumber)?.intValue {
+            return Said(id: a["id"] as? String ?? "game|\(who)", who: who, name: a["name"] as? String ?? "someone", avatar: a["avatar"] as? String,
+                        title: MetaPreview(id: "game", type: .movie, name: (a["mode"] as? String) == "endless" ? "Endless" : "Today's five"),
+                        at: Date(timeIntervalSince1970: ((a["at"] as? NSNumber)?.doubleValue ?? 0) / 1000), score: score, mode: a["mode"] as? String)
+        }
         guard let t = a["title"] as? [String: Any], let tid = (t["id"] as? String)?.components(separatedBy: ":").first, tid.hasPrefix("tt"),
               let name = t["name"] as? String, let who = a["who"] as? String else { return nil }
         let text = (a["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }

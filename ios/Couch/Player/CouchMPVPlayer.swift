@@ -442,6 +442,12 @@ final class CouchMPVPlayer: UIViewController {
         switch name {
         case "time-pos":
             pos = d ?? pos
+            // a clip plays its moment and stops there (carry on from it with Play)
+            if let u = until, pos >= u {
+                until = nil
+                if !paused { togglePause() }
+                note("That's the clip. Press play to keep watching.")
+            }
             pipSync()
             if !scrubbing, duration > 0 { slider.value = Float(pos / duration) }
             updateTimes()
@@ -518,6 +524,8 @@ final class CouchMPVPlayer: UIViewController {
 
     // on a couch (watch together): the couch button (react, chat, leave) and hold-to-talk
     private var duckFrom: Double?
+    /// where the clip being played ends (nil: playing as usual)
+    private var until: Double?
     private let couchStack = UIStackView()
     private func buildCouch() {
         couchStack.axis = .vertical
@@ -811,6 +819,8 @@ final class CouchMPVPlayer: UIViewController {
             couchStack.isHidden = !(u["value"] as? Bool ?? false)
         case "note":
             if let t = u["value"] as? String { note(t) }
+        case "until":
+            until = u["value"] as? Double
         case "next":
             nextTapped()
         case "still":
@@ -1033,16 +1043,17 @@ final class CouchMPVPlayer: UIViewController {
         showChrome()
     }
 
-    /// Clip: a panel to pick where the moment starts and ends (a minute and a
-    /// half at most), then keep it with your clips or share it.
+    /// Clip: a panel to pick where the moment starts and ends (45 seconds at
+    /// most), then keep it with your clips or share it. Part of couch Pro.
     @objc private func clipTapped() {
         guard clipPanel == nil, duration > 5 else { return }
+        guard Account.shared.pro else { note("Clips are part of couch Pro"); return }
         haptic(.medium)
         if !paused { togglePause() }
         hideTimer?.invalidate()
         clipFrom = pos
         // a window of two minutes around now; the clip starts as the last 20 seconds
-        let lo = max(0, pos - 90), hi = min(duration, pos + 30)
+        let lo = max(0, pos - 60), hi = min(duration, pos + 30)
         let panel = ClipPanel(window: lo ... hi, start: max(lo, pos - 20), end: pos, format: Self.fmt)
         panel.onMove = { [weak self] t in self?.command(["seek", String(format: "%.2f", t), "absolute+exact"]) }
         panel.onDone = { [weak self] what, a, b in self?.clipDone(what, a, b) }
@@ -1809,7 +1820,7 @@ private final class ClipPanel: UIView {
     private var start: Double
     private var end: Double
     private let format: (Double) -> String
-    private let maxLength: Double = 90
+    private let maxLength: Double = 45
     private let minLength: Double = 3
     private let track = UIView()
     private let picked = UIView()

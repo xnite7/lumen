@@ -1601,6 +1601,22 @@ export class Crew {
       await this.touchPerson(who);
       return json({ ok: true });
     }
+    // My List for their page (and whether others may see it), and the genre they watch most
+    if (p === "/v1/profile/list" && req.method === "PUT") {
+      const prof = (await this.storage.get<Profile>(`profile:${who.id}`)) ?? { watching: [], recent: [], plan: [], stats: {}, source: "couch" as const, at: Date.now() };
+      const out: PItem[] = [];
+      for (const x of Array.isArray(b?.list) ? b.list.slice(0, 60) : []) { const t = title(x); if (t) out.push(t); }
+      if (Array.isArray(b?.list)) prof.list = out;
+      if (typeof b?.fan === "string") prof.fan = str(b.fan, 30);
+      await this.storage.put(`profile:${who.id}`, prof);
+      if (typeof b?.open === "boolean") {
+        const st = (await this.storage.get<Style>(`style:${who.id}`)) ?? {};
+        st.list = b.open;
+        await this.storage.put(`style:${who.id}`, st);
+      }
+      await this.touchPerson(who);
+      return json({ ok: true, open: ((await this.storage.get<Style>(`style:${who.id}`)) ?? {}).list === true });
+    }
     if (p === "/v1/profile/style" && req.method === "PUT") {
       // (one app sets the colour, another the banner: what isn't sent stays as it was)
       const prev = (await this.storage.get<Style>(`style:${who.id}`)) ?? {};

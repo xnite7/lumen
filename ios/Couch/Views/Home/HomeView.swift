@@ -9,6 +9,9 @@ struct HomeView: View {
     enum Filter: String, CaseIterable { case all = "All", movies = "Movies", series = "Series" }
 
     @State private var filter: Filter = .all
+    /// who you watch with most, and what the two of you would both like
+    @State private var buddy: Buddy?
+    @State private var duo: [MetaPreview] = []
     @State private var featured: MetaPreview?
     struct Row: Identifiable { let title: String; let items: [MetaPreview]; var id: String { title } }
     @State private var rows: [Row] = []
@@ -108,16 +111,15 @@ struct HomeView: View {
                         ForEach(lib.continueWatching, id: \.meta.id) { ContinueCard(p: $0) }
                     }
                 }
-                let talk = said.filter { matches($0.title) }
+                let talk = said.filter { $0.isGame ? filter == .all : matches($0.title) }
                 if !talk.isEmpty {
                     Shelf(title: Account.shared.crew ? "From the couch" : "From your friends") {
-                        ForEach(talk.prefix(20)) { a in
-                            NavigationLink(value: a.title) { ActivityCard(said: a) }
-                                .buttonStyle(PressScale())
-                                .foregroundStyle(.white)
-                                .contextMenu { TitleMenu(meta: a.title) }
-                        }
+                        ForEach(talk.prefix(20)) { a in ActivityLink(said: a) }
                     }
+                }
+                // for the two of you: what you and the person you watch with most would both like
+                if let b = buddy, filter == .all, duo.count >= 5 {
+                    Shelf(title: "For you and \(b.name)") { ForEach(duo) { PosterCard(meta: $0) } }
                 }
                 let mine = lib.myList.filter(matches)
                 if !mine.isEmpty {
@@ -281,6 +283,11 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
         .task(id: Account.shared.personId ?? "") { said = await Crew.shared.said() }
+        .task(id: Account.shared.discord?.id ?? Account.shared.personId ?? "") {
+            guard let b = await Crew.shared.buddies().first, !b.together.isEmpty else { buddy = nil; duo = []; return }
+            let picks = await TogetherTaste.picks(with: b)
+            buddy = b; duo = picks
+        }
         .task(id: sources.stamp) { await loadExtras() }
     }
 
@@ -653,7 +660,22 @@ struct ActivityCard: View {
 
     var body: some View {
         Group {
-            if let t = said.text {
+            if let score = said.score {
+                // a game they played: the score to beat
+                VStack(alignment: .leading, spacing: 5) {
+                    who
+                    Text(said.mode == "endless" ? "Endless best" : "Today's five").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)
+                    Text(score.formatted()).font(.system(size: 30, weight: .heavy)).monospacedDigit().foregroundStyle(GameTint.gold).lineLimit(1).minimumScaleFactor(0.6)
+                    Spacer(minLength: 0)
+                    Label("Beat it", systemImage: "gamecontroller.fill").font(.caption.weight(.bold))
+                }
+                .frame(width: 132, height: 87, alignment: .topLeading)
+                .padding(9)
+                .background {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(LinearGradient(colors: [GameTint.gold.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            } else if let t = said.text {
                 HStack(alignment: .top, spacing: 10) {
                     Art(url: said.title.posterURL).frame(width: 58, height: 87).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     VStack(alignment: .leading, spacing: 4) {
@@ -687,7 +709,24 @@ struct ActivityCard: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(said.name) on \(said.title.name)")
+        .accessibilityLabel(said.score.map { "\(said.name) scored \($0) on \(said.title.name)" } ?? "\(said.name) on \(said.title.name)")
+    }
+}
+
+/// An activity card as a button: a title's page, or the game for a score.
+struct ActivityLink: View {
+    let said: Said
+    var body: some View {
+        if said.isGame {
+            Button { Router.shared.tab = .play; Router.shared.clips.append(Page.game) } label: { ActivityCard(said: said) }
+                .buttonStyle(PressScale())
+                .foregroundStyle(.white)
+        } else {
+            NavigationLink(value: said.title) { ActivityCard(said: said) }
+                .buttonStyle(PressScale())
+                .foregroundStyle(.white)
+                .contextMenu { TitleMenu(meta: said.title) }
+        }
     }
 }
 

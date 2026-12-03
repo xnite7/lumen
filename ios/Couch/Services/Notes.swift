@@ -13,7 +13,7 @@ import UserNotifications
 final class Notes: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notes()
 
-    enum Kind: String, CaseIterable { case friends, parties, watching }
+    enum Kind: String, CaseIterable { case friends, parties, watching, game }
 
     /// what iOS says: nil = not asked yet
     private(set) var allowed: Bool?
