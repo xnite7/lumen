@@ -27,7 +27,7 @@ const ROUGH = /\b(n[i1]gg(?:er|a)s?|f[a@]gg?(?:ot)?s?|r[e3]tard(?:ed|s)?|k[i1]ke
 export const soften = (t: string) => t.replace(ROUGH, (w) => w[0] + "*".repeat(Math.max(1, w.length - 1)));
 
 /** a list someone made public: anyone with the link can see it; it shows on their page */
-export type PublicList = { id: string; owner: string; ownerName: string; name: string; items: { id: string; type: string; name: string; poster?: string }[]; at: number };
+export type PublicList = { id: string; owner: string; ownerName: string; name: string; items: { id: string; type: string; name: string; poster?: string }[]; at: number; /** the people who may add to it and take from it (besides its owner) */ editors?: { id: string; name: string }[]; /** the word that lets someone in as an editor */ join?: string };
 const LIST_ID = /^[A-Za-z0-9-]{8,40}$/;
 
 const HANDLE = /^[a-z0-9_.]{3,20}$/;
@@ -127,12 +127,75 @@ export class Social {
       }
       return j({ lists: out });
     }
+    // the lists you edit with others (someone else's, that you were invited into)
+    if (sub === "/co" && req.method === "GET") {
+      const ids = (await this.storage.get<string[]>(`ple:${who.id}`)) ?? [];
+      const out: PublicList[] = [];
+      for (const id of ids.slice(0, 50)) {
+        const l = await this.storage.get<PublicList>(`pl:${id}`);
+        if (l && l.editors?.some((e) => e.id === who.id)) out.push({ ...l, join: undefined });
+      }
+      return j({ lists: out });
+    }
+    // a list edited together: the owner makes an invitation, people join with it, and anyone in may add and remove
+    const act = sub.match(/^\/([A-Za-z0-9-]{8,40})\/(invite|join|leave|edit)$/);
+    if (act && req.method === "POST") {
+      if (!person) return j({ error: "sign in to edit a list together" }, 403);
+      const l = await this.storage.get<PublicList>(`pl:${act[1]}`);
+      if (!l) return j({ error: "that list isn't shared (any more)" }, 404);
+      const b: any = await req.json().catch(() => ({}));
+      const isOwner = l.owner === who.id;
+      const isEditor = !!l.editors?.some((e) => e.id === who.id);
+      if (act[2] === "invite") {
+        if (!isOwner) return j({ error: "only its owner can invite people" }, 403);
+        if (!l.join) {
+          l.join = [...crypto.getRandomValues(new Uint8Array(9))].map((x) => "abcdefghjkmnpqrstuvwxyz23456789"[x % 31]).join("");
+          await this.storage.put(`pl:${l.id}`, l);
+        }
+        return j({ code: l.join, editors: l.editors ?? [] });
+      }
+      if (act[2] === "join") {
+        if (isOwner) return j({ list: { ...l, join: undefined }, mine: true });
+        if (!l.join || b.code !== l.join) return j({ error: "that invitation doesn't work (any more)" }, 403);
+        if (!isEditor) {
+          if ((l.editors?.length ?? 0) >= 20) return j({ error: "that list is full" }, 400);
+          const a = await this.acct(who.id);
+          l.editors = [...(l.editors ?? []), { id: who.id, name: a?.name ?? who.name }];
+          await this.storage.put(`pl:${l.id}`, l);
+          const mineCo = (await this.storage.get<string[]>(`ple:${who.id}`)) ?? [];
+          if (!mineCo.includes(l.id)) await this.storage.put(`ple:${who.id}`, [...mineCo, l.id].slice(-50));
+        }
+        return j({ list: { ...l, join: undefined } });
+      }
+      if (act[2] === "leave") {
+        // (the owner takes someone off it the same way, naming them)
+        const gone = isOwner && typeof b.who === "string" ? b.who : who.id;
+        l.editors = (l.editors ?? []).filter((e) => e.id !== gone);
+        await this.storage.put(`pl:${l.id}`, l);
+        const theirs = (await this.storage.get<string[]>(`ple:${gone}`)) ?? [];
+        await this.storage.put(`ple:${gone}`, theirs.filter((x) => x !== l.id));
+        return j({ ok: true });
+      }
+      // edit: what to add and what to take away (so two people adding at once both land)
+      if (!isOwner && !isEditor) return j({ error: "you're not on that list" }, 403);
+      const s = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : undefined);
+      const add = (Array.isArray(b.add) ? b.add : []).slice(0, 50)
+        .map((x: any) => ({ id: s(x?.id, 40) ?? "", type: x?.type === "series" ? "series" : "movie", name: s(x?.name, 200) ?? "", poster: s(x?.poster, 500) }))
+        .filter((x: any) => /^[A-Za-z0-9:._-]+$/.test(x.id) && x.name);
+      const drop = new Set<string>((Array.isArray(b.remove) ? b.remove : []).filter((x: unknown) => typeof x === "string").slice(0, 50));
+      let items = l.items.filter((x) => !drop.has(x.id));
+      for (const x of add.reverse()) if (!items.some((y) => y.id === x.id)) items = [x, ...items];
+      l.items = items.slice(0, 300);
+      l.at = Date.now();
+      await this.storage.put(`pl:${l.id}`, l);
+      return j({ list: { ...l, join: undefined } });
+    }
     const one = sub.match(/^\/([A-Za-z0-9-]{8,40})$/);
     if (!one) return j({ error: "not found" }, 404);
     const id = one[1];
     if (req.method === "GET") {
       const l = await this.storage.get<PublicList>(`pl:${id}`);
-      return l ? j({ list: l }) : j({ error: "that list isn't public (any more)" }, 404);
+      return l ? j({ list: { ...l, join: undefined }, mine: l.owner === who.id, editing: !!l.editors?.some((e) => e.id === who.id) }) : j({ error: "that list isn't public (any more)" }, 404);
     }
     if (!person) return j({ error: "sign in to share a list" }, 403);
     const old = await this.storage.get<PublicList>(`pl:${id}`);
@@ -140,6 +203,10 @@ export class Social {
     const mine = (await this.storage.get<string[]>(`pli:${who.id}`)) ?? [];
     // made private again (or deleted): the link stops working
     if (req.method === "DELETE") {
+      for (const e of old?.editors ?? []) {
+        const theirs = (await this.storage.get<string[]>(`ple:${e.id}`)) ?? [];
+        await this.storage.put(`ple:${e.id}`, theirs.filter((x) => x !== id));
+      }
       await this.storage.delete(`pl:${id}`);
       await this.storage.put(`pli:${who.id}`, mine.filter((x) => x !== id));
       return j({ ok: true });
@@ -155,7 +222,7 @@ export class Social {
         .map((x: any) => ({ id: s(x?.id, 40) ?? "", type: x?.type === "series" ? "series" : "movie", name: s(x?.name, 200) ?? "", poster: s(x?.poster, 500) }))
         .filter((x: any) => /^[A-Za-z0-9:._-]+$/.test(x.id) && x.name);
       const a = await this.acct(who.id);
-      const l: PublicList = { id, owner: who.id, ownerName: a?.name ?? who.name, name: soften(name), items, at: Date.now() };
+      const l: PublicList = { id, owner: who.id, ownerName: a?.name ?? who.name, name: soften(name), items, at: Date.now(), editors: old?.editors, join: old?.join };
       await this.storage.put(`pl:${id}`, l);
       if (!mine.includes(id)) await this.storage.put(`pli:${who.id}`, [...mine, id]);
       return j({ ok: true });

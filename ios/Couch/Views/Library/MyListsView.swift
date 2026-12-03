@@ -82,6 +82,8 @@ struct MyListsView: View {
                 .presentationDetents([.medium])
         }
         .task { await coming.refresh() }
+        // (lists edited together: as they are now)
+        .task { await lib.refreshTogether() }
         .onChange(of: lib.lists.map(\.id)) { _, ids in if !which.isEmpty, !ids.contains(which) { which = "" } }
         .alert("New list", isPresented: $newList) {
             TextField("Halloween, with dad…", text: $listName)
@@ -448,6 +450,7 @@ struct ListSettings: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var error: String?
+    @State private var invitation: URL?
     @Environment(\.dismiss) private var dismiss
 
     private var own: CouchList? { lib.lists.first { $0.id == listId } }
@@ -456,6 +459,8 @@ struct ListSettings: View {
     var body: some View {
         NavigationStack {
             Form {
+                // (who can see it: yours to decide, not a list you were invited into)
+                if own?.by == nil {
                 Section {
                     Toggle(isOn: Binding(get: { isOpen }, set: { on in
                         busy = true
@@ -475,14 +480,25 @@ struct ListSettings: View {
                 } footer: {
                     Text(own == nil ? "Your friends see My List on your page." : "It shows on your page, and anyone with its link can see it and save a copy.")
                 }
-                if let l = own {
+                }
+                if let l = own, l.by == nil {
                     Section {
-                        if l.shared {
-                            ShareLink(item: l.link) { Label("Invite someone", systemImage: "person.badge.plus") }
+                        // someone you invite can add to it and take from it, the same as you
+                        if let invitation {
+                            ShareLink(item: invitation) { Label("Send the invitation", systemImage: "paperplane.fill") }
                         } else {
-                            Label("Make it public to invite someone", systemImage: "person.badge.plus").foregroundStyle(Theme.dim)
+                            Button {
+                                busy = true
+                                Task {
+                                    let (u, e) = await lib.invite(to: l)
+                                    invitation = u; error = e; busy = false
+                                }
+                            } label: { Label("Invite someone to edit it with you", systemImage: "person.badge.plus") }
+                            .disabled(busy)
                         }
                         Button { newName = l.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                    } footer: {
+                        Text(l.co == true ? "This list is edited together. Anyone you send the invitation to can join." : "Inviting someone makes the list public.")
                     }
                     Section {
                         Button(role: .destructive) {
@@ -490,6 +506,18 @@ struct ListSettings: View {
                             gone()
                             dismiss()
                         } label: { Label("Delete this list", systemImage: "trash") }
+                    }
+                } else if let l = own {
+                    // someone else's list that you're on
+                    Section {
+                        Button(role: .destructive) {
+                            Task { await ListShare.leave(l.id) }
+                            lib.deleteList(l)
+                            gone()
+                            dismiss()
+                        } label: { Label("Leave this list", systemImage: "rectangle.portrait.and.arrow.right") }
+                    } header: {
+                        Text("A list by \(l.by ?? "someone"), edited together")
                     }
                 }
             }

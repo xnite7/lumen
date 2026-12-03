@@ -41,18 +41,13 @@ struct TopBlur: View {
     /// how far down it stays fully blurred before it fades out (nil: fading all the way, the light touch behind the clock)
     var hold: CGFloat? = nil
     var body: some View {
-        // a blur that deepens toward the top: sheets of frosted glass laid over each other, each
-        // reaching less far down than the one under it, with a little dark behind the clock
+        // a blur that deepens toward the top, with no tint of its own: three clear blurs laid over each
+        // other, each reaching less far down than the one under it
         ZStack {
-            ForEach(0..<4, id: \.self) { k in
-                let reach = 1 - CGFloat(k) * 0.2
-                Rectangle().fill(.ultraThinMaterial)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: (hold ?? 0.25) * reach), .init(color: .clear, location: reach)],
-                                         startPoint: .top, endPoint: .bottom))
+            ForEach(0..<3, id: \.self) { k in
+                ClearBlur(radius: 9, hold: (hold ?? 0.2) * (1 - CGFloat(k) * 0.25), reach: 1 - CGFloat(k) * 0.25)
             }
-            LinearGradient(colors: [.black.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom)
         }
-        .environment(\.colorScheme, .dark)
             .frame(height: height)
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)
@@ -80,3 +75,64 @@ extension View {
 
 
 
+
+/// A blur of what's behind it with nothing added: no grey, no tint (a material
+/// with everything but its blur taken out). Optionally fading out downward.
+struct ClearBlur: UIViewRepresentable {
+    var radius: CGFloat = 16
+    /// how far down it stays whole, and where it has faded to nothing (shares of its height; nil: whole all the way)
+    var hold: CGFloat? = nil
+    var reach: CGFloat = 1
+
+    func makeUIView(context: Context) -> ClearBlurView { ClearBlurView() }
+    func updateUIView(_ v: ClearBlurView, context: Context) {
+        v.radius = radius
+        v.hold = hold
+        v.reach = reach
+        v.setNeedsLayout()
+    }
+}
+
+final class ClearBlurView: UIVisualEffectView {
+    var radius: CGFloat = 16
+    var hold: CGFloat?
+    var reach: CGFloat = 1
+    private let fade = UIView()
+    private let ramp = CAGradientLayer()
+
+    init() {
+        super.init(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+        isUserInteractionEnabled = false
+        fade.layer.addSublayer(ramp)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        strip()
+        if let hold {
+            ramp.frame = bounds
+            ramp.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+            ramp.locations = [0, NSNumber(value: Double(max(0, min(hold, reach)))), NSNumber(value: Double(reach))]
+            fade.frame = bounds
+            if mask !== fade { mask = fade }
+        } else if mask != nil {
+            mask = nil
+        }
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        strip()
+    }
+
+    /// Keep the blur, drop the rest (the grey wash and the saturation a material adds). If the
+    /// blur can't be found, the material is left as it is: a tinted blur beats none.
+    private func strip() {
+        guard let back = subviews.first?.layer, let all = back.filters, !all.isEmpty else { return }
+        let blurs = all.filter { ((($0 as? NSObject)?.value(forKey: "name")) as? String) == "gaussianBlur" }
+        guard !blurs.isEmpty else { return }
+        for b in blurs { (b as? NSObject)?.setValue(radius, forKey: "inputRadius") }
+        back.filters = blurs
+        for v in subviews.dropFirst() { v.alpha = 0 }
+    }
+}

@@ -39,8 +39,14 @@ struct CouchList: Codable, Hashable, Identifiable {
     var items: [MetaPreview]
     /// anyone with the link can see it, and it shows on your page
     var isPublic: Bool?
+    /// other people add to it and take from it too
+    var co: Bool?
+    /// whose it is, when it's someone else's that you were invited into
+    var by: String?
 
     var shared: Bool { isPublic == true }
+    /// kept on the server and edited there (so everyone on it sees the same list)
+    var together: Bool { co == true || by != nil }
     var link: URL { URL(string: "\(crewURL)/list/\(id)")! }
 }
 
@@ -208,13 +214,67 @@ final class Library {
         }
         save()
         SyncExtras.shared.touch("list:\(list.id)")
-        if lists[i].shared { let l = lists[i]; Task { _ = await ListShare.put(l) } }
+        let l = lists[i]
+        if l.together {
+            // edited together: say what changed (not the whole list), and take back what the list is now
+            let had = list.items.contains { $0.id == m.id }
+            Task {
+                if let now = await ListShare.edit(l.id, add: had ? [] : [m], remove: had ? [m.id] : []) { self.take(now) }
+            }
+        } else if l.shared {
+            Task { _ = await ListShare.put(l) }
+        }
+    }
+
+    /// A list edited together, as the server has it now.
+    func take(_ s: SharedList, by owner: String? = nil) {
+        if let i = lists.firstIndex(where: { $0.id == s.id }) {
+            guard lists[i].items.map(\.id) != s.items.map(\.id) || lists[i].name != s.name else { return }
+            lists[i].items = s.items
+            if lists[i].by != nil { lists[i].name = s.name }
+        } else {
+            guard lists.count < 50 else { return }
+            lists.append(CouchList(id: s.id, name: s.name, items: s.items, isPublic: true, co: true, by: owner ?? s.owner))
+        }
+        save()
+        SyncExtras.shared.touch("list:\(s.id)")
+    }
+
+    /// The lists edited together, brought up to date (and any you were invited into on another device).
+    func refreshTogether() async {
+        for l in lists where l.together {
+            if let now = await ListShare.get(l.id) { take(now) }
+        }
+        for s in await ListShare.co() where !lists.contains(where: { $0.id == s.id }) { take(s) }
+    }
+
+    /// An invitation, opened: you're on the list now, and it's among your lists.
+    func join(_ id: String, code: String) async -> String? {
+        let (list, error) = await ListShare.join(id, code: code)
+        guard let list else { return error ?? "couldn't join that list" }
+        // (your own list, opened from your own invitation: nothing to do)
+        if let mine = lists.first(where: { $0.id == id }), mine.by == nil { return nil }
+        take(list, by: list.owner)
+        return nil
+    }
+
+    /// The link that lets someone onto one of your lists (it becomes public, and edited together).
+    func invite(to list: CouchList) async -> (URL?, String?) {
+        guard list.by == nil else { return (nil, "Only its owner can invite people.") }
+        if !list.shared, let e = await setPublic(list, true) { return (nil, e) }
+        guard let code = await ListShare.invite(list.id) else { return (nil, "couldn't make the invitation") }
+        if let i = lists.firstIndex(where: { $0.id == list.id }) {
+            lists[i].co = true
+            save()
+            SyncExtras.shared.touch("list:\(list.id)")
+        }
+        return (URL(string: "\(crewURL)/list/\(list.id)?join=\(code)"), nil)
     }
     func deleteList(_ list: CouchList) {
         lists.removeAll { $0.id == list.id }
         save()
         SyncExtras.shared.touch("list:\(list.id)", gone: true)
-        if list.shared { Task { await ListShare.remove(list.id) } }
+        if list.shared, list.by == nil { Task { await ListShare.remove(list.id) } }
     }
     func rename(_ list: CouchList, _ name: String) {
         let n = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))

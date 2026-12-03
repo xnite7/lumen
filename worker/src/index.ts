@@ -531,8 +531,9 @@ export default {
     if (pl) {
       const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/list?id=${pl[1]}`));
       const l: any = r.ok ? await r.json() : null;
+      if (l) { delete l.join; delete l.editors; }
       if (pl[2]) return l ? json({ list: l }, 200, { "cache-control": "public, max-age=60" }) : json({ error: "that list isn't public (any more)" }, 404);
-      return listPage(pl[1], l);
+      return listPage(pl[1], l ? { name: l.name, ownerName: l.ownerName, items: l.items } : null, url.searchParams.get("join"));
     }
     const share = url.pathname.match(/^\/t\/(movie|series)\/([A-Za-z0-9:._-]{1,100})$/);
     if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "", Number(url.searchParams.get("at")) || 0);
@@ -865,9 +866,10 @@ p{color:#9C8A96;margin:18px 0 0}
 }
 
 /** A public list, for anyone with the link: the posters, and a way into the app. */
-function listPage(id: string, l: { name: string; ownerName: string; items: { id: string; type: string; name: string; poster?: string }[] } | null) {
+function listPage(id: string, l: { name: string; ownerName: string; items: { id: string; type: string; name: string; poster?: string }[] } | null, join?: string | null) {
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const deep = `couch://list/${id}`;
+  // (an invitation to edit it rides along into the app)
+  const deep = `couch://list/${id}` + (join && /^[a-z0-9]{6,20}$/.test(join) ? `?join=${join}` : "");
   const poster = (x: { id: string; poster?: string }) => (x.poster && /^https:\/\//.test(x.poster) ? x.poster : `https://images.metahub.space/poster/medium/${x.id.split(":")[0]}/img`);
   const title = l ? `${l.name} · a list by ${l.ownerName}` : "this list isn't public (any more)";
   const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">

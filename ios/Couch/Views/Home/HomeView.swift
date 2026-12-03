@@ -133,10 +133,6 @@ struct HomeView: View {
                         ForEach(fresh, id: \.0.id) { FreshStartCard(detail: $0.0, first: $0.1) }
                     }
                 }
-                let picks = forYou.filter(matches)
-                if picks.count >= 4 {
-                    Shelf(title: "We Think You'll Love These", symbol: "hand.thumbsup.fill", tint: GameTint.green) { ForEach(picks) { PosterCard(meta: $0) } }
-                }
                 let services = extra.filter { $0.kind == "service" && $0.items.filter(matches).count >= 4 }
                 ForEach(extra.filter { $0.kind != "service" }) { r in
                     let items = r.items.filter(matches)
@@ -146,6 +142,14 @@ struct HomeView: View {
                         }
                     } else if r.kind != "top10", items.count >= 4 {
                         Shelf(title: r.title) { ForEach(items) { PosterCard(meta: $0) } }
+                    }
+                    // more like what you watched, after the second of these rows (so it never sits beside another row that stands out)
+                    let plain = extra.filter { $0.kind != "service" }
+                    if r.id == (plain.count > 1 ? plain[1].id : plain.last?.id) {
+                        let picks = forYou.filter(matches)
+                        if picks.count >= 4 {
+                            Shelf(title: "We Think You'll Love These", symbol: "hand.thumbsup.fill", tint: GameTint.green) { ForEach(picks) { WideCard(meta: $0) } }
+                        }
                     }
                     // a sign for Clips after the first of these rows
                     if r.id == extra.first(where: { $0.kind != "service" })?.id, router.scenes {
@@ -271,18 +275,21 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 headBar
                 if bar && !floating {
-                    chips.transition(.move(edge: .top).combined(with: .opacity))
+                    // (they come down out of the bar growing, and go back up into it shrinking)
+                    chips.transition(.scale(scale: 0.82, anchor: .top).combined(with: .opacity).combined(with: .move(edge: .top)))
                 }
             }
             // (one sheet of blur behind the bar and the chips, there once the page has moved under them)
             .background {
-                Rectangle().fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
-                    .overlay(Color.black.opacity(0.28))
+                // (a deep blur with no grey in it; only a little dark so the white words read)
+                ClearBlur(radius: 30)
+                    .overlay(Color.black.opacity(0.22))
                     .ignoresSafeArea(edges: .top)
                     .opacity(under && !floating ? 1 : 0)
                     .animation(.easeInOut(duration: 0.25), value: under)
             }
-            .animation(.snappy(duration: 0.32), value: bar)
+            // (slow, and easing a long way out)
+            .animation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.8), value: bar)
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
@@ -331,7 +338,7 @@ struct HomeView: View {
             .padding(.horizontal, 12)
         }
         .frame(height: 40)
-        .padding(.top, 4).padding(.bottom, 12)
+        .padding(.top, 6).padding(.bottom, 14)
         // (pulling down for Search: they make way)
         .opacity(1 - min(1, Double(pull / searchAt) * 2.2))
     }
@@ -354,7 +361,8 @@ struct HomeView: View {
         // (eases in: slow to start, then it opens out)
         let e = p * p * (3 - 2 * p)
         // (opened out, with the chips showing: everything on the bar a touch bigger)
-        let big: CGFloat = bar && !floating ? 1.12 : 1
+        let open = bar && !floating
+        let big: CGFloat = open ? 1.16 : 1
         return GeometryReader { g in
             let full = max(44, g.size.width - 32)
             // the bell gives its place to the bar as it opens
@@ -367,7 +375,7 @@ struct HomeView: View {
                 }
                 .frame(height: 44)
                 .scaleEffect(big, anchor: .leading)
-                .padding(.leading, 14)
+                .padding(.leading, open ? 18 : 14)
                 .opacity(1 - min(1, Double(p) * 2.2))
                 .accessibilityHidden(floating)
 
@@ -434,12 +442,12 @@ struct HomeView: View {
                         .clipped()
                     }
                 }
-                .padding(.trailing, 12)
+                .padding(.trailing, open ? 16 : 12)
             }
             .foregroundStyle(.white)
-            .padding(.top, 6)
+            .padding(.top, open ? 10 : 6)
         }
-        .frame(height: 60)
+        .frame(height: open ? 70 : 58)
         // (the strip takes every tap on it, so nothing behind the bar can be pressed through it)
         .contentShape(Rectangle())
         .onTapGesture {}

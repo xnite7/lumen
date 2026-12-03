@@ -197,7 +197,23 @@ final class Router {
                 }
             }
         case "list":
-            if let id = parts.first ?? url.pathComponents.last, id.count >= 8 { sharedList = SharedListRef(id: id) }
+            if let id = parts.first ?? url.pathComponents.last, id.count >= 8 {
+                // an invitation to edit it with them: you're put on the list, and it opens among yours
+                if let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "join" })?.value {
+                    Task {
+                        if let e = await Library.shared.join(id, code: code) {
+                            HUD.show("exclamationmark.triangle", e)
+                        } else {
+                            UserDefaults.standard.set(id, forKey: "lists.which")
+                            HUD.show("person.2.fill", "You're on the list")
+                            tab = .me
+                            me.append(Page.myLists)
+                        }
+                    }
+                } else {
+                    sharedList = SharedListRef(id: id)
+                }
+            }
         case "auth":
             // the Discord app answering a sign-in itself
             Account.shared.authReturned(url)
@@ -246,8 +262,8 @@ struct RootView: View {
             Tab("My couch", systemImage: "sofa.fill", value: AppTab.library) {
                 NavigationStack(path: $router.library) { LibraryView().withDestinations() }.modifier(TabArrive(tab: .library))
             }
-            // your own page, in the spot off to the side
-            Tab(value: AppTab.me, role: .search) {
+            // your own page, at the end of the one bar (not a button off to the side)
+            Tab(value: AppTab.me) {
                 NavigationStack(path: $router.me) { MyPage().withDestinations() }.modifier(TabArrive(tab: .me))
             } label: {
                 // (your picture, when you have one)

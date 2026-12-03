@@ -53,6 +53,27 @@ enum ListShare {
         let (code, v) = await call("GET", "/v1/me/lists/\(id)")
         return code == 200 ? (v["list"] as? [String: Any]).flatMap(parse) : nil
     }
+    /// the lists you edit with others (someone else's)
+    static func co() async -> [SharedList] {
+        let (code, v) = await call("GET", "/v1/me/lists/co")
+        return code == 200 ? ((v["lists"] as? [[String: Any]]) ?? []).compactMap(parse) : []
+    }
+    /// the word that lets someone onto a list of yours
+    static func invite(_ id: String) async -> String? {
+        let (code, v) = await call("POST", "/v1/me/lists/\(id)/invite", [:])
+        return code == 200 ? v["code"] as? String : nil
+    }
+    static func join(_ id: String, code: String) async -> (SharedList?, String?) {
+        let (status, v) = await call("POST", "/v1/me/lists/\(id)/join", ["code": code])
+        return status == 200 ? ((v["list"] as? [String: Any]).flatMap(parse), nil) : (nil, v["error"] as? String)
+    }
+    static func leave(_ id: String) async { _ = await call("POST", "/v1/me/lists/\(id)/leave", [:]) }
+    /// add to / take from a list edited together; gives back the list as it is now
+    static func edit(_ id: String, add: [MetaPreview], remove: [String]) async -> SharedList? {
+        let items = add.map { ["id": $0.id, "type": $0.type.rawValue, "name": $0.name, "poster": $0.poster ?? ""] }
+        let (code, v) = await call("POST", "/v1/me/lists/\(id)/edit", ["add": items, "remove": remove])
+        return code == 200 ? (v["list"] as? [String: Any]).flatMap(parse) : nil
+    }
     static func of(_ person: String) async -> [SharedList] {
         let (code, v) = await call("GET", "/v1/me/lists/of/\(person)")
         return code == 200 ? ((v["lists"] as? [[String: Any]]) ?? []).compactMap(parse) : []

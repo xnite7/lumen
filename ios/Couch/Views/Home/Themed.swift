@@ -28,8 +28,8 @@ struct WideCard: View {
     }
 
     var body: some View {
-        let w: CGFloat = size == .regular ? 290 : 224
-        let h = (w * 0.55).rounded()
+        let w: CGFloat = size == .regular ? 320 : 250
+        let h = (w * 9 / 16).rounded()
         NavigationLink(value: meta) {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear
@@ -37,24 +37,24 @@ struct WideCard: View {
                     .overlay { if let t = first?.thumbnail.flatMap(URL.init(string:)) { Art(url: t, fallback: meta.backdropURL) } else { CleanArt(meta: meta) } }
                     .clipped()
                     .overlay(alignment: .bottomTrailing) {
-                        HStack(spacing: 8) {
-                            if let length {
-                                Text(length).font(.footnote.weight(.semibold)).shadow(color: .black.opacity(0.7), radius: 3)
-                            }
-                            Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.black)
-                                .frame(width: 30, height: 30).background(.white, in: Circle())
+                        // (how long, and play: one small glass pill)
+                        HStack(spacing: 6) {
+                            if let length { Text(length).font(.caption.weight(.semibold)).monospacedDigit() }
+                            Image(systemName: "play.fill").font(.system(size: 12, weight: .bold))
                         }
-                        .padding(8)
+                        .padding(.horizontal, 11).frame(height: 32)
+                        .glass(Capsule())
+                        .padding(9)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                     .zoomSource(meta.id, in: zoom)
                     .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 8, style: .continuous))
-                SmallLogo(meta: meta, maxWidth: w * 0.5, maxHeight: 26)
-                    .frame(height: 30, alignment: .leading)
+                SmallLogo(meta: meta, maxWidth: 110, maxHeight: 30)
                     .frame(maxWidth: w - 44, alignment: .leading)
-                    .padding(.top, 9)
-                Text(line).font(.subheadline).lineLimit(1).padding(.top, 7)
-                Text((detail?.genres ?? meta.genres)?.first ?? " ").font(.caption.weight(.bold)).foregroundStyle(Theme.dim).lineLimit(1).padding(.top, 5)
+                    .padding(.top, 7)
+                Text(line).font(.caption.weight(.medium)).lineLimit(1).padding(.top, 3)
+                Text(((detail?.genres ?? meta.genres) ?? []).prefix(2).joined(separator: " · ").isEmpty ? " " : ((detail?.genres ?? meta.genres) ?? []).prefix(2).joined(separator: " · "))
+                    .font(.caption.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).padding(.top, 3)
             }
             .frame(width: w, alignment: .leading)
             .contextMenu { TitleMenu(meta: meta) }
@@ -200,33 +200,34 @@ struct FreshStartCard: View {
     private var link: URL { URL(string: "\(crewURL)/t/series/\(detail.id)")! }
 
     var body: some View {
-        let w: CGFloat = size == .regular ? 290 : 224
-        VStack(alignment: .leading, spacing: 9) {
+        let w: CGFloat = size == .regular ? 320 : 250
+        VStack(alignment: .leading, spacing: 7) {
             Button {
                 Task { await Playback.shared.play(detail, episode: first) }
             } label: {
                 ZStack(alignment: .bottomTrailing) {
                     Color.clear
-                        .frame(width: w, height: (w * 0.55).rounded())
+                        .frame(width: w, height: w * 9 / 16)
                         .overlay { Art(url: first.thumbnail.flatMap(URL.init(string:)) ?? meta.backdropURL, fallback: meta.backdropURL) }
                         .clipped()
-                    HStack(spacing: 8) {
-                        if let length { Text(length).font(.footnote.weight(.semibold)).shadow(color: .black.opacity(0.7), radius: 3) }
-                        Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.black)
-                            .frame(width: 30, height: 30).background(.white, in: Circle())
+                    HStack(spacing: 6) {
+                        if let length { Text(length).font(.caption.weight(.semibold)).monospacedDigit() }
+                        Image(systemName: "play.fill").font(.system(size: 12, weight: .bold))
                     }
-                    .padding(8)
+                    .padding(.horizontal, 11).frame(height: 32)
+                    .glass(Capsule())
+                    .padding(9)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             }
             .buttonStyle(PressScale())
             .accessibilityLabel("Play \(detail.name), season 1 episode 1")
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    SmallLogo(meta: meta, maxWidth: w * 0.5, maxHeight: 26).frame(height: 30, alignment: .leading)
-                    Text(line).font(.subheadline).lineLimit(1).padding(.top, 4)
-                    if let g = detail.genres?.first {
-                        Text(g).font(.caption.weight(.bold)).foregroundStyle(Theme.dim).lineLimit(1).padding(.top, 2)
+                    SmallLogo(meta: meta, maxWidth: 110, maxHeight: 30)
+                    Text(line).font(.caption.weight(.medium)).lineLimit(1)
+                    if let g = detail.genres?.prefix(2), !g.isEmpty {
+                        Text(g.joined(separator: " · ")).font(.caption.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
