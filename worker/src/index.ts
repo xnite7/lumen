@@ -1369,7 +1369,7 @@ export class Crew {
     const [title, body] = r.mode === "daily"
       ? [`${r.name} scored ${n} on today's five`, r.rank === 1 ? "Top of today's board. Think you can take it?" : "Think you can score higher?"]
       : [`${r.name} just set a new endless best: ${n}`, r.rank === 1 ? "The crown is theirs. Go take it back." : "Can you outlast them?"];
-    for (const x of [...to].slice(0, 300)) void this.notify(x, "game", title, body, r.mode === "daily" ? "couch://play/daily" : "couch://play", { from: r.user, fromName: r.name });
+    for (const x of [...to].slice(0, 300)) void this.notify(x, "game", title, body, r.mode === "daily" ? "couch://play/daily" : "couch://play/endless", { from: r.user, fromName: r.name });
   }
 
   /** A get-together that happened is kept (the last 60), so people can look back on it. */
