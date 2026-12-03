@@ -35,8 +35,7 @@ struct WideCard: View {
     }
 }
 
-/// A tall card (1:2), for a row that should stand out: the poster, cropped
-/// tall, with the title's logo at its foot.
+/// A tall card (1:2), for a row that should stand out: the poster, cropped tall.
 struct TallCard: View {
     let meta: MetaPreview
     @Environment(\.horizontalSizeClass) private var size
@@ -50,7 +49,6 @@ struct TallCard: View {
                     .frame(width: w, height: w * 2)
                     .overlay { Art(url: meta.posterURL, px: 700) }
                     .clipped()
-                    .footBlur(0.3, darken: 0.4)
             }
             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             .zoomSource(meta.id, in: zoom)
