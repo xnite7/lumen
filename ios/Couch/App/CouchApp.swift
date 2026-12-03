@@ -437,6 +437,15 @@ private struct TabArrive: ViewModifier {
             .offset(x: shift)
             .blur(radius: haze)
             .opacity(haze > 0 ? 0.7 : 1)
+            // dark under the tab bar, so its glass reads as dark glass with the page's light caught in it
+            // (not the grey it turns over a bright picture)
+            .overlay(alignment: .bottom) {
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.45), .init(color: .black.opacity(0.88), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 128)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+            }
             .onChange(of: Router.shared.tab) { old, new in
                 guard new == tab, old != new, !still else { return }
                 shift = place(new) > place(old) ? 34 : -34
