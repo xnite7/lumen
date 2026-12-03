@@ -1662,6 +1662,44 @@ final class CouchMPVPlayer: UIViewController {
         set("sub-pos", "100")
         UIView.animate(withDuration: 0.35) { self.chrome.alpha = 0 }
         setNeedsStatusBarAppearanceUpdate()
+        showRating()
+    }
+
+    /// How old you should be, top left, once: as the controls leave for the first time and the film has the screen.
+    private var ratingShown = false
+    private func showRating() {
+        guard !ratingShown, duration > 0, pos < 180 else { return }
+        ratingShown = true
+        Task { @MainActor [weak self] in
+            guard let m = Playback.shared.meta?.preview, let age = (await TitleExtras.shared.get(m))?.age, let self, !self.chromeVisible else { return }
+            let bar = UIView()
+            bar.backgroundColor = UIColor(red: 0.86, green: 0.2, blue: 0.2, alpha: 1)
+            let label = UILabel()
+            label.text = age == "All" ? "RATED FOR ALL" : "RATED \(age)"
+            label.font = .systemFont(ofSize: 17, weight: .bold)
+            label.textColor = .white
+            label.layer.shadowColor = UIColor.black.cgColor
+            label.layer.shadowOpacity = 0.6
+            label.layer.shadowRadius = 4
+            label.layer.shadowOffset = .zero
+            let row = UIStackView(arrangedSubviews: [bar, label])
+            row.axis = .horizontal
+            row.spacing = 10
+            row.alignment = .fill
+            row.isUserInteractionEnabled = false
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.alpha = 0
+            self.view.addSubview(row)
+            NSLayoutConstraint.activate([
+                bar.widthAnchor.constraint(equalToConstant: 3),
+                row.heightAnchor.constraint(equalToConstant: 40),
+                row.leadingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.leadingAnchor, constant: 22),
+                row.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor, constant: 22),
+            ])
+            UIView.animate(withDuration: 0.5) { row.alpha = 1 }
+            try? await Task.sleep(for: .seconds(5))
+            UIView.animate(withDuration: 0.6, animations: { row.alpha = 0 }) { _ in row.removeFromSuperview() }
+        }
     }
 
     private func scheduleHide() {

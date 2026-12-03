@@ -273,6 +273,8 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) { StatusBlur() }
+        // (a tick under the thumb as you change tabs)
+        .sensoryFeedback(.selection, trigger: router.tab)
         .task(id: Account.shared.discord?.avatar ?? "") {
             guard let a = Account.shared.discord?.avatar, let u = URL(string: a), let img = await Pictures.shared.image(u, px: 128) else {
                 face = nil
