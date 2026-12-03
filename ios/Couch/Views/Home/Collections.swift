@@ -12,6 +12,16 @@ import SwiftUI
 import UIKit
 
 /// The preview row.
+/// The cards come to rest one whole card at a time (the frame they stop in doesn't move).
+private struct CardSnap: ScrollTargetBehavior {
+    let step: CGFloat
+    let last: Int
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let i = min(max((target.rect.origin.x / step).rounded(), 0), CGFloat(max(last, 0)))
+        target.rect.origin.x = i * step
+    }
+}
+
 struct PreviewRow: View {
     let title: String
     let items: [MetaPreview]
@@ -21,81 +31,93 @@ struct PreviewRow: View {
     /// what's under each title's name: "Thriller • 8 Episodes • 16+"
     @State private var facts: [String: String] = [:]
     @State private var sound = ClipSound.shared
-    /// the screen rides your thumb sideways
-    @State private var drag: CGFloat = 0
-    @State private var dragging = false
-    @Environment(\.horizontalSizeClass) private var size
-
+    /// the screen and the cards under it are two strips that move as one: whichever you drag leads
+    @State private var screen = ScrollPosition()
+    @State private var cards = ScrollPosition()
+    private enum Lead { case none, screen, cards }
+    @State private var lead = Lead.none
+    @State private var pageW: CGFloat = UIScreen.main.bounds.width
     private var current: MetaPreview? { items.first { $0.id == at } ?? items.first }
     private var cardW: CGFloat { size == .regular ? 240 : 176 }
     private var cardH: CGFloat { cardW * 9 / 16 }
 
-    /// to the next (or the one before), as a swipe on the screen asks
-    private func step(_ by: Int) {
-        guard let m = current, let i = items.firstIndex(of: m), items.indices.contains(i + by) else { return }
-        withAnimation(.snappy) { at = items[i + by].id }
+    private var step: CGFloat { cardW + 6 }
+
+    /// slide to a title (both strips)
+    private func go(_ m: MetaPreview, animated: Bool = true) {
+        guard let i = items.firstIndex(of: m) else { return }
+        if animated {
+            lead = .cards
+            withAnimation(.snappy) { cards.scrollTo(x: CGFloat(i) * step) }
+        } else {
+            cards.scrollTo(x: CGFloat(i) * step)
+            screen.scrollTo(x: CGFloat(i) * pageW)
+            at = m.id
+        }
+    }
+    /// the one a strip has come to rest nearest
+    private func settle(_ i: Int) {
+        let i = min(max(i, 0), items.count - 1)
+        if items.indices.contains(i), at != items[i].id { at = items[i].id }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.rowTitle).padding(.horizontal, Theme.row)
             if let m = current {
-                // the screen: a scene from the picked title (its artwork until it starts)
-                Color.black
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay { ClipBackdrop(meta: m, active: inView).id(m.id) }
-                    .clipped()
-                    .overlay(alignment: .topLeading) { ServiceBadge(meta: m).padding(10).id(m.id) }
-                    .overlay(alignment: .bottomTrailing) {
-                        // the speaker once a scene is playing; how long is left of it, under that
-                        VStack(alignment: .trailing, spacing: 6) {
-                            ClipSoundButton(compact: true)
-                            if let left = sound.left, sound.live > 0 {
-                                Text("\(Int(left) / 60):\(String(format: "%02d", Int(left) % 60))")
-                                    .font(.caption2.weight(.semibold)).monospacedDigit()
-                                    .padding(.horizontal, 8).frame(height: 22)
-                                    .glass(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .contentTransition(.numericText())
-                            }
+                // the screen: one page a title, a scene playing on the one that's in front (artwork on the rest).
+                // it's a strip like any other: slide it and the next title's picture comes in beside this one
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(items) { p in
+                            Color.black
+                                .overlay { ClipBackdrop(meta: p, active: inView && p.id == m.id) }
+                                .clipped()
+                                .overlay(alignment: .topLeading) { ServiceBadge(meta: p).padding(10) }
+                                .containerRelativeFrame(.horizontal)
+                                .contentShape(Rectangle())
+                                .onTapGesture { Router.shared.open(p) }
+                                .accessibilityLabel("Preview of \(p.name)")
+                                .accessibilityAddTraits(.isButton)
                         }
-                        .padding(10)
-                        .animation(.easeOut(duration: 0.25), value: sound.live > 0)
                     }
-                    .contentShape(Rectangle())
-                    .offset(x: drag)
-                    .opacity(1 - min(0.5, Double(abs(drag)) / 600))
-                    // a tap opens the title; a swipe (the screen follows your thumb) goes to the next or the one before
-                    .onTapGesture { if !dragging { Router.shared.open(m) } }
-                    .simultaneousGesture(DragGesture(minimumDistance: 14)
-                        .onChanged { v in
-                            guard dragging || abs(v.translation.width) > abs(v.translation.height) * 1.4 else { return }
-                            dragging = true
-                            let i = items.firstIndex(of: m) ?? 0
-                            // (nothing that way: it gives a little and no more)
-                            let wall = (v.translation.width > 0 && i == 0) || (v.translation.width < 0 && i == items.count - 1)
-                            drag = wall ? v.translation.width / 4 : v.translation.width
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.paging)
+                .scrollPosition($screen)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .onScrollPhaseChange { _, now, c in
+                    if now == .interacting { lead = .screen } else if now == .idle, lead == .screen {
+                        lead = .none
+                        // (at rest: the two strips agree exactly)
+                        let i = (c.geometry.contentOffset.x / max(1, c.geometry.containerSize.width)).rounded()
+                        cards.scrollTo(x: i * step); settle(Int(i))
+                    }
+                }
+                .onScrollGeometryChange(for: CGPoint.self) { CGPoint(x: $0.contentOffset.x, y: $0.containerSize.width) } action: { _, v in
+                    if v.y > 0 { pageW = v.y }
+                    guard lead == .screen, v.y > 0 else { return }
+                    // (the cards keep pace)
+                    cards.scrollTo(x: v.x / v.y * step)
+                    settle(Int((v.x / v.y).rounded()))
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    // the speaker once a scene is playing; how long is left of it, under that
+                    VStack(alignment: .trailing, spacing: 6) {
+                        ClipSoundButton(compact: true)
+                        if let left = sound.left, sound.live > 0 {
+                            Text("\(Int(left) / 60):\(String(format: "%02d", Int(left) % 60))")
+                                .font(.caption2.weight(.semibold)).monospacedDigit()
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .glass(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .contentTransition(.numericText())
+                                .allowsHitTesting(false)
                         }
-                        .onEnded { v in
-                            guard dragging else { return }
-                            let w = UIScreen.main.bounds.width
-                            let i = items.firstIndex(of: m) ?? 0
-                            let by = drag < 0 ? 1 : -1
-                            let far = abs(drag) > 80 || abs(v.predictedEndTranslation.width) > 240
-                            if far, items.indices.contains(i + by) {
-                                withAnimation(.easeIn(duration: 0.14)) { drag = by > 0 ? -w : w }
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                                    withAnimation(.snappy) { at = items[i + by].id }
-                                    drag = by > 0 ? w : -w
-                                    withAnimation(.spring(duration: 0.36, bounce: 0.1)) { drag = 0 }
-                                }
-                            } else {
-                                withAnimation(.spring(duration: 0.3, bounce: 0.2)) { drag = 0 }
-                            }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { dragging = false }
-                        })
-                    .onScrollVisibilityChange(threshold: 0.7) { inView = $0 }
-                    .accessibilityLabel("Preview of \(m.name)")
-                    .accessibilityAddTraits(.isButton)
+                    }
+                    .padding(10)
+                    .animation(.easeOut(duration: 0.25), value: sound.live > 0)
+                }
+                .onScrollVisibilityChange(threshold: 0.7) { inView = $0 }
                 NavigationLink(value: m) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
@@ -119,7 +141,7 @@ struct PreviewRow: View {
                     ForEach(items) { m in
                         Button {
                             // in the frame already: on to its page; else it slides into the frame
-                            if m.id == current?.id { Router.shared.open(m) } else { withAnimation(.snappy) { at = m.id } }
+                            if m.id == current?.id { Router.shared.open(m) } else { go(m) }
                         } label: {
                             ZStack(alignment: .bottom) {
                                 Color.clear.frame(width: cardW, height: cardH)
@@ -136,13 +158,25 @@ struct PreviewRow: View {
                         .accessibilityAddTraits(m.id == current?.id ? .isSelected : [])
                     }
                 }
-                .scrollTargetLayout()
+                // (room after the last card, so it too can slide all the way into the frame)
+                .padding(.leading, Theme.row)
+                .padding(.trailing, max(Theme.row, pageW - cardW - Theme.row))
             }
-            // (room after the last card, so it too can slide all the way into the frame)
-            .contentMargins(.leading, Theme.row, for: .scrollContent)
-            .contentMargins(.trailing, max(Theme.row, UIScreen.main.bounds.width - cardW - Theme.row), for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $at, anchor: .leading)
+            .scrollTargetBehavior(CardSnap(step: step, last: items.count - 1))
+            .scrollPosition($cards)
+            .onScrollPhaseChange { _, now, c in
+                if now == .interacting { lead = .cards } else if now == .idle, lead == .cards {
+                    lead = .none
+                    let i = (c.geometry.contentOffset.x / step).rounded()
+                    screen.scrollTo(x: i * pageW); settle(Int(i))
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
+                guard lead == .cards else { return }
+                // (and the screen keeps pace with the cards)
+                screen.scrollTo(x: x / step * pageW)
+                settle(Int((x / step).rounded()))
+            }
             .frame(height: cardH)
             .overlay(alignment: .leading) {
                 RoundedRectangle(cornerRadius: Theme.posterRadius + 2, style: .continuous)
@@ -158,7 +192,7 @@ struct PreviewRow: View {
             guard at == nil else { return }
             for m in items.prefix(4) {
                 if await Clips.shared.url(for: m) != nil {
-                    if at == nil, m.id != items.first?.id { at = m.id }
+                    if at == nil, m.id != items.first?.id { go(m, animated: false) }
                     return
                 }
             }

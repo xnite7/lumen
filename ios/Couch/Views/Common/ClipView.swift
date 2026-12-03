@@ -34,6 +34,10 @@ struct ClipSoundButton: View {
                     .frame(width: compact ? 28 : 36, height: compact ? 28 : 36)
                     .glass(Circle())
                     .contentTransition(.symbolEffect(.replace))
+                    // (small to look at, a full fingertip to press)
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
+                    .padding(compact ? -10 : -6)
             }
             .buttonStyle(PressScale())
             .foregroundStyle(.white)
@@ -55,7 +59,14 @@ struct ClipBackdrop: View {
     @State private var shown = false
     @State private var playback = Playback.shared
     /// plays only while it's the page in front, and never under the player
-    private var on: Bool { active && shown && sound.owner == me && !playback.isOpen }
+    private var on: Bool { active && shown && front && sound.owner == me && !playback.isOpen }
+    /// where it was put: which tab, how deep (it's in front only while that's where you are)
+    @State private var home: (tab: AppTab, level: Int, search: Bool)?
+    private var front: Bool {
+        guard let home else { return true }
+        let r = Router.shared
+        return r.searching == home.search && r.level == home.level && (home.search || r.tab == home.tab)
+    }
 
     var body: some View {
         ZStack {
@@ -67,11 +78,19 @@ struct ClipBackdrop: View {
             }
         }
         // (one scene plays at a time: the one that's in view takes the floor, and gives it up when it leaves)
-        .onAppear { shown = true; if active { sound.owner = me } }
-        .onChange(of: active) { _, a in
-            if a, shown { sound.owner = me } else if !a, sound.owner == me { sound.owner = nil }
+        .onAppear {
+            let r = Router.shared
+            if home == nil { home = (r.tab, r.level, r.searching) }
+            shown = true
+            if active, front { sound.owner = me }
         }
-        .onChange(of: sound.owner) { _, o in if o == nil, active, shown { sound.owner = me } }
+        .onChange(of: front) { _, f in
+            if f, active, shown { sound.owner = me } else if !f, sound.owner == me { sound.owner = nil }
+        }
+        .onChange(of: active) { _, a in
+            if a, shown, front { sound.owner = me } else if !a, sound.owner == me { sound.owner = nil }
+        }
+        .onChange(of: sound.owner) { _, o in if o == nil, active, shown, front { sound.owner = me } }
         // (tells the speaker button there's a clip running)
         .onChange(of: playing && on) { _, now in
             guard now != counted else { return }

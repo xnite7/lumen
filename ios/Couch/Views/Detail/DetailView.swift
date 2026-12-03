@@ -47,6 +47,24 @@ struct DetailView: View {
     /// the page is at its very top (so a pull down means "back", not "scroll")
     @State private var atTop = true
     @State private var pullFromTop = false
+    @State private var leaving = false
+    @State private var level = 0
+
+    /// Back, now. (While the page is still zooming in, iOS drops a "back": so it's asked again once that's done.)
+    private func leave() {
+        guard !leaving else { return }
+        leaving = true
+        let r = Router.shared, was = r.level
+        guard was >= level, level > 0 else { dismiss(); return }
+        dismiss()
+        Task { @MainActor in
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(280))
+                guard r.level >= was else { return }
+                r.pop()
+            }
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -67,26 +85,22 @@ struct DetailView: View {
         // going back always works: a swipe in from the left edge, or a pull down from the top of the page
         // (iOS's own gestures do this most of the time; a row that scrolls sideways or a bounce can swallow them)
         .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
+            DragGesture(minimumDistance: 12)
                 .onChanged { v in
-                    if abs(v.translation.width) + abs(v.translation.height) < 40 { pullFromTop = atTop }
-                }
-                .onEnded { v in
                     let w = v.translation.width, h = v.translation.height
-                    let edge = v.startLocation.x < 36 && w > 70 && abs(h) < w
-                    let down = pullFromTop && h > 120 && abs(w) < h * 0.6
-                    pullFromTop = false
-                    if (edge || down), isPresented { dismiss() }
+                    if abs(w) + abs(h) < 30 { pullFromTop = atTop }
+                    // (as soon as it's clearly a "back": no waiting for the finger to lift, or for the page to settle in)
+                    let edge = v.startLocation.x < 40 && w > 56 && abs(h) < w
+                    let down = pullFromTop && h > 90 && abs(w) < h * 0.6
+                    if edge || down { leave() }
                 }
+                .onEnded { _ in pullFromTop = false; leaving = false }
         )
-        .onAppear { depth?.open.insert(me) }
-        .onChange(of: isPresented) { _, on in if !on { depth?.open.remove(me) } }
-        .onDisappear { depth?.open.remove(me) }
+        .onAppear { depth?.pulse += 1; Router.shared.titleOpened(); if level == 0 { level = Router.shared.level } }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         // (no name up here: the logo on the page says it)
         .navigationTitle("")
-        .toolbar(.hidden, for: .tabBar)
         // Handoff: this title is what you're on (your iPad picks it up in couch; a Mac opens its page)
         .userActivity("com.midnite.couch.title") { a in
             a.title = preview.name

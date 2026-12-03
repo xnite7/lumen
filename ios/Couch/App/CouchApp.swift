@@ -43,6 +43,36 @@ enum AppTab: Hashable { case home, me, play, library, lists }
 final class Router {
     static let shared = Router()
     var tab: AppTab = .home
+    /// how deep a tab's stack is
+    func count(_ t: AppTab) -> Int {
+        switch t { case .home: home.count; case .play: clips.count; case .library: library.count; case .me: me.count; case .lists: lists.count }
+    }
+    /// per tab: how deep its stack was when a title's page came up (the bar is away from there on down)
+    var detailAt: [AppTab: Int] = [:]
+    /// couch's tab bar steps away while a title's page is up
+    var barHidden: Bool {
+        if searching { return true }
+        guard let l = detailAt[tab] else { return false }
+        return count(tab) >= l
+    }
+    func titleOpened() {
+        let c = count(tab)
+        guard !searching, c > 0 else { return }
+        detailAt[tab] = min(detailAt[tab] ?? c, c)
+    }
+    /// back one page, wherever you are
+    func pop() {
+        if searching { if !search.isEmpty { search.removeLast() }; return }
+        switch tab {
+        case .home: if !home.isEmpty { home.removeLast() }
+        case .play: if !clips.isEmpty { clips.removeLast() }
+        case .library: if !library.isEmpty { library.removeLast() }
+        case .me: if !me.isEmpty { me.removeLast() }
+        case .lists: if !lists.isEmpty { lists.removeLast() }
+        }
+    }
+    /// how deep you are right now (in Search, its own stack)
+    var level: Int { searching ? search.count : count(tab) }
     /// how many pages are open across every tab (it drops the moment you go back)
     var depth: Int { home.count + search.count + me.count + lists.count + clips.count + library.count }
     var home = NavigationPath()
@@ -273,6 +303,19 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) { StatusBlur() }
+        // couch's own tab bar: one dark pane of glass, that slides away under a title's page and back
+        .overlay(alignment: .bottom) {
+            CouchTabBar(face: face)
+                .offset(y: router.barHidden ? 130 : 0)
+                .opacity(router.barHidden ? 0 : 1)
+                .allowsHitTesting(!router.barHidden)
+                .animation(.timingCurve(0.2, 0.9, 0.3, 1, duration: 0.45), value: router.barHidden)
+                .ignoresSafeArea(.keyboard)
+        }
+        .onChange(of: router.depth) { _, _ in
+            // (a stack that's shorter than where its title page was: that page is gone)
+            for (t, l) in router.detailAt where router.count(t) < l { router.detailAt[t] = nil }
+        }
         // (a tick under the thumb as you change tabs)
         .sensoryFeedback(.selection, trigger: router.tab)
         .task(id: Account.shared.discord?.avatar ?? "") {
@@ -439,6 +482,69 @@ extension View {
         if let space { matchedTransitionSource(id: id, in: space) } else { self }
     }
 }
+/// couch's tab bar: a dark pane of glass with the light of the page caught along its top edge.
+struct CouchTabBar: View {
+    let face: UIImage?
+    @State private var router = Router.shared
+
+    private func item(_ tab: AppTab, _ name: String, _ symbol: String, picture: UIImage? = nil) -> some View {
+        let on = router.tab == tab
+        return Button {
+            if on {
+                // (on the tab you're in: back to its first page)
+                switch tab { case .home: router.home = .init(); case .play: router.clips = .init(); case .library: router.library = .init(); case .me: router.me = .init(); case .lists: router.lists = .init() }
+            } else {
+                router.tab = tab
+            }
+        } label: {
+            VStack(spacing: 3) {
+                Group {
+                    if let picture {
+                        Image(uiImage: picture).resizable().frame(width: 24, height: 24).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white.opacity(on ? 0.95 : 0), lineWidth: 1.5))
+                    } else {
+                        Image(systemName: symbol).font(.system(size: 21, weight: .regular)).symbolVariant(on ? .fill : .none)
+                    }
+                }
+                .frame(height: 26)
+                Text(name).font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(on ? .white : .white.opacity(0.55))
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background { if on { Capsule().fill(.white.opacity(0.1)) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            item(.home, "Home", "house")
+            if router.scenes { item(.play, "Clips", "play.rectangle.on.rectangle") }
+            item(.library, "My couch", "sofa")
+            item(.me, "Me", "person.crop.circle", picture: face)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 62)
+        .background {
+            ZStack {
+                ClearBlur(radius: 26).clipShape(Capsule())
+                Capsule().fill(.black.opacity(0.62))
+                // (the page's light, caught along the top edge)
+                Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.04), .clear], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+        }
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 36)
+        .padding(.bottom, 2)
+        .animation(.snappy(duration: 0.22), value: router.tab)
+    }
+}
+
 /// A tab's page arrives from the side you moved toward, out of a blur: going
 /// right it slides in from the right, going left from the left.
 private struct TabArrive: ViewModifier {
@@ -455,15 +561,6 @@ private struct TabArrive: ViewModifier {
             .offset(x: shift)
             .blur(radius: haze)
             .opacity(haze > 0 ? 0.7 : 1)
-            // dark under the tab bar, so its glass reads as dark glass with the page's light caught in it
-            // (not the grey it turns over a bright picture)
-            .overlay(alignment: .bottom) {
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.45), .init(color: .black.opacity(0.88), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 128)
-                    .ignoresSafeArea(edges: .bottom)
-                    .allowsHitTesting(false)
-            }
             .onChange(of: Router.shared.tab) { old, new in
                 guard new == tab, old != new, !still else { return }
                 shift = place(new) > place(old) ? 34 : -34
@@ -475,24 +572,29 @@ private struct TabArrive: ViewModifier {
 
 /// Which title pages are open over a screen (so it can blur away behind them).
 @MainActor @Observable final class ZoomDepth {
-    var open = Set<UUID>()
+    /// goes up each time a title's page opens over this screen
+    var pulse = 0
 }
 private struct Destinations: ViewModifier {
     @Namespace private var zoom
     @State private var depth = ZoomDepth()
+    @State private var haze: CGFloat = 0
     func body(content: Content) -> some View {
         content
-            // the screen you came from blurs away as a title's page grows out of its poster,
-            // and comes back into focus as the page returns to it
-            // (slight, and quick: it rides the zoom in, and it's gone the moment you start back)
-            .blur(radius: depth.open.isEmpty ? 0 : 7)
-            .scaleEffect(depth.open.isEmpty ? 1 : 0.985)
-            .animation(.easeOut(duration: depth.open.isEmpty ? 0.22 : 0.32), value: depth.open.isEmpty)
-            // the way back has begun (the stack got shorter): clear at once, not when the page has finished leaving
-            .onChange(of: Router.shared.depth) { old, new in if new < old { depth.open.removeAll() } }
+            // a breath of blur on the screen you're leaving, as a title's page grows out of its poster:
+            // it comes and goes with the zoom itself, so there's nothing left over to clear on the way back
+            .blur(radius: haze)
+            .onChange(of: depth.pulse) { _, _ in
+                haze = 9
+                withAnimation(.easeOut(duration: 0.5)) { haze = 0 }
+            }
+            // (couch draws its own tab bar: the room it takes is always there, so nothing jumps when it comes and goes)
+            .toolbar(.hidden, for: .tabBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 64) }
             .environment(\.zoomSpace, zoom)
             .navigationDestination(for: MetaPreview.self) { m in
                 DetailView(preview: m)
+                    .toolbar(.hidden, for: .tabBar)
                     .navigationTransition(.zoom(sourceID: m.id, in: zoom))
                     .environment(\.zoomSpace, nil)
                     .environment(depth)
@@ -504,6 +606,7 @@ extension View {
     func withDestinations() -> some View {
         modifier(Destinations())
             .navigationDestination(for: Page.self) { p in
+                Group {
                 switch p {
                 case .member(let who): MemberView(person: who)
                 case .friends: FriendsView()
@@ -517,6 +620,9 @@ extension View {
                 case .notifications: NotificationsView()
                 case .game: GameHomeView()
                 }
+                }
+                .toolbar(.hidden, for: .tabBar)
+                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 64) }
             }
     }
 }
