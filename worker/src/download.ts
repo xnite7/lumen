@@ -3,6 +3,7 @@
 import { ic } from "./icons";
 
 const ZIP = "https://github.com/xnite7/lumen/releases/download/couch/couch-setup.exe";
+const DMG = "https://github.com/xnite7/lumen/releases/download/couch-mac/couch.dmg";
 
 export const DOWNLOAD_HTML = `<!doctype html>
 <html lang="en">
@@ -105,8 +106,9 @@ export const DOWNLOAD_HTML = `<!doctype html>
     <h1>watch together,<br>on one couch.</h1>
     <p>couch is midnite™'s streaming app. find something, press play, and the whole crew is in the room with you.</p>
     <div class="cta">
-      <a class="btn" href="${ZIP}">${ic("windows")} download for windows</a>
-      <span class="meta">windows 10 / 11 · 64-bit · free for midnite members</span>
+      <a class="btn" id="dl-win" href="${ZIP}">${ic("windows")} download for windows</a>
+      <a class="btn ghost" id="dl-mac" href="${DMG}">${ic("apple")} download for mac</a>
+      <span class="meta" id="dl-meta">windows 10 / 11 · 64-bit · free for midnite members</span>
       <a class="btn ghost" href="/install#ios">${ic("apple")} iPhone / iPad</a>
       <a class="meta" href="/install">first time? follow the step-by-step guide ${ic("arrow")}</a>
     </div>
@@ -169,7 +171,8 @@ export const DOWNLOAD_HTML = `<!doctype html>
     <details><summary>i had the old couch. what happens to it?</summary><p>it's retired. open it once and it'll install the new one for you, or just download it here. your simkl history comes with you.</p></details>
     <details><summary>windows says it doesn't recognise the app</summary><p>click "more info" then "run anyway". it's not signed by a big publisher yet.</p></details>
     <details><summary>iPhone or iPad?</summary><p>yes! it takes a computer and about 15 minutes the first time. <a href="/install#ios">here is the guide</a>.</p></details>
-    <details><summary>mac or linux?</summary><p>windows only for now.</p></details>
+    <details><summary>mac?</summary><p>yes, it's new. <a href="${DMG}">download couch.dmg</a>, open it and drag couch into Applications. the first time, right-click couch and choose Open (it's not signed by a big publisher yet).</p></details>
+    <details><summary>linux?</summary><p>not yet.</p></details>
   </div>
 </section>
 
@@ -187,5 +190,17 @@ export const DOWNLOAD_HTML = `<!doctype html>
   </div>
 </footer>
 
+<script>
+(function(){
+  var ua=navigator.userAgent||"", touch=navigator.maxTouchPoints>1;
+  var mac=/Macintosh|Mac OS X/.test(ua)&&!touch; // iPad says Macintosh too, but has touch
+  if(!mac) return;
+  var w=document.getElementById("dl-win"), m=document.getElementById("dl-mac"), t=document.getElementById("dl-meta");
+  if(!w||!m) return;
+  m.classList.remove("ghost"); w.classList.add("ghost");
+  w.parentNode.insertBefore(m,w); w.parentNode.insertBefore(w,t?t.nextSibling:null);
+  if(t) t.textContent="macOS · new · free for midnite members";
+})();
+</script>
 </body>
 </html>`;

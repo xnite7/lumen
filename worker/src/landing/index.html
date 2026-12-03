@@ -114,6 +114,8 @@ ol,ul{padding:0;list-style:none}
 .hlede{margin-top:26px;max-width:29.5em;font-size:clamp(17px,1.4vw,19.5px);line-height:1.5;color:rgba(244,234,240,.72)}
 .ctas{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:32px}
 .ios .cta-ios{order:-1}
+.ios .cta-mac{display:none}
+.mac .cta-mac{order:-1}
 .fine{margin-top:20px;font-size:13px;font-weight:600;color:var(--i2)}
 .guide{margin-top:12px}
 .lampin{animation:lampin .9s var(--e-lamp) both;animation-delay:calc(var(--i,0) * 110ms + 500ms)}
@@ -505,6 +507,7 @@ ol,ul{padding:0;list-style:none}
 <p class="hlede lampin" style="--i: 2">couch is midnite™’s streaming app. find something, press play, and the whole crew is in the room with you.</p>
 <div class="ctas lampin" style="--i: 3">
 <a class="btn lg cta-win pri" href="https://github.com/xnite7/lumen/releases/download/couch/couch-setup.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"></path></svg>download for windows</a>
+<a class="btn lg cta-mac onart" href="https://github.com/xnite7/lumen/releases/download/couch-mac/couch.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="5" width="15" height="10.5" rx="1.8"></rect><path d="M2.5 19h19"></path></svg>download for mac</a>
 <a class="btn lg cta-ios onart" href="/install#ios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="12" height="16" rx="2.5"></rect><rect x="16.5" y="9" width="5" height="11" rx="1.5"></rect></svg>iPhone / iPad</a>
 </div>
 <p class="fine lampin" style="--i: 4">windows 10 / 11 · 64-bit · free for midnite members</p>
@@ -766,7 +769,7 @@ ol,ul{padding:0;list-style:none}
 <li class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>an internet connection</li>
 </ul>
 <div class="instfoot rv" style="--i: 5">
-<a class="btn pri lg" href="https://github.com/xnite7/lumen/releases/download/couch/couch-setup.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"></path></svg>download couch-setup.exe</a>
+<a class="btn pri lg" data-exe href="https://github.com/xnite7/lumen/releases/download/couch/couch-setup.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"></path></svg>download couch-setup.exe</a>
 <a class="lk" href="/install">open the step-by-step guide (PC, iPhone &amp; iPad)<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"></path></svg></a>
 </div>
 <p class="note rv" style="--i: 6">on the old couch? it’ll offer to move you over automatically.</p>
@@ -785,7 +788,7 @@ ol,ul{padding:0;list-style:none}
 <details class="q"><summary>i had the old couch. what happens to it?<span class="pl" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></summary><p class="ans">it’s retired. open it once and it’ll install the new one for you, or just download it here. your simkl history comes with you.</p></details>
 <details class="q"><summary>windows says it doesn’t recognise the app<span class="pl" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></summary><p class="ans">click “more info” then “run anyway”. it’s not signed by a big publisher yet.</p></details>
 <details class="q"><summary>iPhone or iPad?<span class="pl" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></summary><p class="ans">yes. it takes a computer and about 15 minutes the first time. <a href="/install#ios">here is the guide</a>.</p></details>
-<details class="q"><summary>mac or linux?<span class="pl" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></summary><p class="ans">windows only for now.</p></details>
+<details class="q"><summary>mac or linux?<span class="pl" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></summary><p class="ans">mac: yes, it's new. <a href="https://github.com/xnite7/lumen/releases/download/couch-mac/couch.dmg">download couch.dmg</a>, open it and drag couch into Applications. the first time, right-click couch and choose Open. linux: not yet.</p></details>
 </div>
 </div>
 </section>
@@ -831,6 +834,17 @@ ol,ul{padding:0;list-style:none}
     const a = $('.cta-win'), b = $('.cta-ios');
     if (a && b) { a.classList.replace('pri', 'onart'); b.classList.replace('onart', 'pri'); }
     $$('[data-dl]').forEach((el) => el.setAttribute('href', '/install'));
+  }
+  /* on a Mac the dmg is the main button, and the other download links follow it */
+  const mac = !ios && /Macintosh|Mac OS X/.test(ua);
+  if (mac) {
+    pg.classList.add('mac');
+    const a = $('.cta-win'), b = $('.cta-mac'), DMG = b && b.getAttribute('href');
+    if (a && b) {
+      a.classList.replace('pri', 'onart'); b.classList.replace('onart', 'pri');
+      $$('[data-dl]').forEach((el) => el.setAttribute('href', DMG));
+      $$('[data-exe]').forEach((el) => { el.setAttribute('href', DMG); el.lastChild.textContent = 'download couch.dmg'; });
+    }
   }
   /* opened straight from a folder (no server): point the site links at the files next to this one */
   if (location.protocol === 'file:') {
