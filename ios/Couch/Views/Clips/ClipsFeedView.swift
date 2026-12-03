@@ -223,6 +223,7 @@ struct ReelPage: View {
     }
 
     @State private var choosing = false
+    @State private var lines: [ClipLine] = []
     var body: some View {
         ZStack {
             // the scene fills the whole screen (cropped at the sides), its art until it starts
@@ -234,7 +235,7 @@ struct ReelPage: View {
                             guard active else { return }
                             left = l
                             withAnimation(.linear(duration: 0.5)) { done = d > 0 ? 1 - l / d : 0 }
-                        })
+                        }, lines: lines, lift: 290)
                         .opacity(playing || paused ? 1 : 0)
                         .animation(.easeInOut(duration: 0.4), value: playing)
                     }
@@ -377,6 +378,7 @@ struct ReelPage: View {
             guard active else { return }
             if url == nil, !none {
                 url = await Clips.shared.url(for: meta)
+                if url != nil { lines = await Clips.shared.subs(for: meta) }
                 none = url == nil
             }
             let x = await TitleExtras.shared.get(meta)

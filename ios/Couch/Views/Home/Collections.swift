@@ -72,7 +72,7 @@ struct PreviewRow: View {
                     LazyHStack(spacing: 0) {
                         ForEach(items) { p in
                             Color.black
-                                .overlay { ClipBackdrop(meta: p, active: inView && p.id == m.id) }
+                                .overlay { ClipBackdrop(meta: p, active: inView && p.id == m.id, subs: true) }
                                 .clipped()
                                 .overlay(alignment: .topLeading) { ServiceBadge(meta: p).padding(10) }
                                 .containerRelativeFrame(.horizontal)

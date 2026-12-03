@@ -51,6 +51,9 @@ struct ClipSoundButton: View {
 struct ClipBackdrop: View {
     let meta: MetaPreview
     var active = true
+    /// what's being said, written at the foot of the picture
+    var subs = false
+    @State private var lines: [ClipLine] = []
     @State private var url: URL?
     @State private var playing = false
     @State private var sound = ClipSound.shared
@@ -72,7 +75,7 @@ struct ClipBackdrop: View {
         ZStack {
             CleanArt(meta: meta, px: 1400)
             if let url {
-                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on, left: { l, _ in if on { sound.left = l } })
+                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on, left: { l, _ in if on { sound.left = l } }, lines: lines)
                     .opacity(playing ? 1 : 0)
                     .animation(.easeInOut(duration: 0.8), value: playing)
             }
@@ -111,6 +114,7 @@ struct ClipBackdrop: View {
             // Settings → Accessibility → Motion → Auto-Play Video Previews off: artwork only
             guard UIAccessibility.isVideoAutoplayEnabled else { return }
             url = await Clips.shared.url(for: meta)
+            if subs, url != nil { lines = await Clips.shared.subs(for: meta) }
         }
     }
 }
@@ -124,9 +128,14 @@ struct LoopingVideo: UIViewRepresentable {
     var fill = true
     /// told how many seconds of the clip are left (and how long it is), as it plays
     var left: ((Double, Double) -> Void)? = nil
+    /// the scene's subtitles (shown over the foot of the picture as they're said), and how far up from the foot
+    var lines: [ClipLine] = []
+    var lift: CGFloat = 12
 
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
+        v.lift = lift
+        v.lines = lines
         v.onPlaying = { playing = $0 }
         v.onLeft = left
         v.load(url)
@@ -136,6 +145,8 @@ struct LoopingVideo: UIViewRepresentable {
     func updateUIView(_ v: PlayerView, context: Context) {
         if v.url != url { v.load(url) }
         v.onLeft = left
+        if v.lines != lines { v.lines = lines }
+        v.caption.alpha = active ? 1 : 0
         v.player.isMuted = muted || !active
         (v.layer as? AVPlayerLayer)?.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         active ? v.player.play() : v.player.pause()
@@ -155,7 +166,30 @@ struct LoopingVideo: UIViewRepresentable {
         var onPlaying: ((Bool) -> Void)?
         var onLeft: ((Double, Double) -> Void)?
         private var ticker: Any?
+        private var words: Any?
         private var watch: NSKeyValueObservation?
+        let caption = CaptionLabel()
+        var lift: CGFloat = 12
+        var lines: [ClipLine] = [] { didSet { say(player.currentTime().seconds) } }
+
+        /// the line being said right now (none between lines)
+        private func say(_ now: Double) {
+            var text: String?
+            if !lines.isEmpty, now.isFinite {
+                var t = now
+                if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { t = now.truncatingRemainder(dividingBy: d) }
+                text = lines.first { t >= $0.s && t < $0.e }?.t
+            }
+            guard text != caption.text else { return }
+            caption.text = text
+            caption.isHidden = text == nil
+            setNeedsLayout()
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let fit = caption.sizeThatFits(CGSize(width: max(40, bounds.width - 36), height: 200))
+            caption.frame = CGRect(x: (bounds.width - fit.width) / 2, y: bounds.height - lift - fit.height, width: fit.width, height: fit.height)
+        }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -170,6 +204,12 @@ struct LoopingVideo: UIViewRepresentable {
                 let on = p.timeControlStatus == .playing
                 DispatchQueue.main.async { self?.onPlaying?(on) }
             }
+            caption.isHidden = true
+            addSubview(caption)
+            words = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.15, preferredTimescale: 600), queue: .main) { [weak self] t in
+                let now = t.seconds
+                MainActor.assumeIsolated { self?.say(now) }
+            }
             ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
                 let now = t.seconds
                 MainActor.assumeIsolated {
@@ -178,7 +218,11 @@ struct LoopingVideo: UIViewRepresentable {
                 }
             }
         }
-        func stopTicker() { if let ticker { player.removeTimeObserver(ticker) }; ticker = nil }
+        func stopTicker() {
+            if let ticker { player.removeTimeObserver(ticker) }
+            if let words { player.removeTimeObserver(words) }
+            ticker = nil; words = nil
+        }
         required init?(coder: NSCoder) { fatalError() }
 
         func load(_ u: URL) {
@@ -187,5 +231,30 @@ struct LoopingVideo: UIViewRepresentable {
             looper = AVPlayerLooper(player: player, templateItem: item)
             player.play()
         }
+    }
+}
+
+/// A subtitle: white words on a dark plate, a line or two.
+final class CaptionLabel: UILabel {
+    private let pad = UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .medium), maximumPointSize: 20)
+        adjustsFontForContentSizeCategory = true
+        textColor = .white
+        textAlignment = .center
+        numberOfLines = 2
+        backgroundColor = UIColor.black.withAlphaComponent(0.62)
+        layer.cornerRadius = 4
+        layer.masksToBounds = true
+        isUserInteractionEnabled = false
+        // (the picture's label already says what this is)
+        isAccessibilityElement = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: pad)) }
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        let s = super.sizeThatFits(CGSize(width: size.width - pad.left - pad.right, height: size.height))
+        return CGSize(width: ceil(s.width) + pad.left + pad.right, height: ceil(s.height) + pad.top + pad.bottom)
     }
 }

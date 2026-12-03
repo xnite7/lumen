@@ -8,6 +8,22 @@ actor Clips {
     /// does this title have a clip (the session in the link is fresh each time)
     private var known: [String: Bool] = [:]
 
+    private var lines: [String: [ClipLine]] = [:]
+
+    /// The words said in this title's scene, with when (empty when there are none).
+    func subs(for m: MetaPreview) async -> [ClipLine] {
+        if let k = lines[m.id] { return k }
+        guard known[m.id] == true, let tok = await Account.shared.token(),
+              let u = URL(string: "\(crewURL)/v1/clip-subs/\(m.id)") else { return [] }
+        var r = URLRequest(url: u)
+        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+        struct A: Decodable { let lines: [ClipLine] }
+        guard let (d, res) = try? await Net.session.data(for: r), (res as? HTTPURLResponse)?.statusCode == 200,
+              let a = try? JSONDecoder().decode(A.self, from: d) else { return [] }
+        lines[m.id] = a.lines
+        return a.lines
+    }
+
     /// A playable clip for this title, or nil (not Pro, none found, or out of clips today).
     func url(for m: MetaPreview) async -> URL? {
         guard Prefs.previews, await Account.shared.pro, m.id.hasPrefix("tt") else { return nil }
@@ -32,4 +48,11 @@ actor Clips {
         known[m.id] = true
         return link()
     }
+}
+
+/// One line of a scene's subtitles: from `s` seconds in to `e`, the words `t`.
+struct ClipLine: Decodable, Sendable, Equatable {
+    let s: Double
+    let e: Double
+    let t: String
 }

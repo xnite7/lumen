@@ -605,6 +605,12 @@ export default {
     const who = await verify(env, isWs ? `Bearer ${url.searchParams.get("t") ?? ""}` : req.headers.get("authorization"));
     if (!who) return json({ error: "sign in again" }, 401);
     const clipAsk = url.pathname.match(/^\/v1\/clip\/(tt\d{5,10})$/);
+    // the words spoken in a title's scene, with when each is said (for subtitles on a preview)
+    const clipSubsAsk = url.pathname.match(/^\/v1\/clip-subs\/(tt\d{5,10})$/);
+    if (clipSubsAsk) {
+      if (who.pro === false) return json({ lines: [] }, 402);
+      return clipSubs(env, clipSubsAsk[1]);
+    }
     if (clipAsk) {
       if (who.pro === false) return json({ clip: false, pro: true }, 402);
       // already fetched once: it plays from the cache, no request needed
@@ -651,6 +657,35 @@ async function clipSearch(env: Env, q: string): Promise<{ status: number; error?
   // so the apps go straight to a trailer instead of waiting on a clip
   if (r.status === 429 || r.status === 402 || r.status === 403 || /limit|quota|exceed/i.test(error ?? "")) await clipsOutToday();
   return { status: r.status, error, clips };
+}
+
+/** A scene's subtitles: [{s, e, t}] (seconds in, seconds out, the line). Asked of
+ *  ClipCafe once per title (for the scene already picked) and kept as long as the clip is. */
+async function clipSubs(env: Env, imdb: string): Promise<Response> {
+  const cache = caches.default;
+  const key = new Request(`https://couch.clips/subs1/${imdb}`);
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const none = () => json({ lines: [] }, 200, { "cache-control": "no-store" });
+  // (only for the scene that's already been picked: this never starts a search of its own)
+  const picked = await cache.match(new Request(`https://couch.clips/pick6/${imdb}`));
+  const pick = picked ? ((await picked.json()) as Clip) : null;
+  if (!pick || !env.CLIPCAFE_KEY || env.CLIPS_PAUSED || (await clipsOut())) return none();
+  const r = await clipSearch(env, `slug=${encodeURIComponent(pick.slug)}&size=1`);
+  if (r.status !== 200) return none();
+  const c = r.clips.find((x: any) => x.slug === pick.slug) ?? r.clips[0];
+  let raw: any = c?.subtitles;
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { raw = null; }
+  }
+  const lines = Object.values(raw && typeof raw === "object" ? raw : {})
+    .map((l: any) => ({ s: Number(l?.TimeStart), e: Number(l?.TimeEnd), t: String(l?.Text ?? "").replace(/\s+/g, " ").trim().slice(0, 160) }))
+    .filter((l) => Number.isFinite(l.s) && Number.isFinite(l.e) && l.e > l.s && l.t)
+    .sort((a, b) => a.s - b.s)
+    .slice(0, 120);
+  const res = json({ lines }, 200, { "cache-control": `public, max-age=${CLIP_DAYS * 86400}` });
+  await cache.put(key, res.clone());
+  return res;
 }
 
 const CLIPS_OUT = "https://couch.clips/out";
