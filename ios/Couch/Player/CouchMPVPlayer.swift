@@ -19,6 +19,7 @@ import AVFoundation
 import AVKit
 import Libmpv
 import MediaPlayer
+import SwiftUI
 import UIKit
 
 private enum Note {
@@ -146,7 +147,9 @@ final class CouchMPVPlayer: UIViewController {
     /// drawn the floatable way for the whole film (not just while floating)
     private var pipAuto = false
     private let clipButton = UIButton(type: .system)
-    private var clipPanel: ClipPanel?
+    /// the panels laid over the film: Audio & Subtitles, Speed, the clip editor
+    private let panels = PlayerPanels()
+    private var panelHost: UIViewController?
     private var clipFrom: Double = 0
     private let brightness = UISlider()
     private let brightnessBox = UIView()
@@ -444,6 +447,12 @@ final class CouchMPVPlayer: UIViewController {
         switch name {
         case "time-pos":
             pos = d ?? pos
+            // cutting a clip: the frame plays what's picked, round and round
+            if panels.open == .clip {
+                panels.at = pos
+                if pos >= panels.end || pos < panels.start - 1.5 { command(["seek", String(format: "%.2f", panels.start), "absolute+exact"]) }
+                return
+            }
             // a clip plays its moment and stops there (carry on from it with Play)
             if let u = until, pos >= u {
                 until = nil
@@ -1067,41 +1076,114 @@ final class CouchMPVPlayer: UIViewController {
     /// Clip: a panel to pick where the moment starts and ends (45 seconds at
     /// most), then keep it with your clips or share it. Part of couch Pro.
     @objc private func clipTapped() {
-        guard clipPanel == nil, duration > 5 else { return }
+        guard panels.open == .none, duration > 5 else { return }
         guard Account.shared.pro else { note("Clips are part of couch Pro"); return }
         haptic(.medium)
-        if !paused { togglePause() }
-        hideTimer?.invalidate()
         clipFrom = pos
-        // a window of two minutes around now; the clip starts as the last 20 seconds
-        let lo = max(0, pos - 60), hi = min(duration, pos + 30)
-        let panel = ClipPanel(window: lo ... hi, start: max(lo, pos - 20), end: pos, format: Self.fmt)
-        panel.onMove = { [weak self] t in self?.command(["seek", String(format: "%.2f", t), "absolute+exact"]) }
-        panel.onDone = { [weak self] what, a, b in self?.clipDone(what, a, b) }
-        panel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(panel)
-        let safe = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            panel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            panel.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.78),
-            panel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -10),
-        ])
-        clipPanel = panel
+        // the two minutes around now to cut from; the clip starts as the last 20 seconds
+        let lo = max(0, pos - 75), hi = min(duration, pos + 45)
+        panels.span = lo ... max(lo + 4, hi)
+        panels.start = max(lo, pos - 20)
+        panels.end = max(panels.start + PlayerPanels.shortest, pos)
+        panels.at = panels.start
+        // the film steps back into a frame in the middle of the screen
+        let m = PlayerPanels.margins(landscape: view.bounds.width > view.bounds.height)
+        set("video-margin-ratio-left", String(format: "%.3f", m.0))
+        set("video-margin-ratio-top", String(format: "%.3f", m.1))
+        set("video-margin-ratio-right", String(format: "%.3f", m.2))
+        set("video-margin-ratio-bottom", String(format: "%.3f", m.3))
+        set("sub-visibility", "no")
+        command(["seek", String(format: "%.2f", panels.start), "absolute+exact"])
+        if paused { togglePause() }
+        panels.paused = false
+        openPanel(.clip)
+    }
+
+    private func clipDone(_ what: String) {
+        let a = panels.start, b = panels.end
+        for side in ["left", "top", "right", "bottom"] { set("video-margin-ratio-\(side)", "0") }
+        set("sub-visibility", "yes")
+        closePanel()
+        command(["seek", String(format: "%.2f", clipFrom), "absolute"])
+        if what == "save" || what == "share" {
+            NotificationCenter.default.post(name: Note.clip, object: nil, userInfo: ["start": a, "end": b])
+            haptic(.rigid)
+            if what == "save" { note("Saved to your clips") }
+        }
+        if what == "share" {
+            if !paused { togglePause() }
+            shareMoment(at: Int(a))
+        } else if paused { togglePause() }
+    }
+
+    // MARK: panels (Audio & Subtitles, Speed, the clip editor)
+
+    private func openPanel(_ which: PlayerPanels.Open) {
+        hideTimer?.invalidate()
+        if panelHost == nil {
+            panels.pickAudio = { [weak self] id in self?.command(["set", "aid", String(id)]) }
+            panels.pickSub = { [weak self] id in self?.command(["set", "sid", id.map(String.init) ?? "no"]) }
+            panels.nudgeSubs = { [weak self] by in self?.command(["add", "sub-delay", String(by)]) }
+            panels.setSpeed = { [weak self] v in
+                self?.command(["set", "speed", String(v)])
+                self?.speed = v
+                self?.updateSpeedTitle()
+            }
+            panels.seek = { [weak self] t in self?.command(["seek", String(format: "%.2f", t), "absolute+exact"]) }
+            panels.togglePause = { [weak self] in
+                guard let self else { return }
+                self.togglePause()
+                self.panels.paused = self.paused
+            }
+            panels.clipDone = { [weak self] what in self?.clipDone(what) }
+            panels.close = { [weak self] in self?.closePanel() }
+            let h = UIHostingController(rootView: PlayerPanelsView(model: panels))
+            h.view.backgroundColor = .clear
+            panelHost = h
+        }
+        guard let h = panelHost else { return }
+        if h.parent == nil {
+            addChild(h)
+            h.view.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(h.view)
+            NSLayoutConstraint.activate([
+                h.view.topAnchor.constraint(equalTo: view.topAnchor), h.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                h.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), h.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ])
+            h.didMove(toParent: self)
+        }
+        view.bringSubviewToFront(h.view)
+        panels.open = which
+        chromeVisible = false
         UIView.animate(withDuration: 0.2) { self.chrome.alpha = 0 }
         set("sub-pos", "100")
     }
 
-    private func clipDone(_ what: String, _ a: Double, _ b: Double) {
-        let panel = clipPanel
-        clipPanel = nil
-        UIView.animate(withDuration: 0.2, animations: { panel?.alpha = 0 }) { _ in panel?.removeFromSuperview() }
-        command(["seek", String(format: "%.2f", clipFrom), "absolute"])
-        showChrome()
-        if what == "save" || what == "share" {
-            NotificationCenter.default.post(name: Note.clip, object: nil, userInfo: ["start": a, "end": b])
-            haptic(.rigid)
+    private func closePanel() {
+        guard panels.open != .none else { return }
+        panels.open = .none
+        // (after its fade: off the screen, so the film's own controls get their touches back)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.panels.open == .none, let h = self.panelHost, h.parent != nil else { return }
+            h.willMove(toParent: nil)
+            h.view.removeFromSuperview()
+            h.removeFromParent()
         }
-        if what == "share" { shareMoment(at: Int(a)) } else if paused { togglePause() }
+        showChrome()
+    }
+
+    @objc private func tracksTapped() {
+        let all = tracks()
+        panels.audio = all.filter { $0.type == "audio" }.map { .init(id: $0.id, title: $0.title, on: $0.selected) }
+        panels.subs = all.filter { $0.type == "sub" }.map { .init(id: $0.id, title: $0.title, on: $0.selected) }
+        haptic(.light)
+        openPanel(.tracks)
+    }
+
+    @objc private func speedTapped() {
+        panels.speed = speed
+        haptic(.light)
+        openPanel(.speed)
     }
 
     /// The link to a spot in this film or episode (it opens couch right there).
@@ -1225,36 +1307,13 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private func rebuildMenus() {
-        // one menu, two sections: Audio and Subtitles
-        tracksButton.menu = UIMenu(title: "", children: [UIDeferredMenuElement.uncached { [weak self] done in
-            guard let self = self else { return done([]) }
-            let all = self.tracks()
-            let audio = all.filter { $0.type == "audio" }
-            let subs = all.filter { $0.type == "sub" }
-            let audioMenu = UIMenu(title: "Audio", options: .displayInline, children: audio.map { t in
-                UIAction(title: t.title, state: t.selected ? .on : .off) { [weak self] _ in self?.command(["set", "aid", String(t.id)]) }
-            })
-            var subItems: [UIMenuElement] = [UIAction(title: "Off", state: subs.contains { $0.selected } ? .off : .on) { [weak self] _ in self?.command(["set", "sid", "no"]) }]
-            subItems += subs.map { t in UIAction(title: t.title, state: t.selected ? .on : .off) { [weak self] _ in self?.command(["set", "sid", String(t.id)]) } }
-            let subMenu = UIMenu(title: "Subtitles", options: .displayInline, children: subItems)
-            let timing = UIMenu(title: "Subtitle timing", children: [
-                UIAction(title: "Earlier 0.1 s", image: UIImage(systemName: "minus")) { [weak self] _ in self?.command(["add", "sub-delay", "-0.1"]) },
-                UIAction(title: "Later 0.1 s", image: UIImage(systemName: "plus")) { [weak self] _ in self?.command(["add", "sub-delay", "0.1"]) },
-            ])
-            done([audioMenu, subMenu, timing])
-        }])
-        speedButton.menu = UIMenu(title: "Speed", children: [UIDeferredMenuElement.uncached { [weak self] done in
-            guard let self = self else { return done([]) }
-            let cur = Double(self.getString("speed") ?? "1") ?? 1
-            done([0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map { s in
-                UIAction(title: s == 1 ? "1× (normal)" : "\(s)×", state: abs(cur - s) < 0.01 ? .on : .off) { [weak self] _ in
-                    self?.command(["set", "speed", String(s)])
-                    self?.speed = s
-                    self?.updateSpeedTitle()
-                }
-            })
-        }])
-        [tracksButton, speedButton].forEach { $0.showsMenuAsPrimaryAction = true }
+        // (panels of couch's own, not the system's menus)
+        for (b, act) in [(tracksButton, #selector(tracksTapped)), (speedButton, #selector(speedTapped))] {
+            b.menu = nil
+            b.showsMenuAsPrimaryAction = false
+            b.removeTarget(self, action: act, for: .touchUpInside)
+            b.addTarget(self, action: act, for: .touchUpInside)
+        }
     }
 
     private var speed: Double = 1
@@ -1648,7 +1707,7 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private func showChrome() {
-        guard clipPanel == nil else { return }
+        guard panels.open == .none else { return }
         chromeVisible = true
         set("sub-pos", "74") // clear of the scrubber and the buttons
         UIView.animate(withDuration: 0.25) { self.chrome.alpha = 1 }
@@ -1671,7 +1730,8 @@ final class CouchMPVPlayer: UIViewController {
         guard !ratingShown, duration > 0, pos < 180 else { return }
         ratingShown = true
         Task { @MainActor [weak self] in
-            guard let m = Playback.shared.meta?.preview, let age = (await TitleExtras.shared.get(m))?.age, let self, !self.chromeVisible else { return }
+            guard let m = Playback.shared.meta?.preview, let x = await TitleExtras.shared.get(m), let age = x.age, let self, !self.chromeVisible else { return }
+            let why = (x.reasons ?? []).prefix(3).joined(separator: ", ")
             let bar = UIView()
             bar.backgroundColor = UIColor(red: 0.86, green: 0.2, blue: 0.2, alpha: 1)
             let label = UILabel()
@@ -1682,7 +1742,22 @@ final class CouchMPVPlayer: UIViewController {
             label.layer.shadowOpacity = 0.6
             label.layer.shadowRadius = 4
             label.layer.shadowOffset = .zero
-            let row = UIStackView(arrangedSubviews: [bar, label])
+            // (and why, when the rating says: "violence, language")
+            let reasons = UILabel()
+            reasons.text = why
+            reasons.font = .systemFont(ofSize: 15, weight: .regular)
+            reasons.textColor = .white
+            reasons.layer.shadowColor = UIColor.black.cgColor
+            reasons.layer.shadowOpacity = 0.6
+            reasons.layer.shadowRadius = 4
+            reasons.layer.shadowOffset = .zero
+            reasons.isHidden = why.isEmpty
+            let words = UIStackView(arrangedSubviews: [label, reasons])
+            words.axis = .vertical
+            words.spacing = 3
+            words.alignment = .leading
+            words.distribution = .equalCentering
+            let row = UIStackView(arrangedSubviews: [bar, words])
             row.axis = .horizontal
             row.spacing = 10
             row.alignment = .fill
@@ -1692,7 +1767,7 @@ final class CouchMPVPlayer: UIViewController {
             self.view.addSubview(row)
             NSLayoutConstraint.activate([
                 bar.widthAnchor.constraint(equalToConstant: 3),
-                row.heightAnchor.constraint(equalToConstant: 40),
+                row.heightAnchor.constraint(equalToConstant: why.isEmpty ? 40 : 56),
                 row.leadingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.leadingAnchor, constant: 22),
                 row.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor, constant: 22),
             ])

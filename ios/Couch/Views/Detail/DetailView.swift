@@ -26,6 +26,8 @@ struct DetailView: View {
         let tagline: String?
         /// how old you should be ("16+")
         var age: String?
+        /// why it's rated so ("violence", "language"), when the rating says
+        var reasons: [String]?
         /// its wide artwork with no title painted on it
         var backdrop: String?
         /// the one service it belongs to

@@ -6,7 +6,7 @@ const API = "https://api.themoviedb.org/3";
 const KEEP = 7 * 24 * 3600_000;
 
 type Part = { id: string; type: "movie"; name: string; poster?: string; releaseInfo?: string };
-export type Extras = { tagline?: string; age?: string; backdrop?: string; service?: { name: string; logo?: string }; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
+export type Extras = { tagline?: string; age?: string; reasons?: string[]; backdrop?: string; service?: { name: string; logo?: string }; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
 
 // How old you should be, the short way ("16+"), from the US rating.
 const AGES: Record<string, string> = {
@@ -22,6 +22,20 @@ function age(kind: string, full: any): string | undefined {
     cert = String(us.map((d) => d?.certification).find((c) => c) ?? "");
   }
   return AGES[cert.trim().toUpperCase()];
+}
+
+// Why it's rated so ("violence", "language"), where a ratings board says: the US one first,
+// then the other English-speaking ones.
+function reasons(kind: string, full: any): string[] | undefined {
+  const all: any[] = (kind === "tv" ? full.content_ratings?.results : full.release_dates?.results) ?? [];
+  for (const cc of ["US", "GB", "AU", "CA", "IE", "NZ"]) {
+    const r = all.find((x) => x?.iso_3166_1 === cc);
+    if (!r) continue;
+    const from: any[] = kind === "tv" ? [r] : r.release_dates ?? [];
+    const d = [...new Set(from.flatMap((x) => (Array.isArray(x?.descriptors) ? x.descriptors : [])).map((s: unknown) => String(s).trim().toLowerCase()).filter((s) => s && s.length <= 40))];
+    if (d.length) return d.slice(0, 4);
+  }
+  return undefined;
 }
 
 // The title's artwork with no words on it (so its logo can sit on top without saying the name twice).
@@ -61,7 +75,7 @@ function home(kind: string, full: any): { name: string; logo?: string } | undefi
 export async function extras(storage: DurableObjectStorage, key: string | undefined, type: string, id: string): Promise<Extras> {
   const none: Extras = { mood: [], at: 0 };
   if (!key || !/^tt\d{5,10}$/.test(id)) return none;
-  const k = `ex4:${id}`;
+  const k = `ex5:${id}`;
   const have = await storage.get<Extras>(k);
   if (have && Date.now() - have.at < KEEP) return have;
   const get = async (path: string, params = ""): Promise<any | null> => {
@@ -86,6 +100,7 @@ export async function extras(storage: DurableObjectStorage, key: string | undefi
     out = {
       tagline: tagline || undefined,
       age: age(kind, full),
+      reasons: reasons(kind, full),
       backdrop: clean(full),
       service: home(kind, full),
       mood: words.map((w) => String(w?.name ?? "").trim().slice(0, 40)).filter(Boolean).slice(0, 12),

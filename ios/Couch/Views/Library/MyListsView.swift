@@ -82,8 +82,15 @@ struct MyListsView: View {
                 .presentationDetents([.medium])
         }
         .task { await coming.refresh() }
-        // (lists edited together: as they are now)
-        .task { await lib.refreshTogether() }
+        // (lists edited together: as they are now, and kept so while you look: what someone adds shows within a few seconds)
+        .task(id: which) {
+            await lib.refreshTogether()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard let l = own, l.together, let now = await ListShare.get(l.id) else { continue }
+                withAnimation(.snappy) { lib.take(now) }
+            }
+        }
         .onChange(of: lib.lists.map(\.id)) { _, ids in if !which.isEmpty, !ids.contains(which) { which = "" } }
         .alert("New list", isPresented: $newList) {
             TextField("Halloween, with dad…", text: $listName)
