@@ -122,6 +122,8 @@ final class CouchMPVPlayer: UIViewController {
     private let speedButton = UIButton(type: .system)
     private let episodesButton = UIButton(type: .system)
     private let tracksButton = UIButton(type: .system)
+    private let songButton = UIButton(type: .system)
+    private var songCard: UIViewController?
     private let nextButton = UIButton(type: .system)
     private let optionsRow = UIStackView()
     private weak var centreStack: UIStackView?
@@ -254,7 +256,7 @@ final class CouchMPVPlayer: UIViewController {
         // back and forward sit a quarter of the screen either side of play
         centreStack?.spacing = portrait ? 34 : max(56, view.bounds.width * 0.25 - 84)
         // labels drop off the bottom options when there isn't room for them
-        for b in [clipButton, speedButton, episodesButton, tracksButton, nextButton] {
+        for b in [clipButton, songButton, speedButton, episodesButton, tracksButton, nextButton] {
             b.configuration?.title = portrait ? nil : b.accessibilityLabel
             b.invalidateIntrinsicContentSize()
         }
@@ -1043,6 +1045,25 @@ final class CouchMPVPlayer: UIViewController {
         showChrome()
     }
 
+    /// "What's this song?": couch listens for a few seconds and says what's playing.
+    @objc private func songTapped() {
+        haptic(.light)
+        if songCard == nil {
+            let c = makeSongCard()
+            addChild(c)
+            c.view.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(c.view)
+            NSLayoutConstraint.activate([
+                c.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56),
+                c.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            ])
+            c.didMove(toParent: self)
+            songCard = c
+        }
+        if let v = songCard?.view { view.bringSubviewToFront(v) }
+        SongFinder.shared.listen(titleId: config["shareId"] as? String, at: pos)
+    }
+
     /// Clip: a panel to pick where the moment starts and ends (45 seconds at
     /// most), then keep it with your clips or share it. Part of couch Pro.
     @objc private func clipTapped() {
@@ -1491,13 +1512,14 @@ final class CouchMPVPlayer: UIViewController {
 
         option(clipButton, "scissors", "Clip", action: #selector(clipTapped))
         clipButton.isHidden = (config["shareId"] as? String ?? "").isEmpty
+        option(songButton, "music.note", "Song", action: #selector(songTapped))
         option(speedButton, "gauge.with.dots.needle.67percent", "Speed (1x)", action: nil)
         option(episodesButton, "rectangle.stack", "Episodes", action: #selector(episodesTapped))
         option(tracksButton, "captions.bubble", "Audio & Subtitles", action: nil)
         option(nextButton, "forward.end", "Next Episode", action: #selector(nextTapped))
         episodesButton.isHidden = episodes.isEmpty
         nextButton.isHidden = !(config["hasNext"] as? Bool ?? false)
-        [UIView(), clipButton, speedButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
+        [UIView(), clipButton, songButton, speedButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
         optionsRow.axis = .horizontal
         optionsRow.alignment = .center
         optionsRow.spacing = 6

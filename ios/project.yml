@@ -68,7 +68,7 @@ targets:
           - UIApplicationShortcutItemType: couch://tab/play
             UIApplicationShortcutItemTitle: Clips
             UIApplicationShortcutItemIconSymbolName: play.rectangle.on.rectangle.fill
-        NSMicrophoneUsageDescription: "couch uses the microphone only while you hold the talk button, so the people watching with you can hear you."
+        NSMicrophoneUsageDescription: "couch uses the microphone while you hold the talk button, so the people watching with you can hear you, and for a few seconds when you ask what song is playing."
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         UIStatusBarStyle: UIStatusBarStyleLightContent

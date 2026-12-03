@@ -166,6 +166,19 @@ struct MyPage: View {
         .task { await friends.refresh() }
         // (shown to others: kept up to date as the list changes)
         .task(id: lib.myList.count) { if listOpen { await Crew.shared.publishList() } }
+        // the genre you watch most (it's a badge on your page): worked out from the last things you watched
+        .task(id: history.recent(1).first?.id ?? "") {
+            guard account.isPerson || account.discord != nil else { return }
+            var n: [String: Int] = [:]
+            for w in history.recent(24) where w.id.hasPrefix("tt") {
+                guard let d = try? await Cinemeta.shared.meta(w.type, w.id) else { continue }
+                for g in (d.genres ?? []).prefix(2) { n[g, default: 0] += 1 }
+            }
+            // (it has to be a real lean, not a tie between everything)
+            guard let top = n.max(by: { $0.value < $1.value }), top.value >= 5, top.key != UserDefaults.standard.string(forKey: "profile.fan") else { return }
+            UserDefaults.standard.set(top.key, forKey: "profile.fan")
+            await Crew.shared.publishList(fan: top.key)
+        }
         .task(id: account.discord?.id ?? "") {
             guard let d = account.discord else { banner = nil; return }
             let url = await Crew.shared.page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar))?.bannerURL

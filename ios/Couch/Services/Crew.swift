@@ -462,9 +462,10 @@ extension Crew {
 
     /// My List on your page: sent as it is now, with whether others may see it. Says what the server holds.
     @discardableResult
-    func publishList(open: Bool? = nil) async -> Bool? {
+    func publishList(open: Bool? = nil, fan: String? = nil) async -> Bool? {
         var body: [String: Any] = ["list": Library.shared.myList.prefix(60).map { ["id": $0.id, "type": $0.type.rawValue, "name": $0.name] }]
         if let open { body["open"] = open }
+        if let fan { body["fan"] = fan }
         return (await request("PUT", "/v1/profile/list", body))?["open"] as? Bool
     }
 }
