@@ -265,9 +265,12 @@ struct ReelPage: View {
                 .animation(.spring(duration: 0.3, bounce: 0.3), value: paused)
                 .allowsHitTesting(false)
 
-            VStack(alignment: .trailing, spacing: 14) {
+            VStack(spacing: 0) {
                 Spacer()
+                // on the left: what it is, in words, sitting right on the line that shows how far through the scene it is.
+                // on the right: what you can do, and under that the title itself (its picture in a ring over its logo)
                 HStack(alignment: .bottom, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 9) {
                     // what it is, in words
                     VStack(alignment: .leading, spacing: 6) {
                         NavigationLink(value: meta) {
@@ -300,7 +303,23 @@ struct ReelPage: View {
                     }
                     .shadow(color: .black.opacity(0.75), radius: 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    // what you can do, down the right side
+                    HStack(spacing: 10) {
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.25)).frame(height: 2)
+                                Capsule().fill(.white).frame(width: max(0, g.size.width * done), height: 2)
+                                Circle().fill(.white).frame(width: 7, height: 7).offset(x: max(0, g.size.width * done - 3.5))
+                            }
+                            .frame(maxHeight: .infinity)
+                        }
+                        .frame(height: 10)
+                        Text(left.map { "\(Int($0) / 60):\(String(format: "%02d", Int($0) % 60))" } ?? "0:00")
+                            .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                    .opacity(playing || paused ? 1 : 0.25)
+                    }
+                    .padding(.bottom, 14)
                     VStack(spacing: 14) {
                         side(sound.on ? "speaker.wave.2" : "speaker.slash", sound.on ? "Mute" : "Unmute") { sound.on.toggle() }
                         side(lib.inList(meta.id) ? "checkmark" : "plus", "My List") {
@@ -318,26 +337,6 @@ struct ReelPage: View {
                             }
                             .accessibilityLabel("Share")
                         }
-                    }
-                    .frame(width: 78)
-                }
-                // how far through the scene, and beside it the title itself: its picture in a ring over its logo
-                HStack(alignment: .center, spacing: 14) {
-                    HStack(spacing: 10) {
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(.white.opacity(0.25)).frame(height: 2)
-                                Capsule().fill(.white).frame(width: max(0, g.size.width * done), height: 2)
-                                Circle().fill(.white).frame(width: 7, height: 7).offset(x: max(0, g.size.width * done - 3.5))
-                            }
-                            .frame(maxHeight: .infinity)
-                        }
-                        .frame(height: 10)
-                        Text(left.map { "\(Int($0) / 60):\(String(format: "%02d", Int($0) % 60))" } ?? "0:00")
-                            .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                    .opacity(playing || paused ? 1 : 0.25)
                     NavigationLink(value: meta) {
                         VStack(spacing: -8) {
                             Art(url: meta.posterURL, px: 300).frame(width: 64, height: 64).clipShape(Circle())
@@ -349,6 +348,8 @@ struct ReelPage: View {
                     }
                     .buttonStyle(PressScale())
                     .accessibilityLabel("Go to \(meta.name)")
+                    }
+                    .frame(width: 78)
                 }
             }
             .padding(.horizontal, 16)

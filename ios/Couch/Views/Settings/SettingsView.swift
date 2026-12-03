@@ -25,7 +25,6 @@ struct SettingsView: View {
     @State private var cleared = false
     @State private var notes = Notes.shared
     @State private var icon: String? = UIApplication.shared.alternateIconName
-    @AppStorage("pref.introSound") private var introSound = true
     @AppStorage("pref.banner") private var banner = "discord"
 
     private func accountRow(_ symbol: String, _ title: String, _ sub: String) -> some View {
@@ -172,6 +171,17 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(signingIn)
+                    // (the sign-in sheet can come up blank for some people: the same thing, in Safari)
+                    Button {
+                        signingIn = true
+                        Task {
+                            do { try await account.signIn(inSafari: true) } catch { self.error = error.localizedDescription }
+                            signingIn = false
+                        }
+                    } label: {
+                        Text("Blank page? Link through Safari instead").font(.footnote).foregroundStyle(Color(uiColor: .systemBlue))
+                    }
+                    .disabled(signingIn)
                 }
 
                 // Simkl
@@ -290,10 +300,6 @@ struct SettingsView: View {
                     .padding(.vertical, 6)
                 }
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 0))
-            }
-
-            Section {
-                Toggle("Intro sound", isOn: $introSound)
             }
 
             Section {

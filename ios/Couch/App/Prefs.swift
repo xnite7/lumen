@@ -83,9 +83,12 @@ struct ClearBlur: UIViewRepresentable {
     /// how far down it stays whole, and where it has faded to nothing (shares of its height; nil: whole all the way)
     var hold: CGFloat? = nil
     var reach: CGFloat = 1
+    /// colours behind it made richer by this much (1 leaves them as they are; nil: no change)
+    var vivid: CGFloat? = nil
 
     func makeUIView(context: Context) -> ClearBlurView { ClearBlurView() }
     func updateUIView(_ v: ClearBlurView, context: Context) {
+        v.vivid = vivid
         v.radius = radius
         v.hold = hold
         v.reach = reach
@@ -97,6 +100,7 @@ final class ClearBlurView: UIVisualEffectView {
     var radius: CGFloat = 16
     var hold: CGFloat?
     var reach: CGFloat = 1
+    var vivid: CGFloat?
     private let fade = UIView()
     private let ramp = CAGradientLayer()
 
@@ -132,7 +136,14 @@ final class ClearBlurView: UIVisualEffectView {
         let blurs = all.filter { ((($0 as? NSObject)?.value(forKey: "name")) as? String) == "gaussianBlur" }
         guard !blurs.isEmpty else { return }
         for b in blurs { (b as? NSObject)?.setValue(radius, forKey: "inputRadius") }
-        back.filters = blurs
+        // (asked for richer colours: the material's own saturation stays, set to that much)
+        var keep = blurs
+        if let vivid {
+            let rich = all.filter { ((($0 as? NSObject)?.value(forKey: "name")) as? String) == "colorSaturate" }
+            for r in rich { (r as? NSObject)?.setValue(vivid, forKey: "inputAmount") }
+            keep += rich
+        }
+        back.filters = keep
         for v in subviews.dropFirst() { v.alpha = 0 }
     }
 }

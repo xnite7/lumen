@@ -62,7 +62,8 @@ final class Account: NSObject {
 
     // MARK: Discord sign-in (PKCE, no secret on the phone)
 
-    func signIn() async throws {
+    /// `inSafari`: the sign-in page opens in Safari itself (for when the sheet inside couch comes up blank).
+    func signIn(inSafari: Bool = false) async throws {
         let verifier = Self.random(64)
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
         let state = Self.random(24)
@@ -77,6 +78,18 @@ final class Account: NSObject {
             // (answered once: by the sign-in sheet, or by the Discord app
             // handing the answer straight to couch)
             authWaiting = cont
+            if inSafari {
+                // Discord sends the answer back to couch as a link (couch://auth/discord): wait for it a few minutes
+                authLeft = true
+                UIApplication.shared.open(c.url!)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(300))
+                    guard let self, let w = self.authWaiting else { return }
+                    self.authWaiting = nil
+                    w.resume(throwing: CouchError.message("the sign-in didn't come back from Safari"))
+                }
+                return
+            }
             let s = ASWebAuthenticationSession(url: c.url!, callbackURLScheme: "couch") { [weak self] url, err in
                 Task { @MainActor in
                     guard let self, let w = self.authWaiting else { return }

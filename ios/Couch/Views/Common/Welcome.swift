@@ -107,6 +107,20 @@ struct LinkPage: View {
                      button: "Link Discord", key: "discord") {
                     try await account.signIn()
                 }
+                if account.discord == nil {
+                    // (the sign-in sheet can come up blank for some people: the same thing, in Safari)
+                    Button {
+                        busy = "discord"
+                        Task {
+                            do { try await account.signIn(inSafari: true) } catch { self.error = error.localizedDescription }
+                            busy = ""
+                        }
+                    } label: {
+                        Text("Blank page? Link Discord through Safari").font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.7)).underline()
+                    }
+                    .disabled(!busy.isEmpty)
+                    .padding(.top, -8)
+                }
                 card(mark: { Image(systemName: "list.star").font(.system(size: 22, weight: .bold)) }, tint: Color(white: 0.22),
                      title: "Simkl", linked: simkl.connected ? (simkl.name.map { "Linked as \($0)" } ?? "Linked") : nil,
                      points: ["Brings in your watchlist and everything you've watched", "Keeps them in step with your other apps", "Your year in numbers, from your real history"],

@@ -24,8 +24,7 @@ enum Intro {
 
     @MainActor private static var player: AVAudioPlayer?
     @MainActor static func sound() {
-        guard UserDefaults.standard.object(forKey: "pref.introSound") as? Bool ?? true,
-              let u = Bundle.main.url(forResource: "intro", withExtension: "m4a") else { return }
+        guard let u = Bundle.main.url(forResource: "intro", withExtension: "m4a") else { return }
         try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
         player = try? AVAudioPlayer(contentsOf: u)
         player?.volume = 0.8
@@ -58,10 +57,10 @@ struct IntroFilm: View {
             try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
             let item = AVPlayerItem(url: url)
             player.replaceCurrentItem(with: item)
-            player.isMuted = true
+            // (its music is part of the film, so the two can't drift apart; the ring switch still silences it)
+            player.isMuted = false
+            player.volume = 1
             player.play()
-            // (the sound comes in as the sign has settled, as on the PC)
-            Task { try? await Task.sleep(for: .seconds(Intro.hold)); Intro.sound() }
             let length = (try? await item.asset.load(.duration).seconds) ?? 4
             try? await Task.sleep(for: .seconds(max(1, min(8, length) - 0.45)))
             withAnimation(.easeIn(duration: 0.45)) { out = true }

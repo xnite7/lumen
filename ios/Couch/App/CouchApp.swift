@@ -570,10 +570,11 @@ struct CouchTabBar: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background {
             ZStack {
-                ClearBlur(radius: 26).clipShape(Capsule())
-                Capsule().fill(.black.opacity(0.58))
-                // the page's light, caught on the top of the bar: a soft glow under the rim, and the rim itself
-                Capsule().fill(LinearGradient(stops: [.init(color: .white.opacity(0.13), location: 0), .init(color: .white.opacity(0.03), location: 0.22), .init(color: .clear, location: 0.5)], startPoint: .top, endPoint: .bottom))
+                // what's behind the bar (the scene, the posters), blurred and its colours made richer…
+                ClearBlur(radius: 18, vivid: 2.4).clipShape(Capsule())
+                // …left to show along the top of the bar, like light coming off it, and dark from there down
+                Capsule().fill(LinearGradient(stops: [.init(color: .black.opacity(0.08), location: 0), .init(color: .black.opacity(0.42), location: 0.2), .init(color: .black.opacity(0.66), location: 0.48), .init(color: .black.opacity(0.7), location: 1)], startPoint: .top, endPoint: .bottom))
+                Capsule().fill(LinearGradient(stops: [.init(color: .white.opacity(0.1), location: 0), .init(color: .white.opacity(0.02), location: 0.2), .init(color: .clear, location: 0.45)], startPoint: .top, endPoint: .bottom))
                 Capsule().strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.42), location: 0), .init(color: .white.opacity(0.08), location: 0.35), .init(color: .white.opacity(0.02), location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.45), radius: 16, y: 6)

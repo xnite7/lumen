@@ -103,7 +103,8 @@ struct LibraryView: View {
         .navigationTitle("My couch")
         .topFade()
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
-        .task {
+        // (again when your sign-in changes or settles: the crew's row doesn't stay empty because it was asked for too soon)
+        .task(id: "\(account.discord?.id ?? "")|\(account.crew)") {
             await crew.refresh()
             await friends.refresh()
             if account.crew, people.isEmpty { people = await crew.people() }
@@ -121,6 +122,7 @@ struct LibraryView: View {
         .refreshable {
             await crew.refresh(force: true)
             await friends.refresh(force: true)
+            if account.crew { let p = await crew.people(); if !p.isEmpty { people = p } }
             said = await crew.said()
             past = await crew.past()
         }
