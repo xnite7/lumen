@@ -200,34 +200,33 @@ struct FreshStartCard: View {
     private var link: URL { URL(string: "\(crewURL)/t/series/\(detail.id)")! }
 
     var body: some View {
-        let w: CGFloat = size == .regular ? 320 : 250
-        VStack(alignment: .leading, spacing: 7) {
+        let w: CGFloat = size == .regular ? 290 : 224
+        VStack(alignment: .leading, spacing: 9) {
             Button {
                 Task { await Playback.shared.play(detail, episode: first) }
             } label: {
                 ZStack(alignment: .bottomTrailing) {
                     Color.clear
-                        .frame(width: w, height: w * 9 / 16)
+                        .frame(width: w, height: (w * 0.55).rounded())
                         .overlay { Art(url: first.thumbnail.flatMap(URL.init(string:)) ?? meta.backdropURL, fallback: meta.backdropURL) }
                         .clipped()
-                    HStack(spacing: 6) {
-                        if let length { Text(length).font(.caption.weight(.semibold)).monospacedDigit() }
-                        Image(systemName: "play.fill").font(.system(size: 12, weight: .bold))
+                    HStack(spacing: 8) {
+                        if let length { Text(length).font(.footnote.weight(.semibold)).shadow(color: .black.opacity(0.7), radius: 3) }
+                        Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.black)
+                            .frame(width: 30, height: 30).background(.white, in: Circle())
                     }
-                    .padding(.horizontal, 11).frame(height: 32)
-                    .glass(Capsule())
-                    .padding(9)
+                    .padding(8)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(PressScale())
             .accessibilityLabel("Play \(detail.name), season 1 episode 1")
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    SmallLogo(meta: meta, maxWidth: 110, maxHeight: 30)
-                    Text(line).font(.caption.weight(.medium)).lineLimit(1)
-                    if let g = detail.genres?.prefix(2), !g.isEmpty {
-                        Text(g.joined(separator: " · ")).font(.caption.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                    SmallLogo(meta: meta, maxWidth: w * 0.5, maxHeight: 26).frame(height: 30, alignment: .leading)
+                    Text(line).font(.subheadline).lineLimit(1).padding(.top, 4)
+                    if let g = detail.genres?.first {
+                        Text(g).font(.caption.weight(.bold)).foregroundStyle(Theme.dim).lineLimit(1).padding(.top, 2)
                     }
                 }
                 Spacer(minLength: 0)

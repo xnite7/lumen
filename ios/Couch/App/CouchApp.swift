@@ -43,6 +43,8 @@ enum AppTab: Hashable { case home, me, play, library, lists }
 final class Router {
     static let shared = Router()
     var tab: AppTab = .home
+    /// how many pages are open across every tab (it drops the moment you go back)
+    var depth: Int { home.count + search.count + me.count + lists.count + clips.count + library.count }
     var home = NavigationPath()
     var search = NavigationPath()
     var me = NavigationPath()
@@ -455,8 +457,12 @@ private struct Destinations: ViewModifier {
         content
             // the screen you came from blurs away as a title's page grows out of its poster,
             // and comes back into focus as the page returns to it
-            .blur(radius: depth.open.isEmpty ? 0 : 24)
-            .animation(.easeInOut(duration: 0.42), value: depth.open.isEmpty)
+            // (slight, and quick: it rides the zoom in, and it's gone the moment you start back)
+            .blur(radius: depth.open.isEmpty ? 0 : 7)
+            .scaleEffect(depth.open.isEmpty ? 1 : 0.985)
+            .animation(.easeOut(duration: depth.open.isEmpty ? 0.22 : 0.32), value: depth.open.isEmpty)
+            // the way back has begun (the stack got shorter): clear at once, not when the page has finished leaving
+            .onChange(of: Router.shared.depth) { old, new in if new < old { depth.open.removeAll() } }
             .environment(\.zoomSpace, zoom)
             .navigationDestination(for: MetaPreview.self) { m in
                 DetailView(preview: m)

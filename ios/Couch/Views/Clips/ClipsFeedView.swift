@@ -62,13 +62,8 @@ struct ClipsFeedView: View {
                 .ignoresSafeArea()
             }
         }
-        .toolbar {
-            pageName
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                NavigationLink(value: Page.game) { Image(systemName: "gamecontroller.fill") }.accessibilityLabel("Scenes, the guessing game")
-            }
-        }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        // (no bar up here: the scene has the whole screen)
+        .toolbar(.hidden, for: .navigationBar)
         .preferredColorScheme(.dark)
         .task(id: account.pro) { await load() }
         .onAppear {
@@ -89,7 +84,7 @@ struct ClipsFeedView: View {
 
     /// Titles found to have a scene, kept between launches (so the tab opens on
     /// one at once), and what was shown lately (so it isn't the same few again).
-    private enum Kept {
+    enum Kept {
         static var file: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("clips-good.json") }
         static func good() -> [MetaPreview] { (try? JSONDecoder().decode([MetaPreview].self, from: Data(contentsOf: file))) ?? [] }
         static func add(_ m: MetaPreview) {
@@ -204,15 +199,23 @@ struct ReelPage: View {
     @State private var done: Double = 0
     @State private var left: Double?
     @State private var about: String?
-    @State private var genres: [String] = []
+    @State private var moods: [String] = []
     @State private var age: String?
+    /// held still by a tap (another tap carries on)
+    @State private var paused = false
+    /// the summary is open (all of it), not just its first line
+    @State private var open = false
+    /// the age rating shows as the scene starts, then gets out of the way
+    @State private var ageOn = true
+    @State private var flash = 0
 
     /// one of the round buttons down the right side
     private func side(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 19, weight: .regular))
                 .frame(width: 46, height: 46)
-                .background(.black.opacity(0.45), in: Circle())
+                .background(.ultraThinMaterial, in: Circle())
+                .environment(\.colorScheme, .dark)
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(PressScale())
@@ -224,27 +227,43 @@ struct ReelPage: View {
             // the scene fills the whole screen (cropped at the sides), its art until it starts
             Color.black.overlay {
                 ZStack {
-                    Art(url: meta.backdropURL, fallback: meta.posterURL, px: 1400)
+                    CleanArt(meta: meta, px: 1400)
                     if let url {
-                        LoopingVideo(url: url, active: active, playing: $playing, muted: !sound.on, left: { l, d in
+                        LoopingVideo(url: url, active: active && !paused, playing: $playing, muted: !sound.on, left: { l, d in
                             guard active else { return }
                             left = l
                             withAnimation(.linear(duration: 0.5)) { done = d > 0 ? 1 - l / d : 0 }
                         })
-                        .opacity(playing ? 1 : 0)
+                        .opacity(playing || paused ? 1 : 0)
                         .animation(.easeInOut(duration: 0.4), value: playing)
                     }
                 }
             }
             .clipped()
             .contentShape(Rectangle())
-            .onTapGesture { sound.on.toggle() }
-            // (so the words read on any frame)
-            LinearGradient(stops: [.init(color: .black.opacity(0.4), location: 0), .init(color: .clear, location: 0.18), .init(color: .clear, location: 0.52), .init(color: .black.opacity(0.9), location: 1)],
-                           startPoint: .top, endPoint: .bottom)
+            // a tap holds the scene still; another carries on
+            .onTapGesture {
+                paused.toggle()
+                flash += 1
+            }
+            // a little dark at the very top; at the foot, black from the middle of the title's picture down,
+            // clearing by the bottom of the buttons
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom).frame(height: 150)
+                Spacer(minLength: 0)
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 56)
+                Color.black.frame(height: 158)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            // paused: says so in the middle
+            Image(systemName: paused ? "pause.fill" : "play.fill").font(.system(size: 30, weight: .bold))
+                .frame(width: 78, height: 78).background(.ultraThinMaterial, in: Circle()).environment(\.colorScheme, .dark)
+                .opacity(paused ? 1 : 0).scaleEffect(paused ? 1 : 0.7)
+                .animation(.spring(duration: 0.3, bounce: 0.3), value: paused)
                 .allowsHitTesting(false)
 
-            VStack(spacing: 14) {
+            VStack(alignment: .trailing, spacing: 14) {
                 Spacer()
                 HStack(alignment: .bottom, spacing: 14) {
                     // what it is, in words
@@ -253,14 +272,31 @@ struct ReelPage: View {
                             Text(meta.name).font(.system(size: 21, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
                         }
                         .buttonStyle(.plain)
-                        Text(([meta.type == .movie ? "Movie" : "Series"] + genres.prefix(2)).joined(separator: " \u{2022} "))
-                            .font(.system(size: 12, weight: .bold)).lineLimit(1)
+                        if !moods.isEmpty {
+                            Text(moods.prefix(4).map { $0.capitalized }.joined(separator: " \u{2022} "))
+                                .font(.system(size: 12, weight: .bold)).lineLimit(1)
+                        }
                         if let about {
-                            Text(about).font(.system(size: 15)).lineSpacing(2).lineLimit(4).multilineTextAlignment(.leading)
-                                .foregroundStyle(.white.opacity(0.92))
-                                .padding(.top, 2)
+                            // one line, with "more"; tap for all of it, tap again to fold it back
+                            Group {
+                                if open {
+                                    Text(about).font(.system(size: 15)).lineSpacing(2).lineLimit(9)
+                                } else {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(about).font(.system(size: 15)).lineLimit(1)
+                                        Text("more").font(.system(size: 15, weight: .bold)).fixedSize()
+                                    }
+                                }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .foregroundStyle(.white.opacity(0.94))
+                            .contentShape(Rectangle())
+                            .onTapGesture { withAnimation(.snappy(duration: 0.25)) { open.toggle() } }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityHint(open ? "Shows less" : "Shows more")
                         }
                     }
+                    .shadow(color: .black.opacity(0.75), radius: 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // what you can do, down the right side
                     VStack(spacing: 14) {
@@ -273,56 +309,62 @@ struct ReelPage: View {
                         if let u = URL(string: "\(crewURL)/t/\(meta.type.rawValue)/\(meta.id)") {
                             ShareLink(item: u) {
                                 Image(systemName: "paperplane").font(.system(size: 19)).frame(width: 46, height: 46)
-                                    .background(.black.opacity(0.45), in: Circle())
+                                    .background(.ultraThinMaterial, in: Circle()).environment(\.colorScheme, .dark)
                             }
                             .accessibilityLabel("Share")
                         }
-                        // the title itself: its picture in a ring; tap to watch it
-                        Button {
-                            Task { if let d = try? await Cinemeta.shared.meta(meta.type, meta.id) { await Playback.shared.play(d) } }
-                        } label: {
-                            VStack(spacing: -10) {
-                                Art(url: meta.posterURL, px: 300).frame(width: 70, height: 70).clipShape(Circle())
-                                    .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                                    .overlay {
-                                        Image(systemName: "play.fill").font(.system(size: 15)).frame(width: 34, height: 34)
-                                            .background(.black.opacity(0.5), in: Circle())
-                                    }
-                                SmallLogo(meta: meta, maxWidth: 78, maxHeight: 26).frame(height: 28)
+                    }
+                    .frame(width: 78)
+                }
+                // how far through the scene, and beside it the title itself: its picture in a ring over its logo
+                HStack(alignment: .center, spacing: 14) {
+                    HStack(spacing: 10) {
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.25)).frame(height: 2)
+                                Capsule().fill(.white).frame(width: max(0, g.size.width * done), height: 2)
+                                Circle().fill(.white).frame(width: 7, height: 7).offset(x: max(0, g.size.width * done - 3.5))
                             }
+                            .frame(maxHeight: .infinity)
                         }
-                        .buttonStyle(PressScale())
-                        .accessibilityLabel("Play \(meta.name)")
+                        .frame(height: 10)
+                        Text(left.map { "\(Int($0) / 60):\(String(format: "%02d", Int($0) % 60))" } ?? "0:00")
+                            .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
+                            .frame(width: 34, alignment: .trailing)
                     }
-                }
-                // how far through the scene, and how long is left
-                HStack(spacing: 10) {
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.25)).frame(height: 2)
-                            Capsule().fill(.white).frame(width: max(0, g.size.width * done), height: 2)
-                            Circle().fill(.white).frame(width: 7, height: 7).offset(x: max(0, g.size.width * done - 3.5))
+                    .opacity(playing || paused ? 1 : 0.25)
+                    NavigationLink(value: meta) {
+                        VStack(spacing: -8) {
+                            Art(url: meta.posterURL, px: 300).frame(width: 64, height: 64).clipShape(Circle())
+                                .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                            SmallLogo(meta: meta, maxWidth: 76, maxHeight: 24).frame(height: 26)
                         }
-                        .frame(maxHeight: .infinity)
+                        .frame(width: 78)
                     }
-                    .frame(height: 10)
-                    Text(left.map { "\(Int($0) / 60):\(String(format: "%02d", Int($0) % 60))" } ?? "0:00")
-                        .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
-                        .frame(width: 34, alignment: .trailing)
+                    .buttonStyle(PressScale())
+                    .accessibilityLabel("Go to \(meta.name)")
                 }
-                .opacity(playing ? 1 : 0)
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 104)
+            .padding(.bottom, 100)
         }
         .foregroundStyle(.white)
-        // how old you should be, in the corner
+        // how old you should be, in the corner as the scene starts
         .overlay(alignment: .topTrailing) {
-            if let age {
-                Text(age).font(.caption.weight(.bold)).padding(.horizontal, 6).frame(height: 20)
-                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
-                    .padding(.trailing, 16).padding(.top, 64)
+            if let age, ageOn {
+                Text(age).font(.system(size: 12, weight: .bold)).padding(.horizontal, 5).frame(height: 18)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 3)).environment(\.colorScheme, .dark)
+                    .padding(.trailing, 14).padding(.top, 58)
+                    .transition(.opacity)
             }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: flash)
+        .onChange(of: active) { _, a in if !a { paused = false; open = false; ageOn = true } }
+        .task(id: playing) {
+            // (a few seconds into the scene, the rating has been read)
+            guard playing else { return }
+            try? await Task.sleep(for: .seconds(4))
+            withAnimation(.easeOut(duration: 0.5)) { ageOn = false }
         }
         .task(id: active) {
             // fetched when it's the one on screen (or about to be)
@@ -331,12 +373,14 @@ struct ReelPage: View {
                 url = await Clips.shared.url(for: meta)
                 none = url == nil
             }
+            let x = await TitleExtras.shared.get(meta)
+            if age == nil { age = x?.age }
             if about == nil {
                 let d = try? await Cinemeta.shared.meta(meta.type, meta.id)
                 about = d?.description ?? meta.description
-                genres = d?.genres ?? meta.genres ?? []
+                // its mood in a few words (the genres when nobody has described it)
+                moods = (x?.mood ?? []).isEmpty ? Array((d?.genres ?? meta.genres ?? []).prefix(3)) : Array((x?.mood ?? []).prefix(4))
             }
-            if age == nil { age = (await TitleExtras.shared.get(meta))?.age }
         }
         .contextMenu { TitleMenu(meta: meta) }
         .accessibilityElement(children: .contain)

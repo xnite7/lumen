@@ -89,7 +89,7 @@ export class Rows {
   /** the lists for a country: kept ones while fresh, the rest fetched as far as the budget goes */
   private async lists(cc: string, region: string): Promise<List[]> {
     const services = await this.services(cc);
-    const k = `rows:${cc}`;
+    const k = `rows3:${cc}`;
     const have = ((await this.storage.get<List[]>(k)) ?? []).filter((l) => l && Array.isArray(l.items));
     const by = new Map(have.map((l) => [l.key, l]));
     const want: { key: string; title: string; kind: List["kind"]; service?: string; get: () => Promise<Raw[] | null> }[] = [

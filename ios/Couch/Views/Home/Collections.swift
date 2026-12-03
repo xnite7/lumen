@@ -21,6 +21,9 @@ struct PreviewRow: View {
     /// what's under each title's name: "Thriller • 8 Episodes • 16+"
     @State private var facts: [String: String] = [:]
     @State private var sound = ClipSound.shared
+    /// the screen rides your thumb sideways
+    @State private var drag: CGFloat = 0
+    @State private var dragging = false
     @Environment(\.horizontalSizeClass) private var size
 
     private var current: MetaPreview? { items.first { $0.id == at } ?? items.first }
@@ -59,12 +62,37 @@ struct PreviewRow: View {
                         .animation(.easeOut(duration: 0.25), value: sound.live > 0)
                     }
                     .contentShape(Rectangle())
-                    // a tap opens the title; a swipe goes to the next or the one before
-                    .onTapGesture { Router.shared.open(m) }
-                    .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { v in
-                        guard abs(v.translation.width) > 50, abs(v.translation.width) > abs(v.translation.height) * 1.4 else { return }
-                        step(v.translation.width < 0 ? 1 : -1)
-                    })
+                    .offset(x: drag)
+                    .opacity(1 - min(0.5, Double(abs(drag)) / 600))
+                    // a tap opens the title; a swipe (the screen follows your thumb) goes to the next or the one before
+                    .onTapGesture { if !dragging { Router.shared.open(m) } }
+                    .simultaneousGesture(DragGesture(minimumDistance: 14)
+                        .onChanged { v in
+                            guard dragging || abs(v.translation.width) > abs(v.translation.height) * 1.4 else { return }
+                            dragging = true
+                            let i = items.firstIndex(of: m) ?? 0
+                            // (nothing that way: it gives a little and no more)
+                            let wall = (v.translation.width > 0 && i == 0) || (v.translation.width < 0 && i == items.count - 1)
+                            drag = wall ? v.translation.width / 4 : v.translation.width
+                        }
+                        .onEnded { v in
+                            guard dragging else { return }
+                            let w = UIScreen.main.bounds.width
+                            let i = items.firstIndex(of: m) ?? 0
+                            let by = drag < 0 ? 1 : -1
+                            let far = abs(drag) > 80 || abs(v.predictedEndTranslation.width) > 240
+                            if far, items.indices.contains(i + by) {
+                                withAnimation(.easeIn(duration: 0.14)) { drag = by > 0 ? -w : w }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                                    withAnimation(.snappy) { at = items[i + by].id }
+                                    drag = by > 0 ? w : -w
+                                    withAnimation(.spring(duration: 0.36, bounce: 0.1)) { drag = 0 }
+                                }
+                            } else {
+                                withAnimation(.spring(duration: 0.3, bounce: 0.2)) { drag = 0 }
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { dragging = false }
+                        })
                     .onScrollVisibilityChange(threshold: 0.7) { inView = $0 }
                     .accessibilityLabel("Preview of \(m.name)")
                     .accessibilityAddTraits(.isButton)

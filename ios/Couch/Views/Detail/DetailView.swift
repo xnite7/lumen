@@ -84,6 +84,7 @@ struct DetailView: View {
         .ignoresSafeArea(edges: .top)
         // (no name up here: the logo on the page says it)
         .navigationTitle("")
+        .toolbar(.hidden, for: .tabBar)
         // Handoff: this title is what you're on (your iPad picks it up in couch; a Mac opens its page)
         .userActivity("com.midnite.couch.title") { a in
             a.title = preview.name

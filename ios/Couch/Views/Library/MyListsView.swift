@@ -31,6 +31,7 @@ struct MyListsView: View {
     @State private var lib = Library.shared
     @State private var coming = ComingUp.shared
     @State private var newList = false
+    @State private var settings = false
     @State private var listName = ""
     @AppStorage("lists.look") private var lookRaw = Look.grid.rawValue
     /// "" = My List, else one of your own lists
@@ -44,8 +45,6 @@ struct MyListsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // (above whatever is under it: a card's picture must never take the picker's taps)
-            header.zIndex(2)
             if items.isEmpty {
                 ContentUnavailableView(own == nil ? "Nothing saved yet" : "This list is empty", systemImage: "bookmark",
                                        description: Text(own == nil ? "Tap the bookmark on any title and it lands here." : "Fill it from any title's save button."))
@@ -55,14 +54,33 @@ struct MyListsView: View {
                 case .lines: lines
                 case .grid: grid
                 case .bubbles: Bubbles(items: items)
-                case .cards: Deck(items: items).id(which)
+                // (its layout doesn't move when the tab bar comes and goes: the pile stays put)
+                case .cards: Deck(items: items).id(which).ignoresSafeArea(.container, edges: .bottom)
                 }
             }
         }
         .background(Theme.bg)
-        .navigationTitle("My Lists")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
+        // which list, how to look at it and its settings all live in the bar (where nothing on the page can get in their way)
+        .toolbar {
+            ToolbarItem(placement: .principal) { listMenu }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Show as", selection: Binding(get: { lookRaw }, set: { v in withAnimation(.snappy) { lookRaw = v } })) {
+                        ForEach(Look.allCases, id: \.self) { Label($0.name, systemImage: $0.symbol).tag($0.rawValue) }
+                    }
+                } label: { Image(systemName: look.symbol) }
+                .accessibilityLabel("Show as")
+                Button { settings = true } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("List settings")
+            }
+        }
+        .sensoryFeedback(.selection, trigger: lookRaw)
+        .sheet(isPresented: $settings) {
+            ListSettings(listId: which) { which = "" }
+                .presentationDetents([.medium])
+        }
         .task { await coming.refresh() }
         .onChange(of: lib.lists.map(\.id)) { _, ids in if !which.isEmpty, !ids.contains(which) { which = "" } }
         .alert("New list", isPresented: $newList) {
@@ -77,47 +95,24 @@ struct MyListsView: View {
         }
     }
 
-    /// Which list (a menu on its name), and how to look at it.
-    private var header: some View {
-        HStack(spacing: 10) {
-            Menu {
-                Picker("List", selection: $which) {
-                    Label("My List", systemImage: "bookmark.fill").tag("")
-                    ForEach(lib.lists) { l in Label(l.name, systemImage: l.shared ? "link" : "list.bullet").tag(l.id) }
-                }
-                Divider()
-                Button { listName = ""; newList = true } label: { Label("New list", systemImage: "plus") }
-                if let own { Button { Router.shared.push(Page.list(own.id)) } label: { Label("Rename, share…", systemImage: "ellipsis.circle") } }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(name).font(.title2.weight(.bold)).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.dim)
-                    Text("\(items.count)").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint)
-                }
-                .foregroundStyle(.white)
+    /// Which list: a menu on its name, in the middle of the bar.
+    private var listMenu: some View {
+        Menu {
+            Picker("List", selection: $which) {
+                Label("My List", systemImage: "bookmark.fill").tag("")
+                ForEach(lib.lists) { l in Label(l.name, systemImage: l.shared ? "globe" : "list.bullet").tag(l.id) }
             }
-            Spacer(minLength: 8)
-            // how to look at it
-            HStack(spacing: 2) {
-                ForEach(Look.allCases, id: \.self) { l in
-                    Button { withAnimation(.snappy) { lookRaw = l.rawValue } } label: {
-                        Image(systemName: l.symbol).font(.system(size: 14, weight: .semibold))
-                            .frame(width: 36, height: 32)
-                            .foregroundStyle(look == l ? .black : .white.opacity(0.75))
-                            .background { if look == l { Capsule().fill(.white) } }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(l.name)
-                    .accessibilityAddTraits(look == l ? .isSelected : [])
-                }
+            Divider()
+            Button { listName = ""; newList = true } label: { Label("New list", systemImage: "plus") }
+        } label: {
+            HStack(spacing: 5) {
+                Text(name).font(.headline).lineLimit(1)
+                Text("\(items.count)").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.dim)
             }
-            .padding(3)
-            .glass(Capsule())
-            .popoverTip(ListLooksTip(), arrowEdge: .top)
-            .sensoryFeedback(.selection, trigger: lookRaw)
+            .foregroundStyle(.white)
         }
-        .padding(.horizontal, Theme.pad)
-        .padding(.vertical, 10)
+        .accessibilityLabel("List: \(name)")
     }
 
     private func remove(_ m: MetaPreview) {
@@ -438,5 +433,77 @@ private struct Deck: View {
     private func open() {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { drag = .zero }
         router.open(items[at % max(1, items.count)])
+    }
+}
+
+/// One list's settings: who can see it, sending it to someone, its name, and deleting it.
+struct ListSettings: View {
+    /// "" = My List
+    let listId: String
+    /// the list was deleted
+    var gone: () -> Void = {}
+    @State private var lib = Library.shared
+    @AppStorage("profile.listOpen") private var mineOpen = false
+    @State private var busy = false
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    private var own: CouchList? { lib.lists.first { $0.id == listId } }
+    private var isOpen: Bool { own?.shared ?? mineOpen }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(isOn: Binding(get: { isOpen }, set: { on in
+                        busy = true
+                        Task {
+                            if let l = own {
+                                error = await lib.setPublic(l, on)
+                            } else {
+                                mineOpen = on
+                                if let now = await Crew.shared.publishList(open: on) { mineOpen = now } else { mineOpen = !on; error = "Sign in to show your list on your page." }
+                            }
+                            busy = false
+                        }
+                    })) {
+                        Label("Public", systemImage: "globe")
+                    }
+                    .disabled(busy)
+                } footer: {
+                    Text(own == nil ? "Your friends see My List on your page." : "It shows on your page, and anyone with its link can see it and save a copy.")
+                }
+                if let l = own {
+                    Section {
+                        if l.shared {
+                            ShareLink(item: l.link) { Label("Invite someone", systemImage: "person.badge.plus") }
+                        } else {
+                            Label("Make it public to invite someone", systemImage: "person.badge.plus").foregroundStyle(Theme.dim)
+                        }
+                        Button { newName = l.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                    }
+                    Section {
+                        Button(role: .destructive) {
+                            lib.deleteList(l)
+                            gone()
+                            dismiss()
+                        } label: { Label("Delete this list", systemImage: "trash") }
+                    }
+                }
+            }
+            .navigationTitle(own?.name ?? "My List")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .alert("Rename", isPresented: $renaming) {
+                TextField("Name", text: $newName)
+                Button("Save") { if let l = own { lib.rename(l, newName) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("couldn't do that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(error ?? "") }
+        }
     }
 }

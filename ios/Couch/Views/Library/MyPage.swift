@@ -124,18 +124,6 @@ struct MyPage: View {
                         row("My Lists", "bookmark.fill", badge: lib.myList.isEmpty ? nil : "\(lib.myList.count)")
                     }
                     .buttonStyle(PressScale())
-                    if account.isPerson || account.discord != nil {
-                        // My List on your page, for friends to see
-                        Toggle(isOn: Binding(get: { listOpen }, set: { on in
-                            listOpen = on
-                            Task { if let now = await Crew.shared.publishList(open: on) { listOpen = now } }
-                        })) {
-                            Label("Show My List on my page", systemImage: "eye").font(.subheadline.weight(.semibold))
-                        }
-                        .tint(GameTint.green)
-                        .padding(.horizontal, 14).frame(height: 52)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
                     Button { if account.pro { Router.shared.me.append(Page.month) } else { Router.shared.paywall = true } } label: { row("Your month", "calendar", locked: !account.pro) }
                         .buttonStyle(PressScale())
                     if wrappedOut {
@@ -253,6 +241,19 @@ struct ClipCard: View {
 struct RecentCard: View {
     let watched: WatchedTitle
     private var meta: MetaPreview { MetaPreview(id: watched.id, type: watched.type, name: watched.name) }
+    /// where you left it, when you haven't finished it: (how far 0…1, "S2:E5", "38m left")
+    private var unfinished: (fraction: Double, spot: String?, left: String?)? {
+        guard let p = Library.shared.resume(watched.id), !p.finished, p.fraction > 0.01 else { return nil }
+        let spot = p.season.flatMap { s in p.episode.map { "S\(s):E\($0)" } }
+        var left: String?
+        if p.duration > 0 {
+            let m = max(1, Int(((p.duration - p.position) / 60).rounded()))
+            left = m >= 60 ? "\(m / 60)h \(m % 60)m left" : "\(m)m left"
+        } else {
+            left = "\(Int((1 - p.fraction) * 100))% left"
+        }
+        return (p.fraction, spot, left)
+    }
 
     var body: some View {
         NavigationLink(value: meta) {
@@ -264,7 +265,17 @@ struct RecentCard: View {
                         .footBlur(0.45, darken: 0.35)
                     SmallLogo(meta: meta, maxWidth: 104, maxHeight: 34).padding(9)
                 }
-                Text(watched.at.formatted(.relative(presentation: .named)).capitalized)
+                // (not finished: how far in, and how much is left)
+                if let p = unfinished {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Color.white.opacity(0.22)
+                            Color.white.frame(width: g.size.width * p.fraction)
+                        }
+                    }
+                    .frame(width: 224, height: 3)
+                }
+                Text(unfinished.map { [$0.spot, $0.left].compactMap { $0 }.joined(separator: " \u{2022} ") } ?? watched.at.formatted(.relative(presentation: .named)).capitalized)
                     .font(.footnote).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                     .padding(.horizontal, 10).frame(width: 224, height: 40, alignment: .leading)
                     .background(Color(white: 0.1))

@@ -41,10 +41,18 @@ struct TopBlur: View {
     /// how far down it stays fully blurred before it fades out (nil: fading all the way, the light touch behind the clock)
     var hold: CGFloat? = nil
     var body: some View {
-        Rectangle().fill(.ultraThinMaterial)
-            .mask(LinearGradient(stops: hold.map { [.init(color: .black, location: 0), .init(color: .black, location: $0), .init(color: .clear, location: 1)] }
-                                    ?? [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.5), .init(color: .clear, location: 1)],
-                                 startPoint: .top, endPoint: .bottom))
+        // a blur that deepens toward the top: sheets of frosted glass laid over each other, each
+        // reaching less far down than the one under it, with a little dark behind the clock
+        ZStack {
+            ForEach(0..<4, id: \.self) { k in
+                let reach = 1 - CGFloat(k) * 0.2
+                Rectangle().fill(.ultraThinMaterial)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: (hold ?? 0.25) * reach), .init(color: .clear, location: reach)],
+                                         startPoint: .top, endPoint: .bottom))
+            }
+            LinearGradient(colors: [.black.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom)
+        }
+        .environment(\.colorScheme, .dark)
             .frame(height: height)
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)
@@ -56,7 +64,7 @@ struct TopBlur: View {
 /// scrolls up there blurs and fades instead of running into them.
 struct StatusBlur: View {
     var body: some View {
-        GeometryReader { g in TopBlur(height: g.safeAreaInsets.top + 14) }
+        GeometryReader { g in TopBlur(height: g.safeAreaInsets.top + 30) }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

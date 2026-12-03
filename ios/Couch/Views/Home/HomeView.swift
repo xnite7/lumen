@@ -12,6 +12,8 @@ struct HomeView: View {
     /// who you watch with most, and what the two of you would both like
     @State private var buddy: Buddy?
     @State private var duo: [MetaPreview] = []
+    /// titles with a scene to play, for the preview row
+    @State private var scenes: [MetaPreview] = []
     @State private var featured: MetaPreview?
     struct Row: Identifiable { let title: String; let items: [MetaPreview]; var id: String { title } }
     @State private var rows: [Row] = []
@@ -133,7 +135,7 @@ struct HomeView: View {
                 }
                 let picks = forYou.filter(matches)
                 if picks.count >= 4 {
-                    Shelf(title: "We Think You'll Love These", symbol: "hand.thumbsup.fill", tint: GameTint.green) { ForEach(picks) { WideCard(meta: $0) } }
+                    Shelf(title: "We Think You'll Love These", symbol: "hand.thumbsup.fill", tint: GameTint.green) { ForEach(picks) { PosterCard(meta: $0) } }
                 }
                 let services = extra.filter { $0.kind == "service" && $0.items.filter(matches).count >= 4 }
                 ForEach(extra.filter { $0.kind != "service" }) { r in
@@ -142,9 +144,6 @@ struct HomeView: View {
                         Shelf(title: r.title) {
                             ForEach(Array(items.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
                         }
-                    } else if r.key == "trend", items.count >= 4 {
-                        // what everyone's on this week: a screen playing the picked one, the rest to pick from
-                        PreviewRow(title: r.title, items: Array(items.prefix(12)))
                     } else if r.kind != "top10", items.count >= 4 {
                         Shelf(title: r.title) { ForEach(items) { PosterCard(meta: $0) } }
                     }
@@ -183,6 +182,11 @@ struct HomeView: View {
                         .id(on.key)
                     }
                 }
+                // scenes to sample: a screen playing the picked title's scene, the rest to pick from
+                // (titles known to have a scene: what's trending this week is too new to have any)
+                if scenes.count >= 4, filter == .all {
+                    PreviewRow(title: "Watch a Scene", items: scenes)
+                }
                 // (the catalogue's own Top 10 only when the server has none for where you are)
                 if !top.isEmpty, !extra.contains(where: { $0.kind == "top10" }) {
                     Shelf(title: "Top 10 \(filter == .series ? "Series" : "Movies") Today") {
@@ -197,8 +201,8 @@ struct HomeView: View {
                         let items = t.1.filter(matches)
                         if items.count >= 4 {
                             Shelf(title: t.0.title, symbol: t.0.symbol, tint: t.0.tint) {
-                                // (the first of them tall, the second wide, for a change of pace)
-                                ForEach(items) { m in if n == 0 { TallCard(meta: m) } else if n == 1 { WideCard(meta: m) } else { PosterCard(meta: m) } }
+                                // (one of them tall, for a change of pace; never right beside another row that stands out)
+                                ForEach(items) { m in if n == 2 { TallCard(meta: m) } else { PosterCard(meta: m) } }
                             }
                         }
                     }
@@ -456,6 +460,7 @@ struct HomeView: View {
     /// The rows of Home's own making: the ones with a point of view, the
     /// series you saved and never started, and the picks from what you watched.
     private func loadExtras() async {
+        if scenes.isEmpty, Account.shared.pro, router.scenes { scenes = await sceneTitles() }
         guard sources.openEnded else {
             themed = []; fresh = []; forYou = []
             return
@@ -486,6 +491,25 @@ struct HomeView: View {
             let items = await t.items()
             if items.count >= 5 { out.append((t, items)); themed = out }
         }
+    }
+
+    /// Titles that have a scene: the ones Clips has already found (kept on the phone), and if those
+    /// are few, some of the films the scenes game uses.
+    private func sceneTitles() async -> [MetaPreview] {
+        var out = ClipsFeedView.Kept.good().filter { !$0.unreleased }.shuffled()
+        if out.count < 8, let tok = await Account.shared.token() {
+            var r = URLRequest(url: URL(string: crewURL + "/v1/game/feed")!)
+            r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+            struct F: Decodable { let ids: [String] }
+            if let (d, _) = try? await Net.session.data(for: r), let f = try? JSONDecoder().decode(F.self, from: d) {
+                let have = Set(out.map(\.id))
+                await withTaskGroup(of: MetaPreview?.self) { g in
+                    for id in f.ids.filter({ !have.contains($0) }).prefix(12) { g.addTask { (try? await Cinemeta.shared.meta(.movie, id))?.preview } }
+                    for await m in g { if let m { out.append(m) } }
+                }
+            }
+        }
+        return Array(out.prefix(12))
     }
 
     /// The server builds these a bit at a time: ask again while it's still filling.
