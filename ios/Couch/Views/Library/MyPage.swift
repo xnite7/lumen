@@ -23,6 +23,8 @@ struct MyPage: View {
 
     /// My List is on your page for others (kept on the phone so the switch doesn't wait on the network)
     @AppStorage("profile.listOpen") private var listOpen = false
+    /// my own page as others see it (for what I've earned)
+    @State private var mine: MemberPage?
 
     var body: some View {
         let watched = history.year(year)
@@ -51,6 +53,15 @@ struct MyPage: View {
                             .overlay(Text(String(name.prefix(1)).uppercased()).font(.title.weight(.heavy)))
                     }
                     .frame(width: 76, height: 76).clipShape(Circle())
+                    .overlay(Circle().stroke(mine?.crowned == true ? GameTint.gold : .clear, lineWidth: 3))
+                    // (the endless champion wears the crown)
+                    .overlay(alignment: .top) {
+                        if mine?.crowned == true {
+                            Image(systemName: "crown.fill").font(.system(size: 22)).foregroundStyle(GameTint.gold)
+                                .shadow(color: .black.opacity(0.5), radius: 3).offset(y: -17)
+                                .accessibilityLabel("Endless champion")
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(name).font(.title2.weight(.heavy)).lineLimit(1)
                         if account.isPerson {
@@ -66,6 +77,21 @@ struct MyPage: View {
                         if account.pro { Label("couch Pro", systemImage: "checkmark.seal.fill").font(.caption.weight(.bold)).foregroundStyle(GameTint.gold) }
                     }
                     Spacer(minLength: 0)
+                }
+                // what you've earned
+                if let b = mine?.badges, !b.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(b) { x in
+                                Label(x.label, systemImage: x.symbol).font(.caption.weight(.bold))
+                                    .padding(.horizontal, 10).frame(height: 28)
+                                    .foregroundStyle(x.tint)
+                                    .background(x.tint.opacity(0.14), in: Capsule())
+                            }
+                        }
+                    }
+                    .scrollClipDisabled()
+                    .padding(.top, -8)
                 }
 
                 // the year so far
@@ -152,6 +178,10 @@ struct MyPage: View {
             }
         }
         .task { await friends.refresh() }
+        .task(id: account.discord?.id ?? "") {
+            guard let d = account.discord else { mine = nil; return }
+            mine = await Crew.shared.page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar))
+        }
         // (shown to others: kept up to date as the list changes)
         .task(id: lib.myList.count) { if listOpen { await Crew.shared.publishList() } }
         // the genre you watch most (it's a badge on your page): worked out from the last things you watched

@@ -45,17 +45,27 @@ final class TitleExtras {
 struct CleanArt: View {
     let meta: MetaPreview
     var px: Int = 900
+    /// until the wide artwork is in: the title's poster (already on screen a moment ago), soft, filling the space
+    var under = false
     @State private var clean: URL?
     @State private var ready = false
 
     var body: some View {
+        // (already known from before: no waiting at all)
+        let known = TitleExtras.shared.peek(meta.id)
         ZStack {
-            if ready {
-                Art(url: clean ?? meta.backdropURL, fallback: meta.posterURL, px: px)
+            if under {
+                Art(url: meta.posterURL, px: 300).blur(radius: 24).overlay(Color.black.opacity(0.28))
             } else {
                 Color(white: 0.07)
             }
+            if ready || known != nil {
+                Art(url: (known?.backdrop.flatMap(URL.init(string:)) ?? clean) ?? meta.backdropURL, fallback: meta.posterURL, px: px)
+                    .transition(.opacity)
+            }
         }
+        .clipped()
+        .animation(.easeOut(duration: 0.25), value: ready)
         .task(id: meta.id) {
             if let k = TitleExtras.shared.peek(meta.id) {
                 clean = k.backdrop.flatMap(URL.init(string:))

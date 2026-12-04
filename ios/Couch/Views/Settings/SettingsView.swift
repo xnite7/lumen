@@ -20,6 +20,7 @@ struct SettingsView: View {
     @AppStorage("pref.subs") private var subs = ""
     @AppStorage("pref.subsOn") private var subsOn = true
     @AppStorage("pref.previews") private var previews = true
+    @AppStorage("pref.previewSubs") private var previewSubs = true
     @AppStorage("pref.maxQuality") private var maxQuality = "any"
     @AppStorage("pref.autoPip") private var autoPip = true
     @State private var cleared = false
@@ -86,6 +87,7 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Scene previews", isOn: $previews)
+                Toggle("Subtitles on previews", isOn: $previewSubs)
             } header: {
                 Text("Browsing")
             } footer: {
@@ -448,6 +450,7 @@ struct SourcesView: View {
             }
         }
         .navigationTitle("Sources")
+        .toggleStyle(SwitchToggleStyle(tint: GameTint.green))
         .task(id: Account.shared.discord?.id ?? "") {
             let r = await Self.api("GET", "/v1/me/sources-channel")
             channel = (r["url"] as? String).flatMap(URL.init(string:))

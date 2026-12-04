@@ -402,9 +402,13 @@ struct DetailView: View {
 
     private func load() async {
         failed = false
+        let began = Date()
         do {
             let m = try await Cinemeta.shared.meta(preview.type, preview.id)
-            meta = m
+            // (the page is still zooming in for a third of a second: the rest of it arrives once it has, and fades in)
+            let early = 0.36 - Date().timeIntervalSince(began)
+            if meta == nil, early > 0 { try? await Task.sleep(for: .seconds(early)) }
+            withAnimation(.easeOut(duration: 0.22)) { meta = m }
             if m.type == .series {
                 season = playback.upNext(m)?.season ?? m.seasons.first ?? 1
                 // (asked to open on an episode: that season, its episodes showing)

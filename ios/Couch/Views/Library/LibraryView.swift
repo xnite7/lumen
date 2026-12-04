@@ -105,9 +105,10 @@ struct LibraryView: View {
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
         // (again when your sign-in changes or settles: the crew's row doesn't stay empty because it was asked for too soon)
         .task(id: "\(account.discord?.id ?? "")|\(account.crew)") {
+            if people.isEmpty { people = crew.peopleBefore() }
             await crew.refresh()
             await friends.refresh()
-            if account.crew, people.isEmpty { people = await crew.people() }
+            if account.crew { let p = await crew.people(); if !p.isEmpty || people.isEmpty { withAnimation(.snappy) { people = p } } }
             said = await crew.said()
             past = await crew.past()
             // public lists: the crew's and your friends' (a dozen people at most)

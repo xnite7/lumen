@@ -73,7 +73,7 @@ struct ClipBackdrop: View {
 
     var body: some View {
         ZStack {
-            CleanArt(meta: meta, px: 1400)
+            CleanArt(meta: meta, px: 1400, under: true)
             if let url {
                 LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on, left: { l, _ in if on { sound.left = l } }, lines: lines)
                     .opacity(playing ? 1 : 0)
@@ -114,7 +114,7 @@ struct ClipBackdrop: View {
             // Settings → Accessibility → Motion → Auto-Play Video Previews off: artwork only
             guard UIAccessibility.isVideoAutoplayEnabled else { return }
             url = await Clips.shared.url(for: meta)
-            if subs, url != nil { lines = await Clips.shared.subs(for: meta) }
+            if subs, url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true { lines = await Clips.shared.subs(for: meta) }
         }
     }
 }

@@ -229,7 +229,7 @@ struct ReelPage: View {
             // the scene fills the whole screen (cropped at the sides), its art until it starts
             Color.black.overlay {
                 ZStack {
-                    CleanArt(meta: meta, px: 1400)
+                    CleanArt(meta: meta, px: 1400, under: true)
                     if let url {
                         LoopingVideo(url: url, active: active && !paused, playing: $playing, muted: !sound.on, left: { l, d in
                             guard active else { return }
@@ -379,7 +379,7 @@ struct ReelPage: View {
             guard active else { return }
             if url == nil, !none {
                 url = await Clips.shared.url(for: meta)
-                if url != nil { lines = await Clips.shared.subs(for: meta) }
+                if url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true { lines = await Clips.shared.subs(for: meta) }
                 none = url == nil
             }
             let x = await TitleExtras.shared.get(meta)

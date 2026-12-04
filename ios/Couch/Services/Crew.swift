@@ -362,9 +362,22 @@ extension Crew {
         guard let v = await requestPublic("GET", "/v1/people"), let rows = v["people"] as? [[String: Any]] else { return [] }
         let me = Account.shared.discord?.id
         couchers = Set(rows.compactMap { $0["id"] as? String })
-        return rows.compactMap { p in
+        let all: [CrewPerson] = rows.compactMap { p in
             guard let id = p["id"] as? String, id != me else { return nil }
             return CrewPerson(id: id, name: p["name"] as? String ?? "someone", avatar: p["avatar"] as? String)
+        }
+        // (kept for next time, so the row doesn't arrive late)
+        UserDefaults.standard.set(all.prefix(60).map { ["id": $0.id, "name": $0.name, "avatar": $0.avatar ?? ""] }, forKey: "crew.people")
+        UserDefaults.standard.set(Array(couchers), forKey: "crew.couchers")
+        return all
+    }
+    /// who was on the couch last time you looked
+    func peopleBefore() -> [CrewPerson] {
+        guard Account.shared.crew, let rows = UserDefaults.standard.array(forKey: "crew.people") as? [[String: String]] else { return [] }
+        if couchers.isEmpty, let c = UserDefaults.standard.stringArray(forKey: "crew.couchers") { couchers = Set(c) }
+        return rows.compactMap { r in
+            guard let id = r["id"], let name = r["name"] else { return nil }
+            return CrewPerson(id: id, name: name, avatar: r["avatar"].flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 
