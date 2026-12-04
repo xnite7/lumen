@@ -78,6 +78,11 @@ pub struct Playback {
     langs_pending: Option<std::time::Instant>,
     /// you waved off the next-episode countdown: no autoplay at the end either
     pub no_autonext: bool,
+    /// when you started what's on (your devices: the one that started last is the one that plays)
+    pub began: Option<std::time::SystemTime>,
+    /// a stream has started since the player opened: only then is this device
+    /// "playing" to your others (a title no stream is found for never is)
+    pub claimed: bool,
 }
 
 pub struct PlaybackHandle(pub Entity<Playback>);
@@ -827,6 +832,35 @@ impl Playback {
         cx.notify();
     }
 
+    /// Your own subtitle file (dropped on the film, or picked in the subtitles
+    /// menu): added to what's playing and switched to. False: not a subtitle
+    /// file, or nothing is playing to add it to.
+    pub fn add_sub_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) -> bool {
+        if !is_sub_file(&path) || !self.open || self.loading || self.state.duration <= 0. {
+            return false;
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "subtitles".into());
+        // yours now: lines show again, and the language this show was last watched in isn't put back over it
+        self.subs_off = false;
+        self.langs_pending = None;
+        let url = path.to_string_lossy().to_string();
+        cx.spawn(async move |this, cx| {
+            let r = api::call::<Value>("player_cmd", json!({ "cmd": "sub-add", "args": { "url": url, "title": name } })).await;
+            let _ = this.update(cx, |p, cx| {
+                if r.is_ok() {
+                    p.subs_off = false;
+                }
+                cx.notify();
+            });
+            let _ = cx.update(|cx| {
+                crate::Nav::toast(if r.is_ok() { format!("subtitles: {name}") } else { format!("couldn't read {name} as subtitles") }, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+        true
+    }
+
     pub fn cmd(&self, name: &str, args: Value) {
         // volume: the newest value only, sent one after another. Each move of
         // the slider used to fire its own request; they raced and arrived out
@@ -961,6 +995,15 @@ impl Playback {
     }
 
     fn start(&mut self, stream: Value, start_at: Option<f64>, cx: &mut Context<Self>) {
+        // a stream starting is the player open, however it got here (picked from
+        // the sources menu of a player another device had just stopped: it played,
+        // but as far as the rest of couch knew nothing was on: no "playing on this
+        // PC" on the phone, no corner picture, no watch together)
+        if !self.open {
+            self.open = true;
+            self.began = Some(std::time::SystemTime::now());
+        }
+        self.claimed = true;
         self.lag = Lag::default();
         self.loading = true;
         self.fresh = false;
@@ -1023,6 +1066,7 @@ impl Playback {
         *PRELOAD.lock() = None;
         self.preload_for = None;
         self.open = false;
+        self.claimed = false;
         self.loading = false;
         self.error.clear();
         self.queue.clear();
@@ -1043,6 +1087,16 @@ pub fn quick_play(base: Meta, video_id: Option<String>, start_at: Option<f64>, c
 /// `prefer`: a stream to start with if it's among the ones found (on someone's
 /// couch: the host's own stream, so you're both on the same file).
 pub fn quick_play_with(base: Meta, video_id: Option<String>, start_at: Option<f64>, prefer: Option<Value>, cx: &mut App) {
+    play_now(base, video_id, start_at, prefer, false, cx)
+}
+
+/// The same, already agreed to: what another of your devices plays stops
+/// (you said so, or you're moving it here).
+pub fn quick_play_sure(base: Meta, video_id: Option<String>, start_at: Option<f64>, prefer: Option<Value>, cx: &mut App) {
+    play_now(base, video_id, start_at, prefer, true, cx)
+}
+
+fn play_now(base: Meta, video_id: Option<String>, start_at: Option<f64>, prefer: Option<Value>, sure: bool, cx: &mut App) {
     let pb = get(cx);
     // already playing (the corner picture, the page behind it): back to it,
     // not a fresh search that drops the film you're watching
@@ -1055,9 +1109,19 @@ pub fn quick_play_with(base: Meta, video_id: Option<String>, start_at: Option<f6
             return;
         }
     }
+    // one place at a time: another of your devices is playing, and starting
+    // this here stops it there. Asked first (this device carrying on with its
+    // own film, or its next episode, isn't a question)
+    if !sure && !pb.read(cx).open {
+        if let Some(o) = crate::devices::elsewhere() {
+            crate::devices::hold(o, crate::devices::Held::Play { base, video_id, start_at, prefer }, cx);
+            return;
+        }
+    }
     let g = pb.update(cx, |p, cx| {
         p.load_gen += 1;
         p.open = true;
+        p.began = Some(std::time::SystemTime::now());
         p.loading = true;
         p.fresh = false;
         p.stream = None;
@@ -1317,6 +1381,13 @@ const LANGS_KEY: &str = "gpui_langs";
 const BAD_KEY: &str = "gpui_bad_streams";
 
 /// One stream, the same whichever addon listed it: its torrent (and file), or its address.
+/// the subtitle files couch (mpv) reads
+pub const SUB_EXTS: [&str; 9] = ["srt", "ass", "ssa", "vtt", "sub", "idx", "sup", "smi", "ttml"];
+
+pub fn is_sub_file(p: &std::path::Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).map_or(false, |e| SUB_EXTS.contains(&e.to_lowercase().as_str()))
+}
+
 pub fn stream_key(s: &Value) -> String {
     match (s["infoHash"].as_str(), s["url"].as_str()) {
         (Some(h), _) => format!("bt:{}:{}", h.to_lowercase(), s["fileIdx"].as_i64().unwrap_or(-1)),

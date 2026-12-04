@@ -1280,6 +1280,29 @@ impl PlayerView {
                     if list.is_empty() && kind == "audio" {
                         rows.push(div().px(px(12.)).py(px(8.)).text_size(px(14.)).text_color(theme::label3()).child("just the one").into_any_element());
                     }
+                    // your own subtitle file (or drop one on the film)
+                    if kind == "sub" {
+                        let pb = self.pb.clone();
+                        rows.push(
+                            div()
+                                .id("sub-file")
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .px(px(12.))
+                                .h(px(40.))
+                                .rounded(px(10.))
+                                .cursor_pointer()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme::label3())
+                                .hover(|s| s.bg(theme::white(0.1)))
+                                .child(div().w(px(18.)).flex_none().child(icon("plus", 18.)))
+                                .child(div().min_w_0().truncate().child("Add a file…"))
+                                .on_click(move |_, _, cx| pick_sub_file(pb.clone(), cx))
+                                .into_any_element(),
+                        );
+                    }
                     rows
                 };
                 let subs_on = p.tracks.iter().any(|t| t["type"] == "sub" && t["selected"].as_bool() == Some(true));
@@ -3371,6 +3394,22 @@ fn aspect_icon(k: &str, on: bool) -> impl IntoElement {
         // pulled to the edges
         _ => frame.p(px(3.)).child(div().size_full().rounded(px(2.)).bg(c)),
     }
+}
+
+/// "Add a file…" in the subtitles menu: the system's file picker, then that
+/// file's lines on the film.
+fn pick_sub_file(pb: gpui::Entity<Playback>, cx: &mut gpui::App) {
+    let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Add subtitles".into()) });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = rx.await else { return };
+        let Some(path) = paths.into_iter().next() else { return };
+        let _ = cx.update(|cx| {
+            if !pb.update(cx, |p, cx| p.add_sub_file(path, cx)) {
+                crate::Nav::toast("that isn't a subtitle file couch can read (.srt, .ass, .vtt…)".into(), cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// A subtitle with its asides set apart: "[steven]" (who's speaking, or a

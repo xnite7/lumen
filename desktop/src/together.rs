@@ -563,6 +563,18 @@ impl Together {
 
     // ------------------------------------------------------------ guest
     pub fn ask_to_join(&mut self, host: String, name: String, cx: &mut Context<Self>) {
+        // another of your devices is playing: joining here stops it there, so that's asked first
+        if !playback::get(cx).read(cx).open {
+            if let Some(o) = crate::devices::elsewhere() {
+                crate::devices::hold(o, crate::devices::Held::Join { host, name }, cx);
+                return;
+            }
+        }
+        self.ask_to_join_sure(host, name, cx)
+    }
+
+    /// (asked already, or nothing of yours is playing elsewhere)
+    pub fn ask_to_join_sure(&mut self, host: String, name: String, cx: &mut Context<Self>) {
         if self.asking.is_some() {
             return;
         }
@@ -654,7 +666,8 @@ impl Together {
             couch::discord::set_company(company(&[name.clone()]));
             let _ = cx.update(|cx| {
                 Nav::toast(format!("watching with {name}"), cx);
-                playback::quick_play_with(meta, vid, start, prefer, cx);
+                // (joining was your call: nothing more to ask)
+                playback::quick_play_sure(meta, vid, start, prefer, cx);
             });
             let (line, mut rx) = open_line(host.clone());
             let _ = this.update(cx, |t, _| {
@@ -849,7 +862,7 @@ impl Together {
                 let at = if h.pa { h.p } else { self.host_now() + self.seek_cost };
                 let start = Some(at.max(0.));
                 let prefer = (!h.sk.is_null()).then(|| h.sk.clone());
-                cx.defer(move |cx| playback::quick_play_with(m, Some(v), start, prefer, cx));
+                cx.defer(move |cx| playback::quick_play_sure(m, Some(v), start, prefer, cx));
                 cx.spawn(async move |this, cx| {
                     // until the new one is actually playing (or 20 s)
                     let until = Instant::now() + Duration::from_secs(20);

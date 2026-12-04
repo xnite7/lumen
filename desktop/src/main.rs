@@ -681,6 +681,15 @@ impl Root {
 
     /// a controller button (see pad.rs), by where you are
     fn pad(&mut self, k: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // "stop it on your other device?" answers first
+        if devices::asking() {
+            match k {
+                "enter" | "play" => cx.defer(|cx| devices::answer(true, cx)),
+                "escape" => cx.defer(|cx| devices::answer(false, cx)),
+                _ => {}
+            }
+            return;
+        }
         if self.finale.read(cx).open {
             let f = self.finale.clone();
             match k {
@@ -751,6 +760,16 @@ impl Root {
             if k == "escape" {
                 window.focus(&self.focus, cx);
                 cx.notify();
+            }
+            return;
+        }
+        // "stop it on your other device?": enter says yes, esc says no, and no
+        // shortcut reaches the page behind the question
+        if devices::asking() {
+            match k {
+                "enter" => cx.defer(|cx| devices::answer(true, cx)),
+                "escape" => cx.defer(|cx| devices::answer(false, cx)),
+                _ => {}
             }
             return;
         }
@@ -1530,6 +1549,17 @@ impl Render for Root {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(Self::key_up))
+            // a subtitle file dropped on couch: added to what's playing (the film
+            // full size, or in the corner)
+            .on_drop(cx.listener(|_, paths: &gpui::ExternalPaths, _, cx| {
+                let Some(path) = paths.paths().iter().find(|p| playback::is_sub_file(p)).cloned() else { return };
+                let pb = playback::get(cx);
+                cx.defer(move |cx| {
+                    if !pb.update(cx, |p, cx| p.add_sub_file(path, cx)) {
+                        Nav::toast("start the film first, then drop its subtitles on it".into(), cx);
+                    }
+                });
+            }))
             // the mouse's back button: back a page (from the player: the film goes to the corner)
             .on_mouse_down(gpui::MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(|r, _, _, cx| {
                 // TV mode: a step back inside it
@@ -1581,6 +1611,8 @@ impl Render for Root {
             .children(if playing { None } else { update::card(cx).map(|c| gpui::deferred(c).with_priority(2)) })
             // another of your devices is playing: "playing on …" with play here
             .children(if playing || self.route == Route::SignIn { None } else { devices::bar(cx).map(|b| gpui::deferred(b).with_priority(2)) })
+            // "stop it on your other device?", before something starts here
+            .children(devices::prompt(cx).map(|b| gpui::deferred(b).with_priority(8)))
             .children(ui::zoom::overlay(window, cx).map(|o| gpui::deferred(o).with_priority(6)))
             // over everything, the top bar and window buttons too
             .children(self.intro(window).map(|i| gpui::deferred(i).with_priority(10)))

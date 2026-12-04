@@ -821,7 +821,16 @@ impl Mpv {
             "audio-delay" => mpv.set_property("audio-delay", num("value").unwrap_or(0.0)),
             "sub-add" => {
                 let url = a.get("url").and_then(|u| u.as_str()).unwrap_or("");
-                mpv.command("sub-add", &[url, "select"])
+                // (your own file: listed under its name)
+                let r = match a.get("title").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
+                    Some(t) => mpv.command("sub-add", &[url, "select", t]),
+                    None => mpv.command("sub-add", &[url, "select"]),
+                };
+                // a styled .ass file may be mpv's to draw; anything else gets couch's own lines
+                if r.is_ok() {
+                    self.update_sub_mode(&mpv);
+                }
+                r
             }
             "aspect" => {
                 self.apply_aspect(&mpv, a.get("value").and_then(|v| v.as_str()).unwrap_or("fit"));
