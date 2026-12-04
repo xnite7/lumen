@@ -74,6 +74,8 @@ final class Router {
         case .lists: if !lists.isEmpty { lists.removeLast() }
         }
     }
+    /// the page about to open comes straight off a screen with no navigation bar
+    var barlessNext: Bool { !searching && (tab == .home || tab == .play) && count(tab) <= 1 }
     /// how deep you are right now (in Search, its own stack)
     var level: Int { searching ? search.count : count(tab) }
     /// how many pages are open across every tab (it drops the moment you go back)

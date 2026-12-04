@@ -48,6 +48,9 @@ struct DetailView: View {
     @State private var atTop = true
     @State private var pullFromTop = false
     @State private var leaving = false
+    /// opened straight from a screen that has no navigation bar (Home, Clips): this page has none either, and draws its own
+    /// back and share. (A bar that comes and goes between two pages shoves the one underneath down and back as you return.)
+    @State private var barless = Router.shared.barlessNext
     /// the page is out of focus as it grows from its poster, and again as it shrinks back into it
     @State private var haze: CGFloat = 0
     /// what grows out of the poster is a dark card with the poster melting into it; the page comes up through it after
@@ -131,6 +134,29 @@ struct DetailView: View {
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
+        .overlay(alignment: .top) {
+            if barless {
+                GeometryReader { g in
+                    HStack {
+                        Button { leave() } label: {
+                            Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                                .frame(width: 40, height: 40).glass(Circle()).contentShape(Circle())
+                        }
+                        .accessibilityLabel("Back")
+                        Spacer()
+                        ShareLink(item: URL(string: "\(crewURL)/t/\(preview.type.rawValue)/\(preview.id)")!) {
+                            Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold))
+                                .frame(width: 40, height: 40).glass(Circle()).contentShape(Circle())
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.top, g.safeAreaInsets.top + 2)
+                }
+                .frame(height: 0, alignment: .top)
+            }
+        }
+        .toolbar(barless ? .hidden : .visible, for: .navigationBar)
         // (no name up here: the logo on the page says it)
         .navigationTitle("")
         // Handoff: this title is what you're on (your iPad picks it up in couch; a Mac opens its page)

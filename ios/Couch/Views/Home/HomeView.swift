@@ -59,6 +59,25 @@ struct HomeView: View {
     /// the first row of the collection Home leads into
     @State private var lead: [MetaPreview] = []
 
+    /// The rows as they'll be shown, with a title that was in the row (or two) just above left out of the next:
+    /// the same poster twice in one screenful reads as a mistake. (A row that would be left too thin keeps what it had.)
+    private func spread() -> (plain: [[MetaPreview]], mood: [[MetaPreview]]) {
+        var plain: [[MetaPreview]] = [], mood: [[MetaPreview]] = []
+        var recent: [Set<String>] = []
+        func fresh(_ items: [MetaPreview]) -> [MetaPreview] {
+            let seen = recent.suffix(2).reduce(into: Set<String>()) { $0.formUnion($1) }
+            let kept = items.filter { !seen.contains($0.id) }
+            let out = kept.count >= 5 ? kept : items
+            recent.append(Set(out.prefix(12).map(\.id)))
+            return out
+        }
+        for (n, r) in rows.enumerated() {
+            plain.append(fresh(r.items))
+            if n < themed.count { mood.append(fresh(themed[n].1.filter(matches))) }
+        }
+        return (plain, mood)
+    }
+
     var body: some View {
         if sources.any {
             catalogue
@@ -197,12 +216,13 @@ struct HomeView: View {
                         ForEach(Array(top.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
                     }
                 }
+                let apart = spread()
                 ForEach(Array(rows.enumerated()), id: \.element.id) { n, r in
-                    Shelf(title: r.title) { ForEach(r.items) { PosterCard(meta: $0) } }
+                    Shelf(title: r.title) { ForEach(n < apart.plain.count ? apart.plain[n] : r.items) { PosterCard(meta: $0) } }
                     // between the plain rows: a row with a point of view, and the sign for the game
                     if n < themed.count, sources.openEnded {
                         let t = themed[n]
-                        let items = t.1.filter(matches)
+                        let items = n < apart.mood.count ? apart.mood[n] : t.1.filter(matches)
                         if items.count >= 4 {
                             Shelf(title: t.0.title, symbol: t.0.symbol, tint: t.0.tint, snap: n != 2) {
                                 // (one of them tall, for a change of pace; never right beside another row that stands out)
