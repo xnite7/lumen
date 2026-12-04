@@ -29,6 +29,7 @@ import { extras } from "./extras";
 import { livePush, alertPush, appleDate, pushReady } from "./apns";
 import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
+import { checkIn, shown, type Dev } from "./turn";
 import { DOWNLOAD_HTML } from "./download";
 import { INSTALL_HTML } from "./install";
 import { LANDING_HTML, INSTALL_PAGE, LANDING_FILES } from "./landing/landing";
@@ -962,18 +963,8 @@ p{color:#9C8A96;margin:18px 24px 0}
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
-/** one of your own devices (couch on a PC, a Mac, an iPhone), Spotify-style */
 /** a phone's Live Activity push tokens: one to start a card, and one per card it has up (by the device the card is about) */
 type Live = { start?: string; /** to start a watch party's countdown */ party?: string; from?: string; started?: number; acts: Record<string, { token: string; video: string; at: number }> };
-type Dev = {
-  id: string;
-  name: string;
-  kind: string;
-  playing: any;
-  at: number;
-  /** what another of your devices asked it to do, waiting for it to collect */
-  cmds: { cmd: string; pos?: number; from?: string; at: number }[];
-};
 
 export class Crew {
   members = new Map<string, Member>();
@@ -1098,48 +1089,65 @@ export class Crew {
     for (const to of bells.slice(0, 200)) await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url, more);
   }
 
-  /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
-  async livePlaying(who: string, id: string, name: string, kind: string, prev: Dev["playing"] | undefined | null, now: Dev["playing"] | undefined | null) {
+  /**
+   * A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it).
+   * `again`: the same thing as before, but started afresh (stopped and picked up again).
+   */
+  async livePlaying(who: string, id: string, name: string, kind: string, prev: Dev["playing"] | undefined | null, now: Dev["playing"] | undefined | null, again = false) {
     if (!pushReady(this.env)) return;
     const l = await this.liveOf(who);
     // (never about the phone's own playing: it runs that card itself)
     if (id === l.from || (!l.start && !Object.keys(l.acts).length)) return;
-    const state = (p: NonNullable<Dev["playing"]>) => ({ paused: !!p.paused, position: p.pos ?? 0, duration: p.duration ?? 0, sampledAt: appleDate(Date.now()) });
+    const state = (p: Dev["playing"] | undefined | null) => ({ paused: !p || !!p.paused, position: p?.pos ?? 0, duration: p?.duration ?? 0, sampledAt: appleDate(Date.now()) });
     const stale = (p: NonNullable<Dev["playing"]>) => Math.floor(Date.now() / 1000) + (p.paused ? 600 : Math.max(30, Math.round((p.duration ?? 0) - (p.pos ?? 0)) + 30));
+    const vid = (p: NonNullable<Dev["playing"]>) => p.videoId ?? p.metaId;
     const act = l.acts[id];
     let changed = false;
     if (!now) {
-      if (prev && act) {
+      if (act) {
         await livePush(this.env, act.token, { event: "end", "dismissal-date": Math.floor(Date.now() / 1000), "content-state": state(prev) });
         delete l.acts[id];
         changed = true;
       }
-    } else if (act && act.video === (now.videoId ?? now.metaId)) {
-      // only when its own clock would be wrong: paused or resumed, or jumped
-      const expected = prev ? (prev.pos ?? 0) + (prev.paused ? 0 : (Date.now() - act.at) / 1000) : -1;
-      const moved = !prev || prev.paused !== now.paused || Math.abs((now.pos ?? 0) - expected) > 6 || Math.abs((now.duration ?? 0) - (prev.duration ?? 0)) > 2;
-      act.at = Date.now();
-      if (moved) {
-        const st = await livePush(this.env, act.token, { event: "update", "content-state": state(now), "stale-date": stale(now) });
-        if (st === 410 || st === 400) { delete l.acts[id]; changed = true; }
+    } else {
+      // does a card need putting up?
+      let want = false;
+      if (act && act.video === vid(now) && !again) {
+        // only when its own clock would be wrong: paused or resumed, or jumped
+        const expected = prev ? (prev.pos ?? 0) + (prev.paused ? 0 : (Date.now() - act.at) / 1000) : -1;
+        const moved = !prev || prev.paused !== now.paused || Math.abs((now.pos ?? 0) - expected) > 6 || Math.abs((now.duration ?? 0) - (prev.duration ?? 0)) > 2;
+        act.at = Date.now();
+        if (moved) {
+          const st = await livePush(this.env, act.token, { event: "update", "content-state": state(now), "stale-date": stale(now) });
+          // (that card is gone from the phone: swiped away, or timed out. Playing on: a new one)
+          if (st === 410 || st === 400) { delete l.acts[id]; changed = true; want = !now.paused; }
+        }
+      } else {
+        // something new is playing there (or it was picked up again): the old card, if any, ends
+        if (act) {
+          await livePush(this.env, act.token, { event: "end", "dismissal-date": Math.floor(Date.now() / 1000), "content-state": state(now) });
+          delete l.acts[id];
+          changed = true;
+        }
+        want = !!act || again || !prev || vid(prev) !== vid(now) || (!!prev.paused && !now.paused);
       }
-    } else if (l.start && (!prev || (prev.videoId ?? prev.metaId) !== (now.videoId ?? now.metaId) || act)
-      // (the phone's app is open: it puts the card up itself)
-      && !(l.from && Date.now() - (this.devices.get(who)?.get(l.from)?.at ?? 0) < 15_000)) {
-      // something new is playing there: a card for it (the old one, if any, ends)
-      if (act) await livePush(this.env, act.token, { event: "end", "dismissal-date": Math.floor(Date.now() / 1000), "content-state": state(now) });
-      delete l.acts[id];
-      l.started = Date.now();
-      changed = true;
-      const st = await livePush(this.env, l.start, {
-        event: "start",
-        "content-state": state(now),
-        "stale-date": stale(now),
-        "attributes-type": "CouchActivityAttributes",
-        attributes: { title: now.title ?? "", subtitle: now.episode ?? "", tint: "FFFFFF", hasNext: false, device: name, deviceId: id, deviceKind: kind, video: now.videoId ?? now.metaId ?? "", metaId: now.metaId ?? "", type: now.type ?? "movie" },
-        alert: { title: now.title ?? "couch", body: `Playing on ${name}` },
-      });
-      if (st === 410 || st === 400) l.start = undefined;
+      if (want && l.start
+        // (the phone's app is open: it puts the card up itself)
+        && !(l.from && Date.now() - (this.devices.get(who)?.get(l.from)?.at ?? 0) < 15_000)
+        // (one was sent a moment ago and the phone hasn't answered for it yet: not a second)
+        && !(l.started && Date.now() - l.started < 15_000)) {
+        l.started = Date.now();
+        changed = true;
+        const st = await livePush(this.env, l.start, {
+          event: "start",
+          "content-state": state(now),
+          "stale-date": stale(now),
+          "attributes-type": "CouchActivityAttributes",
+          attributes: { title: now.title ?? "", subtitle: now.episode ?? "", tint: "FFFFFF", hasNext: false, device: name, deviceId: id, deviceKind: kind, video: now.videoId ?? now.metaId ?? "", metaId: now.metaId ?? "", type: now.type ?? "movie" },
+          alert: { title: now.title ?? "couch", body: `Playing on ${name}` },
+        });
+        if (st === 410 || st === 400) l.start = undefined;
+      }
     }
     if (changed) await this.storage.put(`live:${who}`, l);
   }
@@ -2126,7 +2134,6 @@ export class Crew {
         const raw = JSON.stringify(pl.stream);
         if (raw.length <= 6000) stream = pl.stream;
       }
-      const prev = mine.get(id);
       const d: Dev = {
         id,
         name: str(b.name, 60) ?? "couch",
@@ -2148,23 +2155,32 @@ export class Crew {
         at: Date.now(),
         cmds: [],
       };
-      const cmds = prev?.cmds ?? [];
-      mine.set(id, d);
-      // one place at a time: something starting here stops what your other devices play
-      // (so nobody joins you on a film you've left for another)
-      if (d.playing && (!prev?.playing || (prev.playing.videoId ?? prev.playing.metaId) !== (d.playing.videoId ?? d.playing.metaId))) {
-        for (const [k, v] of mine) {
-          if (k === id || !v.playing || Date.now() - v.at > 60_000) continue;
-          // (the same film on both for a moment is a hand-over, which stops the old one itself)
-          if (!v.cmds.some((c) => c.cmd === "stop" && Date.now() - c.at < 10_000)) v.cmds.push({ cmd: "stop", from: id, at: Date.now() });
-        }
-      }
-      await this.livePlaying(who.id, id, d.name, d.kind, prev?.playing, d.playing).catch(() => {});
-      // gone quiet for a minute: not online anymore
-      for (const [k, v] of mine) if (Date.now() - v.at > 60_000) mine.delete(k);
-      const devices = [...mine.values()].map((v) => ({ id: v.id, name: v.name, kind: v.kind, playing: v.playing, at: v.at, me: v.id === id }));
-      // (lib: the library's change count, so a device knows at once there's something to fetch)
-      return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000), lib: (await this.libIndex(who.id)).seq });
+      // one place at a time: whichever of your devices started last plays, the
+      // others let go (so nobody joins you on a film you've left for another).
+      // Worked out on every check-in, not only when something starts: a phone
+      // waking with an old player open lets go itself, and a stop that was never
+      // collected is asked again. (`age`: how long ago its playing began, by its
+      // own clock; older apps don't say)
+      const { cmds, letGo, prev, again } = checkIn(mine, d, pl && typeof pl.age === "number" ? pl.age : undefined, d.at);
+      // (a device that's letting go isn't playing as far as the phone's card is concerned)
+      for (const v of letGo) await this.livePlaying(who.id, v.id, v.name, v.kind, v.playing, null).catch(() => {});
+      await this.livePlaying(who.id, id, d.name, d.kind, shown(prev), shown(d), again).catch(() => {});
+      const devices = [...mine.values()].map((v) => ({ id: v.id, name: v.name, kind: v.kind, playing: shown(v), at: v.at, me: v.id === id }));
+      // watching together right now? (so a device can say what stopping the film here would do to it)
+      const room = this.rooms.get(who.id);
+      const guestOf = [...this.rooms.values()].find((r) => r.host !== who.id && r.guests.includes(who.id));
+      const couch = room?.guests.length
+        ? { role: "host", guests: room.guests.length, names: room.guests.slice(0, 3).map((g) => this.members.get(g)?.name ?? "someone") }
+        : guestOf
+          ? { role: "guest", host: this.members.get(guestOf.host)?.name ?? "someone" }
+          : null;
+      // (each ask says which device it came from, by name; lib: the library's change count, so a device knows at once there's something to fetch)
+      return json({
+        devices,
+        cmds: cmds.map((c) => ({ ...c, name: c.from ? mine.get(c.from)?.name : undefined })),
+        couch,
+        lib: (await this.libIndex(who.id)).seq,
+      });
     }
     // where sources are handed out: a channel on the Discord server, for the people who are in it
     if (req.method === "GET" && url.pathname === "/v1/me/sources-channel") {
