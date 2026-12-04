@@ -37,6 +37,15 @@ struct OtherDevice: Identifiable, Hashable {
 final class Devices {
     static let shared = Devices()
     private(set) var playingElsewhere: OtherDevice?
+    /// another of your devices that's playing, whether or not this one is too
+    /// (playingElsewhere is the bar's: it stays out of the way while this one plays)
+    @ObservationIgnored private var other: OtherDevice?
+    /// watching together right now, as the couch server has it: role "host" (guests, names) or "guest" (host)
+    @ObservationIgnored private var couch: [String: Any]?
+    /// check-ins in a row that didn't reach the server
+    @ObservationIgnored private var missed = 0
+    /// "stop it on your other device?" is on screen
+    @ObservationIgnored private var asking = false
     private var loop: Task<Void, Never>?
     /// what you just tapped, shown right away until the other device confirms
     private var pending: (id: String, paused: Bool, at: Date)?
@@ -71,10 +80,11 @@ final class Devices {
         }
     }
 
-    private func request(_ method: String, _ path: String, _ body: [String: Any]) async -> [String: Any]? {
+    private func request(_ method: String, _ path: String, _ body: [String: Any], timeout: TimeInterval? = nil) async -> [String: Any]? {
         guard let tok = await Account.shared.token() else { return nil }
         var r = URLRequest(url: URL(string: crewURL + path)!)
         r.httpMethod = method
+        if let timeout { r.timeoutInterval = timeout }
         r.cachePolicy = .reloadIgnoringLocalCacheData
         r.setValue("application/json", forHTTPHeaderField: "content-type")
         r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
@@ -83,7 +93,8 @@ final class Devices {
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
     }
 
-    private func tick(force: Bool = false) async {
+    /// `quick`: someone's waiting on the answer (a press of Play): a few seconds at most.
+    private func tick(force: Bool = false, quick: Bool = false) async {
         guard Account.shared.known, force || UIApplication.shared.applicationState == .active || Playback.shared.isOpen else { return }
         let pb = Playback.shared
         var body: [String: Any] = ["id": me, "name": UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone", "kind": kind]
@@ -91,16 +102,26 @@ final class Devices {
             var p: [String: Any] = [
                 "metaId": m.id, "type": m.type.rawValue, "title": m.name, "videoId": pb.episode?.id ?? m.id,
                 "pos": pb.lastPos, "duration": pb.lastDur, "paused": pb.paused,
+                // how long ago you started it here: of your devices, the last to start is the one that plays
+                // (a phone waking with an old player open doesn't take the film back from the PC)
+                "age": Int(max(0, Date().timeIntervalSince(pb.began)) * 1000),
             ]
             if let e = pb.episode { p["episode"] = "S\(e.season ?? 0) E\(e.episode ?? 0) · \(e.label)" }
             if let x = m.poster { p["poster"] = x }
             if let x = m.background { p["background"] = x }
             body["playing"] = p
         }
-        guard let r = await request("PUT", "/v1/me/device", body) else {
-            playingElsewhere = nil
+        guard let r = await request("PUT", "/v1/me/device", body, timeout: quick ? 4 : nil) else {
+            // (one missed beat isn't the other device stopping: the bar stays for a couple)
+            missed += 1
+            if missed >= 3 {
+                playingElsewhere = nil
+                other = nil
+            }
             return
         }
+        missed = 0
+        couch = r["couch"] as? [String: Any]
         for c in (r["cmds"] as? [[String: Any]]) ?? [] { apply(c) }
         // (the library changed on another device: fetch it now)
         if let seq = (r["lib"] as? NSNumber)?.intValue { LibrarySync.shared.heard(seq) }
@@ -119,6 +140,7 @@ final class Devices {
         if var f = found, let pend = pending, pend.id == f.id {
             if f.paused == pend.paused || Date().timeIntervalSince(pend.at) > 6 { pending = nil } else { f.paused = pend.paused; found = f }
         }
+        other = found
         // while this device plays, the bar stays out of the way
         playingElsewhere = pb.isOpen ? nil : found
         syncRemote(playingElsewhere)
@@ -166,13 +188,27 @@ final class Devices {
         for a in Activity<CouchActivityAttributes>.activities where a.attributes.deviceId != nil { adopt(a) }
     }
 
+    /// cards whose push token is already being passed on to the server
+    @ObservationIgnored private var tokened: Set<String> = []
+
     private func adopt(_ a: Activity<CouchActivityAttributes>) {
-        guard let dev = a.attributes.deviceId, remote?.id != a.id else { return }
-        if remote == nil {
-            remote = a
-            remoteKey = dev + "|" + (a.attributes.video ?? "")
-            remoteState = a.content.state
+        guard let dev = a.attributes.deviceId else { return }
+        if remote?.id != a.id {
+            // (a second card about the same device: the one before it goes)
+            if let old = remote, old.attributes.deviceId == dev {
+                remote = nil
+                Task { await old.end(nil, dismissalPolicy: .immediate) }
+            }
+            if remote == nil {
+                remote = a
+                remoteKey = dev + "|" + (a.attributes.video ?? "")
+                remoteState = a.content.state
+            }
         }
+        // its address goes to the server once, for the card this app put up as
+        // much as one the server did (the app's own never got there: the server
+        // couldn't pause, move or take down that card while the app was shut)
+        guard tokened.insert(a.id).inserted else { return }
         tokenTasks.append(Task { [weak self] in
             for await t in a.pushTokenUpdates {
                 self?.live(["device": dev, "activity": t.map { String(format: "%02x", $0) }.joined(), "video": a.attributes.video ?? ""])
@@ -278,8 +314,98 @@ final class Devices {
         case "play": pb.control("pause", value: false)
         case "seek": if let p = c["pos"] as? Double { pb.control("seek", value: p) }
         case "next": pb.nextEpisode()
-        case "stop": pb.control("stop")
+        case "stop":
+            pb.control("stop")
+            // (which device took over, so the player closing isn't a mystery)
+            if let n = c["name"] as? String, !n.isEmpty { HUD.show(other?.symbol ?? "desktopcomputer", "Playing on \(n) now") }
         default: break
+        }
+    }
+
+    // MARK: one place at a time
+
+    /// Before something starts on this device: is another of your devices
+    /// playing? Starting here stops it there, so that's asked first, by name.
+    /// True: go ahead (the other one stops once this one is really playing: a
+    /// title none of your sources has leaves it alone). False: you said no, or
+    /// it's the very thing playing there and it's moving over instead.
+    /// `exact`: a particular stream or moment was asked for (not "carry on").
+    /// `joining`: this is joining that person's couch.
+    func mayPlay(_ title: String, metaId: String, videoId: String?, exact: Bool = false, joining host: String? = nil) async -> Bool {
+        guard Account.shared.known else { return true }
+        // (asked afresh: what the bar last heard can be a few seconds old)
+        await tick(force: true, quick: true)
+        guard let d = other else { return true }
+        guard !asking else { return false }
+        // "Severance (S1 E2)", as the bar has it
+        var there = d.title.isEmpty ? "what's playing" : d.title
+        if !d.title.isEmpty, let code = d.episode.components(separatedBy: " · ").first, !code.isEmpty { there += " (" + code + ")" }
+        // the very thing playing there: it moves over instead
+        let thereVideo: String = d.videoId ?? d.metaId
+        let sameVideo: Bool = videoId == nil || videoId == thereVideo
+        let same: Bool = host == nil && !exact && !metaId.isEmpty && d.metaId == metaId && sameVideo
+        let head: String
+        var message: String
+        let go: String
+        if same {
+            head = "Move it here?"
+            message = "\(there) is playing on \(d.name). It stops there and carries on here from the same spot."
+            go = "Move Here"
+        } else if let host {
+            head = "Stop \(there) on \(d.name)?"
+            message = "couch plays in one place at a time. Joining \(host)'s couch here stops \(there) on \(d.name)."
+            go = "Join Here"
+        } else {
+            head = "Stop \(there) on \(d.name)?"
+            let this = title.isEmpty ? "this" : title
+            message = "couch plays in one place at a time. Playing \(this) here stops \(there) on \(d.name)."
+            go = "Play Here"
+        }
+        // watching together there: what stopping it does to the others
+        if let c = couch, let role = c["role"] as? String {
+            if role == "host" {
+                let names = c["names"] as? [String] ?? []
+                let n = (c["guests"] as? NSNumber)?.intValue ?? names.count
+                var who = "\(n) people"
+                if n == 1, names.count == 1 { who = names[0] }
+                if n == 2, names.count == 2 { who = names[0] + " and " + names[1] }
+                let verb = n == 1 ? "is" : "are"
+                message += " \(who) \(verb) watching with you there: the couch ends for them too."
+            } else if role == "guest" {
+                let whose = c["host"] as? String ?? "their"
+                message += " You'll leave \(whose)'s couch."
+            }
+        }
+        asking = true
+        let yes = await confirm(head, message, go)
+        asking = false
+        guard yes else { return false }
+        if same {
+            playHere(d)
+            return false
+        }
+        return true
+    }
+
+    /// The player just opened here: say so now (not at the next beat), so your
+    /// other device lets go right away.
+    func started() {
+        Task { await tick(force: true) }
+    }
+
+    private func confirm(_ title: String, _ message: String, _ go: String) async -> Bool {
+        // (nowhere to ask from, mid-way through a screen closing: nothing starts, and it says why)
+        guard let top = Playback.top(), top.viewIfLoaded?.window != nil, !top.isBeingDismissed else {
+            HUD.show("exclamationmark.circle", "Something of yours is playing on another device. Try again.")
+            return false
+        }
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: false) })
+            let yes = UIAlertAction(title: go, style: .default) { _ in c.resume(returning: true) }
+            a.addAction(yes)
+            a.preferredAction = yes
+            top.present(a, animated: true)
         }
     }
 
@@ -295,6 +421,7 @@ final class Devices {
     /// Move it to this device: stop there, carry on here at the same spot.
     func playHere(_ d: OtherDevice) {
         playingElsewhere = nil
+        other = nil
         Task {
             _ = await request("POST", "/v1/me/device/\(d.id)/cmd", ["cmd": "stop", "from": me])
             await Playback.shared.takeOver(type: Kind(rawValue: d.type) ?? .movie, metaId: d.metaId, videoId: d.videoId, at: d.pos, duration: d.duration)

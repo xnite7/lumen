@@ -23,6 +23,8 @@ final class Playback {
     private(set) var paused = false
     /// the player is on screen
     var isOpen: Bool { !observers.isEmpty }
+    /// when you started what's on (of your devices, the last to start is the one that plays)
+    @ObservationIgnored private(set) var began = Date()
     private var lastSaved = Date.distantPast
     /// offered at the credits of a film (or the last episode out)
     private var nextUp: [MetaPreview] = []
@@ -32,7 +34,9 @@ final class Playback {
     // MARK: start
 
     /// Play a movie, or an episode (nil = resume or the first unwatched one).
-    func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil) async {
+    /// `sure`: what another of your devices plays may stop without asking (you
+    /// already said so: Play Here, or joining someone's couch).
+    func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil, sure: Bool = false) async {
         guard Sources.shared.any else {
             problem = "Add a source first. Settings → Sources lets you add your own server."
             return
@@ -43,6 +47,12 @@ final class Playback {
             return
         }
         let vid = ep?.id ?? m.id
+        // one place at a time: another of your devices is playing, and starting
+        // this here stops it there. Asked first (this phone going on to its own
+        // next thing isn't a question)
+        if !sure, !isOpen {
+            guard await Devices.shared.mayPlay(m.name, metaId: m.id, videoId: vid, exact: picked != nil || from != nil) else { return }
+        }
         finding = m.id
         defer { finding = nil }
         var found = picked
@@ -58,6 +68,7 @@ final class Playback {
         var c = config(m, ep, s, resume: from == nil)
         // (a shared moment starts where it was shared from)
         if let from { c["startAt"] = from }
+        if !isOpen { began = .now }
         present(c)
     }
 
@@ -147,6 +158,7 @@ final class Playback {
         lastPos = (cfg["startAt"] as? Double) ?? 0
         lastDur = 0
         startActivity()
+        Devices.shared.started()
     }
 
     static func top() -> UIViewController? {
@@ -258,7 +270,7 @@ final class Playback {
         let ep = m.videos?.first { $0.id == videoId }
         Library.shared.record(Progress(meta: m.preview, videoId: ep?.id ?? m.id, season: ep?.season, episode: ep?.episode,
                                        episodeTitle: ep?.label, position: max(0, pos - 3), duration: max(duration, pos + 600), updated: .now))
-        await play(m, episode: ep)
+        await play(m, episode: ep, sure: true)
     }
 
     private func save() {

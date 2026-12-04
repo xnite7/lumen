@@ -86,6 +86,12 @@ final class Together {
         let with = With(host: m.id, name: m.name)
         asking = with
         askTask = Task {
+            // another of your devices is playing: joining here stops it there, so that's asked first
+            if !Playback.shared.isOpen, !(await Devices.shared.mayPlay("", metaId: "", videoId: nil, exact: true, joining: m.name)) {
+                if asking == with { asking = nil }
+                return
+            }
+            if Task.isCancelled || asking != with { return }
             let (ok, v) = await call("POST", "/v1/ask", ["to": m.id])
             guard ok, let id = v["id"] as? String else {
                 if asking == with { asking = nil }
@@ -382,7 +388,7 @@ final class Together {
         }
         let ep = m.videos?.first { $0.id == h.video }
         let same = await Sources.shared.matching(m.type, ep?.id ?? m.id, tag: h.tag)
-        await pb.play(m, episode: ep, stream: same, from: max(0, hostNow() + 2))
+        await pb.play(m, episode: ep, stream: same, from: max(0, hostNow() + 2), sure: true)
         guard pb.problem == nil, pb.isOpen else { return false }
         // (the load is under way: no syncing until it plays, or half a minute at most)
         Task {
