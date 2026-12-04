@@ -50,13 +50,16 @@ struct DetailView: View {
     @State private var leaving = false
     /// the page is out of focus as it grows from its poster, and again as it shrinks back into it
     @State private var haze: CGFloat = 0
+    /// what grows out of the poster is a dark card with the poster melting into it; the page comes up through it after
+    @State private var veil: CGFloat = 0
+    @State private var veilArt: CGFloat = 0
     @State private var level = 0
 
     /// Back, now. (While the page is still zooming in, iOS drops a "back": so it's asked again once that's done.)
     private func leave() {
         guard !leaving else { return }
         leaving = true
-        withAnimation(.easeIn(duration: 0.3)) { haze = 16 }
+        withAnimation(.easeIn(duration: 0.24)) { haze = 16; veil = 0.8; veilArt = 0.9 }
         let r = Router.shared, was = r.level
         guard was >= level, level > 0 else { dismiss(); return }
         dismiss()
@@ -67,7 +70,7 @@ struct DetailView: View {
                 r.pop()
             }
             // (still here: back in focus)
-            if r.level >= was { withAnimation(.easeOut(duration: 0.2)) { haze = 0 } }
+            if r.level >= was { withAnimation(.easeOut(duration: 0.2)) { haze = 0; veil = 0 } }
         }
     }
 
@@ -102,15 +105,29 @@ struct DetailView: View {
                 .onEnded { _ in pullFromTop = false; leaving = false }
         )
         .blur(radius: haze)
+        .overlay {
+            if veil > 0 {
+                ZStack {
+                    Theme.bg
+                    Art(url: preview.posterURL, px: 300).blur(radius: 34).opacity(veilArt)
+                }
+                .ignoresSafeArea()
+                .opacity(veil)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
         .onAppear {
             Router.shared.titleOpened()
             guard level == 0 else { return }
             level = Router.shared.level
-            haze = 12
-            withAnimation(.easeOut(duration: 0.34)) { haze = 0 }
+            // the poster, out of focus, fades into the dark card as it grows; then the page fades up
+            veil = 1; veilArt = 0.95
+            withAnimation(.easeOut(duration: 0.3)) { veilArt = 0 }
+            withAnimation(.easeOut(duration: 0.34).delay(0.3)) { veil = 0 }
         }
         .onChange(of: isPresented) { _, on in
-            if !on { withAnimation(.easeIn(duration: 0.3)) { haze = 16 } }
+            if !on { withAnimation(.easeIn(duration: 0.24)) { haze = 16; veil = 0.8; veilArt = 0.9 } }
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)

@@ -550,13 +550,13 @@ struct CouchTabBar: View {
             icon(t, on: on).frame(height: 26)
             Text(name(t)).font(.system(size: 10.5, weight: .medium))
         }
-        .foregroundStyle(on ? .white : .white.opacity(0.55))
+        .foregroundStyle(on ? .white : .white.opacity(0.5))
         .frame(maxWidth: .infinity)
         .frame(height: 50)
         .background {
             if on {
                 // (the lit pill: glass, a touch bigger under your thumb)
-                Color.clear.glass(Capsule(), tint: .white.opacity(0.07))
+                Capsule().fill(.white.opacity(0.08))
                     .matchedGeometryEffect(id: "pill", in: pill)
                     .scaleEffect(pressing ? 1.09 : 1)
             }
@@ -577,14 +577,27 @@ struct CouchTabBar: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background {
             ZStack {
-                // what's behind the bar (the scene, the posters), blurred and its colours made richer…
-                ClearBlur(radius: 12, vivid: 3.2).clipShape(Capsule())
-                // …left to show along the top of the bar, like light coming off it, and dark from there down
-                Capsule().fill(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.1), location: 0.16), .init(color: .black.opacity(0.42), location: 0.42), .init(color: .black.opacity(0.62), location: 0.7), .init(color: .black.opacity(0.66), location: 1)], startPoint: .top, endPoint: .bottom))
-                Capsule().fill(LinearGradient(stops: [.init(color: .white.opacity(0.1), location: 0), .init(color: .white.opacity(0.02), location: 0.2), .init(color: .clear, location: 0.45)], startPoint: .top, endPoint: .bottom))
-                Capsule().strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.42), location: 0), .init(color: .white.opacity(0.08), location: 0.35), .init(color: .white.opacity(0.02), location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                // dark grey glass: what's behind it shows through a little
+                ClearBlur(radius: 9).clipShape(Capsule())
+                Capsule().fill(Color(white: 0.16).opacity(0.84))
+                Capsule().strokeBorder(.white.opacity(0.07), lineWidth: 1)
             }
-            .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+            .shadow(color: .black.opacity(0.4), radius: 14, y: 5)
+        }
+        // the light of whatever is on screen above the bar, caught along its rim (brightest on top):
+        // a wide, soft, colour-rich look at the screen from the bar up, seen only through the rim's outline
+        .overlay(alignment: .bottom) {
+            ClearBlur(radius: 46, vivid: 3.4)
+                .frame(height: 62 + 170)
+                .mask(alignment: .bottom) {
+                    ZStack {
+                        Capsule().strokeBorder(LinearGradient(stops: [.init(color: .white, location: 0), .init(color: .white.opacity(0.55), location: 0.3), .init(color: .white.opacity(0.12), location: 0.7), .init(color: .white.opacity(0.3), location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 2)
+                        Capsule().strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.75), location: 0), .init(color: .clear, location: 0.42)], startPoint: .top, endPoint: .bottom), lineWidth: 7).blur(radius: 3.5)
+                    }
+                    .clipShape(Capsule())
+                    .frame(height: 62)
+                }
+                .allowsHitTesting(false)
         }
         .contentShape(Capsule())
         // one press for the whole bar: a tap picks, a slide carries the pill along with it
@@ -623,14 +636,12 @@ private struct TabArrive: ViewModifier {
     }
     func body(content: Content) -> some View {
         content
-            .offset(x: shift)
-            .blur(radius: haze)
-            .opacity(haze > 0 ? 0.7 : 1)
+            // (a tab comes up out of the dark, where it stands: no sliding)
+            .opacity(1 - haze)
             .onChange(of: Router.shared.tab) { old, new in
                 guard new == tab, old != new, !still else { return }
-                shift = place(new) > place(old) ? 34 : -34
-                haze = 12
-                withAnimation(.smooth(duration: 0.42)) { shift = 0; haze = 0 }
+                haze = 1
+                withAnimation(.easeOut(duration: 0.3)) { haze = 0 }
             }
     }
 }
@@ -644,16 +655,30 @@ private struct Destinations: ViewModifier {
     @Namespace private var zoom
     @State private var depth = ZoomDepth()
     @State private var haze: CGFloat = 1
+    @State private var mist: CGFloat = 0
     func body(content: Content) -> some View {
         content
             // a breath of blur on the screen you're leaving, as a title's page grows out of its poster:
             // it comes and goes with the zoom itself, so there's nothing left over to clear on the way back
             .scaleEffect(haze)
+            .blur(radius: mist)
+            .brightness(-0.03 * mist)
             .onChange(of: Router.shared.depth) { old, new in
-                // (back from a page: the screen settles into place, with a little give)
-                guard new < old, !UIAccessibility.isReduceMotionEnabled else { return }
-                haze = 0.965
-                withAnimation(.spring(duration: 0.75, bounce: 0.55)) { haze = 1 }
+                guard !UIAccessibility.isReduceMotionEnabled else { return }
+                if new > old {
+                    // (a page is growing over this one: it goes out of focus under it, for as long as that takes)
+                    withAnimation(.easeOut(duration: 0.28)) { mist = 10 }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(650))
+                        mist = 0
+                    }
+                } else if new < old {
+                    // (back: it comes into focus as the card shrinks home, and settles with a little give)
+                    mist = 10
+                    haze = 0.975
+                    withAnimation(.easeOut(duration: 0.42)) { mist = 0 }
+                    withAnimation(.spring(duration: 0.6, bounce: 0.35)) { haze = 1 }
+                }
             }
             // (couch draws its own tab bar: the room it takes is always there, so nothing jumps when it comes and goes)
             .toolbar(.hidden, for: .tabBar)
