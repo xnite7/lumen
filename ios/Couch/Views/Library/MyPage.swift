@@ -63,6 +63,30 @@ struct MyPage: View {
 
     }
 
+    /// where to go from here
+    private var links: some View {
+        VStack(spacing: 10) {
+            if account.isPerson {
+                NavigationLink(value: Page.friends) {
+                    row("Friends", "person.2.fill", badge: friends.incoming.isEmpty ? nil : "\(friends.incoming.count) new")
+                }
+                .buttonStyle(PressScale())
+            }
+            NavigationLink(value: Page.myLists) {
+                row("My Lists", "bookmark.fill", badge: lib.myList.isEmpty ? nil : "\(lib.myList.count)")
+            }
+            .buttonStyle(PressScale())
+            Button { if account.pro { Router.shared.me.append(Page.month) } else { Router.shared.paywall = true } } label: { row("Your month", "calendar", locked: !account.pro) }
+                .buttonStyle(PressScale())
+            if wrappedOut {
+                Button { if account.pro { wrapped = true } else { Router.shared.paywall = true } } label: {
+                    row("Your \(String(year)) wrapped", "sparkles", locked: !account.pro, glow: true)
+                }
+                .buttonStyle(PressScale())
+            }
+        }
+    }
+
     var body: some View {
         let watched = history.year(year)
         let mins = watched.reduce(0) { n, w in n + (w.type == .movie ? (w.minutes ?? 110) : max(1, w.episodes ?? 1) * (w.minutes ?? 45)) }
@@ -149,26 +173,7 @@ struct MyPage: View {
                     }
                 }
 
-                VStack(spacing: 10) {
-                    if account.isPerson {
-                        NavigationLink(value: Page.friends) {
-                            row("Friends", "person.2.fill", badge: friends.incoming.isEmpty ? nil : "\(friends.incoming.count) new")
-                        }
-                        .buttonStyle(PressScale())
-                    }
-                    NavigationLink(value: Page.myLists) {
-                        row("My Lists", "bookmark.fill", badge: lib.myList.isEmpty ? nil : "\(lib.myList.count)")
-                    }
-                    .buttonStyle(PressScale())
-                    Button { if account.pro { Router.shared.me.append(Page.month) } else { Router.shared.paywall = true } } label: { row("Your month", "calendar", locked: !account.pro) }
-                        .buttonStyle(PressScale())
-                    if wrappedOut {
-                        Button { if account.pro { wrapped = true } else { Router.shared.paywall = true } } label: {
-                            row("Your \(String(year)) wrapped", "sparkles", locked: !account.pro, glow: true)
-                        }
-                        .buttonStyle(PressScale())
-                    }
-                }
+                links
             }
             .padding(Theme.pad)
             .padding(.bottom, 20)
