@@ -26,6 +26,43 @@ struct MyPage: View {
     /// my own page as others see it (for what I've earned)
     @State private var mine: MemberPage?
 
+    /// my picture (with the crown, for the endless champion)
+    private var face: some View {
+        AsyncImage(url: account.discord?.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
+            Circle().fill(LinearGradient(colors: [GameTint.violet.opacity(0.7), GameTint.gold.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Text(String(name.prefix(1)).uppercased()).font(.title.weight(.heavy)))
+        }
+        .frame(width: 76, height: 76).clipShape(Circle())
+        .overlay(Circle().stroke(mine?.crowned == true ? GameTint.gold : .clear, lineWidth: 3))
+        // (the endless champion wears the crown)
+        .overlay(alignment: .top) {
+            if mine?.crowned == true {
+                Image(systemName: "crown.fill").font(.system(size: 22)).foregroundStyle(GameTint.gold)
+                    .shadow(color: .black.opacity(0.5), radius: 3).offset(y: -17)
+                    .accessibilityLabel("Endless champion")
+            }
+        }
+    }
+
+    @ViewBuilder private var earned: some View {
+        // what you've earned
+        if let b = mine?.badges, !b.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(b) { x in
+                        Label(x.label, systemImage: x.symbol).font(.caption.weight(.bold))
+                            .padding(.horizontal, 10).frame(height: 28)
+                            .foregroundStyle(x.tint)
+                            .background(x.tint.opacity(0.14), in: Capsule())
+                    }
+                }
+            }
+            .scrollClipDisabled()
+            .padding(.top, -8)
+        }
+
+    }
+
     var body: some View {
         let watched = history.year(year)
         let mins = watched.reduce(0) { n, w in n + (w.type == .movie ? (w.minutes ?? 110) : max(1, w.episodes ?? 1) * (w.minutes ?? 45)) }
@@ -48,20 +85,7 @@ struct MyPage: View {
             VStack(alignment: .leading, spacing: 22) {
                 // who you are
                 HStack(spacing: 14) {
-                    AsyncImage(url: account.discord?.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
-                        Circle().fill(LinearGradient(colors: [GameTint.violet.opacity(0.7), GameTint.gold.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .overlay(Text(String(name.prefix(1)).uppercased()).font(.title.weight(.heavy)))
-                    }
-                    .frame(width: 76, height: 76).clipShape(Circle())
-                    .overlay(Circle().stroke(mine?.crowned == true ? GameTint.gold : .clear, lineWidth: 3))
-                    // (the endless champion wears the crown)
-                    .overlay(alignment: .top) {
-                        if mine?.crowned == true {
-                            Image(systemName: "crown.fill").font(.system(size: 22)).foregroundStyle(GameTint.gold)
-                                .shadow(color: .black.opacity(0.5), radius: 3).offset(y: -17)
-                                .accessibilityLabel("Endless champion")
-                        }
-                    }
+                    face
                     VStack(alignment: .leading, spacing: 4) {
                         Text(name).font(.title2.weight(.heavy)).lineLimit(1)
                         if account.isPerson {
@@ -78,21 +102,7 @@ struct MyPage: View {
                     }
                     Spacer(minLength: 0)
                 }
-                // what you've earned
-                if let b = mine?.badges, !b.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(b) { x in
-                                Label(x.label, systemImage: x.symbol).font(.caption.weight(.bold))
-                                    .padding(.horizontal, 10).frame(height: 28)
-                                    .foregroundStyle(x.tint)
-                                    .background(x.tint.opacity(0.14), in: Capsule())
-                            }
-                        }
-                    }
-                    .scrollClipDisabled()
-                    .padding(.top, -8)
-                }
+                earned
 
                 // the year so far
                 HStack(spacing: 10) {
