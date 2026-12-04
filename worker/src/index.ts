@@ -616,6 +616,7 @@ export default {
       // already fetched once: it plays from the cache, no request needed
       const kept = !!(await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`)));
       // out of ClipCafe requests today: what's kept plays, nothing new (the app shows the artwork)
+      if (CLIP_NOT.has(clipAsk[1])) return json({ clip: false });
       if (await clipsOut()) return json({ clip: kept, out: true });
       const pick = await clipPick(env, clipAsk[1], url.searchParams.get("title"), url.searchParams.get("year"));
       // (null = this title has no fitting scene, whatever was kept before)
@@ -802,6 +803,7 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   const cache = caches.default;
   const fileKey = `https://couch.clips/file3/${imdb}.mp4`;
   // a title that turned out to have no fitting scene plays nothing, even if a file was kept
+  if (CLIP_NOT.has(imdb)) return new Response("no clip", { status: 404 });
   const now = (await clipsOut()) ? undefined : await clipPick(env, imdb, title, year);
   if (now === null) return new Response("no clip", { status: 404 });
   // our own copy first: Cloudflare's cache, then the bucket (kept for good)
