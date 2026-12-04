@@ -125,9 +125,8 @@ struct DetailView: View {
             guard level == 0 else { return }
             level = Router.shared.level
             // the poster, out of focus, fades into the dark card as it grows; then the page fades up
-            veil = 1; veilArt = 0.95
-            withAnimation(.easeOut(duration: 0.3)) { veilArt = 0 }
-            withAnimation(.easeOut(duration: 0.34).delay(0.3)) { veil = 0 }
+            veil = 1; veilArt = 0.9
+            withAnimation(.easeOut(duration: 0.3).delay(0.16)) { veil = 0 }
         }
         .onChange(of: isPresented) { _, on in
             if !on { withAnimation(.easeIn(duration: 0.24)) { haze = 16; veil = 0.8; veilArt = 0.9 } }

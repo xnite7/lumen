@@ -123,6 +123,11 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 20) {
                 // (room above the billboard, so the bar and the chips sit on the page and not on the artwork)
                 Color.clear.frame(height: 112).padding(.bottom, -20)
+                    // The page starts at the very top of the screen, under the clock. It gets there by being pulled up by
+                    // exactly the status bar's height, and NOT by having the scroll view ignore the safe area: while a
+                    // title's page shrinks back to its poster, iOS shows this screen with its safe area respected, and a
+                    // scroll view that ignores it sat a status bar lower for that moment, then jumped back.
+                    .padding(.top, -Screen.top)
                 if let f = featured {
                     Billboard(meta: f, active: !scrolled, pull: pull)
                         .padding(.bottom, 6)
@@ -262,7 +267,7 @@ struct HomeView: View {
             }
             .padding(.bottom, 30)
         }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, y in
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { old, y in
             scrolled = y > 300
             let p = max(0, -y)
             if abs(p - pull) > 0.5 { pull = p }
@@ -277,8 +282,7 @@ struct HomeView: View {
             guard old == .interacting, new != .interacting, pullStage == 1 else { return }
             openSearch()
         }
-        .background(Theme.bg)
-        .ignoresSafeArea(edges: .top)
+        .background(Theme.bg.ignoresSafeArea())
         // (the tab bar steps away while you search)
         .onChange(of: floating) { _, f in Router.shared.hush = f }
         .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)

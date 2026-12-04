@@ -15,6 +15,14 @@ enum Theme {
     static let row: CGFloat = 10
 }
 
+/// The screen's own margins.
+enum Screen {
+    /// how far down the status bar (and the island) reach
+    @MainActor static var top: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 59
+    }
+}
+
 extension Font {
     static let billboardTitle = Font.system(size: 34, weight: .heavy, design: .default)
     // text styles, so everything follows the reader's text size (Dynamic Type)
