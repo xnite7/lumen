@@ -87,9 +87,33 @@ struct MyPage: View {
         }
     }
 
+    /// my name, my couch name, Pro
+    private var who: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.title2.weight(.heavy)).lineLimit(1)
+            if account.isPerson {
+                Button { naming = true } label: {
+                    Label(friends.handle.map { "@\($0)" } ?? "Pick your couch name", systemImage: friends.handle == nil ? "at" : "pencil")
+                        .font(.subheadline).foregroundStyle(Theme.dim)
+                }
+            } else {
+                Button { Router.shared.settings = true } label: {
+                    Label("Sign in to add friends and share lists", systemImage: "person.crop.circle.badge.plus").font(.subheadline)
+                }
+            }
+            if account.pro { Label("couch Pro", systemImage: "checkmark.seal.fill").font(.caption.weight(.bold)).foregroundStyle(GameTint.gold) }
+        }
+    }
+
     var body: some View {
         let watched = history.year(year)
         let mins = watched.reduce(0) { n, w in n + (w.type == .movie ? (w.minutes ?? 110) : max(1, w.episodes ?? 1) * (w.minutes ?? 45)) }
+        let seen: String = String(watched.count)
+        let seenWord: String = "titles in " + String(year)
+        let hours: String = "~" + String(Int((Double(mins) / 60).rounded()))
+        let listed: String = String(lib.myList.count)
+        let pals: String = String(friends.friends.count)
+        let palsWord: String = friends.friends.count == 1 ? "friend" : "friends"
         ScrollView {
             // your banner (the one your page shows everyone), from the very top of the screen; pulled down, more of it shows
             if let banner {
@@ -110,30 +134,17 @@ struct MyPage: View {
                 // who you are
                 HStack(spacing: 14) {
                     face
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(name).font(.title2.weight(.heavy)).lineLimit(1)
-                        if account.isPerson {
-                            Button { naming = true } label: {
-                                Label(friends.handle.map { "@\($0)" } ?? "Pick your couch name", systemImage: friends.handle == nil ? "at" : "pencil")
-                                    .font(.subheadline).foregroundStyle(Theme.dim)
-                            }
-                        } else {
-                            Button { Router.shared.settings = true } label: {
-                                Label("Sign in to add friends and share lists", systemImage: "person.crop.circle.badge.plus").font(.subheadline)
-                            }
-                        }
-                        if account.pro { Label("couch Pro", systemImage: "checkmark.seal.fill").font(.caption.weight(.bold)).foregroundStyle(GameTint.gold) }
-                    }
+                    who
                     Spacer(minLength: 0)
                 }
                 earned
 
                 // the year so far
                 HStack(spacing: 10) {
-                    tile("\(watched.count)", "titles in \(String(year))", GameTint.gold)
-                    tile("~\(Int((Double(mins) / 60).rounded()))", "hours", GameTint.flame)
-                    tile("\(lib.myList.count)", "on My List", GameTint.green)
-                    tile("\(friends.friends.count)", friends.friends.count == 1 ? "friend" : "friends", GameTint.violet)
+                    tile(seen, seenWord, GameTint.gold)
+                    tile(hours, "hours", GameTint.flame)
+                    tile(listed, "on My List", GameTint.green)
+                    tile(pals, palsWord, GameTint.violet)
                 }
 
                 // what you watched last
