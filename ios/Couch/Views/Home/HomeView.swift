@@ -56,6 +56,8 @@ struct HomeView: View {
     @State private var fresh: [(MetaDetail, Episode)] = []
     /// picked for you, from what you watched last
     @State private var forYou: [MetaPreview] = []
+    /// "Because you watched X": the title, and more like it
+    @State private var because: [(MetaPreview, [MetaPreview])] = []
     /// the first row of the collection Home leads into
     @State private var lead: [MetaPreview] = []
 
@@ -235,6 +237,14 @@ struct HomeView: View {
                         Shelf(title: c.name) {
                             CollectionCard(collection: c)
                             ForEach(lead.filter(matches)) { PosterCard(meta: $0) }
+                        }
+                    }
+                    // because you watched…, further down, one at a time
+                    if sources.openEnded, n == 1 || n == 4, (n == 1 ? 0 : 1) < because.count {
+                        let b = because[n == 1 ? 0 : 1]
+                        let like = b.1.filter(matches)
+                        if like.count >= 4 {
+                            Shelf(title: "Because you watched \(b.0.name)") { ForEach(like) { PosterCard(meta: $0) } }
                         }
                     }
                     if n == 2, router.scenes {
@@ -489,7 +499,7 @@ struct HomeView: View {
     private func loadExtras() async {
         if scenes.isEmpty, Account.shared.pro, router.scenes { scenes = await sceneTitles() }
         guard sources.openEnded else {
-            themed = []; fresh = []; forYou = []
+            themed = []; fresh = []; forYou = []; because = []
             return
         }
         // never started: series on My List with no spot and nothing watched (the newest saves first)
@@ -512,6 +522,15 @@ struct HomeView: View {
             for x in await Cinemeta.shared.similar(d).prefix(8) where seen.insert(x.id).inserted { picks.append(x) }
         }
         forYou = Array(picks.shuffled().prefix(14))
+        // because you watched…: one row each for the last two things you actually watched
+        var rowsFor: [(MetaPreview, [MetaPreview])] = []
+        var shown = seen.union(picks.map(\.id))
+        for w in History.shared.recent(6) where rowsFor.count < 2 {
+            guard let d = try? await Cinemeta.shared.meta(w.type, w.id) else { continue }
+            let like = await Cinemeta.shared.similar(d).filter { !$0.unreleased && shown.insert($0.id).inserted }
+            if like.count >= 5 { rowsFor.append((d.preview, Array(like.prefix(14)))) }
+        }
+        because = rowsFor
         if let c = Collection.current.last, let r = c.rows.first { lead = await Themed.resolve(key: "\(c.key)|\(r.0)", names: r.1) }
         var out: [(Themed, [MetaPreview])] = []
         for t in Themed.today {
@@ -523,8 +542,12 @@ struct HomeView: View {
     /// Titles that have a scene: the ones Clips has already found (kept on the phone), and if those
     /// are few, some of the films the scenes game uses.
     private func sceneTitles() async -> [MetaPreview] {
-        var out = ClipsFeedView.Kept.good().filter { !$0.unreleased }.shuffled()
-        if out.count < 8, let tok = await Account.shared.token() {
+        // the films the scenes game uses come first: that list is hand-picked, so each one's scene is known to be its own.
+        // (what Clips has merely found goes after, and only films old enough for their scenes to have been looked at)
+        let old = Calendar.current.component(.year, from: .now) - 2
+        var out: [MetaPreview] = []
+        let found = ClipsFeedView.Kept.good().filter { !$0.unreleased && (Int($0.year) ?? 9999) <= old }.shuffled()
+        if let tok = await Account.shared.token() {
             var r = URLRequest(url: URL(string: crewURL + "/v1/game/feed")!)
             r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
             struct F: Decodable { let ids: [String] }
@@ -536,6 +559,9 @@ struct HomeView: View {
                 }
             }
         }
+        let have = Set(out.map(\.id))
+        out.shuffle()
+        out += found.filter { !have.contains($0.id) }
         return Array(out.prefix(12))
     }
 

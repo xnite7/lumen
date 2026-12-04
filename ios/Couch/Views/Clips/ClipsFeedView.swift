@@ -205,6 +205,8 @@ struct ReelPage: View {
     @State private var paused = false
     /// the summary is open (all of it), not just its first line
     @State private var open = false
+    /// the summary has had its moment open (or you've taken charge of it)
+    @State private var folded = false
     /// the age rating shows as the scene starts, then gets out of the way
     @State private var ageOn = true
     @State private var flash = 0
@@ -285,7 +287,7 @@ struct ReelPage: View {
                             // one line, with "more"; tap for all of it, tap again to fold it back
                             Group {
                                 if open {
-                                    Text(about).font(.system(size: 15)).lineSpacing(2).lineLimit(9)
+                                    Text(about).font(.system(size: 15)).lineSpacing(2).lineLimit(folded ? 9 : 4)
                                 } else {
                                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                                         Text(about).font(.system(size: 15)).lineLimit(1)
@@ -296,7 +298,7 @@ struct ReelPage: View {
                             .multilineTextAlignment(.leading)
                             .foregroundStyle(.white.opacity(0.94))
                             .contentShape(Rectangle())
-                            .onTapGesture { withAnimation(.snappy(duration: 0.25)) { open.toggle() } }
+                            .onTapGesture { folded = true; withAnimation(.snappy(duration: 0.25)) { open.toggle() } }
                             .accessibilityAddTraits(.isButton)
                             .accessibilityHint(open ? "Shows less" : "Shows more")
                         }
@@ -367,12 +369,15 @@ struct ReelPage: View {
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: flash)
-        .onChange(of: active) { _, a in if !a { paused = false; open = false; ageOn = true } }
+        .onChange(of: active) { _, a in if !a { paused = false; open = false; ageOn = true; folded = false } }
         .task(id: playing) {
-            // (a few seconds into the scene, the rating has been read)
+            // (a few seconds into the scene, the rating has been read: and so has what the title is about,
+            // which starts open and folds to its first line, unless you've opened or closed it yourself)
             guard playing else { return }
+            if !folded { withAnimation(.snappy(duration: 0.25)) { open = true } }
             try? await Task.sleep(for: .seconds(4))
             withAnimation(.easeOut(duration: 0.5)) { ageOn = false }
+            if !folded { folded = true; withAnimation(.snappy(duration: 0.3)) { open = false } }
         }
         .task(id: active) {
             // fetched when it's the one on screen (or about to be)

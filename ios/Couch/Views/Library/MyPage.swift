@@ -66,12 +66,6 @@ struct MyPage: View {
     /// where to go from here
     private var links: some View {
         VStack(spacing: 10) {
-            if account.isPerson {
-                NavigationLink(value: Page.friends) {
-                    row("Friends", "person.2.fill", badge: friends.incoming.isEmpty ? nil : "\(friends.incoming.count) new")
-                }
-                .buttonStyle(PressScale())
-            }
             NavigationLink(value: Page.myLists) {
                 row("My Lists", "bookmark.fill", badge: lib.myList.isEmpty ? nil : "\(lib.myList.count)")
             }
@@ -144,7 +138,8 @@ struct MyPage: View {
                     tile(seen, seenWord, GameTint.gold)
                     tile(hours, "hours", GameTint.flame)
                     tile(listed, "on My List", GameTint.green)
-                    tile(pals, palsWord, GameTint.violet)
+                    // (friends themselves are on My couch: this takes you to them)
+                    NavigationLink(value: Page.friends) { tile(pals, palsWord, GameTint.violet) }.buttonStyle(PressScale())
                 }
 
                 // what you watched last
