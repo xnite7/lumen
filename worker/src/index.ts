@@ -663,7 +663,8 @@ async function clipSearch(env: Env, q: string): Promise<{ status: number; error?
  *  ClipCafe once per title (for the scene already picked) and kept as long as the clip is. */
 async function clipSubs(env: Env, imdb: string): Promise<Response> {
   const cache = caches.default;
-  const key = new Request(`https://couch.clips/subs1/${imdb}`);
+  if (CLIP_NOT.has(imdb)) return json({ lines: [] }, 200, { "cache-control": "no-store" });
+  const key = new Request(`https://couch.clips/subs2/${imdb}`);
   const hit = await cache.match(key);
   if (hit) return hit;
   const none = () => json({ lines: [] }, 200, { "cache-control": "no-store" });
@@ -678,8 +679,14 @@ async function clipSubs(env: Env, imdb: string): Promise<Response> {
   if (typeof raw === "string") {
     try { raw = JSON.parse(raw); } catch { raw = null; }
   }
+  // (some come filed by language: {"en": {"1": {…}}}; English, or whichever is there)
+  if (raw && typeof raw === "object" && !Object.values(raw).some((l: any) => l && typeof l === "object" && "TimeStart" in l)) {
+    raw = raw.en ?? Object.values(raw).find((v) => v && typeof v === "object") ?? null;
+  }
+  // (the words only: no <i> or {\an8} left in them)
+  const plain = (x: unknown) => String(x ?? "").replace(/<[^>]*>/g, "").replace(/\{\\[^}]*\}/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
   const lines = Object.values(raw && typeof raw === "object" ? raw : {})
-    .map((l: any) => ({ s: Number(l?.TimeStart), e: Number(l?.TimeEnd), t: String(l?.Text ?? "").replace(/\s+/g, " ").trim().slice(0, 160) }))
+    .map((l: any) => ({ s: Number(l?.TimeStart), e: Number(l?.TimeEnd), t: plain(l?.Text) }))
     .filter((l) => Number.isFinite(l.s) && Number.isFinite(l.e) && l.e > l.s && l.t)
     .sort((a, b) => a.s - b.s)
     .slice(0, 120);
@@ -700,10 +707,17 @@ async function clipsOut(): Promise<boolean> {
 }
 
 /** null = this film has no fitting clip; undefined = couldn't tell right now */
+/** Titles ClipCafe has only other people's footage for, filed under the real id. */
+const CLIP_NOT = new Set(["tt33764258"]); // The Odyssey (2026): a fan-made film's scenes
+
 async function clipPick(env: Env, imdb: string, title?: string | null, year?: string | null): Promise<Clip | undefined> {
   if (!env.CLIPCAFE_KEY || env.CLIPS_PAUSED) return undefined;
   // only the films the scenes game uses (what ClipCafe agreed to)
   if (env.CLIPS_POOL_ONLY && !POOL_IDS.has(imdb)) return null;
+  // (titles whose only clips there aren't the film's own scenes: artwork for these)
+  if (CLIP_NOT.has(imdb)) return null;
+  // not out yet: whatever is filed under it can't be a scene from it
+  if (year && /^\d{4}$/.test(year) && Number(year) > new Date().getUTCFullYear()) return null;
   const cache = caches.default;
   const key = new Request(`https://couch.clips/pick6/${imdb}`);
   const hit = await cache.match(key);
@@ -737,9 +751,8 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
     // hardly watched at all: not the film's scenes but something filed under
     // its name (a fan-made "The Odyssey" sat under the real one's id)
-    // (a film from this year or last hasn't had time to gather views: a much lower bar for it)
-    const young = !!year && /^\d{4}$/.test(year) && Number(year) >= new Date().getUTCFullYear() - 1;
-    if (fit.length && (Number(fit[0].views) || 0) < (young ? 15 : CLIP_MIN_VIEWS)) break;
+    // (a lower bar for new films was tried: it let that fan-made one back in, so the bar is the same for all)
+    if (fit.length && (Number(fit[0].views) || 0) < CLIP_MIN_VIEWS) break;
     if (fit.length) {
       const c = fit[0];
       pick = { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 };

@@ -20,8 +20,15 @@ actor Clips {
         struct A: Decodable { let lines: [ClipLine] }
         guard let (d, res) = try? await Net.session.data(for: r), (res as? HTTPURLResponse)?.statusCode == 200,
               let a = try? JSONDecoder().decode(A.self, from: d) else { return [] }
-        lines[m.id] = a.lines
-        return a.lines
+        // (the words only: no <i> or {\an8} left in them)
+        let clean = a.lines.compactMap { l -> ClipLine? in
+            let t = l.t.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\{\\\\[^}]*\\}", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            return t.isEmpty ? nil : ClipLine(s: l.s, e: l.e, t: t)
+        }
+        lines[m.id] = clean
+        return clean
     }
 
     /// A playable clip for this title, or nil (not Pro, none found, or out of clips today).
