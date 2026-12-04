@@ -50,8 +50,11 @@ final class Router {
     /// per tab: how deep its stack was when a title's page came up (the bar is away from there on down)
     var detailAt: [AppTab: Int] = [:]
     /// couch's tab bar steps away while a title's page is up
+    /// something has the screen to itself (Search over Home), or the keyboard is up: no tab bar
+    var hush = false
+    var keys = false
     var barHidden: Bool {
-        if searching { return true }
+        if searching || hush || keys { return true }
         guard let l = detailAt[tab] else { return false }
         return count(tab) >= l
     }
@@ -484,6 +487,10 @@ private struct WithCouchBar: ViewModifier {
                     .animation(.timingCurve(0.2, 0.9, 0.3, 1, duration: 0.45), value: router.barHidden)
                     .ignoresSafeArea(.keyboard)
             }
+            // (never riding on top of the keyboard)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in router.keys = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in router.keys = false }
             .onChange(of: router.depth) { _, _ in
                 // (a stack that's shorter than where its title page was: that page is gone)
                 for (t, l) in router.detailAt where router.count(t) < l { router.detailAt[t] = nil }
@@ -571,9 +578,9 @@ struct CouchTabBar: View {
         .background {
             ZStack {
                 // what's behind the bar (the scene, the posters), blurred and its colours made richer…
-                ClearBlur(radius: 18, vivid: 2.4).clipShape(Capsule())
+                ClearBlur(radius: 12, vivid: 3.2).clipShape(Capsule())
                 // …left to show along the top of the bar, like light coming off it, and dark from there down
-                Capsule().fill(LinearGradient(stops: [.init(color: .black.opacity(0.08), location: 0), .init(color: .black.opacity(0.42), location: 0.2), .init(color: .black.opacity(0.66), location: 0.48), .init(color: .black.opacity(0.7), location: 1)], startPoint: .top, endPoint: .bottom))
+                Capsule().fill(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.1), location: 0.16), .init(color: .black.opacity(0.42), location: 0.42), .init(color: .black.opacity(0.62), location: 0.7), .init(color: .black.opacity(0.66), location: 1)], startPoint: .top, endPoint: .bottom))
                 Capsule().fill(LinearGradient(stops: [.init(color: .white.opacity(0.1), location: 0), .init(color: .white.opacity(0.02), location: 0.2), .init(color: .clear, location: 0.45)], startPoint: .top, endPoint: .bottom))
                 Capsule().strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.42), location: 0), .init(color: .white.opacity(0.08), location: 0.35), .init(color: .white.opacity(0.02), location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
             }

@@ -249,6 +249,8 @@ struct HomeView: View {
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
+        // (the tab bar steps away while you search)
+        .onChange(of: floating) { _, f in Router.shared.hush = f }
         .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)
         // Search afloat: Home blurs behind, results come up under the same bar
         .overlay {
@@ -258,11 +260,8 @@ struct HomeView: View {
                         .onTapGesture { typing = false }
                     SearchView(afloat: $words)
                         .padding(.top, 66)
-                        // a flick up (or down) with nothing typed, or the results pulled well past their top: done searching
-                        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { v in
-                            if words.isEmpty, abs(v.translation.height) > 70, abs(v.translation.height) > abs(v.translation.width) * 1.5 { closeSearch() }
-                        })
-                        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < -90 } action: { _, far in
+                        // scrolling it is just scrolling; only the results pulled well past their top means "done searching"
+                        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < -120 } action: { _, far in
                             if far { closeSearch() }
                         }
                 }
