@@ -22,6 +22,8 @@ struct OtherDevice: Identifiable, Hashable {
     var paused: Bool
     /// its artwork (wide, else the poster), for the remote card
     var art: [String] = []
+    /// in a watch party there: "host", "guest" or nil
+    var party: String? = nil
 
     var symbol: String {
         switch kind {
@@ -37,6 +39,8 @@ struct OtherDevice: Identifiable, Hashable {
 final class Devices {
     static let shared = Devices()
     private(set) var playingElsewhere: OtherDevice?
+    /// what another of your devices is playing (or has paused), whatever this one is doing: to ask before starting here
+    private(set) var busyElsewhere: OtherDevice?
     private var loop: Task<Void, Never>?
     /// what you just tapped, shown right away until the other device confirms
     private var pending: (id: String, paused: Bool, at: Date)?
@@ -83,6 +87,12 @@ final class Devices {
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
     }
 
+    private var lastTick = Date.distantPast
+    /// what your other devices are doing, no older than a few seconds (before asking whether to play here)
+    func fresh() async {
+        if Date().timeIntervalSince(lastTick) > 3 { await tick(force: true) }
+    }
+
     private func tick(force: Bool = false) async {
         guard Account.shared.known, force || UIApplication.shared.applicationState == .active || Playback.shared.isOpen else { return }
         let pb = Playback.shared
@@ -91,7 +101,10 @@ final class Devices {
             var p: [String: Any] = [
                 "metaId": m.id, "type": m.type.rawValue, "title": m.name, "videoId": pb.episode?.id ?? m.id,
                 "pos": pb.lastPos, "duration": pb.lastDur, "paused": pb.paused,
+                "since": pb.since,
             ]
+            let t = Together.shared
+            if t.hosting { p["party"] = "host" } else if t.following != nil { p["party"] = "guest" }
             if let e = pb.episode { p["episode"] = "S\(e.season ?? 0) E\(e.episode ?? 0) · \(e.label)" }
             if let x = m.poster { p["poster"] = x }
             if let x = m.background { p["background"] = x }
@@ -99,8 +112,10 @@ final class Devices {
         }
         guard let r = await request("PUT", "/v1/me/device", body) else {
             playingElsewhere = nil
+            busyElsewhere = nil
             return
         }
+        lastTick = .now
         for c in (r["cmds"] as? [[String: Any]]) ?? [] { apply(c) }
         // (the library changed on another device: fetch it now)
         if let seq = (r["lib"] as? NSNumber)?.intValue { LibrarySync.shared.heard(seq) }
@@ -113,9 +128,11 @@ final class Devices {
                                 metaId: p["metaId"] as? String ?? "", type: p["type"] as? String ?? "movie",
                                 videoId: p["videoId"] as? String, pos: p["pos"] as? Double ?? 0,
                                 duration: p["duration"] as? Double ?? 0, paused: p["paused"] as? Bool ?? false,
-                                art: [p["background"] as? String, p["poster"] as? String].compactMap { $0 }.filter { $0.hasPrefix("http") })
+                                art: [p["background"] as? String, p["poster"] as? String].compactMap { $0 }.filter { $0.hasPrefix("http") },
+                                party: p["party"] as? String)
             break
         }
+        busyElsewhere = found
         if var f = found, let pend = pending, pend.id == f.id {
             if f.paused == pend.paused || Date().timeIntervalSince(pend.at) > 6 { pending = nil } else { f.paused = pend.paused; found = f }
         }
@@ -278,7 +295,7 @@ final class Devices {
         case "play": pb.control("pause", value: false)
         case "seek": if let p = c["pos"] as? Double { pb.control("seek", value: p) }
         case "next": pb.nextEpisode()
-        case "stop": pb.control("stop")
+        case "stop": pb.letGo(to: c["name"] as? String)
         default: break
         }
     }
@@ -297,6 +314,7 @@ final class Devices {
         playingElsewhere = nil
         Task {
             _ = await request("POST", "/v1/me/device/\(d.id)/cmd", ["cmd": "stop", "from": me])
+            busyElsewhere = nil
             await Playback.shared.takeOver(type: Kind(rawValue: d.type) ?? .movie, metaId: d.metaId, videoId: d.videoId, at: d.pos, duration: d.duration)
         }
     }

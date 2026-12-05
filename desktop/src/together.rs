@@ -654,7 +654,7 @@ impl Together {
             couch::discord::set_company(company(&[name.clone()]));
             let _ = cx.update(|cx| {
                 Nav::toast(format!("watching with {name}"), cx);
-                playback::quick_play_with(meta, vid, start, prefer, cx);
+                playback::quick_play_go(meta, vid, start, prefer, cx);
             });
             let (line, mut rx) = open_line(host.clone());
             let _ = this.update(cx, |t, _| {
@@ -849,7 +849,7 @@ impl Together {
                 let at = if h.pa { h.p } else { self.host_now() + self.seek_cost };
                 let start = Some(at.max(0.));
                 let prefer = (!h.sk.is_null()).then(|| h.sk.clone());
-                cx.defer(move |cx| playback::quick_play_with(m, Some(v), start, prefer, cx));
+                cx.defer(move |cx| playback::quick_play_go(m, Some(v), start, prefer, cx));
                 cx.spawn(async move |this, cx| {
                     // until the new one is actually playing (or 20 s)
                     let until = Instant::now() + Duration::from_secs(20);

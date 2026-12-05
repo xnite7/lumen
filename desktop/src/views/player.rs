@@ -1280,6 +1280,32 @@ impl PlayerView {
                     if list.is_empty() && kind == "audio" {
                         rows.push(div().px(px(12.)).py(px(8.)).text_size(px(14.)).text_color(theme::label3()).child("just the one").into_any_element());
                     }
+                    if kind == "sub" {
+                        // your own file (.srt, .vtt, .ass…): picked from the computer, added and switched on
+                        let pb = self.pb.clone();
+                        rows.push(
+                            row_f("sub-own".into(), "Add your own…".into(), false, None)
+                                .on_click(move |_, _, cx| {
+                                    let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Add subtitles".into()) });
+                                    let pb = pb.clone();
+                                    cx.spawn(async move |cx| {
+                                        let Ok(Ok(Some(paths))) = rx.await else { return };
+                                        let Some(path) = paths.into_iter().next() else { return };
+                                        let ok = ["srt", "vtt", "ass", "ssa", "sub"].contains(&path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str());
+                                        let _ = cx.update(|cx| {
+                                            if !ok {
+                                                crate::Nav::toast("that isn't a subtitle file (.srt, .vtt or .ass)".into(), cx);
+                                                return;
+                                            }
+                                            pb.read(cx).cmd("sub-add", serde_json::json!({ "url": path.to_string_lossy() }));
+                                            crate::Nav::toast("subtitles added".into(), cx);
+                                        });
+                                    })
+                                    .detach();
+                                })
+                                .into_any_element(),
+                        );
+                    }
                     rows
                 };
                 let subs_on = p.tracks.iter().any(|t| t["type"] == "sub" && t["selected"].as_bool() == Some(true));

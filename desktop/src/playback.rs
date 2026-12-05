@@ -38,6 +38,9 @@ pub struct State {
 
 #[derive(Default)]
 pub struct Playback {
+    /// when what's playing here began (ms since 1970, this computer's clock): the newest start among your
+    /// devices is the one place you're watching, and the others are told to stop
+    pub since: f64,
     pub open: bool,
     pub loading: bool,
     pub error: String,
@@ -961,6 +964,7 @@ impl Playback {
     }
 
     fn start(&mut self, stream: Value, start_at: Option<f64>, cx: &mut Context<Self>) {
+        self.since = now_ms();
         self.lag = Lag::default();
         self.loading = true;
         self.fresh = false;
@@ -1043,6 +1047,38 @@ pub fn quick_play(base: Meta, video_id: Option<String>, start_at: Option<f64>, c
 /// `prefer`: a stream to start with if it's among the ones found (on someone's
 /// couch: the host's own stream, so you're both on the same file).
 pub fn quick_play_with(base: Meta, video_id: Option<String>, start_at: Option<f64>, prefer: Option<Value>, cx: &mut App) {
+    // something's on on another of your devices: starting here stops it there. Ask first.
+    if !get(cx).read(cx).open {
+        if let Some((name, title, party)) = crate::devices::busy() {
+            if let Some(win) = cx.active_window() {
+                let mut words = format!("{} is on on {name}. Playing here stops it there.", if title.is_empty() { "Something".to_string() } else { title });
+                match party.as_str() {
+                    "host" => words.push_str("\n\nYou're hosting a watch party there: your friends will be left waiting for you."),
+                    "guest" => words.push_str("\n\nYou're in a watch party there: you'll leave it."),
+                    _ => {}
+                }
+                let asked = win.update(cx, |_, window, cx| window.prompt(gpui::PromptLevel::Info, "Play here instead?", Some(&words), &["Play here", "Cancel"], cx));
+                if let Ok(rx) = asked {
+                    cx.spawn(async move |cx| {
+                        if let Ok(0) = rx.await {
+                            let _ = cx.update(|cx| quick_play_go(base, video_id, start_at, prefer, cx));
+                        }
+                    })
+                    .detach();
+                    return;
+                }
+            }
+        }
+    }
+    quick_play_go(base, video_id, start_at, prefer, cx)
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.)
+}
+
+/// Play it, no questions (carrying on from another device, or you've said yes).
+pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>, prefer: Option<Value>, cx: &mut App) {
     let pb = get(cx);
     // already playing (the corner picture, the page behind it): back to it,
     // not a fresh search that drops the film you're watching
@@ -1058,6 +1094,7 @@ pub fn quick_play_with(base: Meta, video_id: Option<String>, start_at: Option<f6
     let g = pb.update(cx, |p, cx| {
         p.load_gen += 1;
         p.open = true;
+        p.since = now_ms();
         p.loading = true;
         p.fresh = false;
         p.stream = None;

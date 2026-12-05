@@ -4,6 +4,7 @@
 // The player itself is UIKit; these are laid over it while one is open.
 
 import SwiftUI
+import UIKit
 
 @MainActor @Observable
 final class PlayerPanels {
@@ -38,6 +39,8 @@ final class PlayerPanels {
     var pickAudio: (Int) -> Void = { _ in }
     var pickSub: (Int?) -> Void = { _ in }
     var nudgeSubs: (Double) -> Void = { _ in }
+    /// your own subtitle file (from Files)
+    var addSubFile: () -> Void = {}
     var setSpeed: (Double) -> Void = { _ in }
     var seek: (Double) -> Void = { _ in }
     var togglePause: () -> Void = {}
@@ -124,6 +127,18 @@ private struct TracksPanel: View {
                             for i in model.subs.indices { model.subs[i].on = model.subs[i].id == t.id }
                         }
                     }
+                    // your own file: .srt, .vtt, .ass, from Files (iCloud Drive, Downloads, AirDrop)
+                    Button { model.addSubFile() } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).frame(width: 24)
+                            Text("Add your own…").font(.system(size: 17))
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(.white.opacity(0.7))
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     if !none {
                         // words out of step with the picture: bring them earlier or later
                         Divider().overlay(.white.opacity(0.2)).padding(.vertical, 10)
@@ -383,5 +398,16 @@ private struct ClipEditor: View {
         }
         .animation(.snappy(duration: 0.2), value: Int(model.start))
         .animation(.snappy(duration: 0.2), value: Int(model.end))
+    }
+}
+
+/// Hands back the subtitle file you chose in Files.
+final class SubPicker: NSObject, UIDocumentPickerDelegate {
+    var picked: (URL) -> Void = { _ in }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let u = urls.first else { return }
+        let open = u.startAccessingSecurityScopedResource()
+        defer { if open { u.stopAccessingSecurityScopedResource() } }
+        picked(u)
     }
 }

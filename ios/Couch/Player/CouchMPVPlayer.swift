@@ -21,6 +21,7 @@ import Libmpv
 import MediaPlayer
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private enum Note {
     static let progress = Notification.Name("couch.player.progress")
@@ -624,6 +625,13 @@ final class CouchMPVPlayer: UIViewController {
         teardown()
         lockedMask = nil
         rotate(to: .portrait)
+        // In the background (stopped from another device while the phone is locked) the dismissal's animation
+        // doesn't finish until the app is opened again: say it's closed now, so nothing thinks a film is still on here.
+        if UIApplication.shared.applicationState != .active {
+            NotificationCenter.default.post(name: Note.closed, object: nil, userInfo: data)
+            dismiss(animated: false)
+            return
+        }
         dismiss(animated: true) {
             NotificationCenter.default.post(name: Note.closed, object: nil, userInfo: data)
         }
@@ -1124,6 +1132,7 @@ final class CouchMPVPlayer: UIViewController {
             panels.pickAudio = { [weak self] id in self?.command(["set", "aid", String(id)]) }
             panels.pickSub = { [weak self] id in self?.command(["set", "sid", id.map(String.init) ?? "no"]) }
             panels.nudgeSubs = { [weak self] by in self?.command(["add", "sub-delay", String(by)]) }
+            panels.addSubFile = { [weak self] in self?.pickSubFile() }
             panels.setSpeed = { [weak self] v in
                 self?.command(["set", "speed", String(v)])
                 self?.speed = v
@@ -1171,6 +1180,38 @@ final class CouchMPVPlayer: UIViewController {
         }
         showChrome()
     }
+
+    /// Your own subtitles, from Files: copied in, added to the film and switched on.
+    private func pickSubFile() {
+        let kinds = ["srt", "vtt", "ass", "ssa", "sub"].compactMap { UTType(filenameExtension: $0) } + [.plainText]
+        let p = UIDocumentPickerViewController(forOpeningContentTypes: kinds, asCopy: true)
+        p.allowsMultipleSelection = false
+        p.delegate = subPicker
+        subPicker.picked = { [weak self] url in self?.addSub(url) }
+        (presentedViewController ?? self).present(p, animated: true)
+    }
+
+    private func addSub(_ url: URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let to = dir.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+        do {
+            try FileManager.default.copyItem(at: url, to: to)
+        } catch {
+            note("couldn't open that file")
+            return
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        command(["sub-add", to.path, "select", String(name.prefix(40))])
+        haptic(.light)
+        note("Subtitles added")
+        // (the panel's list, with the new one on)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            self.panels.subs = self.tracks().filter { $0.type == "sub" }.map { .init(id: $0.id, title: $0.title, on: $0.selected) }
+        }
+    }
+    private let subPicker = SubPicker()
 
     @objc private func tracksTapped() {
         let all = tracks()

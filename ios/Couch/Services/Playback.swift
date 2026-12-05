@@ -32,7 +32,16 @@ final class Playback {
     // MARK: start
 
     /// Play a movie, or an episode (nil = resume or the first unwatched one).
-    func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil) async {
+    /// when what's playing here began (ms, this phone's clock): the newest start among your devices is the one place you're watching
+    private(set) var since: Double = 0
+
+    /// `asked`: already settled that it plays here (carrying on from another device, or you said yes)
+    func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil, asked: Bool = false) async {
+        // something's on on another of your devices: starting here stops it there. Ask first.
+        if !asked, !isOpen { await Devices.shared.fresh() }
+        if !asked, !isOpen, let d = Devices.shared.busyElsewhere {
+            guard await Self.confirmHere(over: d) else { return }
+        }
         guard Sources.shared.any else {
             problem = "Add a source first. Settings → Sources lets you add your own server."
             return
@@ -135,6 +144,7 @@ final class Playback {
 
     private func present(_ cfg: [String: Any]) {
         guard let host = Self.top() else { return }
+        since = (Date().timeIntervalSince1970 * 1000).rounded()
         if NSStringFromClass(type(of: host)).contains("CouchMPVPlayer") {
             NotificationCenter.default.post(name: .init("couch.player.load"), object: nil, userInfo: ["config": cfg as NSDictionary])
         } else {
@@ -258,7 +268,35 @@ final class Playback {
         let ep = m.videos?.first { $0.id == videoId }
         Library.shared.record(Progress(meta: m.preview, videoId: ep?.id ?? m.id, season: ep?.season, episode: ep?.episode,
                                        episodeTitle: ep?.label, position: max(0, pos - 3), duration: max(duration, pos + 600), updated: .now))
-        await play(m, episode: ep)
+        await play(m, episode: ep, asked: true)
+    }
+
+    /// "It's on on your PC: play it here instead?" (true: yes, play here)
+    static func confirmHere(over d: OtherDevice) async -> Bool {
+        guard let top = top() else { return true }
+        var words = "\(d.title.isEmpty ? "Something" : d.title) is on on \(d.name). Playing here stops it there."
+        switch d.party {
+        case "host": words += "\n\nYou're hosting a watch party there: your friends will be left waiting for you."
+        case "guest": words += "\n\nYou're in a watch party there: you'll leave it."
+        default: break
+        }
+        return await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
+            let a = UIAlertController(title: "Play here instead?", message: words, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in k.resume(returning: false) })
+            let go = UIAlertAction(title: "Play here", style: .default) { _ in k.resume(returning: true) }
+            a.addAction(go)
+            a.preferredAction = go
+            top.present(a, animated: true)
+        }
+    }
+
+    /// Another of your devices took over: let go of everything here at once (the player, the Lock Screen,
+    /// the party), whether the app is open or not, and say where it went.
+    func letGo(to name: String?) {
+        guard isOpen else { return }
+        if Together.shared.following != nil { Together.shared.leave() }
+        control("stop")
+        if let name, UIApplication.shared.applicationState == .active { HUD.show("tv", "Carrying on on \(name)") }
     }
 
     private func save() {

@@ -972,11 +972,13 @@ type Dev = {
   playing: any;
   at: number;
   /** what another of your devices asked it to do, waiting for it to collect */
-  cmds: { cmd: string; pos?: number; from?: string; at: number }[];
+  cmds: { cmd: string; pos?: number; from?: string; at: number; name?: string }[];
 };
 
 export class Crew {
   members = new Map<string, Member>();
+  /** each person's one place of watching: the device that started playing most recently (its own clock, ms) */
+  leads = new Map<string, { id: string; since: number; name: string }>();
   /** each person's devices, by person then device id (in memory, like presence) */
   devices = new Map<string, Map<string, Dev>>();
   /** Live Activity push tokens per person (kept in storage as live:<id>) */
@@ -2127,6 +2129,17 @@ export class Crew {
         if (raw.length <= 6000) stream = pl.stream;
       }
       const prev = mine.get(id);
+      // when this device's playing began (by its own clock): the newest start is the one place you're watching
+      const sameVideo = (a: any, b: any) => !!a && !!b && (a.videoId ?? a.metaId) === (b.videoId ?? b.metaId);
+      let since = Number(pl?.since);
+      if (!Number.isFinite(since) || since <= 0) since = prev?.playing && sameVideo(prev.playing, pl) ? prev.playing.since ?? Date.now() : Date.now();
+      const lead = this.leads.get(who.id);
+      const leadDev = lead ? mine.get(lead.id) : undefined;
+      const leadLive = !!lead && lead.id !== id && !!leadDev?.playing && Date.now() - leadDev.at < 60_000;
+      // older than what's playing elsewhere (a phone waking up still holding the film you left it on): told to stop, now,
+      // and not shown to your other devices as playing
+      let outdone: { cmd: string; from: string; at: number; name?: string } | null = null;
+      if (pl && leadLive && since < lead!.since) outdone = { cmd: "stop", from: lead!.id, name: lead!.name, at: Date.now() };
       const d: Dev = {
         id,
         name: str(b.name, 60) ?? "couch",
@@ -2144,10 +2157,14 @@ export class Crew {
           duration: num(pl.duration),
           paused: !!pl.paused,
           stream,
+          since,
+          party: str(pl.party, 10),
         },
         at: Date.now(),
         cmds: [],
       };
+      if (outdone) d.playing = null;
+      else if (d.playing && (!lead || lead.id !== id || lead.since !== since)) this.leads.set(who.id, { id, since, name: d.name });
       const cmds = prev?.cmds ?? [];
       mine.set(id, d);
       // one place at a time: something starting here stops what your other devices play
@@ -2156,7 +2173,7 @@ export class Crew {
         for (const [k, v] of mine) {
           if (k === id || !v.playing || Date.now() - v.at > 60_000) continue;
           // (the same film on both for a moment is a hand-over, which stops the old one itself)
-          if (!v.cmds.some((c) => c.cmd === "stop" && Date.now() - c.at < 10_000)) v.cmds.push({ cmd: "stop", from: id, at: Date.now() });
+          if (!v.cmds.some((c) => c.cmd === "stop" && Date.now() - c.at < 10_000)) v.cmds.push({ cmd: "stop", from: id, name: d.name, at: Date.now() });
         }
       }
       await this.livePlaying(who.id, id, d.name, d.kind, prev?.playing, d.playing).catch(() => {});
@@ -2164,7 +2181,11 @@ export class Crew {
       for (const [k, v] of mine) if (Date.now() - v.at > 60_000) mine.delete(k);
       const devices = [...mine.values()].map((v) => ({ id: v.id, name: v.name, kind: v.kind, playing: v.playing, at: v.at, me: v.id === id }));
       // (lib: the library's change count, so a device knows at once there's something to fetch)
-      return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000), lib: (await this.libIndex(who.id)).seq });
+      // (a stop is kept until it's collected, however long that takes: a phone asleep for an hour still hears it.
+      // everything else goes stale in half a minute)
+      const due = cmds.filter((c) => c.cmd === "stop" || Date.now() - c.at < 30_000);
+      if (outdone && !due.some((c) => c.cmd === "stop")) due.push(outdone);
+      return json({ devices, cmds: due, lib: (await this.libIndex(who.id)).seq });
     }
     // where sources are handed out: a channel on the Discord server, for the people who are in it
     if (req.method === "GET" && url.pathname === "/v1/me/sources-channel") {
@@ -2273,7 +2294,8 @@ export class Crew {
       if (!cmd || !["pause", "play", "seek", "stop", "next"].includes(cmd)) return json({ error: "bad command" }, 400);
       const d = this.devices.get(who.id)?.get(dc[1]);
       if (!d) return json({ error: "that device isn't online" }, 404);
-      d.cmds.push({ cmd, pos: typeof b.pos === "number" ? b.pos : undefined, from: str(b.from, 64), at: Date.now() });
+      const from = str(b.from, 64);
+      d.cmds.push({ cmd, pos: typeof b.pos === "number" ? b.pos : undefined, from, name: from ? this.devices.get(who.id)?.get(from)?.name : undefined, at: Date.now() });
       if (d.cmds.length > 20) d.cmds.splice(0, d.cmds.length - 20);
       return json({ ok: true });
     }

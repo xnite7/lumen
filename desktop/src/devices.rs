@@ -76,7 +76,10 @@ pub fn start(cx: &mut App) {
             } else {
                 String::new()
             };
+            let t = crate::together::get(cx).read(cx);
+            let party = if t.hosting.is_some() { "host" } else if t.following.is_some() { "guest" } else { "" };
             json!({
+                "since": p.since, "party": party,
                 "metaId": m.id.split(':').next().unwrap_or(""), "type": m.kind, "title": m.name, "episode": episode,
                 "videoId": p.video_id, "poster": m.poster, "background": m.background, "logo": m.logo,
                 "pos": p.state.pos, "duration": p.state.duration, "paused": p.state.paused,
@@ -128,8 +131,14 @@ fn apply(c: &Value, cx: &mut App) {
         "next" => pb.update(cx, |p, cx| p.play_next(cx)),
         // moved to another device: this one lets go (where it got to is saved)
         "stop" => {
+            // (on someone's couch here: you've left it for the other device)
+            let t = crate::together::get(cx);
+            if t.read(cx).following.is_some() {
+                t.update(cx, |t, cx| t.leave(cx));
+            }
             pb.update(cx, |p, cx| p.close(cx));
-            crate::Nav::toast("carrying on on your other device".into(), cx);
+            let to = c["name"].as_str().filter(|n| !n.is_empty()).map(|n| format!("carrying on on {n}")).unwrap_or_else(|| "carrying on on your other device".into());
+            crate::Nav::toast(to, cx);
         }
         _ => {}
     }
@@ -159,7 +168,14 @@ pub fn play_here(o: &Other, cx: &mut App) {
     let prefer = p.get("stream").filter(|s| !s.is_null()).cloned();
     send(&o.id, "stop", None);
     OTHERS.lock().retain(|x| x.id != o.id);
-    playback::quick_play_with(meta, vid, pos, prefer, cx);
+    playback::quick_play_go(meta, vid, pos, prefer, cx);
+}
+
+/// Another of your devices that's playing (or paused on) something: (its name, the title, "host"/"guest"/"")
+pub fn busy() -> Option<(String, String, String)> {
+    OTHERS.lock().iter().find(|o| !o.playing.is_null()).map(|o| {
+        (o.name.clone(), o.playing["title"].as_str().unwrap_or("").to_string(), o.playing["party"].as_str().unwrap_or("").to_string())
+    })
 }
 
 /// the bar at the bottom: another of your devices is playing (and this one isn't)
