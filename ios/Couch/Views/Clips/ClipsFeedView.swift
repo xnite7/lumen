@@ -97,6 +97,29 @@ struct ClipsFeedView: View {
             let l = good().filter { $0.id != id }
             if let d = try? JSONEncoder().encode(l) { try? d.write(to: file, options: .atomic) }
         }
+        /// The first few pages, picked ahead (and their pictures and scenes fetched) so the tab opens on a picture, not black.
+        static var next: [String] {
+            get { UserDefaults.standard.stringArray(forKey: "clips.next") ?? [] }
+            set { UserDefaults.standard.set(newValue, forKey: "clips.next") }
+        }
+        static func order() -> [MetaPreview] {
+            let lately = Set(shown)
+            let good = Kept.good().shuffled()
+            return good.filter { !lately.contains($0.id) } + good.filter { lately.contains($0.id) }
+        }
+        @MainActor static func warm() async {
+            let first = Array(order().prefix(5))
+            guard !first.isEmpty else { return }
+            next = first.map(\.id)
+            for m in first.prefix(2) {
+                async let x: Void = { _ = await TitleExtras.shared.get(m) }()
+                async let p: Void = { if let u = m.posterURL { _ = await Pictures.shared.image(u, px: 300) } }()
+                async let c: Void = { _ = await Clips.shared.url(for: m) }()
+                _ = await (x, p, c)
+                let wide = TitleExtras.shared.peek(m.id)?.backdrop.flatMap(URL.init(string:)) ?? m.backdropURL
+                if let wide { _ = await Pictures.shared.image(wide, px: 1400) }
+            }
+        }
         static var shown: [String] {
             get { UserDefaults.standard.stringArray(forKey: "clips.shown") ?? [] }
             set { UserDefaults.standard.set(Array(newValue.suffix(200)), forKey: "clips.shown") }
@@ -115,9 +138,14 @@ struct ClipsFeedView: View {
         loading = items.isEmpty
         defer { loading = false; filling = false }
         if items.isEmpty {
-            let lately = Set(Kept.shown)
-            let good = Kept.good().shuffled()
-            let first = good.filter { !lately.contains($0.id) } + good.filter { lately.contains($0.id) }
+            // (the ones picked ahead and already fetched come first)
+            let ahead = Kept.next
+            var first = Kept.order()
+            if !ahead.isEmpty {
+                let pos = Dictionary(uniqueKeysWithValues: ahead.enumerated().map { ($1, $0) })
+                first.sort { (pos[$0.id] ?? 99) < (pos[$1.id] ?? 99) }
+                Kept.next = []
+            }
             for m in first.prefix(5) where tried.insert(m.id).inserted {
                 items.append(m)
                 if current == nil { current = m.id }

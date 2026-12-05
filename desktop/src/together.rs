@@ -1079,6 +1079,38 @@ impl Together {
         self.following.is_some() && !self.can_control
     }
 
+    /// Your other device is taking the couch over: let go here without ending it (or leaving it).
+    pub fn hand_off(&mut self, cx: &mut Context<Self>) {
+        if self.hosting.is_some() {
+            self.stop_hosting();
+        }
+        self.following = None;
+        self.orphan = None;
+        self.buf_since = None;
+        self.buf_sent = false;
+        couch::discord::set_company(None);
+        self.line = None;
+        self.host_st = None;
+        self.can_control = false;
+        if self.nudged != 1. {
+            self.nudge(1., cx);
+        }
+        cx.notify();
+    }
+
+    /// Carry on someone's couch here (the party your other device was in).
+    pub fn carry_on_following(&mut self, host: String, name: String, cx: &mut Context<Self>) {
+        if self.following.is_some() || self.hosting.is_some() {
+            return;
+        }
+        let this = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(600)).await;
+            let _ = this.update(cx, |t, cx| t.follow(host, name, cx));
+        })
+        .detach();
+    }
+
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         let f = self.following.take();
         self.orphan = None;

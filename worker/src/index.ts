@@ -972,7 +972,7 @@ type Dev = {
   playing: any;
   at: number;
   /** what another of your devices asked it to do, waiting for it to collect */
-  cmds: { cmd: string; pos?: number; from?: string; at: number; name?: string }[];
+  cmds: { cmd: string; pos?: number; from?: string; at: number; name?: string; /** stopped to carry on elsewhere: a watch party moves, it doesn't end */ keep?: boolean }[];
 };
 
 export class Crew {
@@ -2184,6 +2184,8 @@ export class Crew {
           stream,
           since,
           party: str(pl.party, 10),
+          partyHost: str(pl.partyHost, 64),
+          partyName: str(pl.partyName, 80),
         },
         at: Date.now(),
         cmds: [],
@@ -2320,7 +2322,9 @@ export class Crew {
       const d = this.devices.get(who.id)?.get(dc[1]);
       if (!d) return json({ error: "that device isn't online" }, 404);
       const from = str(b.from, 64);
-      d.cmds.push({ cmd, pos: typeof b.pos === "number" ? b.pos : undefined, from, name: from ? this.devices.get(who.id)?.get(from)?.name : undefined, at: Date.now() });
+      // (a stop that's a hand-over replaces any plain stop still waiting, so the party isn't ended by the other)
+      if (cmd === "stop" && b.keep) d.cmds = d.cmds.filter((c) => c.cmd !== "stop");
+      d.cmds.push({ cmd, pos: typeof b.pos === "number" ? b.pos : undefined, from, name: from ? this.devices.get(who.id)?.get(from)?.name : undefined, keep: cmd === "stop" && !!b.keep, at: Date.now() });
       if (d.cmds.length > 20) d.cmds.splice(0, d.cmds.length - 20);
       return json({ ok: true });
     }

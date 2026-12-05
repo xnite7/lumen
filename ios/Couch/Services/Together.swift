@@ -27,6 +27,9 @@ final class Together {
     private(set) var hosting = false
     /// on a couch, yours or someone else's
     var inSession: Bool { following != nil || hosting }
+    /// whose couch (for handing it to your other device)
+    var partyHost: String? { following?.host ?? (hosting ? Account.shared.personId : nil) }
+    var partyName: String? { following?.name }
     /// the couch's id on the server: the host's
     private var room: String? { following?.host ?? (hosting ? Account.shared.personId : nil) }
     private var guests: [String] = []
@@ -676,11 +679,28 @@ final class Together {
 
     func leave() { stop(tell: true) }
 
-    private func stop(tell: Bool) {
+    /// Your other device is taking the couch over: let go here without ending it (or leaving it).
+    func handOff() { stop(tell: false, bye: false) }
+
+    /// Carry on someone's couch here (the party your other device was in).
+    func join(host: String, name: String) async {
+        guard following == nil, !hosting else { return }
+        await follow(With(host: host, name: name))
+    }
+
+    /// Carry on hosting here (your other device was the host): once the film's open, take the host's line.
+    func resumeHosting() async {
+        for _ in 0..<40 where !Playback.shared.isOpen { try? await Task.sleep(for: .milliseconds(250)) }
+        guard Playback.shared.isOpen else { return }
+        host()
+        Playback.shared.control("note", value: "your couch came with you")
+    }
+
+    private func stop(tell: Bool, bye: Bool = true) {
         if hosting {
-            // my couch: tell everyone it's over
+            // my couch: tell everyone it's over (unless it's moving to another of your devices)
             hosting = false
-            send(["k": "bye"])
+            if bye { send(["k": "bye"]) }
             guests = []
             heldFor = nil
             lastReport = nil

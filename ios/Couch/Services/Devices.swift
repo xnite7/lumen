@@ -22,8 +22,10 @@ struct OtherDevice: Identifiable, Hashable {
     var paused: Bool
     /// its artwork (wide, else the poster), for the remote card
     var art: [String] = []
-    /// in a watch party there: "host", "guest" or nil
+    /// in a watch party there: "host", "guest" or nil, and whose couch it is
     var party: String? = nil
+    var partyHost: String? = nil
+    var partyName: String? = nil
 
     var symbol: String {
         switch kind {
@@ -105,6 +107,8 @@ final class Devices {
             ]
             let t = Together.shared
             if t.hosting { p["party"] = "host" } else if t.following != nil { p["party"] = "guest" }
+            if let h = t.partyHost { p["partyHost"] = h }
+            if let n = t.partyName { p["partyName"] = n }
             if let e = pb.episode { p["episode"] = "S\(e.season ?? 0) E\(e.episode ?? 0) · \(e.label)" }
             if let x = m.poster { p["poster"] = x }
             if let x = m.background { p["background"] = x }
@@ -129,7 +133,9 @@ final class Devices {
                                 videoId: p["videoId"] as? String, pos: p["pos"] as? Double ?? 0,
                                 duration: p["duration"] as? Double ?? 0, paused: p["paused"] as? Bool ?? false,
                                 art: [p["background"] as? String, p["poster"] as? String].compactMap { $0 }.filter { $0.hasPrefix("http") },
-                                party: p["party"] as? String)
+                                party: p["party"] as? String,
+                                partyHost: p["partyHost"] as? String,
+                                partyName: p["partyName"] as? String)
             break
         }
         busyElsewhere = found
@@ -295,7 +301,7 @@ final class Devices {
         case "play": pb.control("pause", value: false)
         case "seek": if let p = c["pos"] as? Double { pb.control("seek", value: p) }
         case "next": pb.nextEpisode()
-        case "stop": pb.letGo(to: c["name"] as? String)
+        case "stop": pb.letGo(to: c["name"] as? String, keep: c["keep"] as? Bool ?? false)
         default: break
         }
     }
@@ -313,9 +319,18 @@ final class Devices {
     func playHere(_ d: OtherDevice) {
         playingElsewhere = nil
         Task {
-            _ = await request("POST", "/v1/me/device/\(d.id)/cmd", ["cmd": "stop", "from": me])
+            // in a watch party there: the party comes with you (keep: the other device lets go without ending or leaving it)
+            let party = d.party.flatMap { $0.isEmpty ? nil : $0 }
+            _ = await request("POST", "/v1/me/device/\(d.id)/cmd", ["cmd": "stop", "from": me, "keep": party != nil])
             busyElsewhere = nil
+            if party == "guest", let host = d.partyHost {
+                // on someone's couch: carry on following them (their film, their moment)
+                try? await Task.sleep(for: .milliseconds(600))
+                await Together.shared.join(host: host, name: d.partyName ?? "them")
+                return
+            }
             await Playback.shared.takeOver(type: Kind(rawValue: d.type) ?? .movie, metaId: d.metaId, videoId: d.videoId, at: d.pos, duration: d.duration)
+            if party == "host" { await Together.shared.resumeHosting() }
         }
     }
 }

@@ -80,6 +80,8 @@ pub fn start(cx: &mut App) {
             let party = if t.hosting.is_some() { "host" } else if t.following.is_some() { "guest" } else { "" };
             json!({
                 "since": p.since, "party": party,
+                "partyHost": t.hosting.clone().or_else(|| t.following.as_ref().map(|f| f.0.clone())),
+                "partyName": t.following.as_ref().map(|f| f.1.clone()),
                 "metaId": m.id.split(':').next().unwrap_or(""), "type": m.kind, "title": m.name, "episode": episode,
                 "videoId": p.video_id, "poster": m.poster, "background": m.background, "logo": m.logo,
                 "pos": p.state.pos, "duration": p.state.duration, "paused": p.state.paused,
@@ -131,9 +133,12 @@ fn apply(c: &Value, cx: &mut App) {
         "next" => pb.update(cx, |p, cx| p.play_next(cx)),
         // moved to another device: this one lets go (where it got to is saved)
         "stop" => {
-            // (on someone's couch here: you've left it for the other device)
+            // carried on elsewhere: the party goes with it (let go here without ending or leaving it).
+            // something else started there: you're off the couch (yours ends as the player closes)
             let t = crate::together::get(cx);
-            if t.read(cx).following.is_some() {
+            if c["keep"].as_bool() == Some(true) {
+                t.update(cx, |t, cx| t.hand_off(cx));
+            } else if t.read(cx).following.is_some() {
                 t.update(cx, |t, cx| t.leave(cx));
             }
             pb.update(cx, |p, cx| p.close(cx));
@@ -145,9 +150,12 @@ fn apply(c: &Value, cx: &mut App) {
 }
 
 fn send(dev: &str, cmd: &str, pos: Option<f64>) {
+    send_keep(dev, cmd, pos, false)
+}
+fn send_keep(dev: &str, cmd: &str, pos: Option<f64>, keep: bool) {
     let (dev, cmd) = (dev.to_string(), cmd.to_string());
     couch::rt::spawn(async move {
-        let _ = couch::dispatch::invoke("crew_social", json!({ "method": "POST", "path": format!("/v1/me/device/{dev}/cmd"), "body": { "cmd": cmd, "pos": pos } })).await;
+        let _ = couch::dispatch::invoke("crew_social", json!({ "method": "POST", "path": format!("/v1/me/device/{dev}/cmd"), "body": { "cmd": cmd, "pos": pos, "keep": keep } })).await;
     });
 }
 
@@ -166,9 +174,31 @@ pub fn play_here(o: &Other, cx: &mut App) {
     let vid = p["videoId"].as_str().filter(|v| v.split(':').count() == 3).map(String::from);
     let pos = p["pos"].as_f64().filter(|x| *x > 1.);
     let prefer = p.get("stream").filter(|s| !s.is_null()).cloned();
-    send(&o.id, "stop", None);
+    // in a watch party there: the party comes with you
+    let party = p["party"].as_str().unwrap_or("").to_string();
+    send_keep(&o.id, "stop", None, !party.is_empty());
     OTHERS.lock().retain(|x| x.id != o.id);
+    let host = p["partyHost"].as_str().unwrap_or("").to_string();
+    if party == "guest" && !host.is_empty() {
+        // on someone's couch: carry on following them (their film, their moment)
+        let name = p["partyName"].as_str().unwrap_or("them").to_string();
+        crate::together::get(cx).update(cx, |t, cx| t.carry_on_following(host, name, cx));
+        return;
+    }
     playback::quick_play_go(meta, vid, pos, prefer, cx);
+    if party == "host" {
+        // (hosting here as me: the couch is keyed by my own id)
+        let t = crate::together::get(cx);
+        cx.spawn(async move |cx| {
+            let me = crate::api::call::<serde_json::Value>("discord_me", json!({})).await.ok().and_then(|v| v["id"].as_str().map(|s| s.to_string()));
+            let Some(me) = me else { return };
+            let _ = t.update(cx, |t, cx| {
+                t.start_hosting(me, cx);
+                cx.defer(|cx| crate::Nav::toast("your couch came with you".into(), cx));
+            });
+        })
+        .detach();
+    }
 }
 
 /// Another of your devices that's playing (or paused on) something: (its name, the title, "host"/"guest"/"")

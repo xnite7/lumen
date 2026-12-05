@@ -283,6 +283,11 @@ struct HomeView: View {
             openSearch()
         }
         .background(Theme.bg.ignoresSafeArea())
+        // the Clips tab's first scenes, fetched while you look around here (it opens on a picture, not black)
+        .task {
+            try? await Task.sleep(for: .seconds(3))
+            if Account.shared.pro { await ClipsFeedView.Kept.warm() }
+        }
         // (the tab bar steps away while you search)
         .onChange(of: floating) { _, f in Router.shared.hush = f }
         .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)

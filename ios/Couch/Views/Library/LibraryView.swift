@@ -9,9 +9,9 @@ struct LibraryView: View {
     @State private var friends = Friends.shared
     @State private var account = Account.shared
     @State private var people: [CrewPerson] = []
-    @State private var said: [Said] = []
-    @State private var past: [PastParty] = []
-    @State private var shared: [SharedList] = []
+    @State private var said: [Said] = Remembered.get("said") ?? []
+    @State private var past: [PastParty] = Remembered.get("past") ?? []
+    @State private var shared: [SharedList] = Remembered.get("shared") ?? []
 
     var body: some View {
         ScrollView {
@@ -109,8 +109,11 @@ struct LibraryView: View {
             await crew.refresh()
             await friends.refresh()
             if account.crew { let p = await crew.people(); if !p.isEmpty || people.isEmpty { withAnimation(.snappy) { people = p } } }
-            said = await crew.said()
-            past = await crew.past()
+            // (what showed last time is on screen already: this only changes what's changed, in place)
+            let s = await crew.said(), pp = await crew.past()
+            withAnimation(.snappy) { said = s; past = pp }
+            Remembered.set("said", Array(s.prefix(20)))
+            Remembered.set("past", pp)
             // public lists: the crew's and your friends' (a dozen people at most)
             let who = Array(Set(people.map(\.id) + friends.friends.map(\.id))).prefix(12)
             var all: [SharedList] = []
@@ -118,7 +121,9 @@ struct LibraryView: View {
                 for id in who { g.addTask { await ListShare.of(id) } }
                 for await l in g { all += l }
             }
-            shared = all.sorted { $0.name < $1.name }
+            let sorted = all.sorted { $0.name < $1.name }
+            withAnimation(.snappy) { shared = sorted }
+            Remembered.set("shared", sorted)
         }
         .refreshable {
             await crew.refresh(force: true)

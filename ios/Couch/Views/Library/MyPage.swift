@@ -11,7 +11,8 @@ struct MyPage: View {
     @State private var clipbook = Clipbook.shared
     @State private var naming = false
     @State private var wrapped = false
-    @State private var banner: URL?
+    /// (last time's, from the first frame: the page doesn't drop down when it arrives)
+    @State private var banner: URL? = UserDefaults.standard.url(forKey: "me.banner")
     /// Wrapped is for the end of the year: December (and the first week after), once there's a year to tell
     private var wrappedOut: Bool {
         let c = Calendar.current.dateComponents([.month, .day], from: .now)
@@ -219,9 +220,11 @@ struct MyPage: View {
             await Crew.shared.publishList(fan: top.key)
         }
         .task(id: account.discord?.id ?? "") {
-            guard let d = account.discord else { banner = nil; return }
-            let url = await Crew.shared.page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar))?.bannerURL
-            withAnimation(.easeInOut(duration: 0.3)) { banner = url }
+            guard let d = account.discord else { banner = nil; UserDefaults.standard.removeObject(forKey: "me.banner"); return }
+            guard let page = await Crew.shared.page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar)) else { return }
+            let url = page.bannerURL
+            if url != banner { withAnimation(.easeInOut(duration: 0.3)) { banner = url } }
+            UserDefaults.standard.set(url, forKey: "me.banner")
         }
         .sheet(isPresented: $naming) { NameSheet().task { await friends.refresh(force: true) } }
         .fullScreenCover(isPresented: $wrapped) { WrappedView() }

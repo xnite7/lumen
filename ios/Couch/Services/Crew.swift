@@ -236,7 +236,7 @@ final class ComingUp {
 }
 
 /// Someone in the crew, and their page.
-struct CrewPerson: Identifiable, Hashable {
+struct CrewPerson: Identifiable, Hashable, Codable {
     var id: String
     var name: String
     var avatar: String?
@@ -296,7 +296,7 @@ struct Badge: Identifiable, Hashable {
 }
 
 /// A get-together that happened: what was watched, and who was there.
-struct PastParty: Identifiable, Hashable {
+struct PastParty: Identifiable, Hashable, Codable {
     let id: String
     let at: Date
     let title: MetaPreview
@@ -515,7 +515,7 @@ enum TogetherTaste {
 }
 
 /// Something someone said about a title: a score, a few words, or both.
-struct Said: Identifiable, Hashable {
+struct Said: Identifiable, Hashable, Codable {
     var id: String
     var who: String
     var name: String
@@ -559,5 +559,18 @@ extension Crew {
         let me = [Account.shared.discord?.id, Account.shared.personId].compactMap { $0 }
         var seen = Set<String>()
         return all.filter { !me.contains($0.who) && seen.insert($0.id).inserted }.sorted { $0.at > $1.at }
+    }
+}
+
+/// What a page showed last time (kept on the phone), so it opens with it rather than filling in a beat later.
+enum Remembered {
+    private static func file(_ key: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("seen-\(key).json")
+    }
+    static func get<T: Decodable>(_ key: String, as: T.Type = T.self) -> T? {
+        (try? Data(contentsOf: file(key))).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+    static func set<T: Encodable>(_ key: String, _ v: T) {
+        if let d = try? JSONEncoder().encode(v) { try? d.write(to: file(key), options: .atomic) }
     }
 }

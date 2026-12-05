@@ -292,9 +292,10 @@ final class Playback {
 
     /// Another of your devices took over: let go of everything here at once (the player, the Lock Screen,
     /// the party), whether the app is open or not, and say where it went.
-    func letGo(to name: String?) {
+    func letGo(to name: String?, keep: Bool = false) {
         guard isOpen else { return }
-        if Together.shared.following != nil { Together.shared.leave() }
+        // carried on elsewhere: the party goes with it. Something else started there: you're off the couch (yours ends)
+        if keep { Together.shared.handOff() } else if Together.shared.following != nil { Together.shared.leave() }
         control("stop")
         if let name, UIApplication.shared.applicationState == .active { HUD.show("tv", "Carrying on on \(name)") }
     }

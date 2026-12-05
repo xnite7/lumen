@@ -6,7 +6,7 @@ import SwiftUI
 
 struct SharedListRef: Identifiable { let id: String }
 
-struct SharedList: Identifiable, Hashable {
+struct SharedList: Identifiable, Hashable, Codable {
     var id: String
     var name: String
     var owner: String
