@@ -137,7 +137,11 @@ jobs:
           PID=$!
           sleep 12
           if kill -0 $PID 2>/dev/null; then
-            echo "couch is still running after 12s"; kill $PID || true
+            echo "couch is still running after 12s"
+            # what it looks like (text and all), for checking from afar
+            screencapture -x launch.png 2>/dev/null || echo "no screenshot"
+            echo "COUCH-LOG-BEGIN"; head -c 4000 open.log; echo "COUCH-LOG-END"
+            kill $PID || true
           else
             wait $PID; CODE=$?
             echo "COUCH-OPEN-BEGIN"; echo "exit code $CODE"; head -c 9000 open.log
@@ -147,6 +151,14 @@ jobs:
             echo "COUCH-OPEN-END"
             echo "::error::couch quit on launch (exit $CODE)"; exit 1
           fi
+      - name: Launch picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: couch-mac-launch
+          path: launch.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: DMG and zip
         run: |
           set -e

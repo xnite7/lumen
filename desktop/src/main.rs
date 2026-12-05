@@ -1555,7 +1555,7 @@ impl Render for Root {
             .when(!playing, |d| d.child(ui::video::paint_bg(theme::bg().into())))
             // the artwork you're on, glowing behind the page
             .when(!playing && self.route != Route::SignIn, |d| d.child(ui::ambient::layer(window)))
-            .font_family(theme::FONT)
+            .font_family(theme::font())
             .text_color(theme::text())
             .child(page)
             .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on, |d| d.child(gpui::deferred(self.nav_bar(cx)).with_priority(2)))
@@ -1747,7 +1747,13 @@ fn main() {
         }
     });
     app.run(move |cx: &mut App| {
-        cx.text_system().add_fonts(assets::fonts()).expect("fonts");
+        // (one font that won't load shouldn't take all the others with it)
+        if cx.text_system().add_fonts(assets::fonts()).is_err() {
+            for f in assets::fonts() {
+                let _ = cx.text_system().add_fonts(vec![f]);
+            }
+        }
+        theme::choose_font(cx);
         #[cfg(target_os = "macos")]
         macapp::init(cx);
         {
