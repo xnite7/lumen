@@ -402,7 +402,7 @@ type Member = {
 /** "can I join your couch?" */
 type Ask = { id: string; from: string; fromName: string; fromAvatar?: string; to: string; at: number; status: "pending" | "accepted" | "declined" | "ended"; metaId?: string; title?: string };
 /** a host's playback, followed by the guests they let in */
-type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; du?: number };
+type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string } };
 /** a guest steering the host's player (only when the host shares control) */
 type Cmd = { from: string; name: string; action: "pause" | "play" | "seek"; pos?: number; at: number };
 type React = { n: number; who: string; name: string; avatar?: string; emoji: string; text?: string; at: number };
@@ -972,11 +972,13 @@ type Dev = {
   playing: any;
   at: number;
   /** what another of your devices asked it to do, waiting for it to collect */
-  cmds: { cmd: string; pos?: number; from?: string; at: number }[];
+  cmds: { cmd: string; pos?: number; from?: string; at: number; name?: string; /** stopped to carry on elsewhere: a watch party moves, it doesn't end */ keep?: boolean }[];
 };
 
 export class Crew {
   members = new Map<string, Member>();
+  /** each person's one place of watching: the device that started playing most recently (its own clock, ms) */
+  leads = new Map<string, { id: string; since: number; name: string }>();
   /** each person's devices, by person then device id (in memory, like presence) */
   devices = new Map<string, Map<string, Dev>>();
   /** Live Activity push tokens per person (kept in storage as live:<id>) */
@@ -1256,6 +1258,13 @@ export class Crew {
       s.guests.set(server, who.id);
       this.pushRoom(hostId, server);
       this.roster(hostId);
+      // (joining after the host put their own subtitles on: offered them too)
+      const r0 = this.rooms.get(hostId);
+      if (r0?.subs && r0.subs.v === r0.videoId) {
+        try {
+          server.send(JSON.stringify({ k: "subs", n: r0.subs.n, v: r0.subs.v, name: r0.subs.name, from: this.members.get(hostId)?.name ?? "the host" }));
+        } catch {}
+      }
     }
     let voiceAt = 0, voiceN = 0;
     server.addEventListener("message", (ev: MessageEvent) => {
@@ -1902,6 +1911,24 @@ export class Crew {
       r.cmds = [];
       return json({ guests: r.guests.map((g) => this.members.get(g)?.name ?? "someone"), cmds });
     }
+    // the host's own subtitle file: kept with the room (for this episode) and offered to every guest
+    if (req.method === "PUT" && p === "/v1/room/subs") {
+      const r = this.rooms.get(who.id);
+      if (!r) return json({ error: "no room" }, 404);
+      const text = typeof b?.text === "string" ? b.text : "";
+      if (!text.trim() || text.length > 600_000) return json({ error: text ? "that file's too big to share" : "empty file" }, 400);
+      const name = (str(b?.name, 80) ?? "subtitles").replace(/[\r\n]/g, " ");
+      r.subs = { n: (r.subs?.n ?? 0) + 1, v: r.videoId, name, text };
+      this.toGuests(who.id, { k: "subs", n: r.subs.n, v: r.subs.v, name, from: who.name });
+      return json({ ok: true, n: r.subs.n });
+    }
+    m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/subs$/);
+    if (m && req.method === "GET") {
+      const r = this.rooms.get(m[1]);
+      if (!r || !(r.host === who.id || r.guests.includes(who.id))) return json({ error: "not in this room" }, 403);
+      if (!r.subs || r.subs.v !== r.videoId) return json({ error: "no subtitles" }, 404);
+      return json({ n: r.subs.n, name: r.subs.name, text: r.subs.text });
+    }
     // a guest steering, when the host lets everyone control
     m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/cmd$/);
     if (m && req.method === "POST") {
@@ -2127,6 +2154,17 @@ export class Crew {
         if (raw.length <= 6000) stream = pl.stream;
       }
       const prev = mine.get(id);
+      // when this device's playing began (by its own clock): the newest start is the one place you're watching
+      const sameVideo = (a: any, b: any) => !!a && !!b && (a.videoId ?? a.metaId) === (b.videoId ?? b.metaId);
+      let since = Number(pl?.since);
+      if (!Number.isFinite(since) || since <= 0) since = prev?.playing && sameVideo(prev.playing, pl) ? prev.playing.since ?? Date.now() : Date.now();
+      const lead = this.leads.get(who.id);
+      const leadDev = lead ? mine.get(lead.id) : undefined;
+      const leadLive = !!lead && lead.id !== id && !!leadDev?.playing && Date.now() - leadDev.at < 60_000;
+      // older than what's playing elsewhere (a phone waking up still holding the film you left it on): told to stop, now,
+      // and not shown to your other devices as playing
+      let outdone: { cmd: string; from: string; at: number; name?: string } | null = null;
+      if (pl && leadLive && since < lead!.since) outdone = { cmd: "stop", from: lead!.id, name: lead!.name, at: Date.now() };
       const d: Dev = {
         id,
         name: str(b.name, 60) ?? "couch",
@@ -2144,10 +2182,16 @@ export class Crew {
           duration: num(pl.duration),
           paused: !!pl.paused,
           stream,
+          since,
+          party: str(pl.party, 10),
+          partyHost: str(pl.partyHost, 64),
+          partyName: str(pl.partyName, 80),
         },
         at: Date.now(),
         cmds: [],
       };
+      if (outdone) d.playing = null;
+      else if (d.playing && (!lead || lead.id !== id || lead.since !== since)) this.leads.set(who.id, { id, since, name: d.name });
       const cmds = prev?.cmds ?? [];
       mine.set(id, d);
       // one place at a time: something starting here stops what your other devices play
@@ -2156,7 +2200,7 @@ export class Crew {
         for (const [k, v] of mine) {
           if (k === id || !v.playing || Date.now() - v.at > 60_000) continue;
           // (the same film on both for a moment is a hand-over, which stops the old one itself)
-          if (!v.cmds.some((c) => c.cmd === "stop" && Date.now() - c.at < 10_000)) v.cmds.push({ cmd: "stop", from: id, at: Date.now() });
+          if (!v.cmds.some((c) => c.cmd === "stop" && Date.now() - c.at < 10_000)) v.cmds.push({ cmd: "stop", from: id, name: d.name, at: Date.now() });
         }
       }
       await this.livePlaying(who.id, id, d.name, d.kind, prev?.playing, d.playing).catch(() => {});
@@ -2164,7 +2208,11 @@ export class Crew {
       for (const [k, v] of mine) if (Date.now() - v.at > 60_000) mine.delete(k);
       const devices = [...mine.values()].map((v) => ({ id: v.id, name: v.name, kind: v.kind, playing: v.playing, at: v.at, me: v.id === id }));
       // (lib: the library's change count, so a device knows at once there's something to fetch)
-      return json({ devices, cmds: cmds.filter((c) => Date.now() - c.at < 30_000), lib: (await this.libIndex(who.id)).seq });
+      // (a stop is kept until it's collected, however long that takes: a phone asleep for an hour still hears it.
+      // everything else goes stale in half a minute)
+      const due = cmds.filter((c) => c.cmd === "stop" || Date.now() - c.at < 30_000);
+      if (outdone && !due.some((c) => c.cmd === "stop")) due.push(outdone);
+      return json({ devices, cmds: due, lib: (await this.libIndex(who.id)).seq });
     }
     // where sources are handed out: a channel on the Discord server, for the people who are in it
     if (req.method === "GET" && url.pathname === "/v1/me/sources-channel") {
@@ -2273,7 +2321,10 @@ export class Crew {
       if (!cmd || !["pause", "play", "seek", "stop", "next"].includes(cmd)) return json({ error: "bad command" }, 400);
       const d = this.devices.get(who.id)?.get(dc[1]);
       if (!d) return json({ error: "that device isn't online" }, 404);
-      d.cmds.push({ cmd, pos: typeof b.pos === "number" ? b.pos : undefined, from: str(b.from, 64), at: Date.now() });
+      const from = str(b.from, 64);
+      // (a stop that's a hand-over replaces any plain stop still waiting, so the party isn't ended by the other)
+      if (cmd === "stop" && b.keep) d.cmds = d.cmds.filter((c) => c.cmd !== "stop");
+      d.cmds.push({ cmd, pos: typeof b.pos === "number" ? b.pos : undefined, from, name: from ? this.devices.get(who.id)?.get(from)?.name : undefined, keep: cmd === "stop" && !!b.keep, at: Date.now() });
       if (d.cmds.length > 20) d.cmds.splice(0, d.cmds.length - 20);
       return json({ ok: true });
     }
