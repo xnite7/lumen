@@ -496,6 +496,8 @@ final class Together {
             if let n = following?.name { over("\(n) took the couch back") }
         case "hostleft":
             if let n = following?.name { over("\(n) stopped watching") }
+        case "subs":
+            offerSubs(d)
         default:
             break
         }
@@ -623,6 +625,50 @@ final class Together {
     // MARK: leaving
 
     /// it ended on their side: what's playing here carries on, on its own
+    // MARK: the host's own subtitles
+
+    /// Hosting: your own subtitle file goes to the couch, and each guest is asked whether they want it. (nil: done; else what went wrong)
+    func shareSubs(name: String, text: String) async -> String? {
+        guard hosting else { return nil }
+        let r = await call("PUT", "/v1/room/subs", ["name": name, "text": text])
+        return r.ok ? nil : (r.v["error"] as? String ?? "couldn't share them")
+    }
+
+    private var subsAsked: Set<String> = []
+
+    /// The host put on their own subtitles: "use them too?" (once each), and if so, they're fetched and switched on here.
+    private func offerSubs(_ d: [String: Any]) {
+        guard let host = following?.host, let n = (d["n"] as? NSNumber)?.intValue else { return }
+        let key = "\(host)#\(n)"
+        guard subsAsked.insert(key).inserted else { return }
+        let who = (d["from"] as? String) ?? following?.name ?? "The host"
+        let name = (d["name"] as? String) ?? "subtitles"
+        guard let top = Playback.top() else { return }
+        let a = UIAlertController(title: "\(who) put on their own subtitles", message: "“\(name)”. Use them too?", preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "No thanks", style: .cancel))
+        let yes = UIAlertAction(title: "Use them", style: .default) { [weak self] _ in
+            Task { @MainActor in await self?.takeSubs(host: host, name: name) }
+        }
+        a.addAction(yes)
+        a.preferredAction = yes
+        top.present(a, animated: true)
+    }
+
+    private func takeSubs(host: String, name: String) async {
+        let r = await call("GET", "/v1/room/\(host)/subs")
+        guard r.ok, let text = r.v["text"] as? String else {
+            HUD.show("exclamationmark.triangle", (r.v["error"] as? String) ?? "couldn't get them")
+            return
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let safe = name.replacingOccurrences(of: "/", with: "-")
+        let file = dir.appendingPathComponent(UUID().uuidString + "-" + (safe.contains(".") ? safe : safe + ".srt"))
+        guard (try? text.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+        let shown = (safe as NSString).deletingPathExtension
+        NotificationCenter.default.post(name: .init("couch.player.addsub"), object: nil, userInfo: ["path": file.path, "name": shown])
+    }
+
     private func over(_ why: String) {
         stop(tell: false)
         if Playback.shared.isOpen { Playback.shared.control("note", value: why) } else { HUD.show("sofa", why) }

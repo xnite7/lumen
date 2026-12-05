@@ -32,6 +32,8 @@ private enum Note {
     static let episode = Notification.Name("couch.player.episode")
     static let next = Notification.Name("couch.player.next")
     static let load = Notification.Name("couch.player.load")
+    /// { path, name }: a subtitle file to add and switch on (the host's, on a watch party)
+    static let addSub = Notification.Name("couch.player.addsub")
     static let control = Notification.Name("couch.player.control")
     /// { id, type }: a title picked from "watch next" at the credits
     static let pick = Notification.Name("couch.player.pick")
@@ -200,6 +202,7 @@ final class CouchMPVPlayer: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(loadNew(_:)), name: Note.load, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(addSubNote(_:)), name: Note.addSub, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(control(_:)), name: Note.control, object: nil)
         Self.current = self
         buildCouch()
@@ -1205,6 +1208,16 @@ final class CouchMPVPlayer: UIViewController {
         command(["sub-add", to.path, "select", String(name.prefix(40))])
         haptic(.light)
         note("Subtitles added")
+        // hosting: your guests are asked if they want them too
+        if Together.shared.hosting, let data = try? Data(contentsOf: to) {
+            let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252) ?? ""
+            if !text.isEmpty {
+                let file = url.lastPathComponent
+                Task { @MainActor in
+                    if let err = await Together.shared.shareSubs(name: file, text: text) { self.note(err) } else { self.note("Offered to your guests") }
+                }
+            }
+        }
         // (the panel's list, with the new one on)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self else { return }
@@ -1212,6 +1225,13 @@ final class CouchMPVPlayer: UIViewController {
         }
     }
     private let subPicker = SubPicker()
+
+    @objc private func addSubNote(_ n: Notification) {
+        guard let path = n.userInfo?["path"] as? String else { return }
+        let name = (n.userInfo?["name"] as? String) ?? "Subtitles"
+        command(["sub-add", path, "select", String(name.prefix(40))])
+        note("Subtitles on")
+    }
 
     @objc private func tracksTapped() {
         let all = tracks()

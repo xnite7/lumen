@@ -1299,6 +1299,23 @@ impl PlayerView {
                                             }
                                             pb.read(cx).cmd("sub-add", serde_json::json!({ "url": path.to_string_lossy() }));
                                             crate::Nav::toast("subtitles added".into(), cx);
+                                            // hosting: your guests are asked if they want them too
+                                            if crate::together::get(cx).read(cx).hosting.is_some() {
+                                                let bytes = std::fs::read(&path).unwrap_or_default();
+                                                let text = String::from_utf8(bytes.clone()).unwrap_or_else(|_| bytes.iter().map(|&b| b as char).collect());
+                                                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "subtitles".into());
+                                                if !text.trim().is_empty() {
+                                                    cx.spawn(async move |cx| {
+                                                        let r = crate::api::call::<serde_json::Value>("crew_room_subs_put", serde_json::json!({ "name": name, "text": text })).await;
+                                                        let msg = match r {
+                                                            Ok(_) => "offered to your guests".to_string(),
+                                                            Err(e) => e,
+                                                        };
+                                                        let _ = cx.update(|cx| crate::Nav::toast(msg, cx));
+                                                    })
+                                                    .detach();
+                                                }
+                                            }
                                         });
                                     })
                                     .detach();

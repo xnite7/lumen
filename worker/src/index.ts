@@ -402,7 +402,7 @@ type Member = {
 /** "can I join your couch?" */
 type Ask = { id: string; from: string; fromName: string; fromAvatar?: string; to: string; at: number; status: "pending" | "accepted" | "declined" | "ended"; metaId?: string; title?: string };
 /** a host's playback, followed by the guests they let in */
-type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; du?: number };
+type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string } };
 /** a guest steering the host's player (only when the host shares control) */
 type Cmd = { from: string; name: string; action: "pause" | "play" | "seek"; pos?: number; at: number };
 type React = { n: number; who: string; name: string; avatar?: string; emoji: string; text?: string; at: number };
@@ -1258,6 +1258,13 @@ export class Crew {
       s.guests.set(server, who.id);
       this.pushRoom(hostId, server);
       this.roster(hostId);
+      // (joining after the host put their own subtitles on: offered them too)
+      const r0 = this.rooms.get(hostId);
+      if (r0?.subs && r0.subs.v === r0.videoId) {
+        try {
+          server.send(JSON.stringify({ k: "subs", n: r0.subs.n, v: r0.subs.v, name: r0.subs.name, from: this.members.get(hostId)?.name ?? "the host" }));
+        } catch {}
+      }
     }
     let voiceAt = 0, voiceN = 0;
     server.addEventListener("message", (ev: MessageEvent) => {
@@ -1903,6 +1910,24 @@ export class Crew {
       const cmds = r.cmds ?? [];
       r.cmds = [];
       return json({ guests: r.guests.map((g) => this.members.get(g)?.name ?? "someone"), cmds });
+    }
+    // the host's own subtitle file: kept with the room (for this episode) and offered to every guest
+    if (req.method === "PUT" && p === "/v1/room/subs") {
+      const r = this.rooms.get(who.id);
+      if (!r) return json({ error: "no room" }, 404);
+      const text = typeof b?.text === "string" ? b.text : "";
+      if (!text.trim() || text.length > 600_000) return json({ error: text ? "that file's too big to share" : "empty file" }, 400);
+      const name = (str(b?.name, 80) ?? "subtitles").replace(/[\r\n]/g, " ");
+      r.subs = { n: (r.subs?.n ?? 0) + 1, v: r.videoId, name, text };
+      this.toGuests(who.id, { k: "subs", n: r.subs.n, v: r.subs.v, name, from: who.name });
+      return json({ ok: true, n: r.subs.n });
+    }
+    m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/subs$/);
+    if (m && req.method === "GET") {
+      const r = this.rooms.get(m[1]);
+      if (!r || !(r.host === who.id || r.guests.includes(who.id))) return json({ error: "not in this room" }, 403);
+      if (!r.subs || r.subs.v !== r.videoId) return json({ error: "no subtitles" }, 404);
+      return json({ n: r.subs.n, name: r.subs.name, text: r.subs.text });
     }
     // a guest steering, when the host lets everyone control
     m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/cmd$/);

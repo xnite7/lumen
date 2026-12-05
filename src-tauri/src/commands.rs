@@ -1170,6 +1170,14 @@ pub async fn crew_answer(s: S<'_>, id: String, accept: bool) -> AppResult<Value>
     crate::crew::answer(&s.core, &id, accept).await
 }
 #[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn crew_room_subs_put(s: S<'_>, name: String, text: String) -> AppResult<Value> {
+    crate::crew::room_subs_put(&s.core, &name, &text).await
+}
+#[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn crew_room_subs_get(s: S<'_>, host: String) -> AppResult<Value> {
+    crate::crew::room_subs_get(&s.core, &host).await
+}
+#[cfg_attr(feature = "tauri-app", tauri::command)]
 pub async fn crew_room(s: S<'_>, host: String) -> AppResult<Value> {
     crate::crew::room(&s.core, &host).await
 }

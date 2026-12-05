@@ -624,6 +624,16 @@ pub fn host_live(on: bool) {
 }
 static HOST_LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Hosting: your own subtitle file goes to the couch (each guest is asked if they want it).
+pub async fn room_subs_put(core: &Core, name: &str, text: &str) -> AppResult<Value> {
+    call(core, reqwest::Method::PUT, "/v1/room/subs", Some(json!({ "name": name, "text": text }))).await
+}
+
+/// The host's own subtitle file, on their couch.
+pub async fn room_subs_get(core: &Core, host: &str) -> AppResult<Value> {
+    call(core, reqwest::Method::GET, &format!("/v1/room/{host}/subs"), None).await
+}
+
 pub async fn room(core: &Core, host: &str) -> AppResult<Value> {
     call(core, reqwest::Method::GET, &format!("/v1/room/{host}"), None).await
 }

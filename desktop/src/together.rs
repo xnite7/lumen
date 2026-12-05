@@ -745,6 +745,12 @@ impl Together {
                     let _ = this.update(cx, |t, cx| t.host_gone(cx));
                     break;
                 }
+                if d["k"] == "subs" {
+                    // the host put on their own subtitles: "use them too?"
+                    let host = host.clone();
+                    let _ = cx.update(|cx| offer_subs(host, &d, cx));
+                    continue;
+                }
                 if d["k"] != "s" {
                     continue;
                 }
@@ -1092,4 +1098,47 @@ impl Together {
         }
         cx.notify();
     }
+}
+
+/// The host put on their own subtitle file: ask once whether to use it here too, and if so fetch it and switch it on.
+fn offer_subs(host: String, d: &Value, cx: &mut App) {
+    static ASKED: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+    let key = format!("{host}#{}", d["n"].as_i64().unwrap_or(0));
+    {
+        let mut a = ASKED.lock();
+        if a.contains(&key) {
+            return;
+        }
+        a.push(key);
+    }
+    let who = d["from"].as_str().unwrap_or("The host").to_string();
+    let name = d["name"].as_str().unwrap_or("subtitles").to_string();
+    let Some(win) = cx.active_window() else { return };
+    let title = format!("{who} put on their own subtitles");
+    let words = format!("\u{201c}{name}\u{201d}. Use them too?");
+    let Ok(rx) = win.update(cx, |_, window, cx| window.prompt(gpui::PromptLevel::Info, &title, Some(&words), &["Use them", "No thanks"], cx)) else { return };
+    cx.spawn(async move |cx| {
+        if !matches!(rx.await, Ok(0)) {
+            return;
+        }
+        let got = api::call::<Value>("crew_room_subs_get", json!({ "host": host })).await;
+        let text = match &got {
+            Ok(v) => v["text"].as_str().unwrap_or("").to_string(),
+            Err(_) => String::new(),
+        };
+        if text.is_empty() {
+            let _ = cx.update(|cx| Nav::toast("couldn't get their subtitles".into(), cx));
+            return;
+        }
+        let safe: String = name.chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).collect();
+        let file = std::env::temp_dir().join(format!("couch-subs-{}-{}", std::process::id(), if safe.contains('.') { safe } else { format!("{safe}.srt") }));
+        if std::fs::write(&file, text).is_err() {
+            return;
+        }
+        let _ = cx.update(|cx| {
+            playback::get(cx).read(cx).cmd("sub-add", json!({ "url": file.to_string_lossy() }));
+            Nav::toast("subtitles on".into(), cx);
+        });
+    })
+    .detach();
 }

@@ -511,6 +511,15 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
             let accept: bool = arg(&a, "accept")?;
             out(commands::crew_answer(st, id, accept).await.map_err(|e| e.to_string())?)
         }
+        "crew_room_subs_put" => {
+            let name: String = arg(&a, "name")?;
+            let text: String = arg(&a, "text")?;
+            out(commands::crew_room_subs_put(st, name, text).await.map_err(|e| e.to_string())?)
+        }
+        "crew_room_subs_get" => {
+            let host: String = arg(&a, "host")?;
+            out(commands::crew_room_subs_get(st, host).await.map_err(|e| e.to_string())?)
+        }
         "crew_room" => {
             let host: String = arg(&a, "host")?;
             out(commands::crew_room(st, host).await.map_err(|e| e.to_string())?)
