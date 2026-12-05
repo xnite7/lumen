@@ -653,7 +653,7 @@ impl Root {
                             .into_any_element(),
                     }),
             )
-            .child(window_controls())
+            .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
     }
 }
 
@@ -1199,7 +1199,7 @@ impl Root {
             .justify_center()
             .gap(px(14.))
             .child(div().absolute().top_0().left_0().w_full().h(px(40.)).window_control_area(WindowControlArea::Drag))
-            .child(window_controls())
+            .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
             .child(img("brand/nav-mark.png").w(px(120.)).h(px(68.)).object_fit(gpui::ObjectFit::Contain).opacity(0.6))
             .child(div().text_size(px(30.)).font_weight(FontWeight::BLACK).child("you're off the couch"))
             .child(div().max_w(px(460.)).text_center().text_size(px(15.)).line_height(px(22.)).text_color(theme::label2()).child("couch is for the midnite crew. join the server (or get the couch role back), then check again."))
@@ -1560,12 +1560,12 @@ impl Render for Root {
             .child(page)
             .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on, |d| d.child(gpui::deferred(self.nav_bar(cx)).with_priority(2)))
             .when(tv_on && !playing && self.route != Route::SignIn, |d| d.child(gpui::deferred(self.tv.clone()).with_priority(2)))
-            .when(self.route == Route::SignIn, |d| d.child(window_controls()))
+            .when(self.route == Route::SignIn, |d| d.when(!cfg!(target_os = "macos"), |d| d.child(window_controls())))
             .children(fps.map(|n| div().absolute().bottom(px(12.)).left(px(12.)).px(px(10.)).py(px(4.)).rounded(px(8.)).bg(theme::black(0.7)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if n >= 130 { gpui::rgb(0x7ee08a) } else if n >= 90 { gpui::rgb(0xf4c76a) } else { gpui::rgb(0xff6b6b) }).child(format!("{n} fps"))))
             // while playing: a strip along the top moves the window (it never pauses the film)
             .when(playing && !pip::is_on(), |d| d.child(div().absolute().top_0().left_0().right(px(150.)).h(px(24.)).window_control_area(WindowControlArea::Drag)))
             // full screen with the controls tucked away: nothing but the film
-            .when(playing && !pip::is_on() && !(window.is_fullscreen() && self.player.read(cx).chrome_hidden()), |d| d.child(window_controls()))
+            .when(playing && !pip::is_on() && !(window.is_fullscreen() && self.player.read(cx).chrome_hidden()), |d| d.when(!cfg!(target_os = "macos"), |d| d.child(window_controls())))
             .child(self.together_cards(window, cx))
             .when(!playing && self.route != Route::SignIn, |d| d.child(self.planner.clone()).child(self.invite.clone()))
             .when(self.finale.read(cx).open, |d| d.child(gpui::deferred(self.finale.clone()).with_priority(3)))
