@@ -1198,18 +1198,23 @@ export class Crew {
     const live = new Set(s.guests.values());
     const now = Date.now();
     const list = r.guests.map((id) => {
-      const m = this.members.get(id);
+      const m = this.face(id);
       return { id, name: m?.name ?? "someone", avatar: m?.avatar, live: live.has(id), remote: !!r.shared || !!r.remote?.includes(id), buf: (r.buf?.[id] ?? 0) > now - 15_000 };
     });
     this.toHost(hostId, { k: "guests", list });
   }
   /** when each live line last said anything (guests ping every few seconds: a silent one has crashed or lost its connection) */
   heard = new Map<WebSocket, number>();
+  /** names and pictures of everyone who's opened a line (guests who aren't on the crew list included) */
+  faces = new Map<string, { name: string; avatar?: string }>();
+  face(id: string) {
+    return this.members.get(id) ?? this.faces.get(id);
+  }
   /** a guest is off the couch: the host hears it, their line closes */
   dropGuest(hostId: string, g: string, kicked: boolean) {
     const r = this.rooms.get(hostId);
     if (!r) return;
-    const name = this.members.get(g)?.name ?? "someone";
+    const name = this.face(g)?.name ?? "someone";
     r.guests = r.guests.filter((x) => x !== g);
     r.remote = (r.remote ?? []).filter((x) => x !== g);
     if (r.buf) delete r.buf[g];
@@ -1227,7 +1232,7 @@ export class Crew {
   }
   /** the host is done: guests hold where they are and choose */
   endRoom(hostId: string) {
-    const name = this.members.get(hostId)?.name ?? "the host";
+    const name = this.face(hostId)?.name ?? "the host";
     this.toGuests(hostId, { k: "hostleft", name });
     const room = this.rooms.get(hostId);
     if (room && room.guests.length) {
@@ -1248,6 +1253,7 @@ export class Crew {
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     server.accept();
+    this.faces.set(who.id, { name: who.name, avatar: who.avatar });
     const s = this.socks.get(hostId) ?? { host: null, guests: new Map<WebSocket, string>() };
     this.socks.set(hostId, s);
     if (isHost) {
@@ -1264,7 +1270,7 @@ export class Crew {
       const r0 = this.rooms.get(hostId);
       if (r0?.subs && r0.subs.v === r0.videoId) {
         try {
-          server.send(JSON.stringify({ k: "subs", n: r0.subs.n, v: r0.subs.v, name: r0.subs.name, from: this.members.get(hostId)?.name ?? "the host" }));
+          server.send(JSON.stringify({ k: "subs", n: r0.subs.n, v: r0.subs.v, name: r0.subs.name, from: this.face(hostId)?.name ?? "the host" }));
         } catch {}
       }
     }
@@ -1927,7 +1933,7 @@ export class Crew {
       // hand the host whatever the guests asked for since last time
       const cmds = r.cmds ?? [];
       r.cmds = [];
-      return json({ guests: r.guests.map((g) => this.members.get(g)?.name ?? "someone"), cmds });
+      return json({ guests: r.guests.map((g) => this.face(g)?.name ?? "someone"), cmds });
     }
     // the host's own subtitle file: kept with the room (for this episode) and offered to every guest
     if (req.method === "PUT" && p === "/v1/room/subs") {

@@ -153,6 +153,8 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
                 open2.store(true, Ordering::Relaxed);
                 let (mut tx, mut rx) = ws.split();
                 let mut ping = tokio::time::interval(Duration::from_secs(5));
+                // (a line can die without closing: nothing back for 20 s, it's dropped and opened again)
+                let mut heard = Instant::now();
                 loop {
                     if stop2.load(Ordering::Relaxed) {
                         let _ = tx.close().await;
@@ -160,6 +162,7 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
                     }
                     tokio::select! {
                         _ = ping.tick() => {
+                            if heard.elapsed() > Duration::from_secs(20) { break; }
                             let c = t0.elapsed().as_secs_f64() * 1000.;
                             if tx.send(tokio_tungstenite::tungstenite::Message::Text(json!({ "k": "ping", "c": c }).to_string().into())).await.is_err() { break; }
                         }
@@ -169,6 +172,7 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
                         }
                         m = rx.next() => {
                             let Some(Ok(m)) = m else { break };
+                            heard = Instant::now();
                             let Ok(text) = m.into_text() else { continue };
                             let Ok(d) = serde_json::from_str::<Value>(&text) else { continue };
                             if d["k"] == "pong" {
