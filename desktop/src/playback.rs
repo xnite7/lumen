@@ -1358,7 +1358,12 @@ pub fn stream_key(s: &Value) -> String {
     match (s["infoHash"].as_str(), s["url"].as_str()) {
         (Some(h), _) => format!("bt:{}:{}", h.to_lowercase(), s["fileIdx"].as_i64().unwrap_or(-1)),
         (None, Some(u)) => format!("url:{u}"),
-        _ => String::new(),
+        // (YouTube and links out have neither: without these, every one of them counted as "the one playing")
+        _ => match (s["ytId"].as_str(), s["externalUrl"].as_str()) {
+            (Some(y), _) => format!("yt:{y}"),
+            (None, Some(u)) => format!("ext:{u}"),
+            _ => String::new(),
+        },
     }
 }
 

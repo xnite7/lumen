@@ -1714,7 +1714,12 @@ impl PlayerView {
                     .map(|(i, s)| {
                         let c = &s["_couch"];
                         let mut bits: Vec<String> = vec![];
-                        bits.push(c["res"].as_str().filter(|r| *r != "Unknown").unwrap_or("?").to_string());
+                        // (no resolution known: say what it is instead of a question mark)
+                        match c["res"].as_str().filter(|r| *r != "Unknown") {
+                            Some(r) => bits.push(r.to_string()),
+                            None if s["ytId"].is_string() => bits.push("YouTube".into()),
+                            None => {}
+                        }
                         if let Some(h) = c["hdr"].as_array().and_then(|h| h.first()).and_then(|h| h.as_str()) {
                             bits.push(h.to_string());
                         }
