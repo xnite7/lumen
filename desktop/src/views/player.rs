@@ -1700,8 +1700,8 @@ impl PlayerView {
                 // (not AIOStreams' 🦆 ones)
                 let cur = p.stream.as_ref().map(playback::stream_key).unwrap_or_default();
                 let duck = |s: &serde_json::Value| {
-                    let text = [&s["name"], &s["title"], &s["description"], &s["_addonName"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ");
-                    text.contains('🦆') || text.to_lowercase().contains("aiostreams")
+                    let text = [&s["name"], &s["title"], &s["description"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ");
+                    text.contains('🦆')
                 };
                 // only hide them when there are others to show
                 let any_plain = p.all.iter().any(|s| !duck(s));
@@ -2528,8 +2528,8 @@ impl Render for PlayerView {
             .all
             .iter()
             .filter(|s| {
-                let text = [&s["name"], &s["title"], &s["description"], &s["_addonName"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ");
-                !(text.contains('🦆') || text.to_lowercase().contains("aiostreams"))
+                let text = [&s["name"], &s["title"], &s["description"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ");
+                !text.contains('🦆')
             })
             .count()
             > 1;
@@ -2907,7 +2907,7 @@ impl Render for PlayerView {
                             // a guest: whose remote it is, instead of the buttons
                             .when(guest, |d| d.child(couch_chip(cx)))
                             // the time, the bar, the time left
-                            .child(div().ml(px(10.)).w(px(64.)).flex_none().flex().justify_end().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::white(0.38)).child(clock(st.pos)))
+                            .child(div().ml(px(10.)).min_w(px(64.)).flex_none().whitespace_nowrap().flex().justify_end().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::white(0.38)).child(clock(st.pos)))
                             .child(
                                 div()
                                     .id("pl-scrub")
@@ -3034,7 +3034,7 @@ impl Render for PlayerView {
                                     })),
                             )
                             )
-                            .child(div().w(px(64.)).flex_none().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::white(0.38)).child(if st.duration > 0. { format!("-{}", clock(st.duration - st.pos)) } else { String::new() }))
+                            .child(div().min_w(px(64.)).flex_none().whitespace_nowrap().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::white(0.38)).child(if st.duration > 0. { format!("-{}", clock(st.duration - st.pos)) } else { String::new() }))
                             .children(next.clone().filter(|_| !narrow2 && !guest).map(|_| {
                                 let pb = self.pb.clone();
                                 let nx = self.next_x.clone();

@@ -156,6 +156,8 @@ final class Sources {
             if case .success(let l) = r { all += l }
         }
         if let u = tag["u"] as? String, let m = all.first(where: { $0.url == u }) { return m }
+        if let f = tag["fn"] as? String, !f.isEmpty,
+           let m = all.first(where: { $0.behaviorHints?.filename?.caseInsensitiveCompare(f) == .orderedSame }) { return m }
         guard let t = tag["t"] as? String, !t.isEmpty else { return nil }
         return all.first { String(($0.title ?? $0.name ?? "").prefix(80)) == t }
     }

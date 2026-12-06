@@ -1578,6 +1578,30 @@ impl Render for Root {
                 d
             })
             .when(mini::is_on(), |d| d.child(gpui::deferred(self.mini_bar(window, cx)).with_priority(2)))
+            // (Windows puts its own ✕ on the picture; on the Mac couch draws one over the picture's top right)
+            .when(mini::is_on() && cfg!(target_os = "macos"), |d| {
+                d.child(gpui::deferred(
+                    div()
+                        .id("mini-x")
+                        .absolute()
+                        .right(px(mini::M + 10.))
+                        .bottom(px(mini::MB + mini::BAR + mini::H - 10. - 32.))
+                        .size(px(32.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme::black(0.55))
+                        .hover(|s| s.bg(theme::black(0.8)))
+                        .cursor_pointer()
+                        .occlude()
+                        .child(ui::icon("close", 15.))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                            playback::get(cx).update(cx, |p, cx| p.close(cx));
+                        }),
+                ).with_priority(3))
+            })
             .children(if playing { None } else { update::card(cx).map(|c| gpui::deferred(c).with_priority(2)) })
             // another of your devices is playing: "playing on …" with play here
             .children(if playing || self.route == Route::SignIn { None } else { devices::bar(cx).map(|b| gpui::deferred(b).with_priority(2)) })

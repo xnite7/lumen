@@ -1203,6 +1203,8 @@ export class Crew {
     });
     this.toHost(hostId, { k: "guests", list });
   }
+  /** when each live line last said anything (guests ping every few seconds: a silent one has crashed or lost its connection) */
+  heard = new Map<WebSocket, number>();
   /** a guest is off the couch: the host hears it, their line closes */
   dropGuest(hostId: string, g: string, kicked: boolean) {
     const r = this.rooms.get(hostId);
@@ -1267,7 +1269,9 @@ export class Crew {
       }
     }
     let voiceAt = 0, voiceN = 0;
+    this.heard.set(server, Date.now());
     server.addEventListener("message", (ev: MessageEvent) => {
+      this.heard.set(server, Date.now());
       let d: any;
       try {
         d = JSON.parse(typeof ev.data === "string" ? ev.data : "");
@@ -1306,6 +1310,19 @@ export class Crew {
       if (isHost && d?.k === "s") {
         const room = this.rooms.get(hostId);
         if (!room) return;
+        // a guest whose app crashed (or lost its connection) never says goodbye: quiet for 25 s, they're shown as gone
+        let dropped = false;
+        for (const [ws] of s.guests) {
+          if (Date.now() - (this.heard.get(ws) ?? 0) > 25_000) {
+            s.guests.delete(ws);
+            this.heard.delete(ws);
+            try {
+              ws.close(4000, "quiet");
+            } catch {}
+            dropped = true;
+          }
+        }
+        if (dropped) this.roster(hostId);
         Object.assign(room, {
           videoId: str(d.v, 200) ?? room.videoId,
           metaId: str(d.m, 100) ?? room.metaId,
@@ -1375,6 +1392,7 @@ export class Crew {
       }
     });
     const gone = () => {
+      this.heard.delete(server);
       if (isHost) {
         if (s.host === server) s.host = null;
       } else {

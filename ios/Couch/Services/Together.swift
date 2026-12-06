@@ -244,6 +244,8 @@ final class Together {
         lastReport = (s.pos, s.paused, video, .now)
         var tag: [String: Any] = ["t": String((pb.stream?.title ?? pb.stream?.name ?? "").prefix(80))]
         if let u = pb.stream?.url, u.count < 480 { tag["u"] = u }
+        // (the file's own name: a guest finds the same file among theirs, whichever source and account it comes through)
+        if let f = pb.stream?.behaviorHints?.filename, !f.isEmpty { tag["fn"] = f }
         let sk = (try? JSONSerialization.data(withJSONObject: tag)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         send(["k": "s", "v": video, "m": m.id, "ty": m.type.rawValue, "ti": m.name, "sk": sk, "p": s.pos, "pa": s.paused,
               "st": s.buffering && !s.paused, "du": s.duration, "sh": false, "lag": rtt / 2 * 1000])

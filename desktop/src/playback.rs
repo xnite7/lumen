@@ -919,7 +919,7 @@ impl Playback {
 
     /// The host's stream among the ones found here (or theirs as it is).
     pub fn host_choice(&self, tag: &Value) -> Option<Value> {
-        self.all.iter().find(|s| same_as_host(s, tag)).cloned().or_else(|| host_stream(tag))
+        self.all.iter().find(|s| same_as_host(s, tag)).cloned().or_else(|| host_stream(tag)).or_else(|| like_host(&self.all, tag).cloned())
     }
 
     /// Is this the stream the host is on?
@@ -1254,9 +1254,13 @@ async fn ranked(kind: String, vid: String, rt: Value, prefer: Option<Value>) -> 
                         let s = order.remove(i);
                         order.insert(0, s);
                     }
-                    // not among mine: the host's stream itself, as they play it
+                    // not among mine: the host's stream itself, as they play it (when it's one anyone can play),
+                    // else the one of mine most like it
                     None => {
                         if let Some(s) = host_stream(h) {
+                            order.insert(0, s);
+                        } else if let Some(i) = like_host(&order, h).and_then(|x| order.iter().position(|s| std::ptr::eq(s, x))) {
+                            let s = order.remove(i);
                             order.insert(0, s);
                         }
                     }
@@ -1384,11 +1388,33 @@ fn mark_bad(s: &Value) {
 /// What the host tells guests about their stream (small: it rides the live line).
 pub fn host_tag(s: &Value) -> Value {
     let title: String = s["title"].as_str().or(s["name"].as_str()).unwrap_or("").chars().take(80).collect();
-    match (s["infoHash"].as_str(), s["url"].as_str()) {
+    let file = s.pointer("/behaviorHints/filename").and_then(|v| v.as_str()).unwrap_or("");
+    let size = s.pointer("/behaviorHints/videoSize").and_then(|v| v.as_f64()).or(s["_couch"]["sizeBytes"].as_f64());
+    let mut t = match (s["infoHash"].as_str(), s["url"].as_str()) {
         (Some(h), _) => json!({ "h": h.to_lowercase(), "f": s["fileIdx"], "a": s["_addonName"], "t": title }),
-        (None, Some(u)) if u.len() < 480 => json!({ "u": u, "a": s["_addonName"], "t": title }),
+        // (a debrid link is the host's own: it plays an error, or nothing, for anyone else. guests find the same file in theirs)
+        (None, Some(u)) if u.len() < 480 && !personal(s, u) => json!({ "u": u, "a": s["_addonName"], "t": title }),
         _ => json!({ "a": s["_addonName"], "t": title }),
+    };
+    if !file.is_empty() {
+        t["fn"] = json!(file);
     }
+    if let Some(z) = size {
+        t["sz"] = json!(z);
+    }
+    if let Some(r) = s["_couch"]["res"].as_str() {
+        t["r"] = json!(r);
+    }
+    t
+}
+
+/// A link that only works for the account that made it (debrid, usenet, AIOStreams' own playback links).
+fn personal(s: &Value, u: &str) -> bool {
+    let u = u.to_lowercase();
+    let text = [&s["name"], &s["title"], &s["description"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ").to_lowercase();
+    s["_couch"]["cached"].as_bool() == Some(true)
+        || ["torbox", "real-debrid", "realdebrid", "alldebrid", "premiumize", "debrid-link", "easydebrid", "offcloud", "/playback/", "/resolve/", "usenet", "nzb"].iter().any(|k| u.contains(k))
+        || ["[tb", "tb+", "[rd", "rd+", "[ad", "ad+", "[pm", "pm+", "torbox", "debrid", "usenet"].iter().any(|k| text.contains(k))
 }
 
 fn same_as_host(s: &Value, h: &Value) -> bool {
@@ -1401,8 +1427,30 @@ fn same_as_host(s: &Value, h: &Value) -> bool {
             return true;
         }
     }
-    // the same release from the same addon (a debrid link differs per account)
+    // the same file, from whichever addon (a debrid link differs per account; the file's name doesn't)
+    if let Some(f) = h["fn"].as_str().filter(|f| !f.is_empty()) {
+        if s.pointer("/behaviorHints/filename").and_then(|v| v.as_str()).map_or(false, |x| x.eq_ignore_ascii_case(f)) {
+            return true;
+        }
+    }
+    // the same release from the same addon
     !h["t"].as_str().unwrap_or("").is_empty() && s["_addonName"] == h["a"] && s["title"].as_str().or(s["name"].as_str()).map(|t| t.chars().take(80).collect::<String>()) == h["t"].as_str().map(String::from)
+}
+
+/// Not the very file: one of mine that's most like it (same resolution, nearest size), to play in its place.
+fn like_host<'a>(all: &'a [Value], h: &Value) -> Option<&'a Value> {
+    let size_of = |s: &Value| s.pointer("/behaviorHints/videoSize").and_then(|v| v.as_f64()).or(s["_couch"]["sizeBytes"].as_f64());
+    let res = h["r"].as_str();
+    let want = h["sz"].as_f64();
+    all.iter()
+        .filter(|s| res.is_none() || s["_couch"]["res"].as_str() == res)
+        .min_by(|a, b| {
+            let d = |s: &Value| match (size_of(s), want) {
+                (Some(x), Some(w)) => (x - w).abs(),
+                _ => f64::MAX,
+            };
+            d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal)
+        })
 }
 
 fn host_stream(h: &Value) -> Option<Value> {
