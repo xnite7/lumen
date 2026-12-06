@@ -75,6 +75,19 @@ export function score(v: Vid, w: Want): number | null {
   // every real word of the title has to be there
   const need = words(w.show);
   if (!need.length || !need.every((x) => t.split(" ").includes(x))) return null;
+  // and the title as a whole, in order (not its words scattered through some other video's name)
+  const name = norm(w.show);
+  if (!` ${t} `.includes(` ${name} `)) return null;
+  // a short or everyday name ("Her", "Up", "Us", "It") is in thousands of titles: then the year has to be there too,
+  // or it's said right next to "full movie"/"film"
+  const plain = name.split(" ").filter((x) => x.length > 1);
+  const common = plain.length <= 1 && name.length <= 6;
+  if (w.movie && common) {
+    const nextTo = new RegExp(`(^|\\b)${name}\\s+(\\(?(19|20)\\d\\d\\)?\\s+)?(full )?(movie|film)\\b`, "i");
+    if (!(w.year && t.includes(w.year)) && !nextTo.test(t)) return null;
+    // and it's what the video is called, not a word in a longer sentence: it starts the title (after any channel tag)
+    if (!new RegExp(`(^|\\b(official|watch|movie|film)\\s+)${name}\\b`).test(t)) return null;
+  }
   const mins = v.secs / 60;
   let s = 0;
   if (w.movie) {
@@ -189,7 +202,7 @@ export async function youtubeSource(url: URL, ctx: ExecutionContext): Promise<Re
   const m = /^\/stream\/(movie|series)\/(tt\d+(?::\d+:\d+)?)\.json$/.exec(decodeURIComponent(path));
   if (!m) return new Response(JSON.stringify({ streams: [] }), { headers: cors });
   const debug = url.searchParams.has("debug");
-  const key = new Request(`https://couch.yt/v1/${m[1]}/${m[2]}`);
+  const key = new Request(`https://couch.yt/v2/${m[1]}/${m[2]}`);
   if (!debug) {
     const hit = await caches.default.match(key);
     if (hit) return new Response(hit.body, { headers: { ...cors, "cache-control": "public, max-age=1800" } });
