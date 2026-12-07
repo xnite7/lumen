@@ -964,7 +964,7 @@ p{color:#9C8A96;margin:18px 24px 0}
 
 /** one of your own devices (couch on a PC, a Mac, an iPhone), Spotify-style */
 /** a phone's Live Activity push tokens: one to start a card, and one per card it has up (by the device the card is about) */
-type Live = { start?: string; /** to start a watch party's countdown */ party?: string; from?: string; started?: number; acts: Record<string, { token: string; video: string; at: number }> };
+type Live = { start?: string; /** to start a watch party's countdown */ party?: string; from?: string; started?: number; /** the last card put up per device (video, when) */ began?: Record<string, { video: string; at: number }>; acts: Record<string, { token: string; video: string; at: number }> };
 type Dev = {
   id: string;
   name: string;
@@ -1126,12 +1126,16 @@ export class Crew {
         if (st === 410 || st === 400) { delete l.acts[id]; changed = true; }
       }
     } else if (l.start && (!prev || (prev.videoId ?? prev.metaId) !== (now.videoId ?? now.metaId) || act)
+      // (never twice for the same film on the same device: the server forgetting `prev` after a
+      // restart, or a card whose token never came back, used to stack up copies on the lock screen)
+      && !(l.began?.[id]?.video === (now.videoId ?? now.metaId ?? "") && Date.now() - (l.began?.[id]?.at ?? 0) < 12 * 3600_000)
       // (the phone's app is open: it puts the card up itself)
       && !(l.from && Date.now() - (this.devices.get(who)?.get(l.from)?.at ?? 0) < 15_000)) {
       // something new is playing there: a card for it (the old one, if any, ends)
       if (act) await livePush(this.env, act.token, { event: "end", "dismissal-date": Math.floor(Date.now() / 1000), "content-state": state(now) });
       delete l.acts[id];
       l.started = Date.now();
+      l.began = { ...(l.began ?? {}), [id]: { video: now.videoId ?? now.metaId ?? "", at: Date.now() } };
       changed = true;
       const st = await livePush(this.env, l.start, {
         event: "start",

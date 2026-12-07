@@ -154,6 +154,8 @@ final class Devices {
     private var remoteState: CouchActivityAttributes.ContentState?
     private var remoteGone: Date?
     private var remoteStarting = false
+    /// (the card that was swapped for one with a picture: once only)
+    private var remoteRedone = ""
     private var tokenTasks: [Task<Void, Never>] = []
 
     /// (for the countdown's own token)
@@ -189,8 +191,20 @@ final class Devices {
         for a in Activity<CouchActivityAttributes>.activities where a.attributes.deviceId != nil { adopt(a) }
     }
 
+    /// Only ever one "playing on" card: every other one ends.
+    private func sweep(keep: Activity<CouchActivityAttributes>?) {
+        for a in Activity<CouchActivityAttributes>.activities where a.attributes.deviceId != nil && a.id != keep?.id {
+            Task { await a.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
     private func adopt(_ a: Activity<CouchActivityAttributes>) {
         guard let dev = a.attributes.deviceId, remote?.id != a.id else { return }
+        // (a second card for what's already up: a repeat, gone at once)
+        if let r = remote, r.attributes.deviceId == dev, (r.attributes.video ?? "") == (a.attributes.video ?? "") {
+            Task { await a.end(nil, dismissalPolicy: .immediate) }
+            return
+        }
         if remote == nil {
             remote = a
             remoteKey = dev + "|" + (a.attributes.video ?? "")
@@ -218,6 +232,7 @@ final class Devices {
             remoteState = nil
             remoteGone = nil
             Task { await a.end(nil, dismissalPolicy: .immediate) }
+            sweep(keep: nil)
             if !dev.isEmpty { live(["device": dev, "ended": true]) }
             return
         }
@@ -226,7 +241,11 @@ final class Devices {
         let state = CouchActivityAttributes.ContentState(paused: d.paused, position: d.pos, duration: d.duration, sampledAt: .now)
         // (paused ten minutes it dims; a running one is stale once its film would be over)
         let stale = d.paused ? Date().addingTimeInterval(600) : Date().addingTimeInterval(max(30, d.duration - d.pos) + 30)
-        if let a = remote, key == remoteKey {
+        // (one the server put up while the app was shut has no picture: open now, so make a proper one)
+        let bare = remote.map { $0.attributes.image == nil } ?? false && UIApplication.shared.applicationState == .active && remoteRedone != key
+        if bare { remoteRedone = key }
+        if let a = remote, key == remoteKey, !bare {
+            sweep(keep: a)
             if let l = remoteState, l.paused == d.paused, abs(l.duration - d.duration) < 2 {
                 let drift = abs((l.position + (l.paused ? 0 : Date().timeIntervalSince(l.sampledAt))) - d.pos)
                 if drift < 4 { return }
@@ -245,8 +264,9 @@ final class Devices {
             defer { self.remoteStarting = false }
             guard self.playingElsewhere?.id == d.id, !Playback.shared.isOpen else { return }
             // one the server already put up for this (the app was shut): keep that one
-            if let have = Activity<CouchActivityAttributes>.activities.first(where: { $0.attributes.deviceId == d.id && ($0.attributes.video ?? "") == (d.videoId ?? d.metaId) }) {
+            if !bare, let have = Activity<CouchActivityAttributes>.activities.first(where: { $0.attributes.deviceId == d.id && ($0.attributes.video ?? "") == (d.videoId ?? d.metaId) }) {
                 self.adopt(have)
+                self.sweep(keep: have)
                 return
             }
             let attrs = CouchActivityAttributes(title: d.title, subtitle: d.episode, tint: tint, image: file, hasNext: false,
@@ -255,6 +275,7 @@ final class Devices {
             self.remote = a
             self.remoteKey = key
             self.remoteState = state
+            self.sweep(keep: a)
             self.adopt(a)
         }
     }

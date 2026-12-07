@@ -49,7 +49,12 @@ fn my_name() -> String {
         }
     }
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).map(|n| {
-        // Windows shouts its names: DESKTOP-M8CE2FE → Desktop-m8ce2fe
+        // (Windows' made-up names, DESKTOP-M8CE2FE / LAPTOP-…, say nothing: just "PC")
+        let up = n.to_uppercase();
+        if up.starts_with("DESKTOP-") || up.starts_with("LAPTOP-") || up.starts_with("WIN-") {
+            return "PC".to_string();
+        }
+        // Windows shouts its names: MYRIG → Myrig
         let low = n.to_lowercase();
         let mut c = low.chars();
         c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
