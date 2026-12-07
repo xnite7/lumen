@@ -43,6 +43,8 @@ pub struct PlayerView {
     view_h: f32,
     shown: bool,
     hover_x: Option<f32>,
+    /// the file's chapters (for this load): where each starts, its name
+    chapters: (u64, Vec<(f64, String)>),
     reactions: Entity<super::reactions::Reactions>,
     /// pointing at "next": show what it is
     next_hover: bool,
@@ -198,7 +200,7 @@ impl PlayerView {
         .detach();
         let reactions = cx.new(super::reactions::Reactions::new);
         cx.observe(&reactions, |_, _, cx| cx.notify()).detach();
-        Self { pb, menu: None, stills: Default::default(), stills_gen: 0, vol_hud: None, last_move: Instant::now(), last_mouse_pos: None, mouse_y: -1., mouse_now: -1., view_h: 0., shown: true, hover_x: None, reactions, next_hover: false, vol_acc: 0., vol_target: None, drag: false, track_w: 1., vol_open: false, click_gen: 0, vol_since: None, vol_pinned: false, next_since: None, scrub_at: std::rc::Rc::new(std::cell::Cell::new((0., 600.))), chrome_on: true, chrome_at: Instant::now(), glow: None, glow_prev: None, glow_at: Instant::now(), pause_on: false, pause_at: Instant::now(), menu_seen: None, menu_at: Instant::now(), tint: None, vol_x: Default::default(), born: Instant::now(), ms: Default::default(), aspect: match couch::state::get().core.settings().playback.aspect.as_str() { "fill" => "fill", "stretch" => "stretch", _ => "fit" }, ep_season: None, signal: None, countdown: None, countdown_off: None, finale_cd: None, finale_off: None, blur_sent: 0., ate_click: false, next_x: Default::default() }
+        Self { pb, menu: None, stills: Default::default(), stills_gen: 0, vol_hud: None, last_move: Instant::now(), last_mouse_pos: None, mouse_y: -1., mouse_now: -1., view_h: 0., shown: true, hover_x: None, reactions, next_hover: false, vol_acc: 0., vol_target: None, drag: false, track_w: 1., vol_open: false, click_gen: 0, vol_since: None, vol_pinned: false, next_since: None, scrub_at: std::rc::Rc::new(std::cell::Cell::new((0., 600.))), chrome_on: true, chrome_at: Instant::now(), glow: None, glow_prev: None, glow_at: Instant::now(), pause_on: false, pause_at: Instant::now(), menu_seen: None, menu_at: Instant::now(), tint: None, vol_x: Default::default(), born: Instant::now(), ms: Default::default(), aspect: match couch::state::get().core.settings().playback.aspect.as_str() { "fill" => "fill", "stretch" => "stretch", _ => "fit" }, ep_season: None, signal: None, countdown: None, countdown_off: None, finale_cd: None, finale_off: None, blur_sent: 0., ate_click: false, next_x: Default::default(), chapters: (0, vec![]) }
     }
 
     /// the controls are tucked away (the film alone on screen)
@@ -2742,6 +2744,31 @@ impl Render for PlayerView {
             _ => frac,
         };
         let fat = dragging || hover.is_some();
+        // the file's chapters, once it's playing (asked once per film / episode)
+        {
+            let g = self.pb.read(cx).load_gen;
+            if st.duration > 0. && self.chapters.0 != g {
+                self.chapters = (g, vec![]);
+                cx.spawn(async move |this, cx| {
+                    crate::timer::after(Duration::from_millis(800)).await;
+                    let v = crate::api::call::<serde_json::Value>("player_cmd", json!({ "cmd": "chapters", "args": {} })).await.unwrap_or_default();
+                    let list: Vec<(f64, String)> = v.as_array().into_iter().flatten().filter_map(|c| Some((c["time"].as_f64()?, c["title"].as_str().unwrap_or("").to_string()))).collect();
+                    let _ = this.update(cx, |p, cx| {
+                        if p.chapters.0 == g {
+                            p.chapters.1 = list;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+        let chapters = if st.duration > 0. && self.chapters.1.len() > 1 { self.chapters.1.clone() } else { vec![] };
+        let chapter_at = |t: f64| -> Option<String> {
+            let i = chapters.iter().rposition(|c| c.0 <= t)?;
+            let name = chapters[i].1.trim();
+            Some(if name.is_empty() || name.parse::<f64>().is_ok() || name.contains(':') && name.chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.') { format!("Chapter {:02}", i + 1) } else { name.to_string() })
+        };
         let segs: Vec<(f32, f32, gpui::Rgba)> = if st.duration > 0. {
             self.pb
                 .read(cx)
@@ -3047,6 +3074,8 @@ impl Render for PlayerView {
                                     // intro / recap / credits / preview, each in its colour (over the fill,
                                     // so you still see them in the part you've watched)
                                     .children(segs.into_iter().map(|(a, w, c)| div().absolute().top_0().h_full().left(px(tw * a)).w(px((tw * w).max(2.))).rounded_full().bg(gpui::Rgba { a: 0.85, ..c })))
+                                    // a small cut where each chapter starts
+                                    .children(chapters.iter().skip(1).filter(|c| c.0 > 0. && c.0 < st.duration).map(|c| div().absolute().top(px(-1.)).bottom(px(-1.)).left(px(tw * (c.0 / st.duration) as f32 - 1.5)).w(px(3.)).bg(gpui::rgb(0x000000))))
                                     .child(
                                         div()
                                             .absolute()
@@ -3063,8 +3092,8 @@ impl Render for PlayerView {
                                         div()
                                             .absolute()
                                             .bottom(px(20.))
-                                            .left(px((x - 104.).clamp(0., (tw - 208.).max(0.))))
-                                            .w(px(208.))
+                                            .left(px((x - 130.).clamp(-20., (tw - 240.).max(0.))))
+                                            .w(px(260.))
                                             .flex()
                                             .flex_col()
                                             .items_center()
@@ -3072,7 +3101,7 @@ impl Render for PlayerView {
                                             .children(still.map(|i| {
                                                 div().p(px(3.)).rounded(px(14.)).bg(gpui::rgba(0x151114e6)).border_1().border_color(theme::white(0.12)).child(img(i).w(px(200.)).h(px(112.)).rounded(px(11.)).object_fit(ObjectFit::Cover))
                                             }))
-                                            .child(glass(div()).px(px(12.)).py(px(4.)).rounded_full().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(clock(t)))
+                                            .child(glass(div()).px(px(12.)).py(px(4.)).rounded_full().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).flex().gap(px(8.)).children(chapter_at(t).map(|c| div().max_w(px(150.)).truncate().text_color(theme::white(0.75)).child(c))).child(clock(t)))
                                     })),
                             )
                             )
