@@ -525,10 +525,20 @@ impl Together {
         let hash = stream["infoHash"].as_str().map(String::from);
         let file = stream.pointer("/behaviorHints/filename").and_then(|v| v.as_str()).map(String::from);
         let first = self.web.is_none();
+        // no key needed: a version of this episode a browser plays as it is (MP4 / H.264 / AAC)
+        let friendly = browser_pick(&playback::get(cx).read(cx).all, &stream);
         cx.spawn(async move |this, cx| {
-            let made = api::call::<Value>("torbox_web_stream", json!({ "hash": hash, "filename": file })).await;
+            let made = match friendly {
+                Some(u) => Ok(json!({ "hls": u })),
+                None => api::call::<Value>("torbox_web_stream", json!({ "hash": hash, "filename": file }))
+                    .await
+                    .map_err(|e| {
+                        let e = e.to_string();
+                        if e.contains("TorBox API key") { "no version of this one plays in a browser. Pick another stream (an MP4 one), or add your TorBox key in settings to make any of them work".to_string() } else { e }
+                    }),
+            };
             let res: Result<String, String> = match made {
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(e),
                 Ok(m) => {
                     let body = json!({ "hls": m["hls"], "v": vid, "title": meta.name, "poster": meta.poster, "background": meta.background, "metaId": meta.id, "type": meta.kind, "pos": pos, "paused": paused });
                     match api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/room/web", "body": body })).await {
@@ -1252,4 +1262,58 @@ fn offer_subs(host: String, d: &Value, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// A stream a browser can play straight (no TorBox key): an MP4, H.264 picture and
+/// AAC sound, best first; the one playing if it already is. None: nothing safe.
+fn browser_pick(all: &[Value], now: &Value) -> Option<String> {
+    let score = |s: &Value| -> i32 {
+        let url = s["url"].as_str().unwrap_or("");
+        if !url.starts_with("https://") {
+            return -100;
+        }
+        let t = format!(
+            "{} {} {} {}",
+            s["name"].as_str().unwrap_or(""),
+            s["title"].as_str().or(s["description"].as_str()).unwrap_or(""),
+            s.pointer("/behaviorHints/filename").and_then(|v| v.as_str()).unwrap_or(""),
+            url
+        )
+        .to_lowercase();
+        let has = |k: &[&str]| k.iter().any(|x| t.contains(x));
+        let mut n = 0;
+        if has(&[".mp4", " mp4"]) {
+            n += 4;
+        }
+        if has(&["x264", "h264", "h.264", "avc"]) {
+            n += 3;
+        }
+        if has(&["aac"]) {
+            n += 3;
+        }
+        if has(&["yts", "yify"]) {
+            n += 4;
+        }
+        if has(&["hevc", "x265", "h265", "h.265", "10bit", "av1", "hdr", "dv ", "dovi"]) {
+            n -= 8;
+        }
+        if has(&["remux", "truehd", "dts", "atmos", ".avi", ".ts"]) {
+            n -= 6;
+        }
+        if has(&["eac3", "ddp", "dd+", "ac3", "dd5"]) && !has(&["aac"]) {
+            n -= 4;
+        }
+        if has(&["1080p"]) {
+            n += 1;
+        }
+        if has(&["2160p", "4k"]) {
+            n -= 2;
+        }
+        n
+    };
+    let here = score(now);
+    if here >= 6 {
+        return now["url"].as_str().map(String::from);
+    }
+    all.iter().map(|s| (score(s), s)).filter(|x| x.0 >= 6).max_by_key(|x| x.0).and_then(|x| x.1["url"].as_str().map(String::from))
 }

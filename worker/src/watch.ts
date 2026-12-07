@@ -119,6 +119,12 @@ export const WATCH_PAGE = `<!doctype html>
     src = url;
     if (hls) { hls.destroy(); hls = null; }
     const u = viaProxy ? "/v1/w/" + code + "/p?u=" + encodeURIComponent(url) : url;
+    // a plain video file (an MP4 the host's couch picked): the browser plays it as it is
+    if (!/m3u8/i.test(url)) {
+      v.src = url;
+      v.addEventListener("error", () => state("off", "this version won't play in a browser: ask the host for another"), { once: true });
+      return;
+    }
     if (window.Hls && Hls.isSupported()) {
       hls = new Hls({ maxBufferLength: 40, backBufferLength: 30 });
       hls.on(Hls.Events.ERROR, (_e, d) => {
