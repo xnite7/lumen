@@ -778,6 +778,44 @@ fn score_color(r: i64) -> gpui::Hsla {
 
 fn feed_card(i: usize, acts: &[&Value]) -> gpui::AnyElement {
     let first = acts[0];
+    // the clip game: not a title, its own card (best score up top), opening Games
+    if first["kind"].as_str() == Some("game") || first["title"]["id"].as_str() == Some("game") {
+        let best = acts.iter().filter_map(|a| a["score"].as_i64()).max().unwrap_or(0);
+        let when = acts.iter().filter_map(|a| a["at"].as_f64()).fold(0f64, f64::max);
+        let when = if when > 0. { ago(when) } else { String::new() };
+        let name = first["title"]["name"].as_str().unwrap_or("Today's five").to_string();
+        let line = if acts.len() == 1 { format!("{} played", first["name"].as_str().unwrap_or("someone")) } else { format!("{} of the crew played", acts.len()) };
+        return div()
+            .id(("feed", i))
+            .flex_none()
+            .relative()
+            .w(px(156.))
+            .h(px(236.))
+            .rounded(px(16.))
+            .overflow_hidden()
+            .cursor_pointer()
+            .bg(gpui::linear_gradient(160., gpui::linear_color_stop(theme::surface2(), 0.), gpui::linear_color_stop(theme::black(0.9), 1.)))
+            .on_click(|_, _, cx| Nav::go(crate::Route::Scenes, cx))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(div().flex().flex_col().gap(px(4.)).child(crate::ui::icon("film", 22.).text_color(theme::lamp())).child(div().text_size(px(17.)).font_weight(FontWeight::BLACK).child(name)).child(div().text_size(px(11.)).text_color(theme::label3()).child("clip game")))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(div().flex().items_end().justify_between().child(div().flex().gap(px(4.)).children(acts.iter().take(3).map(|a| face(a, 24.)))).child(div().text_size(px(30.)).line_height(px(30.)).font_weight(FontWeight::BLACK).text_color(theme::lamp()).child(best.to_string())))
+                            .child(div().flex().justify_between().text_size(px(11.)).text_color(theme::label2()).child(div().truncate().child(line)).child(div().flex_none().text_color(theme::label3()).child(when))),
+                    ),
+            )
+            .into_any_element();
+    }
     let t = &first["title"];
     let m = Meta { id: t["id"].as_str().unwrap_or("").into(), kind: t["type"].as_str().unwrap_or("").into(), name: t["name"].as_str().unwrap_or("").into(), poster: t["poster"].as_str().map(String::from), background: t["background"].as_str().map(String::from), logo: t["logo"].as_str().map(String::from), ..Default::default() };
     // no logo saved with it: metahub's (TMDB's behind it) by the IMDb id
