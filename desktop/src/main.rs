@@ -192,6 +192,7 @@ pub enum Route {
     Following,
     Scenes,
     Live,
+    Clips,
 }
 
 /// Getting around from anywhere: `Nav::detail(&meta, cx)`.
@@ -218,6 +219,9 @@ impl Nav {
         // leaving Live TV: the channel stops
         if route != Route::Live {
             v.update(cx, |v, cx| v.stop_prefix("live:", cx));
+        }
+        if route != Route::Clips {
+            v.update(cx, |v, cx| v.stop_prefix("clips:", cx));
         }
         if let Some(r) = Self::root(cx) {
             r.update(cx, |r, cx| {
@@ -485,6 +489,7 @@ pub struct Root {
     following: Option<Entity<views::following::Following>>,
     scenes: Option<Entity<views::scenes::Scenes>>,
     live: Option<Entity<views::live::Live>>,
+    clips: Option<Entity<views::clips::Clips>>,
     /// the top bar's "more" (tabs that didn't fit) is open
     more_open: bool,
     invite: Entity<views::invite::Invite>,
@@ -513,6 +518,7 @@ const TABS: &[(&str, fn() -> Route)] = &[
     ("Shows", || Route::Shows),
     ("Movies", || Route::Movies),
     ("Live TV", || Route::Live),
+    ("Clips", || Route::Clips),
     ("My Lists", || Route::Lists),
     ("Calendar", || Route::Calendar),
     ("Couch", || Route::Couch),
@@ -543,6 +549,7 @@ fn tab_icon(label: &str) -> &'static str {
         "Shows" => "stack",
         "Movies" => "film",
         "Live TV" => "tv",
+        "Clips" => "play",
         "My Lists" => "bookmark",
         "Calendar" => "calendar",
         "Couch" => "couch",
@@ -552,7 +559,7 @@ fn tab_icon(label: &str) -> &'static str {
 }
 
 /// the tabs that go first when the window gets narrow (most needed last)
-const DROP_ORDER: &[&str] = &["Calendar", "Games", "My Lists", "Live TV", "Couch", "Movies", "Shows"];
+const DROP_ORDER: &[&str] = &["Calendar", "Games", "Clips", "My Lists", "Live TV", "Couch", "Movies", "Shows"];
 
 impl Root {
     /// the icons down the left: the mark, search, every tab (named on hover), TV mode, you
@@ -1713,6 +1720,7 @@ impl Render for Root {
             }
             Route::Scenes => self.scenes.get_or_insert_with(|| cx.new(views::scenes::Scenes::new)).clone().into_any_element(),
             Route::Live => self.live.get_or_insert_with(|| cx.new(views::live::Live::new)).clone().into_any_element(),
+            Route::Clips => self.clips.get_or_insert_with(|| cx.new(views::clips::Clips::new)).clone().into_any_element(),
             Route::Following => {
                 // always fresh: you may have followed someone since
                 let f = self.following.get_or_insert_with(|| cx.new(views::following::Following::new)).clone();
@@ -2261,6 +2269,7 @@ fn main() {
                             following: None,
                             scenes: None,
                             live: None,
+                            clips: None,
                             more_open: false,
                             invite: cx.new(views::invite::Invite::new),
                             planner: cx.new(views::planner::Planner::new),

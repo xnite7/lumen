@@ -18,6 +18,7 @@
 //   GET    /v1/presence     -> { members: [...] }
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
+import { WATCH_PAGE } from "./watch";
 import logo from "./logo.png";
 import { TERMS_HTML } from "./terms";
 import { PRIVACY_HTML } from "./privacy";
@@ -442,7 +443,7 @@ type Member = {
 /** "can I join your couch?" */
 type Ask = { id: string; from: string; fromName: string; fromAvatar?: string; to: string; at: number; status: "pending" | "accepted" | "declined" | "ended"; metaId?: string; title?: string };
 /** a host's playback, followed by the guests they let in */
-type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string } };
+type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string }; /** friends watching in a browser: the link's code and the stream they play */ web?: { code: string; hls: string; v: string; title?: string; poster?: string; bg?: string } };
 /** a guest steering the host's player (only when the host shares control) */
 type Cmd = { from: string; name: string; action: "pause" | "play" | "seek"; pos?: number; at: number };
 type React = { n: number; who: string; name: string; avatar?: string; emoji: string; text?: string; at: number };
@@ -639,6 +640,45 @@ export default {
     if (req.method === "POST" && url.pathname === "/v1/auth") return auth(req, env);
     if (req.method === "POST" && url.pathname === "/v1/discord/exchange") return discordToken(req, env, "exchange");
     if (req.method === "POST" && url.pathname === "/v1/discord/refresh") return discordToken(req, env, "refresh");
+    // a friend's browser link: the page, what it plays, and its live line (no account needed)
+    const wPage = url.pathname.match(/^\/w\/([a-z0-9]{6,16})$/);
+    if (wPage) return new Response(WATCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    const wApi = url.pathname.match(/^\/v1\/w\/([a-z0-9]{6,16})(\/ws)?$/);
+    // the stream, relayed (for browsers its own server won't serve): only from where the host's stream lives
+    const wProxy = url.pathname.match(/^\/v1\/w\/([a-z0-9]{6,16})\/p$/);
+    if (wProxy) {
+      const info: any = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/w/${wProxy[1]}`)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const want = url.searchParams.get("u") ?? "";
+      let up: URL;
+      try {
+        up = new URL(want);
+      } catch {
+        return new Response("bad", { status: 400 });
+      }
+      if (!info?.hls || new URL(info.hls).hostname !== up.hostname || up.protocol !== "https:") return new Response("not this stream", { status: 403 });
+      const r = await fetch(up.toString(), { headers: req.headers.get("range") ? { range: req.headers.get("range")! } : {} });
+      const h = new Headers(r.headers);
+      h.set("access-control-allow-origin", "*");
+      const ct = h.get("content-type") ?? "";
+      if (ct.includes("mpegurl") || up.pathname.endsWith(".m3u8")) {
+        // every address in the playlist goes through here too
+        const text = await r.text();
+        const out = text.split("\n").map((line) => {
+          const t = line.trim();
+          const fix = (u: string) => `/v1/w/${wProxy[1]}/p?u=${encodeURIComponent(new URL(u, up).toString())}`;
+          if (t && !t.startsWith("#")) return fix(t);
+          return line.replace(/URI="([^"]+)"/g, (_m, u) => `URI="${fix(u)}"`);
+        }).join("\n");
+        h.delete("content-length");
+        return new Response(out, { status: r.status, headers: h });
+      }
+      return new Response(r.body, { status: r.status, headers: h });
+    }
+    if (wApi) {
+      const inner = new Request(`https://couch.internal/internal/w/${wApi[1]}${wApi[2] ?? ""}${url.search}`, { headers: req.headers });
+      inner.headers.delete("x-who");
+      return env.CREW.get(env.CREW.idFromName("midnite")).fetch(inner);
+    }
     // watch together's live line: a WebSocket can't send headers, so the
     // session rides in the URL (like the clip video)
     const isWs = /^\/v1\/room\/[A-Za-z0-9_-]{1,40}\/ws$/.test(url.pathname) && req.headers.get("upgrade") === "websocket";
@@ -1251,6 +1291,50 @@ export class Crew {
   }
   /** when each live line last said anything (guests ping every few seconds: a silent one has crashed or lost its connection) */
   heard = new Map<WebSocket, number>();
+  /** browser links: code → host */
+  webCodes = new Map<string, string>();
+  /** a friend watching in a browser opens a line with just the link's code (no account): they only listen */
+  openWebLine(code: string, name: string): Response {
+    const hostId = this.webCodes.get(code);
+    const r = hostId ? this.rooms.get(hostId) : undefined;
+    if (!hostId || !r?.web || r.web.code !== code) return json({ error: "that link has ended" }, 404);
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    server.accept();
+    const gid = `web-${crypto.randomUUID().slice(0, 8)}`;
+    this.faces.set(gid, { name: `${name} (browser)` });
+    if (!r.guests.includes(gid)) r.guests.push(gid);
+    const s = this.socks.get(hostId) ?? { host: null, guests: new Map<WebSocket, string>() };
+    this.socks.set(hostId, s);
+    s.guests.set(server, gid);
+    this.heard.set(server, Date.now());
+    this.pushRoom(hostId, server);
+    this.roster(hostId);
+    server.addEventListener("message", (ev: MessageEvent) => {
+      this.heard.set(server, Date.now());
+      let d: any;
+      try {
+        d = JSON.parse(typeof ev.data === "string" ? ev.data : "");
+      } catch {
+        return;
+      }
+      if (d?.k === "ping") {
+        try {
+          server.send(JSON.stringify({ k: "pong", c: num(d.c) }));
+        } catch {}
+      }
+    });
+    const bye = () => {
+      s.guests.delete(server);
+      this.heard.delete(server);
+      const room = this.rooms.get(hostId);
+      if (room) room.guests = room.guests.filter((x) => x !== gid);
+      this.roster(hostId);
+    };
+    server.addEventListener("close", bye);
+    server.addEventListener("error", bye);
+    return new Response(null, { status: 101, webSocket: client });
+  }
   /** names and pictures of everyone who's opened a line (guests who aren't on the crew list included) */
   faces = new Map<string, { name: string; avatar?: string }>();
   face(id: string) {
@@ -1981,6 +2065,36 @@ export class Crew {
       r.cmds = [];
       return json({ guests: r.guests.map((g) => this.face(g)?.name ?? "someone"), cmds });
     }
+    // friends without couch: a link that plays the host's stream in a browser, in step
+    if (p === "/v1/room/web" && req.method === "PUT") {
+      const hls = str(b?.hls, 2000);
+      if (!hls || !/^https:\/\//.test(hls)) return json({ error: "no stream" }, 400);
+      const host = this.members.get(who.id);
+      const r = this.rooms.get(who.id) ?? { host: who.id, metaId: str(b?.metaId, 100) ?? str(host?.watching?.metaId, 100) ?? "", type: str(b?.type, 20) ?? "", videoId: str(b?.v, 200) ?? "", pos: num(b?.pos), paused: !!b?.paused, at: Date.now(), guests: [] };
+      const code = r.web?.code ?? Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => "abcdefghjkmnpqrstuvwxyz23456789"[x % 31]).join("");
+      r.web = { code, hls, v: str(b?.v, 200) ?? r.videoId, title: str(b?.title, 200), poster: str(b?.poster, 500), bg: str(b?.background, 500) };
+      this.rooms.set(who.id, r);
+      this.webCodes.set(code, who.id);
+      // (a new episode: the browsers pick up the new stream)
+      this.toGuests(who.id, { k: "web", v: r.web.v });
+      return json({ code, link: `https://midnite.club/w/${code}` });
+    }
+    if (p === "/v1/room/web" && req.method === "DELETE") {
+      const r = this.rooms.get(who.id);
+      if (r?.web) {
+        this.webCodes.delete(r.web.code);
+        const s = this.socks.get(who.id);
+        for (const [ws, g] of s?.guests ?? []) {
+          if (!g.startsWith("web-")) continue;
+          try {
+            ws.send(JSON.stringify({ k: "hostleft", name: who.name }));
+            ws.close(1000, "ended");
+          } catch {}
+        }
+        r.web = undefined;
+      }
+      return json({ ok: true });
+    }
     // the host's own subtitle file: kept with the room (for this episode) and offered to every guest
     if (req.method === "PUT" && p === "/v1/room/subs") {
       const r = this.rooms.get(who.id);
@@ -2071,6 +2185,15 @@ export class Crew {
         o += b.byteLength;
       }
       return new Response(out, { headers: { "content-type": "image/gif", "cache-control": "public, max-age=604800" } });
+    }
+    // a browser link: what to play (public: the code is the key)
+    const wInfo = url.pathname.match(/^\/internal\/w\/([a-z0-9]{6,16})(\/ws)?$/);
+    if (wInfo) {
+      if (wInfo[2]) return this.openWebLine(wInfo[1], (url.searchParams.get("name") ?? "a friend").slice(0, 30).replace(/[<>]/g, "") || "a friend");
+      const hostId = this.webCodes.get(wInfo[1]);
+      const r = hostId ? this.rooms.get(hostId) : undefined;
+      if (!hostId || !r?.web || r.web.code !== wInfo[1]) return json({ error: "that link has ended" }, 404);
+      return json({ hls: r.web.hls, v: r.web.v, title: r.web.title ?? r.title ?? "", poster: r.web.poster, bg: r.web.bg, host: this.face(hostId)?.name ?? "your friend" });
     }
     // from the worker only (it never forwards /internal/ from outside)
     if (url.pathname === "/internal/account") {

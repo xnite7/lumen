@@ -27,3 +27,4 @@ pub mod detail;
 pub mod following;
 pub mod scenes;
 pub mod live;
+pub mod clips;

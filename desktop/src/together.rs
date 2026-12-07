@@ -45,6 +45,9 @@ pub struct Together {
     guests: Vec<String>,
     /// host: who's on my couch right now (from the server)
     pub roster: Vec<Guest>,
+    /// host: the browser link friends watch on (link, the episode it's for), and one on its way
+    pub web: Option<(String, String)>,
+    pub web_busy: bool,
     /// host: paused because a guest is buffering (who, since)
     pub held: Option<(String, Instant)>,
     /// host: a hold ran long or I pressed play: no new hold until then
@@ -398,6 +401,14 @@ impl Together {
             return;
         }
         self.closed_at = None;
+        // on to another episode / stream with a browser link out: it follows
+        let moved = {
+            let p = playback::get(cx).read(cx);
+            self.web.as_ref().map_or(false, |w| !p.loading && p.state.duration > 0. && p.video_id != w.1)
+        };
+        if moved && !self.web_busy {
+            self.share_web(cx);
+        }
         self.host_hold(cx);
         let Some(line) = &self.line else { return };
         if !line.live() {
@@ -495,6 +506,69 @@ impl Together {
         .detach();
     }
 
+    /// a link friends open in any browser (no app): the film that's playing, through
+    /// your TorBox's streaming, in step with you. Copied for you to send.
+    pub fn share_web(&mut self, cx: &mut Context<Self>) {
+        if self.web_busy {
+            return;
+        }
+        let (stream, meta, vid, pos, paused) = {
+            let p = playback::get(cx).read(cx);
+            (p.stream.clone(), p.meta.clone(), p.video_id.clone(), p.state.pos, p.state.paused)
+        };
+        let (Some(stream), Some(meta)) = (stream, meta) else {
+            Nav::toast("play something first".to_string(), cx);
+            return;
+        };
+        self.web_busy = true;
+        cx.notify();
+        let hash = stream["infoHash"].as_str().map(String::from);
+        let file = stream.pointer("/behaviorHints/filename").and_then(|v| v.as_str()).map(String::from);
+        let first = self.web.is_none();
+        cx.spawn(async move |this, cx| {
+            let made = api::call::<Value>("torbox_web_stream", json!({ "hash": hash, "filename": file })).await;
+            let res: Result<String, String> = match made {
+                Err(e) => Err(e.to_string()),
+                Ok(m) => {
+                    let body = json!({ "hls": m["hls"], "v": vid, "title": meta.name, "poster": meta.poster, "background": meta.background, "metaId": meta.id, "type": meta.kind, "pos": pos, "paused": paused });
+                    match api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/room/web", "body": body })).await {
+                        Ok(r) => r["link"].as_str().map(String::from).ok_or_else(|| r["error"].as_str().unwrap_or("couldn't make the link").to_string()),
+                        Err(e) => Err(e.to_string()),
+                    }
+                }
+            };
+            let me = api::call::<Value>("discord_me", json!({})).await.ok().and_then(|v| v["id"].as_str().map(String::from));
+            let _ = this.update(cx, |t, cx| {
+                t.web_busy = false;
+                match res {
+                    Ok(link) => {
+                        if let Some(me) = me {
+                            t.start_hosting(me, cx);
+                        }
+                        t.web = Some((link.clone(), vid.clone()));
+                        if first {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                            Nav::toast("browser link copied: send it to whoever's watching".to_string(), cx);
+                        }
+                    }
+                    Err(e) => Nav::toast(e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// the browser link ends (friends on it see "that's the end")
+    pub fn stop_web(&mut self, cx: &mut Context<Self>) {
+        if self.web.take().is_some() {
+            couch::rt::spawn(async move {
+                let _ = api::call::<Value>("crew_social", json!({ "method": "DELETE", "path": "/v1/room/web" })).await;
+            });
+            cx.notify();
+        }
+    }
+
     fn stop_hosting(&mut self) {
         if self.hosting.take().is_some() {
             self.line = None;
@@ -503,6 +577,7 @@ impl Together {
             self.held = None;
             self.closed_at = None;
             couch::discord::set_company(None);
+            self.web = None;
         }
     }
 

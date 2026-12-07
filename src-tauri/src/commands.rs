@@ -53,7 +53,7 @@ pub fn settings_set(s: S<'_>, mut settings: Settings) -> AppResult<()> {
     Ok(())
 }
 
-const SECRETS: &[&str] = &["tmdb", "simkl_client_id", "simkl_token", "anthropic", "tidb", "motn", "art_worker", "stremio_auth", "hue_username"];
+const SECRETS: &[&str] = &["torbox", "tmdb", "simkl_client_id", "simkl_token", "anthropic", "tidb", "motn", "art_worker", "stremio_auth", "hue_username"];
 
 #[cfg_attr(feature = "tauri-app", tauri::command)]
 pub fn secret_set(s: S<'_>, name: String, value: Option<String>) -> AppResult<()> {
@@ -328,11 +328,16 @@ pub async fn search_suggest(s: S<'_>, query: String) -> AppResult<Vec<Value>> {
     let first = q.chars().next().unwrap_or('a');
     let u = format!("https://v3.sg.media-imdb.com/suggestion/{first}/{}.json", urlencoding::encode(&q));
     let v: Value = s.core.http.get_json_cached(&u, std::time::Duration::from_secs(3600), std::time::Duration::from_secs(4)).await?;
-    Ok(v.get("d")
-        .and_then(|d| d.as_array())
-        .into_iter()
-        .flatten()
+    // titles (in IMDb's own order: it knows what people usually mean) and people
+    let all: Vec<&Value> = v.get("d").and_then(|d| d.as_array()).into_iter().flatten().collect();
+    let mut out: Vec<Value> = all
+        .iter()
         .filter(|x| x.get("id").and_then(|i| i.as_str()).map_or(false, |i| i.starts_with("tt")))
+        .filter(|x| {
+            // (not video games, podcasts, music videos)
+            let q = x.get("qid").and_then(|q| q.as_str()).unwrap_or("");
+            !matches!(q, "videoGame" | "podcastSeries" | "podcastEpisode" | "musicVideo")
+        })
         .take(8)
         .map(|x| {
             let q = x.get("qid").and_then(|q| q.as_str()).unwrap_or("");
@@ -345,7 +350,11 @@ pub async fn search_suggest(s: S<'_>, query: String) -> AppResult<Vec<Value>> {
                 "cast": x["s"],
             })
         })
-        .collect())
+        .collect();
+    out.extend(all.iter().filter(|x| x.get("id").and_then(|i| i.as_str()).map_or(false, |i| i.starts_with("nm"))).take(3).map(|x| {
+        json!({ "id": x["id"], "name": x["l"], "type": "person", "poster": x.pointer("/i/imageUrl"), "known": x["s"] })
+    }));
+    Ok(out)
 }
 
 #[cfg_attr(feature = "tauri-app", tauri::command)]
@@ -495,6 +504,61 @@ pub async fn stream_prime(url: String) -> AppResult<Option<String>> {
         .send()
         .await;
     Ok(r.ok().filter(|r| r.status().is_success()).map(|r| r.url().to_string()))
+}
+
+/// A browser-ready stream (TorBox's streaming, Pro) of the file that's playing,
+/// for friends watching in a browser. Finds it in your TorBox (by the torrent's
+/// hash, or the file's name among your torrents, Usenet and web downloads).
+/// Your TorBox key stays on this computer; only the stream's address leaves.
+#[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn torbox_web_stream(s: S<'_>, hash: Option<String>, filename: Option<String>) -> AppResult<Value> {
+    let key = s.core.db.secret("torbox").ok_or_else(|| AppError::msg("add your TorBox API key in settings first"))?;
+    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().map_err(|e| AppError::msg(e.to_string()))?;
+    let get = |path: String| {
+        let c = c.clone();
+        let key = key.clone();
+        async move {
+            c.get(format!("https://api.torbox.app/v1/api/{path}"))
+                .bearer_auth(key)
+                .send()
+                .await
+                .map_err(|e| AppError::msg(e.to_string()))?
+                .json::<Value>()
+                .await
+                .map_err(|e| AppError::msg(e.to_string()))
+        }
+    };
+    let want_hash = hash.map(|h| h.to_lowercase()).filter(|h| !h.is_empty());
+    let want_file = filename.map(|f| f.to_lowercase()).filter(|f| !f.is_empty());
+    let video = |n: &str| [".mkv", ".mp4", ".avi", ".mov", ".m4v", ".webm", ".ts"].iter().any(|e| n.to_lowercase().ends_with(e));
+    let mut found: Option<(i64, i64, &'static str, String)> = None;
+    for (kind, path) in [("torrent", "torrents/mylist?bypass_cache=true"), ("usenet", "usenet/mylist?bypass_cache=true"), ("webdownload", "webdl/mylist?bypass_cache=true")] {
+        let list = get(path.to_string()).await.unwrap_or(Value::Null);
+        for d in list["data"].as_array().into_iter().flatten() {
+            let files: Vec<&Value> = d["files"].as_array().into_iter().flatten().collect();
+            let by_hash = want_hash.as_ref().map_or(false, |h| d["hash"].as_str().map(|x| x.to_lowercase()) == Some(h.clone()));
+            let file = files.iter().find(|f| {
+                let n = f["short_name"].as_str().or(f["name"].as_str()).unwrap_or("").to_lowercase();
+                want_file.as_ref().map_or(false, |w| n == *w || n.ends_with(&format!("/{w}")))
+            });
+            if !(by_hash || file.is_some()) {
+                continue;
+            }
+            // that file, or the biggest video in it
+            let pick = file.copied().or_else(|| files.iter().filter(|f| video(f["name"].as_str().unwrap_or(""))).max_by_key(|f| f["size"].as_i64().unwrap_or(0)).copied());
+            if let (Some(id), Some(f)) = (d["id"].as_i64(), pick) {
+                found = Some((id, f["id"].as_i64().unwrap_or(0), kind, d["name"].as_str().unwrap_or("").to_string()));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let (id, file_id, kind, name) = found.ok_or_else(|| AppError::msg("couldn't find this file in your TorBox (browser links work with streams played through TorBox)"))?;
+    let v = get(format!("stream/createstream?id={id}&file_id={file_id}&type={kind}&chosen_audio_index=0")).await?;
+    let hls = v["data"]["hls_url"].as_str().ok_or_else(|| AppError::msg(v["detail"].as_str().unwrap_or("TorBox couldn't make a browser stream (it's a Pro feature)").to_string()))?;
+    Ok(json!({ "hls": hls, "name": name }))
 }
 
 /// A seek-bar thumbnail at `t` seconds, as a data: URL (null when there's none).

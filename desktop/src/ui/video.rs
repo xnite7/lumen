@@ -50,7 +50,7 @@ fn muted_flag() -> &'static std::sync::atomic::AtomicBool {
 
 /// Is this kind of clip muted? (trailers never)
 pub fn is_muted(owner: &str) -> bool {
-    !owner.starts_with("trailer:") && !owner.starts_with("live:") && muted_flag().load(std::sync::atomic::Ordering::Relaxed)
+    !owner.starts_with("trailer:") && !owner.starts_with("live:") && !owner.starts_with("clips:") && muted_flag().load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The speaker on the billboard / a preview: flips the sound switch (kept).
@@ -60,7 +60,7 @@ pub fn toggle_sound(_owner: &str, cx: &mut App) {
     let _ = couch::state::get().core.db.set(MUTED_KEY, &muted);
     let vid = get(cx);
     vid.update(cx, |x, cx| {
-        if !x.owner.starts_with("trailer:") && !x.owner.starts_with("live:") {
+        if !x.owner.starts_with("trailer:") && !x.owner.starts_with("live:") && !x.owner.starts_with("clips:") {
             x.set_muted(muted);
         }
         cx.notify();
@@ -294,7 +294,7 @@ impl Video {
         let Some(s) = &self.surface else { return };
         s.set_muted(muted);
         // the billboard gets a sharper picture than a card
-        if owner.starts_with("hero:") || owner.starts_with("trailer:") || owner.starts_with("live:") {
+        if owner.starts_with("hero:") || owner.starts_with("trailer:") || owner.starts_with("live:") || owner.starts_with("clips:") {
             s.set_size(1280, 720);
         } else {
             s.set_size(640, 360);

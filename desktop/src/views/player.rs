@@ -3286,7 +3286,35 @@ impl Render for PlayerView {
                                 })))
                             })
                             // (picking a stream lives on the title page now: hold Play)
-                            .when(has_streams && !narrow1 && false, |d| d)
+                            // friends without couch: a browser link, in step with you
+                            .when(!guest && !narrow1, |d| {
+                                let tg = crate::together::get(cx);
+                                let on = tg.read(cx).web.is_some();
+                                d.child(
+                                    bar_btn("pl-web", fx("pl-web", icon("globe", 21.), Fx::Pop, window), on)
+                                        .tooltip(crate::ui::tip(if on { "Browser link is on · click to copy it, right-click to end it" } else { "Watch together in a browser (no app)" }))
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.stop_propagation();
+                                            let t = crate::together::get(cx);
+                                            let link = t.read(cx).web.as_ref().map(|w| w.0.clone());
+                                            match link {
+                                                Some(l) => {
+                                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(l));
+                                                    crate::Nav::toast("browser link copied".to_string(), cx);
+                                                }
+                                                None => t.update(cx, |t, cx| t.share_web(cx)),
+                                            }
+                                        }))
+                                        .on_mouse_down(gpui::MouseButton::Right, cx.listener(|_, _, _, cx| {
+                                            cx.stop_propagation();
+                                            let t = crate::together::get(cx);
+                                            if t.read(cx).web.is_some() {
+                                                t.update(cx, |t, cx| t.stop_web(cx));
+                                                crate::Nav::toast("browser link ended".to_string(), cx);
+                                            }
+                                        })),
+                                )
+                            })
                             .child(
                                 bar_btn(
                                     "pl-speed",

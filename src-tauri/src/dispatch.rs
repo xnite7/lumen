@@ -236,6 +236,11 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
             let video_id: String = arg(&a, "videoId")?;
             out(commands::player_prefetch(st, kind, video_id).await.map_err(|e| e.to_string())?)
         }
+        "torbox_web_stream" => {
+            let hash: Option<String> = arg(&a, "hash").ok().flatten();
+            let filename: Option<String> = arg(&a, "filename").ok().flatten();
+            out(commands::torbox_web_stream(st, hash, filename).await.map_err(|e| e.to_string())?)
+        }
         "stream_prime" => {
             let url: String = arg(&a, "url")?;
             out(commands::stream_prime(url).await.map_err(|e| e.to_string())?)

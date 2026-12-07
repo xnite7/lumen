@@ -138,6 +138,8 @@ pub struct Settings {
     find: Entity<TextInput>,
     secrets: Value,
     hue_ip: Entity<TextInput>,
+    /// your TorBox API key (for browser links): typed, Enter, kept on this computer
+    torbox: Entity<TextInput>,
     bridges: Vec<Value>,
     hue: Value,
     hue_busy: bool,
@@ -170,6 +172,23 @@ impl Settings {
             }
         })
         .detach();
+        let torbox = cx.new(|cx| TextInput::new("paste your TorBox API key and press enter", cx));
+        cx.subscribe(&torbox, |_, i, _: &Submitted, cx| {
+            let key = i.read(cx).content.trim().to_string();
+            if key.is_empty() {
+                return;
+            }
+            i.update(cx, |t, cx| t.set_text("", cx));
+            cx.spawn(async move |this, cx| {
+                let ok = crate::api::call::<Value>("secret_set", json!({ "name": "torbox", "value": key })).await.is_ok();
+                let _ = this.update(cx, |_, cx| {
+                    Nav::toast(if ok { "TorBox key saved on this computer".to_string() } else { "couldn't save that key".to_string() }, cx);
+                    Self::load(cx);
+                });
+            })
+            .detach();
+        })
+        .detach();
         // Simkl's page sends the browser back to couch: that's this
         let mut auth = crate::host::listen("simkl-auth");
         cx.spawn(async move |this, cx| {
@@ -195,6 +214,7 @@ impl Settings {
             find,
             secrets: Value::Null,
             hue_ip,
+            torbox,
             bridges: vec![],
             hue: Value::Null,
             hue_busy: false,
@@ -528,6 +548,39 @@ impl Settings {
                             }))
                             .child(l)
                     })))
+                    .into_any_element(),
+            );
+        }
+        // TorBox: for watching with friends in their browser
+        if tab == Tab::Network && (filter.is_empty() || "torbox key browser link watch party".contains(filter)) {
+            let have = self.secrets["torbox"].as_bool() == Some(true);
+            extra.push(line(98).child(label("TorBox key", if have { "saved on this computer ✓ · lets friends watch with you in a browser (TorBox Pro)" } else { "lets friends watch with you in a browser, no app (TorBox Pro). From torbox.app → settings → API" })).into_any_element());
+            extra.push(
+                line(97)
+                    .child(div().flex_1().h(px(40.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(theme::white(0.08)).child(self.torbox.clone()))
+                    .when(have, |d| {
+                        d.child(
+                            div()
+                                .id("tb-forget")
+                                .px(px(14.))
+                                .h(px(36.))
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .bg(theme::white(0.1))
+                                .hover(|s| s.bg(theme::white(0.18)))
+                                .cursor_pointer()
+                                .text_size(px(14.))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.spawn(async move |this, cx| {
+                                        let _ = crate::api::call::<Value>("secret_set", json!({ "name": "torbox", "value": null })).await;
+                                        let _ = this.update(cx, |_, cx| Self::load(cx));
+                                    })
+                                    .detach();
+                                }))
+                                .child("forget it"),
+                        )
+                    })
                     .into_any_element(),
             );
         }
