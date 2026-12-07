@@ -500,7 +500,38 @@ impl Settings {
 
     fn plain(&self, tab: Tab, filter: &str, cur: &Value, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let name = TABS.iter().find(|t| t.0 == tab).map(|t| t.1).unwrap_or("");
-        rows(tab)
+        let mut extra: Vec<AnyElement> = vec![];
+        // where the tabs go: along the top, or a strip of icons down the left
+        if tab == Tab::Couch && (filter.is_empty() || "sidebar tabs top bar".contains(filter)) {
+            let side = crate::side_nav();
+            extra.push(
+                line(99)
+                    .child(label("tabs", "along the top, or icons down the side"))
+                    .child(div().flex().gap(px(4.)).p(px(3.)).rounded_full().bg(theme::white(0.08)).children([(false, "top bar"), (true, "sidebar")].into_iter().map(|(v, l)| {
+                        let on = side == v;
+                        div()
+                            .id(SharedString::from(format!("navside-{v}")))
+                            .px(px(12.))
+                            .h(px(30.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .when(on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
+                            .when(!on, |d| d.hover(|s| s.bg(theme::white(0.1))))
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                crate::set_side_nav(v);
+                                window.refresh();
+                                cx.notify();
+                            }))
+                            .child(l)
+                    })))
+                    .into_any_element(),
+            );
+        }
+        let mut out: Vec<AnyElement> = rows(tab)
             .into_iter()
             .enumerate()
             .filter_map(|(i, r)| match r {
@@ -510,7 +541,9 @@ impl Settings {
                     self.choice_row(format!("ch-{name}-{i}"), i, t, path, opts, cur, cx)
                 }),
             })
-            .collect()
+            .collect();
+        out.extend(extra);
+        out
     }
 
     fn simkl(&self, cur: &Value, cx: &mut Context<Self>) -> Vec<AnyElement> {

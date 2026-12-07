@@ -476,7 +476,7 @@ impl Render for Home {
                                 div().absolute().size_full().flex().items_center().justify_center().when(!pending, |d| d.opacity(0.).group_hover(SharedString::from(format!("live-g-{i}")), |s| s.opacity(1.))).child(
                                     div()
                                         .id(SharedString::from(format!("live-join-{i}")))
-                                        .occlude()
+                                        // (no occlude: it would take the hover off the card, and the button with it)
                                         .flex()
                                         .items_center()
                                         .gap(px(8.))

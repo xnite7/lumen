@@ -236,6 +236,10 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
             let video_id: String = arg(&a, "videoId")?;
             out(commands::player_prefetch(st, kind, video_id).await.map_err(|e| e.to_string())?)
         }
+        "stream_prime" => {
+            let url: String = arg(&a, "url")?;
+            out(commands::stream_prime(url).await.map_err(|e| e.to_string())?)
+        }
         "player_thumb" => {
             let t: f64 = arg(&a, "t")?;
             out(commands::player_thumb(t).await.map_err(|e| e.to_string())?)

@@ -1832,8 +1832,19 @@ final class CouchMPVPlayer: UIViewController {
                 row.leadingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.leadingAnchor, constant: 22),
                 row.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor, constant: 22),
             ])
-            UIView.animate(withDuration: 0.5) { row.alpha = 1 }
-            try? await Task.sleep(for: .seconds(5))
+            // six seconds on screen in all: the controls coming up hide it (and stop the count),
+            // it comes back when they go
+            var left = 6.0
+            var shown = false
+            while left > 0 {
+                let want = !self.chromeVisible
+                if want != shown {
+                    shown = want
+                    UIView.animate(withDuration: want ? 0.5 : 0.2) { row.alpha = want ? 1 : 0 }
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+                if shown { left -= 0.1 }
+            }
             UIView.animate(withDuration: 0.6, animations: { row.alpha = 0 }) { _ in row.removeFromSuperview() }
         }
     }

@@ -478,6 +478,25 @@ pub async fn player_prefetch(s: S<'_>, kind: String, video_id: String) -> AppRes
     Ok(n)
 }
 
+/// Ask for the first bytes of a stream before Play is pressed: a debrid /
+/// AIOStreams link gets resolved (and its file readied) now, not after the click.
+/// Gives back where it ended up (after redirects).
+#[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn stream_prime(url: String) -> AppResult<Option<String>> {
+    if !url.starts_with("http") {
+        return Ok(None);
+    }
+    let r = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .build()
+        .map_err(|e| AppError::msg(e.to_string()))?
+        .get(&url)
+        .header("range", "bytes=0-65535")
+        .send()
+        .await;
+    Ok(r.ok().filter(|r| r.status().is_success()).map(|r| r.url().to_string()))
+}
+
 /// A seek-bar thumbnail at `t` seconds, as a data: URL (null when there's none).
 #[cfg_attr(feature = "tauri-app", tauri::command)]
 pub async fn player_thumb(t: f64) -> AppResult<Option<String>> {

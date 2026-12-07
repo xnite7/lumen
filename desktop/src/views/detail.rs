@@ -41,6 +41,10 @@ pub struct Detail {
     tint: Option<gpui::Hsla>,
     /// when the rest of the page arrived (it eases in rather than popping)
     shown: Option<std::time::Instant>,
+    /// holding Play: (press count, still down, it became a hold)
+    hold: (u64, bool, bool),
+    /// the streams to pick from (Some(None): still looking)
+    picker: Option<Option<Vec<Value>>>,
 }
 
 type Studio = (u64, String, Option<std::sync::Arc<gpui::Image>>, Option<String>);
@@ -200,7 +204,7 @@ impl Detail {
         }
         let review_text = cx.new(|cx| crate::ui::input::TextInput::new("what did you think? (emoji welcome)", cx));
         cx.subscribe(&review_text, |d: &mut Self, _, _: &crate::ui::input::Submitted, cx| d.post_review(cx)).detach();
-        let mut me = Self { theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None };
+        let mut me = Self { theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
         if let Some(l) = ready {
             me.fill(l);
             // fresh copy in the background (your progress, ratings, reviews may have moved)
@@ -649,6 +653,7 @@ impl Render for Detail {
         // part-way through: a second button starts it over
         let resumable = plabel == "Resume";
         let restart_video: Option<String> = pvideo.as_ref().and_then(|v| v["id"].as_str().map(String::from));
+        let pick_video = restart_video.clone();
         // the episode "Download" saves (the one the play button plays)
         let dl_video: Option<String> = pvideo.as_ref().and_then(|v| v["id"].as_str().map(String::from));
         // look for its streams already (Play starts at once); nothing found: say so
@@ -927,10 +932,46 @@ impl Render for Detail {
                                     // nothing found to play: dimmed (still tries, in case it shows up)
                                     .when(unavailable && !now_playing, |d| d.opacity(0.4))
                                     .hover(|s| s.opacity(0.88))
+                                    .tooltip(crate::ui::tip("Hold to pick a stream"))
+                                    // held down: every stream found, to pick one
+                                    .on_mouse_down(gpui::MouseButton::Left, {
+                                        let m = m.clone();
+                                        let vid = pvideo.as_ref().and_then(|v| v["id"].as_str().map(String::from));
+                                        cx.listener(move |me, _, _, cx| {
+                                            me.hold.0 += 1;
+                                            me.hold.1 = true;
+                                            me.hold.2 = false;
+                                            let g = me.hold.0;
+                                            let (m, vid) = (m.clone(), vid.clone());
+                                            cx.spawn(async move |this, cx| {
+                                                crate::timer::after(std::time::Duration::from_millis(450)).await;
+                                                let go = this.update(cx, |me, cx| {
+                                                    let yes = me.hold.0 == g && me.hold.1;
+                                                    if yes {
+                                                        me.hold.2 = true;
+                                                        me.picker = Some(None);
+                                                        cx.notify();
+                                                    }
+                                                    yes
+                                                }).unwrap_or(false);
+                                                if go {
+                                                    let list = crate::playback::streams_for(m, vid).await;
+                                                    let _ = this.update(cx, |me, cx| {
+                                                        if me.picker.is_some() {
+                                                            me.picker = Some(Some(list));
+                                                            cx.notify();
+                                                        }
+                                                    });
+                                                }
+                                            })
+                                            .detach();
+                                        })
+                                    })
+                                    .on_mouse_up(gpui::MouseButton::Left, cx.listener(|me, _, _, _| me.hold.1 = false))
                                     .on_click({
                                         let m = m.clone();
                                         let again = plabel == "Rewatch";
-                                        move |_, _, cx| {
+                                        let go = move |cx: &mut gpui::App| {
                                             // "Rewatch" is your say-so: Simkl may log this as a rewatch (if that's on)
                                             if again {
                                                 let _ = couch::state::get().core.db.set("simkl_rewatch_for", &m.id.split(':').next().unwrap_or("").to_string());
@@ -943,12 +984,71 @@ impl Render for Detail {
                                             Some(v) => Nav::play_episode(&m, v["id"].as_str().unwrap_or("").to_string(), cx),
                                             None => Nav::play(&m, cx),
                                             }
-                                        }
+                                        };
+                                        cx.listener(move |me, _, _, cx| {
+                                            // (the end of a hold isn't a click)
+                                            me.hold.1 = false;
+                                            if std::mem::take(&mut me.hold.2) {
+                                                return;
+                                            }
+                                            go(cx);
+                                        })
                                     })
                                     .child(icon_fill("play", 26.).text_color(gpui::rgb(0x000000)))
                                     .child(plabel.clone())
                                     .children((!psub.is_empty()).then(|| div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).opacity(0.6).child(psub))),
                             )
+                            .children(self.picker.clone().map(|list| {
+                                let m = m.clone();
+                                let vid = pick_video.clone();
+                                gpui::deferred(gpui::anchored().snap_to_window_with_margin(px(12.)).child(
+                                    div()
+                                        .id("d-picker")
+                                        .occlude()
+                                        .mt(px(64.))
+                                        .w(px(520.))
+                                        .max_h(px(460.))
+                                        .p(px(8.))
+                                        .rounded(px(18.))
+                                        .bg(gpui::rgb(0x2a2a2e))
+                                        .border_1()
+                                        .border_color(theme::white(0.14))
+                                        .shadow(vec![gpui::BoxShadow { color: theme::black(0.7), offset: gpui::point(px(0.), px(14.)), blur_radius: px(44.), spread_radius: px(0.), inset: false }])
+                                        .on_mouse_down_out(cx.listener(|me, _, _, cx| {
+                                            me.picker = None;
+                                            cx.notify();
+                                        }))
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().px(px(12.)).py(px(8.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(theme::label2()).child(match &list {
+                                            Some(l) => format!("{} streams · best first", l.len()),
+                                            None => "finding streams…".to_string(),
+                                        }))
+                                        .child(
+                                            div().id("d-picker-list").flex().flex_col().overflow_y_scroll().children(list.unwrap_or_default().into_iter().take(60).enumerate().map(|(i, st)| {
+                                                let (top, from) = crate::playback::stream_line(&st);
+                                                let (m, vid) = (m.clone(), vid.clone());
+                                                div()
+                                                    .id(("pick", i))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .px(px(12.))
+                                                    .py(px(8.))
+                                                    .rounded(px(10.))
+                                                    .cursor_pointer()
+                                                    .text_color(theme::text())
+                                                    .hover(|s| s.bg(theme::white(0.12)))
+                                                    .on_click(cx.listener(move |me, _, _, cx| {
+                                                        me.picker = None;
+                                                        crate::playback::quick_play_with(m.clone(), vid.clone(), None, Some(st.clone()), cx);
+                                                    }))
+                                                    .child(div().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(top))
+                                                    .child(div().truncate().text_size(px(12.)).text_color(theme::label3()).child(from))
+                                            })),
+                                        ),
+                                ))
+                                .with_priority(4)
+                            }))
                             .when(resumable && !unavailable && !now_playing, |d| {
                                 let m = m.clone();
                                 let vid = restart_video.clone();

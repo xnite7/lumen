@@ -165,7 +165,8 @@ impl Render for Menu {
                 .gap(px(12.))
                 .rounded(px(10.))
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::white(0.1)))
+                .text_color(theme::text())
+                .hover(|s| s.bg(theme::white(0.14)))
                 .on_click(cx.listener(move |me, _, _, cx| {
                     me.close(cx);
                     f(&m, cx);
@@ -204,11 +205,14 @@ impl Render for Menu {
                     .w(px(w))
                     .p(px(6.))
                     .rounded(px(16.))
-                    .bg(theme::surface())
-                    .shadow_lg()
+                    // lighter than the page under it, with an edge: it stands out on any picture
+                    .bg(gpui::rgb(0x2a2a2e))
+                    .border_1()
+                    .border_color(theme::white(0.14))
+                    .shadow(vec![gpui::BoxShadow { color: theme::black(0.7), offset: gpui::point(px(0.), px(12.)), blur_radius: px(40.), spread_radius: px(0.), inset: false }])
                     .flex()
                     .flex_col()
-                    .child(div().px(px(12.)).pt(px(6.)).pb(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).truncate().child(SharedString::from(m.name.clone())))
+                    .child(div().px(px(12.)).pt(px(6.)).pb(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).truncate().child(SharedString::from(m.name.clone())))
                     .children(rows),
             )
             .into_any_element()

@@ -466,7 +466,7 @@ pub async fn clip_url(core: &Core, id: &str, title: Option<&str>, year: Option<&
 }
 
 pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) -> AppResult<Value> {
-    let ok = ["/v1/favs", "/v1/activity", "/v1/people", "/v1/profile", "/v1/parties", "/v1/party"].contains(&path)
+    let ok = ["/v1/favs", "/v1/activity", "/v1/people", "/v1/profile", "/v1/parties", "/v1/party", "/v1/live"].contains(&path)
         || path.starts_with("/v1/party/")
         || path.starts_with("/v1/game/")
         // (your own devices: what this one plays, and what the others ask of it)
@@ -481,6 +481,17 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path.starts_with("/v1/profile/");
     if !ok || path.contains("..") {
         return Err(AppError::msg("not a social path"));
+    }
+    // Live TV: from couch's server, or straight from the source when that fails
+    if path == "/v1/live" {
+        if login(core).await.is_ok() {
+            if let Ok(v) = call(core, reqwest::Method::GET, path, None).await {
+                if v["channels"].as_array().map_or(false, |a| !a.is_empty()) {
+                    return Ok(v);
+                }
+            }
+        }
+        return live_direct().await;
     }
     login(core).await?;
     let m = match method {
@@ -768,4 +779,37 @@ pub async fn publish_profile(core: &Core, force: bool) {
     if social(core, "PUT", "/v1/profile", Some(snap)).await.is_ok() {
         *LAST_PROFILE.lock() = Some((hash, std::time::Instant::now()));
     }
+}
+
+/// The free channels fetched here (the same shape couch's server gives).
+async fn live_direct() -> AppResult<Value> {
+    let src: Value = reqwest::Client::new()
+        .get("https://i.mjh.nz/SamsungTVPlus/.channels.json")
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| AppError::msg(e.to_string()))?
+        .json()
+        .await
+        .map_err(|e| AppError::msg(e.to_string()))?;
+    let from = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) - 3600;
+    let slug = src["slug"].as_str().unwrap_or("stvp-{id}").to_string();
+    let mut out: Vec<Value> = vec![];
+    if let Some(chs) = src["regions"]["us"]["channels"].as_object() {
+        for (id, c) in chs {
+            if !c["license_url"].is_null() {
+                continue;
+            }
+            let progs: Vec<(i64, String)> = c["programs"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_i64()?, p[1].as_str().unwrap_or("").to_string()))).collect();
+            let start = progs.iter().position(|p| p.0 > from).map(|i| i.saturating_sub(1)).unwrap_or(progs.len().saturating_sub(1));
+            let p: Vec<Value> = progs.iter().skip(start).take(24).map(|(t, n)| json!([t, n])).collect();
+            out.push(json!({
+                "id": id, "n": c["chno"].as_i64().unwrap_or(0), "name": c["name"].as_str().unwrap_or(id),
+                "logo": c["logo"], "group": c["group"].as_str().unwrap_or("Other"), "about": c["description"].as_str().unwrap_or(""),
+                "url": format!("https://jmp2.uk/{}", slug.replace("{id}", id)), "p": p,
+            }));
+        }
+    }
+    out.sort_by_key(|c| c["n"].as_i64().unwrap_or(0));
+    Ok(json!({ "channels": out }))
 }

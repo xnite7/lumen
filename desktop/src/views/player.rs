@@ -2456,6 +2456,29 @@ impl Render for PlayerView {
                         })),
                 );
         }
+        // nothing after this one (a film, or the last episode out): at the credits
+        // (or the last 30 s, or the very end) the player gives way to "watch next".
+        // Checked here, before the controls: it has to happen with them hidden too.
+        {
+            let p = self.pb.read(cx);
+            let tg = crate::together::get(cx).read(cx);
+            let (guest, hosting) = (tg.locked(), tg.hosting.is_some());
+            let vid_now = p.video_id.clone();
+            let credits = matches!(p.segment_at(st.pos).as_ref().map(|x| x.0.as_str()), Some("credits"));
+            let ending = !guest
+                && !hosting
+                && p.next_video().is_none()
+                && st.duration > 60.
+                && (credits || st.duration - st.pos < 30. || st.ended)
+                && self.finale_off.as_deref() != Some(vid_now.as_str());
+            if ending && (!st.paused || st.ended) && self.born.elapsed().as_secs_f32() > 3. {
+                let m = p.meta.clone();
+                self.finale_off = Some(vid_now);
+                if let Some(m) = m {
+                    crate::Nav::finale(m, cx);
+                }
+            }
+        }
         if ca <= 0.001 {
             return root;
         }
@@ -2578,13 +2601,7 @@ impl Render for PlayerView {
             && st.duration > 60.
             && (matches!(segment.as_ref().map(|x| x.0.as_str()), Some("credits")) || st.duration - st.pos < 30.)
             && self.finale_off.as_deref() != Some(vid_now.as_str());
-        // straight into "watch next" (the film shrinks into the corner)
-        if ending && !st.paused && self.born.elapsed().as_secs_f32() > 3. {
-            self.finale_off = Some(vid_now.clone());
-            if let Some(m) = self.pb.read(cx).meta.clone() {
-                crate::Nav::finale(m, cx);
-            }
-        }
+        let _ = ending;
         let finale_left: Option<f32> = None;
         let tail_kind = segment.as_ref().map(|x| x.0.clone()).filter(|k| k == "credits" || k == "preview").unwrap_or_else(|| "credits".into());
         let skip: Option<gpui::AnyElement> = if guest { None } else { match &segment {
@@ -3268,12 +3285,8 @@ impl Render for PlayerView {
                                     v.toggle_menu(Menu::Episodes, cx);
                                 })))
                             })
-                            .when(has_streams && !narrow1, |d| {
-                                d.child(bar_btn("pl-src", fx("pl-src", icon("link", 21.), Fx::Pop, window), menu_on == Some(Menu::Sources)).on_click(cx.listener(|v, _, _, cx| {
-                                    cx.stop_propagation();
-                                    v.toggle_menu(Menu::Sources, cx);
-                                })))
-                            })
+                            // (picking a stream lives on the title page now: hold Play)
+                            .when(has_streams && !narrow1 && false, |d| d)
                             .child(
                                 bar_btn(
                                     "pl-speed",

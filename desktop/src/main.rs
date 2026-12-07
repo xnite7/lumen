@@ -485,6 +485,8 @@ pub struct Root {
     following: Option<Entity<views::following::Following>>,
     scenes: Option<Entity<views::scenes::Scenes>>,
     live: Option<Entity<views::live::Live>>,
+    /// the top bar's "more" (tabs that didn't fit) is open
+    more_open: bool,
     invite: Entity<views::invite::Invite>,
     pub planner: Entity<views::planner::Planner>,
     pub wrapped: Entity<views::wrapped::Wrapped>,
@@ -518,9 +520,155 @@ const TABS: &[(&str, fn() -> Route)] = &[
 
 const SCENES_TAB: &[(&str, fn() -> Route)] = &[("Games", || Route::Scenes)];
 
+/// the strip of icons down the left (instead of tabs along the top)
+pub const SIDE_W: f32 = 84.;
+static SIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+pub fn side_nav() -> bool {
+    let v = SIDE.load(std::sync::atomic::Ordering::Relaxed);
+    if v == 2 {
+        let on = couch::state::get().core.db.get::<bool>("nav_side").unwrap_or(false);
+        SIDE.store(on as u8, std::sync::atomic::Ordering::Relaxed);
+        return on;
+    }
+    v == 1
+}
+pub fn set_side_nav(on: bool) {
+    SIDE.store(on as u8, std::sync::atomic::Ordering::Relaxed);
+    let _ = couch::state::get().core.db.set("nav_side", &on);
+}
+
+fn tab_icon(label: &str) -> &'static str {
+    match label {
+        "Home" => "home",
+        "Shows" => "stack",
+        "Movies" => "film",
+        "Live TV" => "tv",
+        "My Lists" => "bookmark",
+        "Calendar" => "calendar",
+        "Couch" => "couch",
+        "Games" => "sparkles",
+        _ => "discover",
+    }
+}
+
+/// the tabs that go first when the window gets narrow (most needed last)
+const DROP_ORDER: &[&str] = &["Calendar", "Games", "My Lists", "Live TV", "Couch", "Movies", "Shows"];
+
 impl Root {
-    fn nav_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// the icons down the left: the mark, search, every tab (named on hover), TV mode, you
+    fn side_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route.clone();
+        let item = |id: SharedString, ic: &'static str, tip: &'static str, on: bool| {
+            div()
+                .id(id)
+                .occlude()
+                .size(px(52.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(16.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(theme::white(0.16)))
+                .hover(|s| s.bg(theme::white(0.1)))
+                .tooltip(ui::tip(tip))
+                .child(if on { ui::icon_fill(ic, 24.).text_color(theme::text()) } else { icon(ic, 24.).text_color(theme::label2()) })
+        };
+        let tabs: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).cloned().collect();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .h_full()
+            .w(px(SIDE_W))
+            .bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.75), 0.), gpui::linear_color_stop(theme::black(0.35), 1.)))
+            .border_r_1()
+            .border_color(theme::white(0.05))
+            .child(div().absolute().top_0().left_0().w_full().h(px(20.)).window_control_area(WindowControlArea::Drag))
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(26.))
+            .pb(px(20.))
+            .gap(px(6.))
+            .child(
+                div()
+                    .id("side-mark")
+                    .occlude()
+                    .w(px(281. * 0.2))
+                    .h(px(160. * 0.2))
+                    .mb(px(18.))
+                    .cursor_pointer()
+                    .on_click(|_, _, cx| Nav::go(Route::Home, cx))
+                    .child(img("brand/nav-mark.png").size_full().object_fit(gpui::ObjectFit::Contain)),
+            )
+            .child(item("side-search".into(), "search", "Search", route == Route::Search).on_click(|_, _, cx| Nav::go(Route::Search, cx)))
+            .children(tabs.into_iter().map(|(label, r)| {
+                let target = r();
+                let on = route == target;
+                item(SharedString::from(format!("side-{label}")), tab_icon(label), label, on).on_click(move |_, _, cx| Nav::go(target.clone(), cx))
+            }))
+            .child(item("side-tv".into(), "expand", "TV mode", false).on_click(|_, _, cx| Nav::tv_on(cx)))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("side-me")
+                    .occlude()
+                    .size(px(44.))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .tooltip(ui::tip("You"))
+                    .when(self.me["avatar"].as_str().is_none(), |d| d.bg(theme::white(0.2)))
+                    .on_click({
+                        let id = self.me["id"].as_str().map(String::from);
+                        move |_, _, cx| match id.clone() {
+                            Some(id) => Nav::go(Route::Member(id), cx),
+                            None => Nav::go(Route::Settings, cx),
+                        }
+                    })
+                    .children(self.me["avatar"].as_str().map(|u| img(crate::net::face(u, 44.)).size_full())),
+            )
+    }
+
+    fn nav_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if side_nav() {
+            // (the window still moves and closes from the top)
+            return div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(div().absolute().top_0().left(px(SIDE_W)).right_0().h(px(24.)).window_control_area(WindowControlArea::Drag))
+                .child(self.side_bar(cx))
+                .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
+                .into_any_element();
+        }
+        let route = self.route.clone();
+        // narrow window: the least needed tabs step aside into "more"
+        let vw = f32::from(window.viewport_size().width);
+        let all: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).cloned().collect();
+        let tab_w = |l: &str| l.chars().count() as f32 * 8.8 + 32.;
+        // room in the middle: the mark on the left, you + the window buttons on the right (kept even, it's centred)
+        let room = vw - 2. * (theme::GUTTER + 108. + 44. + 24.);
+        let mut hidden: Vec<&str> = vec![];
+        let mut used: f32 = 38. * 2. + 8. + all.iter().map(|t| tab_w(t.0)).sum::<f32>();
+        for d in DROP_ORDER {
+            if used <= room {
+                break;
+            }
+            if all.iter().any(|t| t.0 == *d) {
+                hidden.push(d);
+                used -= tab_w(d);
+                if hidden.len() == 1 {
+                    used += 42.;
+                }
+            }
+        }
+        let shown: Vec<(&'static str, fn() -> Route)> = all.iter().filter(|t| !hidden.contains(&t.0)).cloned().collect();
+        let more: Vec<(&'static str, fn() -> Route)> = all.iter().filter(|t| hidden.contains(&t.0)).cloned().collect();
+        let more_on = more.iter().any(|t| t.1() == route);
+        let small = vw < 1100.;
         div()
             .absolute()
             .top_0()
@@ -590,7 +738,7 @@ impl Root {
                                 .child(icon("search", 20.).text_color(theme::label2())),
                         )
                         // (Scenes joins the tabs while the game is switched on)
-                        .children(TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).map(|(label, r)| {
+                        .children(shown.into_iter().map(|(label, r)| {
                             let target = r();
                             let on = route == target || (matches!(route, Route::Detail(_)) && target == Route::Home && false);
                             div()
@@ -601,16 +749,88 @@ impl Root {
                                 .items_center()
                                 .rounded_full()
                                 .occlude()
-                                .text_size(px(16.))
+                                .text_size(px(if small { 15. } else { 16. }))
                                 .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
                                 .cursor_pointer()
                                 .text_color(if on { theme::text() } else { theme::label2() })
                                 .when(on, |d| d.bg(theme::white(0.16)))
                                 .when(!on, |d| d.hover(|s| s.text_color(theme::text())))
                                 .on_click(move |_, _, cx| Nav::go(target.clone(), cx))
-                                .when(*label == "Couch", |d| d.relative().child(tour::spot("couch")))
-                                .child(*label)
+                                .when(label == "Couch", |d| d.relative().child(tour::spot("couch")))
+                                .child(label)
                         }))
+                        // the ones that didn't fit
+                        .when(!more.is_empty(), |d| {
+                            let open = self.more_open;
+                            d.child(
+                                div()
+                                    .relative()
+                                    .child(
+                                        div()
+                                            .id("tab-more")
+                                            .occlude()
+                                            .size(px(38.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_full()
+                                            .cursor_pointer()
+                                            .when(more_on || open, |d| d.bg(theme::white(0.16)))
+                                            .hover(|s| s.bg(theme::white(0.1)))
+                                            .tooltip(ui::tip("More"))
+                                            .on_click(cx.listener(|r, _, _, cx| {
+                                                r.more_open = !r.more_open;
+                                                cx.notify();
+                                            }))
+                                            .child(icon("more", 20.).text_color(theme::label2())),
+                                    )
+                                    .when(open, |d| {
+                                        d.child(
+                                            div()
+                                                .id("tab-more-menu")
+                                                .occlude()
+                                                .absolute()
+                                                .top(px(46.))
+                                                .right_0()
+                                                .w(px(200.))
+                                                .p(px(6.))
+                                                .rounded(px(16.))
+                                                .bg(gpui::rgb(0x2a2a2e))
+                                                .border_1()
+                                                .border_color(theme::white(0.14))
+                                                .shadow(vec![gpui::BoxShadow { color: theme::black(0.7), offset: gpui::point(px(0.), px(12.)), blur_radius: px(40.), spread_radius: px(0.), inset: false }])
+                                                .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+                                                    r.more_open = false;
+                                                    cx.notify();
+                                                }))
+                                                .flex()
+                                                .flex_col()
+                                                .children(more.into_iter().map(|(label, r)| {
+                                                    let target = r();
+                                                    let on = route == target;
+                                                    div()
+                                                        .id(SharedString::from(format!("more-{label}")))
+                                                        .h(px(42.))
+                                                        .px(px(12.))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(12.))
+                                                        .rounded(px(10.))
+                                                        .cursor_pointer()
+                                                        .text_color(theme::text())
+                                                        .when(on, |d| d.bg(theme::white(0.12)))
+                                                        .hover(|s| s.bg(theme::white(0.14)))
+                                                        .on_click(cx.listener(move |r, _, _, cx| {
+                                                            r.more_open = false;
+                                                            Nav::go(target.clone(), cx);
+                                                        }))
+                                                        .child(icon(tab_icon(label), 19.))
+                                                        .child(label)
+                                                })),
+                                        )
+                                    }),
+                            )
+                        })
                         .child(
                             div()
                                 .id("tab-tv")
@@ -661,6 +881,7 @@ impl Root {
                     }),
             )
             .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
+            .into_any_element()
     }
 }
 
@@ -1531,7 +1752,9 @@ impl Render for Root {
             _ => (1., 0.),
         };
         // (always the same wrapper, so nothing inside loses its state when the ease ends)
-        let page = div().absolute().left_0().w_full().top(px(dy)).h_full().opacity(e).child(page);
+        // the sidebar takes its strip on the left: the page starts after it
+        let side_off = if side_nav() && !playing && self.route != Route::SignIn && !tv_on && !(self.route == Route::Live && views::live::full_on()) { SIDE_W } else { 0. };
+        let page = div().absolute().left(px(side_off)).right_0().top(px(dy)).h_full().opacity(e).child(page);
         div()
             .size_full()
             .relative()
@@ -1566,7 +1789,7 @@ impl Render for Root {
             .font_family(theme::font())
             .text_color(theme::text())
             .child(page)
-            .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on && !(self.route == Route::Live && views::live::full_on()), |d| d.child(gpui::deferred(self.nav_bar(cx)).with_priority(2)))
+            .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on && !(self.route == Route::Live && views::live::full_on()), |d| d.child(gpui::deferred(self.nav_bar(window, cx)).with_priority(2)))
             .when(tv_on && !playing && self.route != Route::SignIn, |d| d.child(gpui::deferred(self.tv.clone()).with_priority(2)))
             .when(self.route == Route::SignIn, |d| d.when(!cfg!(target_os = "macos"), |d| d.child(window_controls())))
             .children(fps.map(|n| div().absolute().bottom(px(12.)).left(px(12.)).px(px(10.)).py(px(4.)).rounded(px(8.)).bg(theme::black(0.7)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if n >= 130 { gpui::rgb(0x7ee08a) } else if n >= 90 { gpui::rgb(0xf4c76a) } else { gpui::rgb(0xff6b6b) }).child(format!("{n} fps"))))
@@ -2038,6 +2261,7 @@ fn main() {
                             following: None,
                             scenes: None,
                             live: None,
+                            more_open: false,
                             invite: cx.new(views::invite::Invite::new),
                             planner: cx.new(views::planner::Planner::new),
                             wrapped: cx.new(views::wrapped::Wrapped::new),

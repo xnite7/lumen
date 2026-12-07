@@ -170,7 +170,7 @@ pub fn init(cx: &mut App) {
                                     // still on the same thing (not closed, not moved on): keep it
                                     let ok = this.update(cx, |p, _| p.open && p.load_gen == g).unwrap_or(false);
                                     if ok && !order.is_empty() {
-                                        *PRELOAD.lock() = Some((nid, order, std::time::Instant::now()));
+                                        put_preload(nid, order);
                                     }
                                 })
                                 .detach();
@@ -1024,7 +1024,6 @@ impl Playback {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.load_gen += 1;
         // left the player: the next episode found in the background goes too
-        *PRELOAD.lock() = None;
         self.preload_for = None;
         self.open = false;
         self.loading = false;
@@ -1278,6 +1277,7 @@ async fn ranked(kind: String, vid: String, rt: Value, prefer: Option<Value>) -> 
 /// Play starts at once, and the page can say when there's nothing.
 /// (title id | video id) → None while looking, Some(found any)
 static WARM: parking_lot::Mutex<Option<std::collections::HashMap<String, Option<bool>>>> = parking_lot::Mutex::new(None);
+static WARM_AT: parking_lot::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = parking_lot::Mutex::new(None);
 
 pub fn warm_state(id: &str, video: Option<&str>) -> Option<bool> {
     WARM.lock().as_ref().and_then(|m| m.get(&format!("{id}|{}", video.unwrap_or(""))).copied().flatten())
@@ -1288,7 +1288,9 @@ pub fn warm(base: Meta, video_id: Option<String>, cx: &mut App) {
     {
         let mut w = WARM.lock();
         let w = w.get_or_insert_with(Default::default);
-        if w.contains_key(&key) {
+        // looked for over 25 minutes ago: links go stale, look again
+        let stale = WARM_AT.lock().as_ref().and_then(|m| m.get(&key)).map_or(false, |at| at.elapsed().as_secs() > 1500);
+        if w.contains_key(&key) && !stale {
             return;
         }
         w.insert(key.clone(), None);
@@ -1318,12 +1320,15 @@ pub fn warm(base: Meta, video_id: Option<String>, cx: &mut App) {
         }
         let order = ranked(full["type"].as_str().unwrap_or("movie").to_string(), vid.clone(), rt, None).await;
         let found = !order.is_empty();
-        WARM.lock().get_or_insert_with(Default::default).insert(key, Some(found));
+        WARM.lock().get_or_insert_with(Default::default).insert(key.clone(), Some(found));
+        WARM_AT.lock().get_or_insert_with(Default::default).insert(key, std::time::Instant::now());
         if found {
-            let playing = cx.update(|cx| get(cx).read(cx).open);
-            if !playing {
-                *PRELOAD.lock() = Some((vid, order, std::time::Instant::now()));
+            // the one Play will start: its link resolved now (ready ones only, so a page
+            // looked at never sets a download going)
+            if let Some(url) = order.first().filter(|s| instant(s)).and_then(|s| s["url"].as_str()).map(String::from) {
+                let _ = api::call::<Value>("stream_prime", json!({ "url": url })).await;
             }
+            put_preload(vid, order);
         }
         let _ = cx.update(|cx| cx.refresh_windows());
     })
@@ -1332,17 +1337,30 @@ pub fn warm(base: Meta, video_id: Option<String>, cx: &mut App) {
 
 /// The next episode's streams, found in the background halfway through this
 /// one: (video id, streams, when). Dropped when you close the player.
-static PRELOAD: parking_lot::Mutex<Option<(String, Vec<Value>, std::time::Instant)>> = parking_lot::Mutex::new(None);
+/// (the last dozen titles looked at are kept, half an hour each)
+static PRELOAD: parking_lot::Mutex<Option<std::collections::HashMap<String, (Vec<Value>, std::time::Instant)>>> = parking_lot::Mutex::new(None);
 
-fn take_preload(vid: &str) -> Option<Vec<Value>> {
+fn put_preload(vid: String, order: Vec<Value>) {
     let mut g = PRELOAD.lock();
-    match g.take() {
-        Some((v, o, at)) if v == vid && at.elapsed().as_secs() < 1800 && !o.is_empty() => Some(o),
-        other => {
-            *g = other;
-            None
+    let m = g.get_or_insert_with(Default::default);
+    m.retain(|_, (_, at)| at.elapsed().as_secs() < 1800);
+    if m.len() >= 12 {
+        if let Some(old) = m.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone()) {
+            m.remove(&old);
         }
     }
+    m.insert(vid, (order, std::time::Instant::now()));
+}
+
+fn take_preload(vid: &str) -> Option<Vec<Value>> {
+    let g = PRELOAD.lock();
+    g.as_ref()?.get(vid).filter(|(o, at)| at.elapsed().as_secs() < 1800 && !o.is_empty()).map(|(o, _)| o.clone())
+}
+
+/// A stream that's ready on the service (cached), so asking for it early costs nothing.
+fn instant(s: &Value) -> bool {
+    let t = format!("{} {}", s["name"].as_str().unwrap_or(""), s["title"].as_str().or(s["description"].as_str()).unwrap_or("")).to_lowercase();
+    t.contains('⚡') || t.contains("+]") || t.contains("[tb+") || t.contains("[rd+") || t.contains("cached")
 }
 
 #[derive(Default)]
@@ -1462,4 +1480,42 @@ fn host_stream(h: &Value) -> Option<Value> {
         return Some(s);
     }
     h["u"].as_str().map(|u| json!({ "url": u, "title": h["t"], "name": h["a"] }))
+}
+
+/// A stream told in two lines: what it is (quality, size, instant) and where it's from.
+pub fn stream_line(s: &Value) -> (String, String) {
+    let c = &s["_couch"];
+    let mut bits: Vec<String> = vec![];
+    match c["res"].as_str().filter(|r| *r != "Unknown") {
+        Some(r) => bits.push(r.to_string()),
+        None if s["ytId"].is_string() => bits.push("YouTube".into()),
+        None => {}
+    }
+    if let Some(h) = c["hdr"].as_array().and_then(|h| h.first()).and_then(|h| h.as_str()) {
+        bits.push(h.to_string());
+    }
+    if let Some(b) = c["sizeBytes"].as_f64() {
+        bits.push(format!("{:.1} GB", b / 1e9));
+    }
+    if c["cached"].as_bool() == Some(true) {
+        bits.push("⚡ instant".into());
+    } else if let Some(n) = c["seeders"].as_u64() {
+        bits.push(format!("{n} seeds"));
+    }
+    let file = s.pointer("/behaviorHints/filename").and_then(|v| v.as_str()).or(s["title"].as_str()).or(s["description"].as_str()).unwrap_or("").lines().next().unwrap_or("").to_string();
+    let from = [s["_addonName"].as_str().unwrap_or(""), file.as_str()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+    (if bits.is_empty() { s["name"].as_str().unwrap_or("stream").replace('\n', " ") } else { bits.join(" · ") }, from)
+}
+
+/// Every stream for a title (or one episode), best first: the ones already found
+/// when its page opened, or a fresh look. AIOStreams' 🦆 notices left out.
+pub async fn streams_for(base: Meta, video_id: Option<String>) -> Vec<Value> {
+    let vid = video_id.unwrap_or_else(|| base.id.clone());
+    let list = match take_preload(&vid) {
+        Some(o) => o,
+        None => ranked(base.kind.clone(), vid, Value::Null, None).await,
+    };
+    let duck = |s: &Value| [&s["name"], &s["title"], &s["description"]].iter().filter_map(|v| v.as_str()).any(|t| t.contains('🦆'));
+    let plain: Vec<Value> = list.iter().filter(|s| !duck(s)).cloned().collect();
+    if plain.is_empty() { list } else { plain }
 }
