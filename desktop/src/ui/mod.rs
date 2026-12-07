@@ -15,6 +15,28 @@ pub mod names;
 use crate::theme;
 use gpui::{prelude::*, px, svg, Svg};
 
+/// A small label that shows when you hover something (`.tooltip(ui::tip("Share"))`).
+pub struct Tip(gpui::SharedString);
+impl gpui::Render for Tip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        gpui::div()
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(px(8.))
+            .bg(theme::surface2())
+            .border_1()
+            .border_color(theme::white(0.08))
+            .text_size(px(13.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::text())
+            .child(self.0.clone())
+    }
+}
+pub fn tip(t: impl Into<gpui::SharedString>) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let t: gpui::SharedString = t.into();
+    move |_, cx| cx.new(|_| Tip(t.clone())).into()
+}
+
 /// One of couch's icons (Material Symbols Rounded + couch's own marks).
 pub fn icon(name: &str, size: f32) -> Svg {
     svg().path(format!("icons/{name}.svg")).size(px(size)).flex_none().text_color(theme::text())

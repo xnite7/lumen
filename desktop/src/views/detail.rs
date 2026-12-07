@@ -529,28 +529,20 @@ impl Detail {
 }
 
 fn act(id: &'static str, ic: impl IntoElement, label: &str) -> gpui::Stateful<gpui::Div> {
-    // round, a quiet fill, no outline, the word under it
+    // round, a quiet fill, no outline; what it does shows on hover
     div()
         .id(id)
+        .size(px(54.))
+        .flex_none()
+        .rounded_full()
         .flex()
-        .flex_col()
         .items_center()
-        .gap(px(7.))
-        .w(px(66.))
+        .justify_center()
         .cursor_pointer()
-        .group("act")
-        .child(
-            div()
-                .size(px(54.))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme::white(0.12))
-                .group_hover("act", |s| s.bg(theme::white(0.2)))
-                .child(ic),
-        )
-        .child(div().w_full().text_center().text_size(px(12.5)).line_height(px(15.)).font_weight(FontWeight::MEDIUM).text_color(theme::label2()).child(label.to_string()))
+        .bg(theme::white(0.12))
+        .hover(|s| s.bg(theme::white(0.2)))
+        .tooltip(crate::ui::tip(label.to_string()))
+        .child(ic)
 }
 
 impl Render for Detail {
@@ -654,6 +646,9 @@ impl Render for Detail {
                 }
             }
         }
+        // part-way through: a second button starts it over
+        let resumable = plabel == "Resume";
+        let restart_video: Option<String> = pvideo.as_ref().and_then(|v| v["id"].as_str().map(String::from));
         // the episode "Download" saves (the one the play button plays)
         let dl_video: Option<String> = pvideo.as_ref().and_then(|v| v["id"].as_str().map(String::from));
         // look for its streams already (Play starts at once); nothing found: say so
@@ -912,8 +907,8 @@ impl Render for Detail {
                             .top(px(rz[3].1))
                             .opacity(rz[3].0)
                             .flex()
-                            .items_start()
-                            .gap(px(8.))
+                            .items_center()
+                            .gap(px(10.))
                             .child(
                                 div()
                                     .id("d-play")
@@ -954,6 +949,35 @@ impl Render for Detail {
                                     .child(plabel.clone())
                                     .children((!psub.is_empty()).then(|| div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).opacity(0.6).child(psub))),
                             )
+                            .when(resumable && !unavailable && !now_playing, |d| {
+                                let m = m.clone();
+                                let vid = restart_video.clone();
+                                d.child(
+                                    div()
+                                        .id("d-restart")
+                                        .mr(px(8.))
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .h(px(54.))
+                                        .px(px(22.))
+                                        .rounded(px(14.))
+                                        .bg(theme::white(0.12))
+                                        .hover(|s| s.bg(theme::white(0.2)))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(16.))
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, cx| {
+                                            if !crate::views::player::may("title", None, cx) {
+                                                return;
+                                            }
+                                            crate::playback::quick_play(m.clone(), vid.clone(), Some(0.), cx)
+                                        })
+                                        .child(icon("refresh", 22.))
+                                        .child("From the start"),
+                                )
+                            })
                             .when(!now_playing, |d| d.child(act("d-seen", icon(if all_seen { "checkCircle" } else { "eye" }, 22.), if all_seen { "Watched" } else { "Mark watched" }).on_click(
                                 cx.listener(move |d, _, _, cx| {
                                     let Some(f) = d.full.clone() else { return };
@@ -1056,8 +1080,6 @@ impl Render for Detail {
                                 move |_, _, cx| Nav::plan_party(&m, cx)
                             }))
                     )
-                    // a little more air between the buttons and the words
-                    .child(div().h(px(14.)))
                     .children(ex["tagline"].as_str().map(|t| div().relative().top(px(rz[4].1)).opacity(rz[4].0).text_size(px(17.)).italic().text_color(theme::label2()).child(t.to_string())))
                     .children(m.description.clone().or(ex["overview"].as_str().map(|s| s.to_string())).map(|d| {
                         div().relative().top(px(rz[5].1)).opacity(rz[5].0).max_w(px(600.)).text_size(px(17.)).line_height(px(25.)).line_clamp(4).text_ellipsis().text_color(theme::white(0.88)).child(d)
@@ -1228,12 +1250,14 @@ impl Render for Detail {
                 let watched = self.watched();
                 let today = chrono_now();
                 let back_art = m.background.clone().map(|u| sized(&u, "w780"));
+                // the next one to watch: its tick always shows, so marking it is one click
+                let next_up: Option<String> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today)).filter_map(|v| v["id"].as_str()).find(|id| !watched.contains(&id.to_string())).map(String::from);
                 rest = rest.child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(14.))
-                        .mt(px(10.))
+                        .mt(px(36.))
                         .child(
                             div()
                                 .px(px(g))
@@ -1280,6 +1304,7 @@ impl Render for Detail {
                                     let mm = m.clone();
                                     let vid2 = vid.clone();
                                     let f2 = f.clone();
+                                    let is_next = next_up.as_deref() == Some(vid.as_str());
                                     div()
                                         .flex_none()
                                         .w(px(300.))
@@ -1297,6 +1322,7 @@ impl Render for Detail {
                                                 .overflow_hidden()
                                                 .bg(theme::surface2())
                                                 .cursor_pointer()
+                                                .group("epc")
                                                 .on_click(move |_, _, cx| {
                                                     if !future && !crate::ui::rows::dragged() {
                                                         Nav::play_episode(&mm, vid.clone(), cx)
@@ -1340,20 +1366,25 @@ impl Render for Detail {
                                                         div().h_full().w(px(300. * p as f32)).bg(gpui::white()),
                                                     ))
                                                 })
-                                                // watched tick: always when watched, on hover otherwise
-                                                .child(
+                                                // watched tick: always when watched or next up, on hovering the picture otherwise
+                                                .when(!future, |d| d.child(
                                                     div()
                                                         .id(SharedString::from(format!("tick-{vid2}")))
                                                         .absolute()
                                                         .top(px(8.))
                                                         .right(px(8.))
-                                                        .size(px(28.))
+                                                        .size(px(30.))
                                                         .rounded_full()
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
-                                                        .bg(gpui::rgb(0x000000))
-                                                        .when(!seen, |d| d.opacity(0.).hover(|s| s.opacity(1.)))
+                                                        .border_1()
+                                                        .border_color(theme::white(0.35))
+                                                        .when(seen, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)).border_color(theme::text()))
+                                                        .when(!seen, |d| d.bg(theme::black(0.65)))
+                                                        .when(!seen && !is_next, |d| d.opacity(0.).group_hover("epc", |s| s.opacity(1.)))
+                                                        .hover(|s| s.border_color(theme::text()))
+                                                        .tooltip(crate::ui::tip(if seen { "Mark unwatched" } else { "Mark watched" }))
                                                         .on_click(cx.listener(move |d, _, _, cx| {
                                                             cx.stop_propagation();
                                                             let (f, vid) = (f2.clone(), vid2.clone());
@@ -1364,8 +1395,8 @@ impl Render for Detail {
                                                             .detach();
                                                             let _ = d;
                                                         }))
-                                                        .child(icon("check", 16.)),
-                                                ),
+                                                        .child(icon("check", 16.).text_color(if seen { gpui::rgb(0x000000).into() } else { theme::text() })),
+                                                )),
                                         )
                                         .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(playback::episode_name(v)))
                                         .children(v["overview"].as_str().or(v["description"].as_str()).map(|o| {

@@ -258,8 +258,15 @@ impl Render for Search {
                     .children((!year.is_empty()).then(|| div().text_size(px(13.)).text_color(theme::label3()).child(year)))
             })));
         }
-        for (label, kind) in [("shows", "series"), ("movies", "movie"), ("more", "")] {
-            let list: Vec<&Meta> = self.results.iter().filter(|m| if kind.is_empty() { m.kind != "series" && m.kind != "movie" } else { m.kind == kind }).collect();
+        // films and shows in one list: the closest names first, then as they came in
+        let score = |m: &Meta| {
+            let n = m.name.trim().to_lowercase();
+            if n == typed { 3 } else if n.starts_with(&typed) { 2 } else if n.contains(&typed) { 1 } else { 0 }
+        };
+        let mut main: Vec<&Meta> = self.results.iter().filter(|m| m.kind == "series" || m.kind == "movie").collect();
+        main.sort_by(|a, b| score(b).cmp(&score(a)));
+        let more: Vec<&Meta> = self.results.iter().filter(|m| m.kind != "series" && m.kind != "movie").collect();
+        for (label, kind, list) in [("results", "all", main), ("more", "more", more)] {
             if list.is_empty() {
                 continue;
             }

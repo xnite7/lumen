@@ -248,6 +248,46 @@ const b64u = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Ui
 // the token is UTF-8 JSON: decode its bytes as UTF-8, not as Latin-1, or "✿" turns into "â¿"
 const unb64u = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
 
+/** The free channels, slimmed: number, name, logo, group, what it is, how to play it,
+ *  and its schedule ([start, title], from an hour ago on). Kept 20 minutes. */
+async function liveChannels(ctx: ExecutionContext): Promise<Response> {
+  const key = new Request("https://couch.live/v1");
+  const hit = await caches.default.match(key);
+  if (hit) return hit;
+  let src: any;
+  try {
+    const r = await fetch("https://i.mjh.nz/SamsungTVPlus/.channels.json", { cf: { cacheTtl: 900 } } as RequestInit);
+    if (!r.ok) return json({ channels: [] }, 502);
+    src = await r.json();
+  } catch {
+    return json({ channels: [] }, 502);
+  }
+  const from = Math.floor(Date.now() / 1000) - 3600;
+  const slug: string = src?.slug ?? "stvp-{id}";
+  const chans: any[] = [];
+  for (const [id, c] of Object.entries<any>(src?.regions?.us?.channels ?? {})) {
+    if (c?.license_url) continue;
+    const progs: [number, string][] = (Array.isArray(c?.programs) ? c.programs : []).filter((p: any) => Array.isArray(p) && typeof p[0] === "number");
+    // keep the one on now (the last that started before an hour ago) and everything after
+    const firstLater = progs.findIndex((p) => p[0] > from);
+    const keep = firstLater < 0 ? progs.slice(-1) : progs.slice(Math.max(0, firstLater - 1));
+    chans.push({
+      id,
+      n: c.chno ?? 0,
+      name: String(c.name ?? id),
+      logo: c.logo ?? null,
+      group: c.group ?? "Other",
+      about: c.description ?? "",
+      url: `https://jmp2.uk/${slug.replace("{id}", id)}`,
+      p: keep.slice(0, 24).map((p) => [p[0], String(p[1] ?? "")]),
+    });
+  }
+  chans.sort((a, b) => a.n - b.n);
+  const res = new Response(JSON.stringify({ at: Date.now(), channels: chans }), { headers: { "content-type": "application/json", "cache-control": "public, max-age=1200" } });
+  ctx.waitUntil(caches.default.put(key, res.clone()));
+  return res;
+}
+
 async function hmac(key: string, data: string) {
   const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return b64u(await crypto.subtle.sign("HMAC", k, enc.encode(data)));
@@ -604,6 +644,8 @@ export default {
     const isWs = /^\/v1\/room\/[A-Za-z0-9_-]{1,40}\/ws$/.test(url.pathname) && req.headers.get("upgrade") === "websocket";
     const who = await verify(env, isWs ? `Bearer ${url.searchParams.get("t") ?? ""}` : req.headers.get("authorization"));
     if (!who) return json({ error: "sign in again" }, 401);
+    // Live TV: free ad-supported channels (Samsung TV Plus), with what's on
+    if (req.method === "GET" && url.pathname === "/v1/live") return liveChannels(ctx);
     const clipAsk = url.pathname.match(/^\/v1\/clip\/(tt\d{5,10})$/);
     // the words spoken in a title's scene, with when each is said (for subtitles on a preview)
     const clipSubsAsk = url.pathname.match(/^\/v1\/clip-subs\/(tt\d{5,10})$/);

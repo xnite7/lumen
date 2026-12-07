@@ -191,6 +191,7 @@ pub enum Route {
     Vibe,
     Following,
     Scenes,
+    Live,
 }
 
 /// Getting around from anywhere: `Nav::detail(&meta, cx)`.
@@ -214,6 +215,10 @@ impl Nav {
         ui::ambient::follow(&route, cx);
         let v = crate::ui::video::get(cx);
         v.update(cx, |v, cx| v.stop_prefix("trailer:", cx));
+        // leaving Live TV: the channel stops
+        if route != Route::Live {
+            v.update(cx, |v, cx| v.stop_prefix("live:", cx));
+        }
         if let Some(r) = Self::root(cx) {
             r.update(cx, |r, cx| {
                 if r.route != route {
@@ -479,6 +484,7 @@ pub struct Root {
     vibe: Option<Entity<views::vibe::Vibe>>,
     following: Option<Entity<views::following::Following>>,
     scenes: Option<Entity<views::scenes::Scenes>>,
+    live: Option<Entity<views::live::Live>>,
     invite: Entity<views::invite::Invite>,
     pub planner: Entity<views::planner::Planner>,
     pub wrapped: Entity<views::wrapped::Wrapped>,
@@ -504,6 +510,7 @@ const TABS: &[(&str, fn() -> Route)] = &[
     ("Home", || Route::Home),
     ("Shows", || Route::Shows),
     ("Movies", || Route::Movies),
+    ("Live TV", || Route::Live),
     ("My Lists", || Route::Lists),
     ("Calendar", || Route::Calendar),
     ("Couch", || Route::Couch),
@@ -1484,6 +1491,7 @@ impl Render for Root {
                 self.studio.clone().unwrap().into_any_element()
             }
             Route::Scenes => self.scenes.get_or_insert_with(|| cx.new(views::scenes::Scenes::new)).clone().into_any_element(),
+            Route::Live => self.live.get_or_insert_with(|| cx.new(views::live::Live::new)).clone().into_any_element(),
             Route::Following => {
                 // always fresh: you may have followed someone since
                 let f = self.following.get_or_insert_with(|| cx.new(views::following::Following::new)).clone();
@@ -1558,7 +1566,7 @@ impl Render for Root {
             .font_family(theme::font())
             .text_color(theme::text())
             .child(page)
-            .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on, |d| d.child(gpui::deferred(self.nav_bar(cx)).with_priority(2)))
+            .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on && !(self.route == Route::Live && views::live::full_on()), |d| d.child(gpui::deferred(self.nav_bar(cx)).with_priority(2)))
             .when(tv_on && !playing && self.route != Route::SignIn, |d| d.child(gpui::deferred(self.tv.clone()).with_priority(2)))
             .when(self.route == Route::SignIn, |d| d.when(!cfg!(target_os = "macos"), |d| d.child(window_controls())))
             .children(fps.map(|n| div().absolute().bottom(px(12.)).left(px(12.)).px(px(10.)).py(px(4.)).rounded(px(8.)).bg(theme::black(0.7)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if n >= 130 { gpui::rgb(0x7ee08a) } else if n >= 90 { gpui::rgb(0xf4c76a) } else { gpui::rgb(0xff6b6b) }).child(format!("{n} fps"))))
@@ -2029,6 +2037,7 @@ fn main() {
                             vibe: None,
                             following: None,
                             scenes: None,
+                            live: None,
                             invite: cx.new(views::invite::Invite::new),
                             planner: cx.new(views::planner::Planner::new),
                             wrapped: cx.new(views::wrapped::Wrapped::new),

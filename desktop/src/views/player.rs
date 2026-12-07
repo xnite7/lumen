@@ -2787,9 +2787,10 @@ impl Render for PlayerView {
                                     .cursor_pointer()
                                     .opacity(0.92)
                                     .hover(|s| s.opacity(1.))
+                                    .tooltip(crate::ui::tip("Close"))
                                     .on_click(move |_, _, cx| {
-                                        // back keeps the film playing in the corner
-                                        let _ = &pb;
+                                        // back ends it (the arrow on the right is the corner player)
+                                        pb.update(cx, |p, cx| p.close(cx));
                                         crate::Nav::back(cx);
                                     })
                                     .child(div().absolute().size(px(20.)).rounded_full().shadow(vec![gpui::BoxShadow { color: theme::black(0.45), offset: gpui::point(px(0.), px(2.)), blur_radius: px(18.), spread_radius: px(2.), inset: false }]))
@@ -2822,13 +2823,32 @@ impl Render for PlayerView {
                 let people: Vec<(Option<String>, String)> = self.reactions.read(cx).people.iter().map(|x| (x["avatar"].as_str().map(String::from), x["name"].as_str().unwrap_or("someone").to_string())).collect();
                 div()
                     .absolute()
-                    .top(px(50. - (1. - ca) * 32.))
+                    .top(px(42. - (1. - ca) * 32.))
                     .opacity(ca)
                     .right(px(g))
                     .flex()
                     .flex_col()
                     .items_end()
                     .gap(px(12.))
+                    // down arrow: keep it playing in the corner and look around
+                    .child(
+                        div()
+                            .id("pl-mini")
+                            .occlude()
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .relative()
+                            .size(px(48.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .opacity(0.92)
+                            .hover(|s| s.opacity(1.))
+                            .tooltip(crate::ui::tip("Mini player"))
+                            .on_click(|_, _, cx| crate::Nav::back(cx))
+                            .child(div().absolute().size(px(20.)).rounded_full().shadow(vec![gpui::BoxShadow { color: theme::black(0.45), offset: gpui::point(px(0.), px(2.)), blur_radius: px(18.), spread_radius: px(2.), inset: false }]))
+                            .child(icon("chevronDown", 32.)),
+                    )
                     .child({
                         let bs = crate::ui::badges::format(&c, height, &codec);
                         div()
@@ -2853,6 +2873,11 @@ impl Render for PlayerView {
                     .bg(linear_gradient(180., linear_color_stop(theme::black(0.0), 0.), linear_color_stop(theme::black(0.72), 1.)))
                     // the strip the bar sits in (beside and under it): a press there isn't a pause
                     .child(div().absolute().left_0().bottom_0().w_full().h(px(100.)).occlude().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+                    // when it'll be over, by the clock on the wall
+                    .when(st.duration > 0. && st.duration > st.pos, |d| {
+                        let end = chrono::Local::now() + chrono::Duration::seconds((st.duration - st.pos).max(0.) as i64);
+                        d.child(div().absolute().right(px(g + 4.)).bottom(px(24. + 62. + 10.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.38)).child(format!("Ends at {}", end.format("%H:%M"))))
+                    })
                     .child(
                         div()
                             // the film, blurred, behind it (mpv draws that in the bar's place);
