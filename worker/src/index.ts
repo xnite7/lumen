@@ -248,6 +248,46 @@ const b64u = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Ui
 // the token is UTF-8 JSON: decode its bytes as UTF-8, not as Latin-1, or "✿" turns into "â¿"
 const unb64u = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
 
+/** The free channels, slimmed: number, name, logo, group, what it is, how to play it,
+ *  and its schedule ([start, title], from an hour ago on). Kept 20 minutes. */
+async function liveChannels(ctx: ExecutionContext): Promise<Response> {
+  const key = new Request("https://couch.live/v1");
+  const hit = await caches.default.match(key);
+  if (hit) return hit;
+  let src: any;
+  try {
+    const r = await fetch("https://i.mjh.nz/SamsungTVPlus/.channels.json", { cf: { cacheTtl: 900 } } as RequestInit);
+    if (!r.ok) return json({ channels: [] }, 502);
+    src = await r.json();
+  } catch {
+    return json({ channels: [] }, 502);
+  }
+  const from = Math.floor(Date.now() / 1000) - 3600;
+  const slug: string = src?.slug ?? "stvp-{id}";
+  const chans: any[] = [];
+  for (const [id, c] of Object.entries<any>(src?.regions?.us?.channels ?? {})) {
+    if (c?.license_url) continue;
+    const progs: [number, string][] = (Array.isArray(c?.programs) ? c.programs : []).filter((p: any) => Array.isArray(p) && typeof p[0] === "number");
+    // keep the one on now (the last that started before an hour ago) and everything after
+    const firstLater = progs.findIndex((p) => p[0] > from);
+    const keep = firstLater < 0 ? progs.slice(-1) : progs.slice(Math.max(0, firstLater - 1));
+    chans.push({
+      id,
+      n: c.chno ?? 0,
+      name: String(c.name ?? id),
+      logo: c.logo ?? null,
+      group: c.group ?? "Other",
+      about: c.description ?? "",
+      url: `https://jmp2.uk/${slug.replace("{id}", id)}`,
+      p: keep.slice(0, 24).map((p) => [p[0], String(p[1] ?? "")]),
+    });
+  }
+  chans.sort((a, b) => a.n - b.n);
+  const res = new Response(JSON.stringify({ at: Date.now(), channels: chans }), { headers: { "content-type": "application/json", "cache-control": "public, max-age=1200" } });
+  ctx.waitUntil(caches.default.put(key, res.clone()));
+  return res;
+}
+
 async function hmac(key: string, data: string) {
   const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return b64u(await crypto.subtle.sign("HMAC", k, enc.encode(data)));
@@ -604,6 +644,8 @@ export default {
     const isWs = /^\/v1\/room\/[A-Za-z0-9_-]{1,40}\/ws$/.test(url.pathname) && req.headers.get("upgrade") === "websocket";
     const who = await verify(env, isWs ? `Bearer ${url.searchParams.get("t") ?? ""}` : req.headers.get("authorization"));
     if (!who) return json({ error: "sign in again" }, 401);
+    // Live TV: free ad-supported channels (Samsung TV Plus), with what's on
+    if (req.method === "GET" && url.pathname === "/v1/live") return liveChannels(ctx);
     const clipAsk = url.pathname.match(/^\/v1\/clip\/(tt\d{5,10})$/);
     // the words spoken in a title's scene, with when each is said (for subtitles on a preview)
     const clipSubsAsk = url.pathname.match(/^\/v1\/clip-subs\/(tt\d{5,10})$/);
@@ -964,7 +1006,7 @@ p{color:#9C8A96;margin:18px 24px 0}
 
 /** one of your own devices (couch on a PC, a Mac, an iPhone), Spotify-style */
 /** a phone's Live Activity push tokens: one to start a card, and one per card it has up (by the device the card is about) */
-type Live = { start?: string; /** to start a watch party's countdown */ party?: string; from?: string; started?: number; acts: Record<string, { token: string; video: string; at: number }> };
+type Live = { start?: string; /** to start a watch party's countdown */ party?: string; from?: string; started?: number; /** the last card put up per device (video, when) */ began?: Record<string, { video: string; at: number }>; acts: Record<string, { token: string; video: string; at: number }> };
 type Dev = {
   id: string;
   name: string;
@@ -1126,12 +1168,16 @@ export class Crew {
         if (st === 410 || st === 400) { delete l.acts[id]; changed = true; }
       }
     } else if (l.start && (!prev || (prev.videoId ?? prev.metaId) !== (now.videoId ?? now.metaId) || act)
+      // (never twice for the same film on the same device: the server forgetting `prev` after a
+      // restart, or a card whose token never came back, used to stack up copies on the lock screen)
+      && !(l.began?.[id]?.video === (now.videoId ?? now.metaId ?? "") && Date.now() - (l.began?.[id]?.at ?? 0) < 12 * 3600_000)
       // (the phone's app is open: it puts the card up itself)
       && !(l.from && Date.now() - (this.devices.get(who)?.get(l.from)?.at ?? 0) < 15_000)) {
       // something new is playing there: a card for it (the old one, if any, ends)
       if (act) await livePush(this.env, act.token, { event: "end", "dismissal-date": Math.floor(Date.now() / 1000), "content-state": state(now) });
       delete l.acts[id];
       l.started = Date.now();
+      l.began = { ...(l.began ?? {}), [id]: { video: now.videoId ?? now.metaId ?? "", at: Date.now() } };
       changed = true;
       const st = await livePush(this.env, l.start, {
         event: "start",
@@ -1198,16 +1244,23 @@ export class Crew {
     const live = new Set(s.guests.values());
     const now = Date.now();
     const list = r.guests.map((id) => {
-      const m = this.members.get(id);
+      const m = this.face(id);
       return { id, name: m?.name ?? "someone", avatar: m?.avatar, live: live.has(id), remote: !!r.shared || !!r.remote?.includes(id), buf: (r.buf?.[id] ?? 0) > now - 15_000 };
     });
     this.toHost(hostId, { k: "guests", list });
+  }
+  /** when each live line last said anything (guests ping every few seconds: a silent one has crashed or lost its connection) */
+  heard = new Map<WebSocket, number>();
+  /** names and pictures of everyone who's opened a line (guests who aren't on the crew list included) */
+  faces = new Map<string, { name: string; avatar?: string }>();
+  face(id: string) {
+    return this.members.get(id) ?? this.faces.get(id);
   }
   /** a guest is off the couch: the host hears it, their line closes */
   dropGuest(hostId: string, g: string, kicked: boolean) {
     const r = this.rooms.get(hostId);
     if (!r) return;
-    const name = this.members.get(g)?.name ?? "someone";
+    const name = this.face(g)?.name ?? "someone";
     r.guests = r.guests.filter((x) => x !== g);
     r.remote = (r.remote ?? []).filter((x) => x !== g);
     if (r.buf) delete r.buf[g];
@@ -1225,7 +1278,7 @@ export class Crew {
   }
   /** the host is done: guests hold where they are and choose */
   endRoom(hostId: string) {
-    const name = this.members.get(hostId)?.name ?? "the host";
+    const name = this.face(hostId)?.name ?? "the host";
     this.toGuests(hostId, { k: "hostleft", name });
     const room = this.rooms.get(hostId);
     if (room && room.guests.length) {
@@ -1246,6 +1299,7 @@ export class Crew {
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     server.accept();
+    this.faces.set(who.id, { name: who.name, avatar: who.avatar });
     const s = this.socks.get(hostId) ?? { host: null, guests: new Map<WebSocket, string>() };
     this.socks.set(hostId, s);
     if (isHost) {
@@ -1262,12 +1316,14 @@ export class Crew {
       const r0 = this.rooms.get(hostId);
       if (r0?.subs && r0.subs.v === r0.videoId) {
         try {
-          server.send(JSON.stringify({ k: "subs", n: r0.subs.n, v: r0.subs.v, name: r0.subs.name, from: this.members.get(hostId)?.name ?? "the host" }));
+          server.send(JSON.stringify({ k: "subs", n: r0.subs.n, v: r0.subs.v, name: r0.subs.name, from: this.face(hostId)?.name ?? "the host" }));
         } catch {}
       }
     }
     let voiceAt = 0, voiceN = 0;
+    this.heard.set(server, Date.now());
     server.addEventListener("message", (ev: MessageEvent) => {
+      this.heard.set(server, Date.now());
       let d: any;
       try {
         d = JSON.parse(typeof ev.data === "string" ? ev.data : "");
@@ -1306,6 +1362,19 @@ export class Crew {
       if (isHost && d?.k === "s") {
         const room = this.rooms.get(hostId);
         if (!room) return;
+        // a guest whose app crashed (or lost its connection) never says goodbye: quiet for 25 s, they're shown as gone
+        let dropped = false;
+        for (const [ws] of s.guests) {
+          if (Date.now() - (this.heard.get(ws) ?? 0) > 25_000) {
+            s.guests.delete(ws);
+            this.heard.delete(ws);
+            try {
+              ws.close(4000, "quiet");
+            } catch {}
+            dropped = true;
+          }
+        }
+        if (dropped) this.roster(hostId);
         Object.assign(room, {
           videoId: str(d.v, 200) ?? room.videoId,
           metaId: str(d.m, 100) ?? room.metaId,
@@ -1375,6 +1444,7 @@ export class Crew {
       }
     });
     const gone = () => {
+      this.heard.delete(server);
       if (isHost) {
         if (s.host === server) s.host = null;
       } else {
@@ -1909,7 +1979,7 @@ export class Crew {
       // hand the host whatever the guests asked for since last time
       const cmds = r.cmds ?? [];
       r.cmds = [];
-      return json({ guests: r.guests.map((g) => this.members.get(g)?.name ?? "someone"), cmds });
+      return json({ guests: r.guests.map((g) => this.face(g)?.name ?? "someone"), cmds });
     }
     // the host's own subtitle file: kept with the room (for this episode) and offered to every guest
     if (req.method === "PUT" && p === "/v1/room/subs") {
