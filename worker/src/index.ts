@@ -636,13 +636,14 @@ export default {
       return json({ tagline: v.tagline, age: v.age, reasons: v.reasons, backdrop: v.backdrop, service: v.service, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
     }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
+    // a friend's browser link (outside /v1/, so before the gate)
+    const wPage = url.pathname.match(/^\/w\/([a-z0-9]{6,16})$/);
+    if (wPage) return new Response(WATCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);
     if (req.method === "POST" && url.pathname === "/v1/auth") return auth(req, env);
     if (req.method === "POST" && url.pathname === "/v1/discord/exchange") return discordToken(req, env, "exchange");
     if (req.method === "POST" && url.pathname === "/v1/discord/refresh") return discordToken(req, env, "refresh");
     // a friend's browser link: the page, what it plays, and its live line (no account needed)
-    const wPage = url.pathname.match(/^\/w\/([a-z0-9]{6,16})$/);
-    if (wPage) return new Response(WATCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     const wApi = url.pathname.match(/^\/v1\/w\/([a-z0-9]{6,16})(\/ws)?$/);
     // the stream, relayed (for browsers its own server won't serve): only from where the host's stream lives
     const wProxy = url.pathname.match(/^\/v1\/w\/([a-z0-9]{6,16})\/p$/);
