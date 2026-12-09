@@ -443,7 +443,7 @@ type Member = {
 /** "can I join your couch?" */
 type Ask = { id: string; from: string; fromName: string; fromAvatar?: string; to: string; at: number; status: "pending" | "accepted" | "declined" | "ended"; metaId?: string; title?: string };
 /** a host's playback, followed by the guests they let in */
-type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string }; /** friends watching in a browser: the link's code and the stream they play */ web?: { code: string; hls: string; v: string; title?: string; poster?: string; bg?: string } };
+type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; /** each guest's own report of how far off the host they are (ms, + = behind) */ drift?: Record<string, { ms: number; at: number }>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string }; /** friends watching in a browser: the link's code and the stream they play */ web?: { code: string; hls: string; v: string; title?: string; poster?: string; bg?: string } };
 /** a guest steering the host's player (only when the host shares control) */
 type Cmd = { from: string; name: string; action: "pause" | "play" | "seek"; pos?: number; at: number };
 type React = { n: number; who: string; name: string; avatar?: string; emoji: string; text?: string; at: number };
@@ -1246,7 +1246,9 @@ export class Crew {
     const r = this.rooms.get(hostId);
     const s = this.socks.get(hostId);
     if (!r || !s) return;
-    const base = { k: "s", v: r.videoId, m: r.metaId, ty: r.type, ti: r.title, sk: r.sk, p: this.roomNow(r), pa: r.paused, st: !!r.stalled, du: r.du ?? 0 };
+    // (ts: the server clock when this was worked out, so a late line still lands on the right moment)
+    const ts = Date.now();
+    const base = { k: "s", v: r.videoId, m: r.metaId, ty: r.type, ti: r.title, sk: r.sk, p: this.roomNow(r), pa: r.paused, st: !!r.stalled, du: r.du ?? 0, ts };
     for (const ws of only ? [only] : [...s.guests.keys()]) {
       const g = s.guests.get(ws) ?? "";
       // the remote: everyone (shared) or just the guests the host handed it to
@@ -1286,10 +1288,11 @@ export class Crew {
     const now = Date.now();
     const list = r.guests.map((id) => {
       const m = this.face(id);
-      return { id, name: m?.name ?? "someone", avatar: m?.avatar, live: live.has(id), remote: !!r.shared || !!r.remote?.includes(id), buf: (r.buf?.[id] ?? 0) > now - 15_000 };
+      return { id, name: m?.name ?? "someone", avatar: m?.avatar, live: live.has(id), remote: !!r.shared || !!r.remote?.includes(id), buf: (r.buf?.[id] ?? 0) > now - 15_000, dr: (r.drift?.[id]?.at ?? 0) > now - 8_000 ? Math.round(r.drift![id].ms) : undefined };
     });
     this.toHost(hostId, { k: "guests", list });
   }
+  rosterAt = new Map<string, number>();
   /** when each live line last said anything (guests ping every few seconds: a silent one has crashed or lost its connection) */
   heard = new Map<WebSocket, number>();
   /** browser links: code → host */
@@ -1321,7 +1324,7 @@ export class Crew {
       }
       if (d?.k === "ping") {
         try {
-          server.send(JSON.stringify({ k: "pong", c: num(d.c) }));
+          server.send(JSON.stringify({ k: "pong", c: num(d.c), t: Date.now() }));
         } catch {}
       }
     });
@@ -1418,7 +1421,7 @@ export class Crew {
       // clock check: the guest times the round trip to aim at the right moment
       if (d?.k === "ping") {
         try {
-          server.send(JSON.stringify({ k: "pong", c: num(d.c) }));
+          server.send(JSON.stringify({ k: "pong", c: num(d.c), t: Date.now() }));
         } catch {}
         return;
       }
@@ -1473,8 +1476,12 @@ export class Crew {
           shared: !!d.sh,
           // the length of the host's file: guests check theirs is the same film
           du: num(d.du) || room.du,
-          // the host's own one-way delay, so "pos" lines up with the server clock
-          at: Date.now() - Math.max(0, Math.min(1500, num(d.lag))),
+          // when the host sampled "pos", on the server's clock (the host learns the offset from pongs);
+          // older apps send just their one-way delay
+          at: (() => {
+            const t = num(d.ts), now = Date.now();
+            return t > 0 && t > now - 4000 ? Math.min(t, now) : now - Math.max(0, Math.min(1500, num(d.lag)));
+          })(),
           wsAt: Date.now(),
         });
         this.pushRoom(hostId);
@@ -1501,6 +1508,18 @@ export class Crew {
       // the host closed the player: guests stop on this frame and choose
       if (isHost && d?.k === "bye") {
         this.endRoom(hostId);
+        return;
+      }
+      // a guest says how far off the host they are (for the host's couch list)
+      if (!isHost && d?.k === "dr") {
+        const room = this.rooms.get(hostId);
+        if (!room) return;
+        room.drift = room.drift ?? {};
+        room.drift[who.id] = { ms: Math.max(-60_000, Math.min(60_000, num(d.ms))), at: Date.now() };
+        if (Date.now() - (this.rosterAt.get(hostId) ?? 0) > 1500) {
+          this.rosterAt.set(hostId, Date.now());
+          this.roster(hostId);
+        }
         return;
       }
       // a guest's player is loading or buffering: the host waits for them
