@@ -42,6 +42,8 @@ final class Together {
     private struct HostState {
         var video = "", meta = "", type = "", tag: [String: Any]?
         var pos = 0.0, paused = false, stalled = false
+        /// the server's clock when this was worked out (ms; 0 = an older server)
+        var ts = 0.0
         var got = Date()
     }
     private var askId: String?
@@ -51,6 +53,27 @@ final class Together {
     private var beat: Task<Void, Never>?
     private var watchers: [NSObjectProtocol] = []
     private var rtt = 0.3
+    /// (round trip ms, server clock minus ours ms) from the pings: the quickest one is trusted
+    private var clock: [(rtt: Double, off: Double)] = []
+    private var drAt = Date.distantPast
+
+    /// the server's clock right now (ms), as far as we can tell
+    private func serverNow() -> Double? {
+        guard let best = clock.min(by: { $0.rtt < $1.rtt }) else { return nil }
+        return Date().timeIntervalSince1970 * 1000 + best.off
+    }
+
+    /// a pong: how long the trip took, and what the server's clock read
+    private func pong(_ d: [String: Any]) {
+        guard let c = (d["c"] as? NSNumber)?.doubleValue else { return }
+        let r = Date().timeIntervalSince1970 - c / 1000
+        guard r > 0, r < 5 else { return }
+        rtt = rtt * 0.7 + r * 0.3
+        if let t = (d["t"] as? NSNumber)?.doubleValue {
+            clock.append((r * 1000, t + r * 500 - Date().timeIntervalSince1970 * 1000))
+            if clock.count > 10 { clock.removeFirst() }
+        }
+    }
     private var speed = 1.0
     private var switching = false
     private var holdUntil = Date.distantPast
@@ -164,7 +187,7 @@ final class Together {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self, self.following == with else { return }
                 n += 1
-                if n % 6 == 0 { self.send(["k": "ping", "c": Date().timeIntervalSince1970 * 1000]) }
+                if n <= 10 || n % 6 == 0 { self.send(["k": "ping", "c": Date().timeIntervalSince1970 * 1000]) }
                 self.apply()
             }
         }
@@ -225,7 +248,7 @@ final class Together {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self, self.hosting else { return }
                 n += 1
-                if n % 10 == 0 { self.send(["k": "ping", "c": Date().timeIntervalSince1970 * 1000]) }
+                if n <= 10 || n % 10 == 0 { self.send(["k": "ping", "c": Date().timeIntervalSince1970 * 1000]) }
                 // where this player is, twice a second (the server passes it to everyone)
                 self.report()
             }
@@ -247,8 +270,11 @@ final class Together {
         // (the file's own name: a guest finds the same file among theirs, whichever source and account it comes through)
         if let f = pb.stream?.behaviorHints?.filename, !f.isEmpty { tag["fn"] = f }
         let sk = (try? JSONSerialization.data(withJSONObject: tag)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        send(["k": "s", "v": video, "m": m.id, "ty": m.type.rawValue, "ti": m.name, "sk": sk, "p": s.pos, "pa": s.paused,
-              "st": s.buffering && !s.paused, "du": s.duration, "sh": false, "lag": rtt / 2 * 1000])
+        var line: [String: Any] = ["k": "s", "v": video, "m": m.id, "ty": m.type.rawValue, "ti": m.name, "sk": sk, "p": s.pos, "pa": s.paused,
+                                   "st": s.buffering && !s.paused, "du": s.duration, "sh": false, "lag": rtt / 2 * 1000]
+        // (when this was sampled, on the server's clock)
+        if let now = serverNow() { line["ts"] = now }
+        send(line)
     }
 
     /// The host's side of the line: who's here, who's behind, what a guest with the remote asked.
@@ -414,6 +440,7 @@ final class Together {
         h.pos = n("p", "now")
         h.paused = f("pa", "paused")
         h.stalled = f("st", "stalled")
+        h.ts = (d["ts"] as? NSNumber)?.doubleValue ?? 0
         // (a room read without "now": its position is as old as its stamp)
         hostState = h
         canControl = f("sh", "shared")
@@ -423,7 +450,14 @@ final class Together {
     private func hostNow() -> Double {
         guard let h = hostState else { return 0 }
         if h.paused || h.stalled { return h.pos }
-        return h.pos + Date().timeIntervalSince(h.got) + rtt / 2
+        let old = h.pos + Date().timeIntervalSince(h.got) + rtt / 2
+        // by the server's clock: how long ago it worked this out, however late the line brought it
+        if h.ts > 0, let now = serverNow() {
+            let byClock = h.pos + min(max((now - h.ts) / 1000, 0), 10)
+            // (a clock reading far from the plain estimate isn't trusted)
+            if abs(byClock - old) < 1.0 { return byClock }
+        }
+        return old
     }
 
     // MARK: the live line
@@ -480,9 +514,8 @@ final class Together {
             return
         }
         if hosting {
-            if d["k"] as? String == "pong", let c = (d["c"] as? NSNumber)?.doubleValue {
-                let r = Date().timeIntervalSince1970 - c / 1000
-                if r > 0, r < 5 { rtt = rtt * 0.7 + r * 0.3 }
+            if d["k"] as? String == "pong" {
+                pong(d)
             } else {
                 hostGot(d)
             }
@@ -493,10 +526,7 @@ final class Together {
             take(d)
             apply()
         case "pong":
-            if let c = (d["c"] as? NSNumber)?.doubleValue {
-                let r = Date().timeIntervalSince1970 - c / 1000
-                if r > 0, r < 5 { rtt = rtt * 0.7 + r * 0.3 }
-            }
+            pong(d)
         case "kicked":
             if let n = following?.name { over("\(n) took the couch back") }
         case "hostleft":
@@ -556,6 +586,11 @@ final class Together {
         if now < holdUntil { return }
         let target = hostNow()
         let drift = target - s.pos
+        // (tell the server how far off I am, for the host's couch list)
+        if !h.stalled, !s.buffering, now.timeIntervalSince(drAt) > 2 {
+            drAt = now
+            send(["k": "dr", "ms": (drift * 1000).rounded()])
+        }
         if !h.stalled { stalledSince = nil } else if stalledSince == nil { stalledSince = now }
         let stopped = h.paused || (h.stalled && now.timeIntervalSince(stalledSince ?? now) > 0.9)
         if stopped {
@@ -579,13 +614,17 @@ final class Together {
         }
         if s.buffering { return }
         // a jump (they skipped): go there; small drift: ease it out with the speed
-        if abs(drift) > 2.5 {
+        let a = abs(drift)
+        if a > 2.0 {
             setSpeed(1)
             holdUntil = now.addingTimeInterval(2)
             pb.control("seek", value: target + 0.6)
-        } else if abs(drift) > 0.25 {
-            setSpeed(1 + (abs(drift) > 1 ? 0.08 : 0.04) * (drift > 0 ? 1 : -1))
-        } else if abs(drift) < 0.08 {
+        } else if a > 0.08 || (speed != 1 && a > 0.03) {
+            // a steady catch-up, stronger the further off (a few fixed steps, not a rate that wobbles);
+            // once started it carries on until it's within 30 ms, so it never stops short of in step
+            let step = a > 1 ? 0.06 : a > 0.5 ? 0.045 : a > 0.25 ? 0.03 : a > 0.12 ? 0.02 : 0.012
+            setSpeed(1 + step * (drift > 0 ? 1 : -1))
+        } else {
             setSpeed(1)
         }
     }

@@ -31,6 +31,8 @@ pub struct Together {
     seek_at: Option<Instant>,
     seek_cost: f64,
     nudged: f64,
+    /// guest: when I last told the server how far off the host I am
+    dr_at: Option<Instant>,
     stalled_since: Option<Instant>,
     switching: bool,
     steered_at: Option<Instant>,
@@ -78,6 +80,8 @@ pub struct Guest {
     pub live: bool,
     pub remote: bool,
     pub buf: bool,
+    /// how far off the host this guest says they are (ms, + = behind); None = not reporting
+    pub dr: Option<i64>,
 }
 
 /// Discord's "watching with Mari" / "watching with 3 others".
@@ -114,12 +118,39 @@ struct HostState {
     st: bool,
     /// the length of the host's file (0 = not known yet)
     du: f64,
+    /// the server's clock when this was worked out (ms; 0 = an older server)
+    ts: f64,
     got: Instant,
 }
 
 /// One WebSocket to the crew server, reopened with backoff while wanted.
+/// What the server's clock reads against ours, from the pings: the answer that
+/// came back fastest is the one trusted (a slow trip is a lopsided one).
+#[derive(Default)]
+struct Clock {
+    /// (round trip in ms, server minus ours in ms)
+    samples: std::collections::VecDeque<(f64, f64)>,
+}
+
+impl Clock {
+    fn add(&mut self, rtt_ms: f64, offset_ms: f64) {
+        self.samples.push_back((rtt_ms, offset_ms));
+        while self.samples.len() > 10 {
+            self.samples.pop_front();
+        }
+    }
+    fn offset(&self) -> Option<f64> {
+        self.samples.iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|s| s.1)
+    }
+}
+
+fn epoch_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1000.)
+}
+
 struct Line {
     out: mpsc::UnboundedSender<String>,
+    clock: Arc<Mutex<Clock>>,
     rtt: Arc<Mutex<f64>>,
     open: Arc<std::sync::atomic::AtomicBool>,
     stop: Arc<std::sync::atomic::AtomicBool>,
@@ -139,7 +170,8 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
     let rtt = Arc::new(Mutex::new(0.15f64));
     let open = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
-    let (rtt2, open2, stop2) = (rtt.clone(), open.clone(), stop.clone());
+    let clock = Arc::new(Mutex::new(Clock::default()));
+    let (rtt2, open2, stop2, clock2) = (rtt.clone(), open.clone(), stop.clone(), clock.clone());
     // (the walkie-talkie sends down this same line)
     crate::voice::set_line(Some(out_tx.clone()));
     couch::rt::spawn(async move {
@@ -155,7 +187,9 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
                 retry = 0;
                 open2.store(true, Ordering::Relaxed);
                 let (mut tx, mut rx) = ws.split();
-                let mut ping = tokio::time::interval(Duration::from_secs(5));
+                // (a quick few at the start to learn the clock, then every few seconds)
+                let mut ping = tokio::time::interval(Duration::from_millis(600));
+                let mut pings = 0u32;
                 // (a line can die without closing: nothing back for 20 s, it's dropped and opened again)
                 let mut heard = Instant::now();
                 loop {
@@ -166,6 +200,8 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
                     tokio::select! {
                         _ = ping.tick() => {
                             if heard.elapsed() > Duration::from_secs(20) { break; }
+                            pings += 1;
+                            if pings > 10 && pings % 7 != 0 { continue; }
                             let c = t0.elapsed().as_secs_f64() * 1000.;
                             if tx.send(tokio_tungstenite::tungstenite::Message::Text(json!({ "k": "ping", "c": c }).to_string().into())).await.is_err() { break; }
                         }
@@ -184,6 +220,10 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
                                     if r > 0. && r < 5. {
                                         let mut g = rtt2.lock();
                                         *g = *g * 0.7 + r * 0.3;
+                                        // the server's clock at its answer, read here as half a trip later
+                                        if let Some(t) = d["t"].as_f64() {
+                                            clock2.lock().add(r * 1000., t + r * 500. - epoch_ms());
+                                        }
                                     }
                                 }
                                 continue;
@@ -207,7 +247,7 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
             tokio::time::sleep(Duration::from_millis(wait)).await;
         }
     });
-    (Line { out: out_tx, rtt, open, stop }, in_rx)
+    (Line { out: out_tx, clock, rtt, open, stop }, in_rx)
 }
 
 impl Line {
@@ -219,6 +259,10 @@ impl Line {
     }
     fn rtt(&self) -> f64 {
         *self.rtt.lock()
+    }
+    /// the server's clock right now, as far as we can tell (ms)
+    fn server_now(&self) -> Option<f64> {
+        self.clock.lock().offset().map(|o| epoch_ms() + o)
     }
 }
 
@@ -291,7 +335,7 @@ impl Together {
             "k": "s", "v": p.video_id, "m": p.meta.as_ref().map(|m| m.id.clone()), "ty": p.meta.as_ref().map(|m| m.kind.clone()),
             "ti": p.meta.as_ref().map(|m| m.name.clone()), "p": pos, "pa": p.state.paused && !loading,
             "st": loading || (p.state.buffering && !p.state.paused), "sh": self.shared, "lag": rtt / 2. * 1000.,
-            "du": p.state.duration,
+            "du": p.state.duration, "ts": self.line.as_ref().and_then(|l| l.server_now()),
             "sk": (!loading).then(|| p.stream.as_ref().map(|s| playback::host_tag(s).to_string())).flatten(),
         })
     }
@@ -462,6 +506,7 @@ impl Together {
                             live: g["live"].as_bool().unwrap_or(false),
                             remote: g["remote"].as_bool().unwrap_or(false),
                             buf: g["buf"].as_bool().unwrap_or(false),
+                            dr: g["dr"].as_i64(),
                         })
                         .collect();
                     if _this
@@ -868,6 +913,7 @@ impl Together {
             pa: d["pa"].as_bool().or(d["paused"].as_bool()).unwrap_or(false),
             st: d["st"].as_bool().or(d["stalled"].as_bool()).unwrap_or(false),
             du: d["du"].as_f64().or(d["duration"].as_f64()).unwrap_or(0.),
+            ts: d["ts"].as_f64().unwrap_or(0.),
             got: Instant::now(),
         });
         self.can_control = d["sh"].as_bool().or(d["shared"].as_bool()).unwrap_or(false);
@@ -878,7 +924,18 @@ impl Together {
         if h.pa || h.st {
             return h.p;
         }
-        h.p + h.got.elapsed().as_secs_f64() + self.line.as_ref().map_or(0.15, |l| l.rtt()) / 2.
+        let old = h.p + h.got.elapsed().as_secs_f64() + self.line.as_ref().map_or(0.15, |l| l.rtt()) / 2.;
+        // by the server's clock: how long ago it worked this out, however late the line brought it
+        if h.ts > 0. {
+            if let Some(now) = self.line.as_ref().and_then(|l| l.server_now()) {
+                let by_clock = h.p + ((now - h.ts) / 1000.).clamp(0., 10.);
+                // (a clock reading that's far from the plain estimate isn't trusted)
+                if (by_clock - old).abs() < 1.0 {
+                    return by_clock;
+                }
+            }
+        }
+        old
     }
 
     fn nudge(&mut self, rate: f64, cx: &App) {
@@ -1043,6 +1100,13 @@ impl Together {
         self.waiting_told = false;
         let target = self.host_now();
         let drift = target - s.pos;
+        // (tell the server how far off I am, for the host's couch list)
+        if !h.st && !s.buffering && self.dr_at.map_or(true, |t| t.elapsed() > Duration::from_secs(2)) {
+            self.dr_at = Some(Instant::now());
+            if let Some(l) = &self.line {
+                l.send(json!({ "k": "dr", "ms": (drift * 1000.).round() }));
+            }
+        }
         if !h.st {
             self.stalled_since = None;
         }
@@ -1077,17 +1141,19 @@ impl Together {
         if s.buffering {
             return;
         }
-        // a jump (they skipped): seek; small drift: ease it out with speed
-        if drift.abs() > 2.5 {
+        // a jump (they skipped): seek; small drift: ease it out with the speed
+        let a = drift.abs();
+        if a > 2.0 {
             let _ = p;
             self.nudge(1., cx);
             self.seek_at = Some(Instant::now());
             pbe.read(cx).cmd("seek", json!({ "to": target + self.seek_cost }));
-        } else if drift.abs() > 0.25 {
-            // a gentle, steady catch-up (two fixed steps), not a rate that wobbles every second
-            let step = if drift.abs() > 1. { 0.08 } else { 0.04 };
+        } else if a > 0.08 || (self.nudged != 1. && a > 0.03) {
+            // a steady catch-up, stronger the further off (a few fixed steps, not a rate that wobbles);
+            // once started it carries on until it's within 30 ms, so it never stops short of in step
+            let step = if a > 1. { 0.06 } else if a > 0.5 { 0.045 } else if a > 0.25 { 0.03 } else if a > 0.12 { 0.02 } else { 0.012 };
             self.nudge(1. + step * drift.signum(), cx);
-        } else if drift.abs() < 0.08 {
+        } else {
             self.nudge(1., cx);
         }
     }

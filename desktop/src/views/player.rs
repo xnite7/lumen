@@ -1790,12 +1790,15 @@ impl PlayerView {
                             live: true,
                             remote: shared,
                             buf: false,
+                            dr: None,
                         })
                         .collect()
                 };
                 for (i, g) in roster.iter().enumerate() {
                     let (t1, t2, id1, id2, remote) = (t.clone(), t.clone(), g.id.clone(), g.id.clone(), g.remote);
                     let status = if !g.live { "reconnecting…" } else if g.buf { "loading, you'll wait for them" } else if g.remote { "has the remote" } else { "watching" };
+                    // (how far off the host they say they are)
+                    let status = match g.dr { Some(ms) if g.live && !g.buf => if ms.abs() < 120 { format!("{status} · in sync") } else if ms > 0 { format!("{status} · {} behind", lag_text(ms)) } else { format!("{status} · {} ahead", lag_text(-ms)) }, _ => status.to_string() };
                     let dot = if !g.live { gpui::rgb(0x8a8a8a) } else if g.buf { gpui::rgb(0xffc83d) } else { gpui::rgb(0x3ddc84) };
                     rows.push(
                         div()
@@ -3630,4 +3633,9 @@ fn styled_sub_in(text: &str, ink: Option<gpui::Hsla>) -> gpui::StyledText {
         }
     }
     gpui::StyledText::new(text.to_string()).with_highlights(clean)
+}
+
+/// "340 ms" / "2.4 s"
+fn lag_text(ms: i64) -> String {
+    if ms < 1000 { format!("{ms} ms") } else { format!("{:.1} s", ms as f64 / 1000.) }
 }
