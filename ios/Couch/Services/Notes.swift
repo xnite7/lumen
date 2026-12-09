@@ -245,7 +245,8 @@ final class CouchDelegate: NSObject, UIApplicationDelegate {
     /// iPhone: upright everywhere; sideways only while the player is up
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         if UIDevice.current.userInterfaceIdiom == .pad { return .all }
-        return CouchMPVPlayer.current != nil ? .allButUpsideDown : .portrait
+        if let p = CouchMPVPlayer.current, !p.closing { return .allButUpsideDown }
+        return .portrait
     }
 
     /// (a scene delegate, for the quick actions on the app's icon)

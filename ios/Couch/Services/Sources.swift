@@ -120,7 +120,8 @@ final class Sources {
                             let enc = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
                             do {
                                 let r = try await Net.json(URL(string: "\(s.base)/stream/\(type.rawValue)/\(enc).json")!, as: R.self, fresh: true)
-                                return (s, .success(r.streams.filter(\.playable)))
+                                // (a file whose name says it's another episode is left out)
+                                return (s, .success(r.streams.filter { $0.playable && !$0.wrongEpisode(for: id) }))
                             } catch {
                                 return (s, .failure(error))
                             }

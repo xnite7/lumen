@@ -1234,6 +1234,10 @@ async fn ranked(kind: String, vid: String, rt: Value, prefer: Option<Value>) -> 
                     if max_gb > 0. && p["sizeBytes"].as_f64().map_or(false, |b| b > max_gb * 1e9) {
                         return false;
                     }
+                    // a season pack's file that says it's another episode
+                    if wrong_episode(x, &vid) {
+                        return false;
+                    }
                     true
                 })
                 .collect();
@@ -1518,4 +1522,46 @@ pub async fn streams_for(base: Meta, video_id: Option<String>) -> Vec<Value> {
     let duck = |s: &Value| [&s["name"], &s["title"], &s["description"]].iter().filter_map(|v| v.as_str()).any(|t| t.contains('🦆'));
     let plain: Vec<Value> = list.iter().filter(|s| !duck(s)).cloned().collect();
     if plain.is_empty() { list } else { plain }
+}
+
+/// The file's own name says it's another episode than the one asked for
+/// ("S04E02" when S4 E4 was wanted). No number in the name: can't tell, so no.
+pub fn wrong_episode(s: &Value, vid: &str) -> bool {
+    let parts: Vec<&str> = vid.split(':').collect();
+    let (Some(want_s), Some(want_e)) = (parts.get(1).and_then(|x| x.parse::<u32>().ok()), parts.get(2).and_then(|x| x.parse::<u32>().ok())) else { return false };
+    if parts.len() != 3 {
+        return false;
+    }
+    let name = s.pointer("/behaviorHints/filename").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    let b = name.as_bytes();
+    let num = |i: usize| -> (Option<u32>, usize) {
+        let mut j = i;
+        while j < b.len() && b[j].is_ascii_digit() && j - i < 3 {
+            j += 1;
+        }
+        (if j > i { name[i..j].parse().ok() } else { None }, j)
+    };
+    for i in 0..b.len() {
+        // s04e02 / s4.e2 / s04 e02
+        if b[i] == b's' && (i == 0 || !b[i - 1].is_ascii_alphanumeric()) {
+            let (se, mut j) = num(i + 1);
+            if let Some(se) = se {
+                if j < b.len() && matches!(b[j], b' ' | b'.' | b'_' | b'-') {
+                    j += 1;
+                }
+                if j < b.len() && b[j] == b'e' {
+                    let (ep, k) = num(j + 1);
+                    if let Some(ep) = ep {
+                        if k >= b.len() || !b[k].is_ascii_digit() {
+                            return se != want_s || ep != want_e;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
 }

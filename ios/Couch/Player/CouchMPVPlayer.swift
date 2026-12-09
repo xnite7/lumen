@@ -101,7 +101,7 @@ final class CouchMPVPlayer: UIViewController {
     private var paused = false
     private var buffering = true
     private var lastReport: Double = -10
-    private var closing = false
+    private(set) var closing = false
     private var scrubbing = false
     private var fill = false
     private var chromeVisible = true
@@ -178,7 +178,8 @@ final class CouchMPVPlayer: UIViewController {
     override var prefersStatusBarHidden: Bool { !chromeVisible }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     // always on its side: turning to portrait meant restarting the picture (a stall, and a frame drawn off the screen)
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { lockedMask ?? .landscape }
+    // (on the way out: upright, so the app comes back the right way up)
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { closing ? .portrait : (lockedMask ?? .landscape) }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
 
     override func viewDidLoad() {
@@ -628,6 +629,7 @@ final class CouchMPVPlayer: UIViewController {
         teardown()
         lockedMask = nil
         rotate(to: .portrait)
+        let scene = view.window?.windowScene
         // In the background (stopped from another device while the phone is locked) the dismissal's animation
         // doesn't finish until the app is opened again: say it's closed now, so nothing thinks a film is still on here.
         if UIApplication.shared.applicationState != .active {
@@ -637,6 +639,11 @@ final class CouchMPVPlayer: UIViewController {
         }
         dismiss(animated: true) {
             NotificationCenter.default.post(name: Note.closed, object: nil, userInfo: data)
+            // and once it's gone, the app itself turns upright (the player was the only sideways thing)
+            if #available(iOS 16.0, *) {
+                scene?.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            }
         }
     }
 

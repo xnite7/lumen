@@ -16,6 +16,8 @@ struct DetailView: View {
     @State private var lib = Library.shared
     @State private var playback = Playback.shared
     @State private var scrolled = false
+    /// scrolling down the page: back and share step out of the way (back up: they're there again)
+    @State private var hideTop = false
     /// "Saved to My List" at the foot, with a way into your other lists
     @State private var savedBar = false
     @State private var savedStamp = Date.distantPast
@@ -93,6 +95,11 @@ struct DetailView: View {
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, v in scrolled = v }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 2 } action: { _, v in atTop = v }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
+            let d = new - old
+            let hide = new < 80 ? false : d > 4 ? true : d < -4 ? false : hideTop
+            if hide != hideTop { withAnimation(.easeOut(duration: 0.22)) { hideTop = hide } }
+        }
         // going back always works: a swipe in from the left edge, or a pull down from the top of the page
         // (iOS's own gestures do this most of the time; a row that scrolls sideways or a bounce can swallow them)
         .simultaneousGesture(
@@ -151,11 +158,14 @@ struct DetailView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
                     .padding(.top, g.safeAreaInsets.top + 2)
+                    .opacity(hideTop ? 0 : 1)
+                    .offset(y: hideTop ? -70 : 0)
+                    .allowsHitTesting(!hideTop)
                 }
                 .frame(height: 0, alignment: .top)
             }
         }
-        .toolbar(barless ? .hidden : .visible, for: .navigationBar)
+        .toolbar(barless || hideTop ? .hidden : .visible, for: .navigationBar)
         // (no name up here: the logo on the page says it)
         .navigationTitle("")
         // Handoff: this title is what you're on (your iPad picks it up in couch; a Mac opens its page)

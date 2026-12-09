@@ -130,6 +130,28 @@ struct Stream: Codable, Hashable, Identifiable {
     /// couch on the App Store plays links only (no torrent engine).
     var playable: Bool { url.map { $0.hasPrefix("http") } ?? false }
     var text: String { [title, description].compactMap { $0 }.joined(separator: "\n") }
+
+    /// The episode its file says it is ("S04E02", "4x02"), if the file name says one.
+    /// A season pack's file can be the wrong one: this is how that's caught.
+    var fileEpisode: (season: Int, episode: Int)? {
+        let n = behaviorHints?.filename ?? ""
+        guard !n.isEmpty else { return nil }
+        let pats = [#"[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})(?![\d])"#, #"(?<![\d])(\d{1,2})x(\d{2,3})(?![\d])"#]
+        for p in pats {
+            guard let r = try? NSRegularExpression(pattern: p), let m = r.firstMatch(in: n, range: NSRange(n.startIndex..., in: n)),
+                  let a = Range(m.range(at: 1), in: n), let b = Range(m.range(at: 2), in: n),
+                  let s = Int(n[a]), let e = Int(n[b]) else { continue }
+            return (s, e)
+        }
+        return nil
+    }
+
+    /// Not the episode asked for (by its own file name)? (no number in the name: can't tell, so no)
+    func wrongEpisode(for videoId: String) -> Bool {
+        let parts = videoId.split(separator: ":")
+        guard parts.count == 3, let s = Int(parts[1]), let e = Int(parts[2]), let f = fileEpisode else { return false }
+        return f.season != s || f.episode != e
+    }
     var label: String { (name ?? "").replacingOccurrences(of: "\n", with: " ") }
 
     /// 2160p / 1080p / 720p, from the name or the text
