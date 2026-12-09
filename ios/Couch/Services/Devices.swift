@@ -26,6 +26,8 @@ struct OtherDevice: Identifiable, Hashable {
     var party: String? = nil
     var partyHost: String? = nil
     var partyName: String? = nil
+    /// the file it's playing (name, size, resolution), as JSON: "play here" picks the same one
+    var streamTag: String? = nil
 
     var symbol: String {
         switch kind {
@@ -135,7 +137,8 @@ final class Devices {
                                 art: [p["background"] as? String, p["poster"] as? String].compactMap { $0 }.filter { $0.hasPrefix("http") },
                                 party: p["party"] as? String,
                                 partyHost: p["partyHost"] as? String,
-                                partyName: p["partyName"] as? String)
+                                partyName: p["partyName"] as? String,
+                                streamTag: (p["stream"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { String(data: $0, encoding: .utf8) })
             break
         }
         busyElsewhere = found
@@ -350,7 +353,8 @@ final class Devices {
                 await Together.shared.join(host: host, name: d.partyName ?? "them")
                 return
             }
-            await Playback.shared.takeOver(type: Kind(rawValue: d.type) ?? .movie, metaId: d.metaId, videoId: d.videoId, at: d.pos, duration: d.duration)
+            let tag = d.streamTag.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            await Playback.shared.takeOver(type: Kind(rawValue: d.type) ?? .movie, metaId: d.metaId, videoId: d.videoId, at: d.pos, duration: d.duration, tag: tag)
             if party == "host" { await Together.shared.resumeHosting() }
         }
     }

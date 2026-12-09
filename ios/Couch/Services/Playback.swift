@@ -260,7 +260,7 @@ final class Playback {
     }
 
     /// Carry on here from another device: same title, same spot.
-    func takeOver(type: Kind, metaId: String, videoId: String?, at pos: Double, duration: Double) async {
+    func takeOver(type: Kind, metaId: String, videoId: String?, at pos: Double, duration: Double, tag: [String: Any]? = nil) async {
         guard let m = try? await Cinemeta.shared.meta(type, metaId) else {
             problem = "couldn't load that title"
             return
@@ -268,7 +268,9 @@ final class Playback {
         let ep = m.videos?.first { $0.id == videoId }
         Library.shared.record(Progress(meta: m.preview, videoId: ep?.id ?? m.id, season: ep?.season, episode: ep?.episode,
                                        episodeTitle: ep?.label, position: max(0, pos - 3), duration: max(duration, pos + 600), updated: .now))
-        await play(m, episode: ep, asked: true)
+        // the very file the other device was playing (by its name), so it's the same episode and cut
+        let same = tag == nil ? nil : await Sources.shared.matching(type, ep?.id ?? m.id, tag: tag)
+        await play(m, episode: ep, stream: same, asked: true)
     }
 
     /// "It's on on your PC: play it here instead?" (true: yes, play here)

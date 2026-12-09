@@ -180,9 +180,11 @@ struct StreamPicker: View {
                         Text("Add your own server in Settings → Sources.")
                     }
                 }
-                ForEach(results) { f in
+                // (by position: two sources, or one source twice, can give the very same link, and a
+                // list with two rows of the same id crashes)
+                ForEach(Array(results.enumerated()), id: \.offset) { _, f in
                     Section(f.source.name) {
-                        ForEach(f.streams) { st in
+                        ForEach(Array(f.streams.enumerated()), id: \.offset) { _, st in
                             Button {
                                 dismiss()
                                 Task { await Playback.shared.play(target.meta, episode: target.episode, stream: st) }
