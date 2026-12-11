@@ -18,6 +18,14 @@ pub struct Couch {
     /// friends (by couch name, alongside the crew): { me, friends, incoming, outgoing }
     friends: Value,
     reports: Vec<Value>,
+    /// get-togethers that happened (what, when, who)
+    past: Vec<Value>,
+    /// what friends and the crew said lately (reviews, scores, games)
+    said: Vec<Value>,
+    /// lists people made public
+    lists: Vec<Value>,
+    /// the friends page (add, answer, manage) is open over the couch
+    friends_open: bool,
     add: Entity<TextInput>,
     handle: Entity<TextInput>,
 }
@@ -32,15 +40,35 @@ impl Couch {
         let handle = cx.new(|cx| TextInput::new("pick your couch name", cx));
         cx.subscribe(&add, |c: &mut Self, _, _: &crate::ui::input::Submitted, cx| c.add_friend(cx)).detach();
         cx.subscribe(&handle, |c: &mut Self, _, _: &crate::ui::input::Submitted, cx| c.save_handle(cx)).detach();
-        let me = Self { members: vec![], people: vec![], parties: vec![], me: String::new(), setup: None, scroll: ScrollHandle::new(), friends: Value::Null, reports: vec![], add, handle };
-        // refresh every 20 s while it's around
+        let me = Self { members: vec![], people: vec![], parties: vec![], me: String::new(), setup: None, scroll: ScrollHandle::new(), friends: Value::Null, reports: vec![], past: vec![], said: vec![], lists: vec![], friends_open: false, add, handle };
+        // refresh every 20 s while it's around (the slower rows every 2 minutes)
+        let mut round = 0u32;
         cx.spawn(async move |this, cx| loop {
+            round += 1;
             let crew = api::call::<Value>("crew_list", json!({})).await.unwrap_or(json!({ "setup": false }));
             let people = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/people", "body": Value::Null })).await.unwrap_or_default();
             let parties = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/parties", "body": Value::Null })).await.unwrap_or_default();
             let me = api::call::<Value>("discord_me", json!({})).await.unwrap_or_default();
             let friends = me_call("GET", "/v1/me/friends", Value::Null).await.ok();
             let reports = if friends.as_ref().is_some_and(|f| f["me"]["admin"].as_bool() == Some(true)) { me_call("GET", "/v1/me/reports", Value::Null).await.ok() } else { None };
+            let slow = if round % 6 == 1 {
+                let past = me_call("GET", "/v1/parties/past", Value::Null).await.ok().and_then(|v| v["past"].as_array().cloned());
+                let mut said: Vec<Value> = vec![];
+                for path in ["/v1/activity", "/v1/me/friends/activity"] {
+                    said.extend(me_call("GET", path, Value::Null).await.ok().and_then(|v| v["feed"].as_array().cloned()).unwrap_or_default());
+                }
+                // public lists of the crew and friends (a dozen people at most)
+                let mut who: Vec<String> = people["people"].as_array().into_iter().flatten().chain(friends.as_ref().and_then(|f| f["friends"].as_array()).into_iter().flatten()).filter_map(|p| p["id"].as_str().map(String::from)).collect();
+                who.sort();
+                who.dedup();
+                let mut lists: Vec<Value> = vec![];
+                for id in who.into_iter().take(12) {
+                    lists.extend(me_call("GET", &format!("/v1/me/lists/of/{id}"), Value::Null).await.ok().and_then(|v| v["lists"].as_array().cloned()).unwrap_or_default());
+                }
+                Some((past, said, lists))
+            } else {
+                None
+            };
             let ok = this
                 .update(cx, |c, cx| {
                     // (a failed fetch keeps what was there)
@@ -55,6 +83,31 @@ impl Couch {
                     c.people = people["people"].as_array().cloned().unwrap_or_default();
                     c.parties = parties["parties"].as_array().cloned().unwrap_or_default();
                     c.me = me["id"].as_str().unwrap_or("").to_string();
+                    if let Some((past, said, lists)) = slow {
+                        if let Some(p) = past {
+                            c.past = p;
+                        }
+                        // newest first, never my own, each once; only what says something
+                        let mine = [c.me.clone(), c.friends["me"]["id"].as_str().unwrap_or("").to_string()];
+                        let mut seen = std::collections::HashSet::new();
+                        let mut said: Vec<Value> = said
+                            .into_iter()
+                            .filter(|a| {
+                                let who = a["who"].as_str().unwrap_or("");
+                                let game = a["kind"] == "game" && a["score"].is_number();
+                                let says = a["text"].as_str().is_some_and(|t| !t.is_empty()) || a["rating"].as_i64().unwrap_or(0) > 0;
+                                !who.is_empty() && !mine.iter().any(|m| m == who) && (game || (says && a["title"]["id"].as_str().is_some_and(|i| i.starts_with("tt"))))
+                            })
+                            .filter(|a| seen.insert(format!("{}|{}|{}", a["who"], a["title"]["id"], a["kind"])))
+                            .collect();
+                        said.sort_by(|a, b| b["at"].as_f64().unwrap_or(0.).total_cmp(&a["at"].as_f64().unwrap_or(0.)));
+                        said.truncate(20);
+                        c.said = said;
+                        let mut lists = lists;
+                        lists.sort_by(|a, b| a["name"].as_str().unwrap_or("").cmp(b["name"].as_str().unwrap_or("")));
+                        lists.dedup_by(|a, b| a["id"] == b["id"]);
+                        c.lists = lists;
+                    }
                     cx.notify();
                 })
                 .is_ok();
@@ -262,6 +315,48 @@ fn btn(id: SharedString, label: &str, primary: bool) -> gpui::Stateful<gpui::Div
         .child(label.to_string())
 }
 
+/// "2 hours ago", "yesterday", "3 days ago" (from a time in ms)
+fn ago(ms: f64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
+    let m = ((now - ms) / 60_000.).max(0.) as i64;
+    match m {
+        0..=1 => "just now".into(),
+        2..=59 => format!("{m} min ago"),
+        60..=1439 => format!("{} h ago", m / 60),
+        1440..=2879 => "yesterday".into(),
+        _ => format!("{} days ago", m / 1440),
+    }
+}
+
+fn heading(t: &str) -> gpui::Div {
+    div().flex_none().text_size(px(22.)).font_weight(FontWeight::BLACK).child(t.to_string())
+}
+
+/// a title from a feed row ({ id, type, name, poster, background, logo })
+fn meta_of(t: &Value) -> crate::api::Meta {
+    crate::api::Meta {
+        id: t["id"].as_str().or(t["metaId"].as_str()).unwrap_or("").split(':').next().unwrap_or("").into(),
+        kind: t["type"].as_str().unwrap_or("movie").into(),
+        name: t["name"].as_str().or(t["title"].as_str()).unwrap_or("").into(),
+        poster: t["poster"].as_str().map(String::from),
+        background: t["background"].as_str().map(String::from),
+        logo: t["logo"].as_str().map(String::from),
+        ..Default::default()
+    }
+}
+
+/// faces side by side, a little overlapped
+fn faces(people: &[Value], size: f32) -> gpui::Div {
+    let mut row = div().flex().items_center();
+    for (i, p) in people.iter().take(6).enumerate() {
+        row = row.child(div().when(i > 0, |d| d.ml(px(-size * 0.3))).rounded_full().border_2().border_color(gpui::rgb(0x0d0b0c)).child(avatar(p["avatar"].as_str(), p["name"].as_str().unwrap_or("?"), size)));
+    }
+    if people.len() > 6 {
+        row = row.child(div().ml(px(-size * 0.3)).size(px(size + 4.)).rounded_full().bg(theme::surface2()).border_2().border_color(gpui::rgb(0x0d0b0c)).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BLACK).child(format!("+{}", people.len() - 6)));
+    }
+    row
+}
+
 impl Render for Couch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // everyone's name in their Discord style
@@ -278,36 +373,62 @@ impl Render for Couch {
             .px(px(g))
             .flex()
             .flex_col()
-            .gap(px(20.))
-            .child(
+            .gap(px(34.));
+
+        // ------------------------------------------------- the friends page
+        if self.friends_open {
+            page = page.child(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("couch"))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(btn("month-open".into(), "your month", false).on_click(|_, _, cx| Nav::month(cx)))
-                            .children(crate::views::wrapped::season_year().map(|y| btn("wrapped-open".into(), &format!("your {y} wrapped ✨"), true).on_click(|_, _, cx| Nav::wrapped(cx)))),
-                    ),
-            )
-            .child(div().flex_none().text_size(px(16.)).text_color(theme::label2()).child("see what your friends from the server are watching right now."));
+                    .gap(px(12.))
+                    .child(btn("fr-back".into(), "‹ my couch", false).on_click(cx.listener(|c, _, _, cx| {
+                        c.friends_open = false;
+                        cx.notify();
+                    })))
+                    .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("friends")),
+            );
+            if !self.friends.is_null() {
+                page = page.child(self.friends_section(cx));
+            }
+            return page.child(div().h(px(80.)));
+        }
+
+        page = page.child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("my couch"))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(btn("month-open".into(), "your month", false).on_click(|_, _, cx| Nav::month(cx)))
+                        .children(crate::views::wrapped::season_year().map(|y| btn("wrapped-open".into(), &format!("your {y} wrapped ✨"), true).on_click(|_, _, cx| Nav::wrapped(cx)))),
+                ),
+        );
         match self.setup {
             None => return page.child(div().text_color(theme::label2()).child("finding the remote…")),
             Some(false) => return page.child(div().text_color(theme::label2()).child("sign in with Discord first, then the couch shows up here.")),
             _ => {}
         }
 
-        // ------------------------------------------------------------ live
-        let live: Vec<&Value> = self.members.iter().filter(|m| m["watching"]["title"].is_string()).collect();
-        if live.is_empty() {
-            page = page.child(div().flex_none().py(px(20.)).text_size(px(18.)).text_color(theme::label2()).child("nobody's on the couch."));
-        } else {
-            let w = ((vw - g * 2. - 28.) / 3.).clamp(260., 380.);
-            page = page.child(div().flex_none().flex().flex_wrap().gap(px(14.)).children(live.into_iter().map(|m| {
+        // ------------------------------------------------- watching now
+        // the crew's, then friends' who aren't in the crew
+        let friends: Vec<Value> = self.friends["friends"].as_array().cloned().unwrap_or_default();
+        let crew_live: Vec<&Value> = self.members.iter().filter(|m| m["watching"]["title"].is_string()).collect();
+        let friend_live: Vec<&Value> = friends.iter().filter(|f| f["watching"]["title"].is_string() && !crew_live.iter().any(|m| m["id"] == f["id"])).collect();
+        let watching_ids: std::collections::HashSet<String> = crew_live.iter().chain(friend_live.iter()).filter_map(|m| m["id"].as_str().map(String::from)).collect();
+        let w = ((vw - g * 2. - 28.) / 3.).clamp(260., 380.);
+        for (title, live) in [("friends watching now", friend_live), ("watching now", crew_live)] {
+            if live.is_empty() {
+                continue;
+            }
+            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading(title)).child(div().flex().flex_wrap().gap(px(14.)).children(live.into_iter().map(|m| {
+
                 let wt = &m["watching"];
                 let art = wt["background"].as_str().or(wt["poster"].as_str()).map(|u| sized(u, "w780"));
                 let id = m["id"].as_str().unwrap_or("").to_string();
@@ -402,10 +523,26 @@ impl Render for Couch {
                     // under the picture, like continue watching: square, white, 60% wide
                     .child(div().w(px(w)).flex().justify_center().child(div().w(px(bw)).h(px(4.)).bg(theme::white(0.18)).child(div().h_full().w(px(bw * frac)).bg(gpui::white()))))
                     .when(!line.is_empty(), |d| d.child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).truncate().child(line)))
-            })));
+
+            }))));
+        }
+        if watching_ids.is_empty() {
+            page = page.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .px(px(20.))
+                    .py(px(18.))
+                    .rounded(px(18.))
+                    .bg(theme::white(0.05))
+                    .child(crate::ui::icon("couch", 28.).text_color(theme::label2()))
+                    .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("nobody's watching right now")).child(div().text_size(px(13.)).text_color(theme::label2()).child("put something on: friends see it here and can ask to join you."))),
+            );
         }
 
-        // --------------------------------------------------------- parties
+        // ------------------------------------------------- watch parties
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
         let parties: Vec<&Value> = self.parties.iter().filter(|p| p["at"].as_f64().unwrap_or(0.) > now - 3. * 3600_000.).collect();
         if !parties.is_empty() {
@@ -467,80 +604,231 @@ impl Render for Couch {
             ));
         }
 
-        // --------------------------------------------------------- friends
-        if !self.friends.is_null() {
-            page = page.child(self.friends_section(cx));
+
+        // ------------------------------------------------- everyone: the crew and friends, one row
+        let mut everyone: Vec<Value> = self.people.iter().filter(|p| p["id"].as_str() != Some(self.me.as_str())).cloned().collect();
+        for f in &friends {
+            if !everyone.iter().any(|p| p["id"] == f["id"]) {
+                everyone.push(f.clone());
+            }
+        }
+        if !everyone.is_empty() {
+            page = page.child(div().flex_none().flex().flex_wrap().gap(px(18.)).children(everyone.iter().map(|p| {
+                let name = p["name"].as_str().unwrap_or("").to_string();
+                let pid = p["id"].as_str().unwrap_or("").to_string();
+                let on = watching_ids.contains(&pid);
+                let pid2 = pid.clone();
+                // nights in a row the two of you watched together (yours only, nobody else sees it)
+                let streak = crate::views::crewx::together_streak(&pid);
+                let group = SharedString::from(format!("crew-g-{pid}"));
+                div()
+                    .id(SharedString::from(format!("crew-{pid}")))
+                    .group(group.clone())
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| Nav::go(crate::Route::Member(pid.clone()), cx))
+                    .w(px(88.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .relative()
+                            // watching right now: a green ring
+                            .child(div().p(px(3.)).rounded_full().border_2().border_color(if on { gpui::rgb(0x3ddc84).into() } else { theme::black(0.0) }).child(avatar(p["avatar"].as_str(), &name, 64.)))
+                            .when(streak >= 2, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(-6.))
+                                        .bottom(px(-4.))
+                                        .h(px(24.))
+                                        .px(px(7.))
+                                        .rounded_full()
+                                        .bg(theme::black(0.85))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(2.))
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::BLACK)
+                                        .child(crate::ui::emoji::text("🔥", 12.))
+                                        .child(div().text_color(theme::lamp()).child(streak.to_string())),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .child(crate::ui::names::apply(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD), looks.get(&pid2).copied().flatten()).truncate().when(streak >= 2, |d| d.group_hover(group.clone(), |s| s.opacity(0.))).child(name))
+                            .when(streak >= 2, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-2.))
+                                        .w(px(150.))
+                                        .flex()
+                                        .justify_center()
+                                        .opacity(0.)
+                                        .group_hover(group, |s| s.opacity(1.))
+                                        .child(div().px(px(8.)).py(px(3.)).rounded(px(8.)).bg(theme::black(0.85)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::lamp()).child(format!("{streak}-night streak together"))),
+                                )
+                            }),
+                    )
+            })));
         }
 
-        // ------------------------------------------------------------ crew
-        if !self.people.is_empty() {
-            page = page.child(div().flex_none().mt(px(10.)).text_size(px(24.)).font_weight(FontWeight::BLACK).child("the crew")).child(div().flex_none().flex().flex_wrap().gap(px(18.)).children(
-                self.people.iter().map(|p| {
-                    let name = p["name"].as_str().unwrap_or("").to_string();
-                    let on = self.members.iter().any(|m| m["id"] == p["id"]);
-                    let pid = p["id"].as_str().unwrap_or("").to_string();
-                    let pid2 = pid.clone();
-                    // nights in a row the two of you watched together (yours only, nobody else sees it)
-                    let streak = crate::views::crewx::together_streak(&pid);
-                    let group = SharedString::from(format!("crew-g-{pid}"));
-                    div()
-                        .id(SharedString::from(format!("crew-{pid}")))
-                        .group(group.clone())
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| Nav::go(crate::Route::Member(pid.clone()), cx))
-                        .w(px(92.))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .relative()
-                                .child(div().rounded_full().when(!on, |d| d.opacity(0.45)).child(avatar(p["avatar"].as_str(), &name, 72.)))
-                                .when(streak >= 2, |d| {
-                                    d.child(
-                                        div()
-                                            .absolute()
-                                            .right(px(-6.))
-                                            .bottom(px(-4.))
-                                            .h(px(26.))
-                                            .px(px(7.))
-                                            .rounded_full()
-                                            .bg(theme::black(0.85))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(2.))
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::BLACK)
-                                            .child(crate::ui::emoji::text("🔥", 13.))
-                                            .child(div().text_color(theme::lamp()).child(streak.to_string())),
-                                    )
-                                }),
-                        )
-                        // the name; on hover with a streak, what the fire means
-                        .child(
-                            div()
-                                .relative()
-                                .w_full()
-                                .flex()
-                                .justify_center()
-                                .child(crate::ui::names::apply(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD), looks.get(&pid2).copied().flatten()).truncate().when(streak >= 2, |d| d.group_hover(group.clone(), |s| s.opacity(0.))).child(name))
-                                .when(streak >= 2, |d| {
-                                    d.child(
-                                        div()
-                                            .absolute()
-                                            .top(px(-2.))
-                                            .w(px(150.))
-                                            .flex()
-                                            .justify_center()
-                                            .opacity(0.)
-                                            .group_hover(group, |s| s.opacity(1.))
-                                            .child(div().px(px(8.)).py(px(3.)).rounded(px(8.)).bg(theme::black(0.85)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::lamp()).child(format!("{streak}-night streak together"))),
-                                    )
-                                }),
-                        )
-                })
-            ));
+        // ------------------------------------------------- watched together
+        if !self.past.is_empty() {
+            let cw = 260.;
+            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("watched together")).child(div().flex().flex_wrap().gap(px(16.)).children(self.past.iter().take(8).enumerate().map(|(i, pp)| {
+                let t = meta_of(&pp["title"]);
+                let art = t.background.clone().or(t.poster.clone()).map(|u| sized(&u, "w780"));
+                let people: Vec<Value> = pp["people"].as_array().cloned().unwrap_or_default();
+                let open = t.clone();
+                let name = t.name.clone();
+                div()
+                    .id(SharedString::from(format!("past-{i}")))
+                    .w(px(cw))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| Nav::detail(&open, cx))
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(cw * 9. / 16.))
+                            .rounded(px(12.))
+                            .overflow_hidden()
+                            .bg(theme::surface2())
+                            .children(art.map(|u| img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
+                            .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(180., linear_color_stop(theme::black(0.0), 0.45), linear_color_stop(theme::black(0.75), 1.))))
+                            .child(div().absolute().left(px(12.)).bottom(px(10.)).right(px(12.)).text_size(px(16.)).font_weight(FontWeight::BLACK).truncate().child(name)),
+                    )
+                    .child(div().flex().items_center().gap(px(8.)).child(faces(&people, 24.)).child(div().text_size(px(12.)).text_color(theme::label2()).truncate().child(ago(pp["at"].as_f64().unwrap_or(0.)))))
+            }))));
+        }
+
+        // ------------------------------------------------- what they said
+        if !self.said.is_empty() {
+            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("activities")).child(div().flex().flex_wrap().gap(px(12.)).children(self.said.iter().take(12).enumerate().map(|(i, a)| {
+                let who = a["name"].as_str().unwrap_or("someone").to_string();
+                let game = a["kind"] == "game";
+                let t = meta_of(&a["title"]);
+                let poster = t.poster.clone().map(|u| sized(&u, "w185"));
+                let line = if game {
+                    format!("scored {} in {}", a["score"].as_i64().unwrap_or(0), if a["mode"] == "endless" { "Endless" } else { "Today's five" })
+                } else {
+                    t.name.clone()
+                };
+                let rating = a["rating"].as_i64().filter(|r| *r > 0);
+                let text = a["text"].as_str().filter(|x| !x.is_empty()).map(|x| format!("“{x}”"));
+                let open = t.clone();
+                div()
+                    .id(SharedString::from(format!("said-{i}")))
+                    .w(px(330.))
+                    .p(px(12.))
+                    .rounded(px(14.))
+                    .bg(theme::white(0.05))
+                    .hover(|s| s.bg(theme::white(0.08)))
+                    .cursor_pointer()
+                    .flex()
+                    .gap(px(12.))
+                    .on_click(move |_, _, cx| {
+                        if game {
+                            Nav::go(crate::Route::Scenes, cx)
+                        } else {
+                            Nav::detail(&open, cx)
+                        }
+                    })
+                    .child(match poster {
+                        Some(u) if !game => img(u).w(px(48.)).h(px(72.)).flex_none().rounded(px(6.)).object_fit(ObjectFit::Cover).into_any_element(),
+                        _ => div().w(px(48.)).h(px(72.)).flex_none().rounded(px(6.)).bg(theme::surface2()).flex().items_center().justify_center().child(crate::ui::emoji::text(if game { "🎬" } else { "🍿" }, 22.)).into_any_element(),
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(div().flex().items_center().gap(px(6.)).child(avatar(a["avatar"].as_str(), &who, 20.)).child(div().text_size(px(13.)).font_weight(FontWeight::BOLD).truncate().child(who)).child(div().text_size(px(12.)).text_color(theme::label3()).child(ago(a["at"].as_f64().unwrap_or(0.)))))
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).truncate().child(line))
+                            .children(rating.map(|r| div().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(theme::lamp()).child(format!("★ {r}/10"))))
+                            .children(text.map(|x| div().text_size(px(13.)).text_color(theme::label2()).line_clamp(2).child(x))),
+                    )
+            }))));
+        }
+
+        // ------------------------------------------------- lists to explore
+        if !self.lists.is_empty() {
+            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("lists to explore")).child(div().flex().flex_wrap().gap(px(12.)).children(self.lists.iter().take(12).map(|l| {
+                let id = l["id"].as_str().unwrap_or("").to_string();
+                let items: Vec<Value> = l["items"].as_array().cloned().unwrap_or_default();
+                let owner = l["ownerName"].as_str().unwrap_or("someone").to_string();
+                let posters: Vec<String> = items.iter().filter_map(|x| x["poster"].as_str().filter(|u| u.starts_with("http")).map(|u| sized(u, "w185"))).take(3).collect();
+                let mut fan = div().relative().w(px(96.)).h(px(80.)).flex_none();
+                for (k, u) in posters.into_iter().enumerate() {
+                    fan = fan.child(img(u).absolute().left(px(k as f32 * 22.)).top(px(k as f32 * 2.)).w(px(52.)).h(px(78.)).rounded(px(6.)).object_fit(ObjectFit::Cover).shadow(crate::ui::lift()));
+                }
+                div()
+                    .id(SharedString::from(format!("list-{id}")))
+                    .w(px(330.))
+                    .p(px(12.))
+                    .rounded(px(14.))
+                    .bg(theme::white(0.05))
+                    .hover(|s| s.bg(theme::white(0.08)))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .on_click(move |_, _, cx| cx.open_url(&format!("https://midnite.club/list/{id}")))
+                    .child(fan)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(l["name"].as_str().unwrap_or("a list").to_string()))
+                            .child(div().text_size(px(12.)).text_color(theme::label2()).child(format!("by {owner} · {} title{}", items.len(), if items.len() == 1 { "" } else { "s" }))),
+                    )
+            }))));
+        }
+
+        // ------------------------------------------------- friends: who you have, adding more
+        if !self.friends.is_null() {
+            let n = friends.len();
+            let new = self.friends["incoming"].as_array().map_or(0, |a| a.len());
+            let sub = if n == 0 { "add friends by their couch name".to_string() } else { format!("{n} friend{}{}", if n == 1 { "" } else { "s" }, if new > 0 { format!(" · {new} new") } else { String::new() }) };
+            page = page.child(
+                div()
+                    .id("friends-card")
+                    .flex_none()
+                    .max_w(px(520.))
+                    .px(px(18.))
+                    .py(px(16.))
+                    .rounded(px(16.))
+                    .bg(theme::white(0.05))
+                    .hover(|s| s.bg(theme::white(0.08)))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .on_click(cx.listener(|c, _, _, cx| {
+                        c.friends_open = true;
+                        c.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                        cx.notify();
+                    }))
+                    .child(crate::ui::icon("person", 24.))
+                    .child(div().flex_1().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("friends")).child(div().text_size(px(13.)).text_color(if new > 0 { theme::lamp().into() } else { theme::label2() }).child(sub)))
+                    .child(div().text_size(px(20.)).text_color(theme::label3()).child("›")),
+            );
         }
         page.child(div().h(px(80.)))
     }

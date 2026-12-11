@@ -70,6 +70,32 @@ final class Crew {
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
     }
 
+    // MARK: your page on the couch
+
+    private var profileSent: (hash: Int, at: Date)?
+    private var profileSoon: Task<Void, Never>?
+
+    /// The library changed: send the page a little later (many changes in a row go as one).
+    func profileChanged() {
+        profileSoon?.cancel()
+        profileSoon = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            await self?.publishProfile()
+        }
+    }
+
+    /// Your page for friends: what you watch here (the PC app sends its own). Only when it changed,
+    /// or every few hours. Not while "show the crew what you're watching" is off.
+    func publishProfile(force: Bool = false) async {
+        guard share, Account.shared.crew else { return }
+        let snap = Library.shared.profileSnapshot()
+        guard let data = try? JSONSerialization.data(withJSONObject: snap, options: [.sortedKeys]) else { return }
+        let hash = data.hashValue
+        if !force, let s = profileSent, s.hash == hash, Date().timeIntervalSince(s.at) < 6 * 3600 { return }
+        if await request("PUT", "/v1/profile", snap) != nil { profileSent = (hash, .now) }
+    }
+
     /// (for the pieces of this file that live in extensions)
     func requestPublic(_ method: String, _ path: String) async -> [String: Any]? { await request(method, path) }
 

@@ -565,10 +565,14 @@ impl Root {
     /// the icons down the left: the mark, search, every tab (named on hover), TV mode, you
     fn side_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route.clone();
+        // (the name shows the moment the pointer is on an icon: no tooltip wait)
         let item = |id: SharedString, ic: &'static str, tip: &'static str, on: bool| {
+            let group = id.clone();
             div()
                 .id(id)
+                .group(group.clone())
                 .occlude()
+                .relative()
                 .size(px(52.))
                 .flex_none()
                 .flex()
@@ -578,8 +582,29 @@ impl Root {
                 .cursor_pointer()
                 .when(on, |d| d.bg(theme::white(0.16)))
                 .hover(|s| s.bg(theme::white(0.1)))
-                .tooltip(ui::tip(tip))
                 .child(if on { ui::icon_fill(ic, 24.).text_color(theme::text()) } else { icon(ic, 24.).text_color(theme::label2()) })
+                .child(
+                    gpui::deferred(
+                        div()
+                            .absolute()
+                            .left(px(62.))
+                            .top(px(13.))
+                            .invisible()
+                            .group_hover(group, |s| s.visible())
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(8.))
+                            .bg(theme::surface2())
+                            .border_1()
+                            .border_color(theme::white(0.08))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::text())
+                            .whitespace_nowrap()
+                            .child(tip),
+                    )
+                    .with_priority(2),
+                )
         };
         let tabs: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).cloned().collect();
         div()

@@ -383,6 +383,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             // back from another app (or another device): catch up
             Task { await Simkl.shared.sync() }
+            Task { await Crew.shared.publishProfile() }
         }
         .task {
             // `-demo` at launch (CI screenshots): with the demo source added

@@ -473,6 +473,8 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path.starts_with("/v1/me/device")
         || path.starts_with("/v1/me/account")
         || path.starts_with("/v1/me/friends")
+        || path == "/v1/parties/past"
+        || path.starts_with("/v1/me/lists/of/")
         || path.starts_with("/v1/me/report")
         || path.starts_with("/v1/me/reviews/")
         || path.starts_with("/v1/reviews/")

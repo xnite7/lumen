@@ -114,6 +114,7 @@ final class Library {
         let disk = Disk(myList: myList, progress: progress, watched: watched, removed: removed, viaSimkl: viaSimkl, lists: lists, stamps: stamps, unsent: unsent, known: known)
         if let d = try? JSONEncoder().encode(disk) { try? d.write(to: url, options: .atomic) }
         refreshWidgets()
+        Crew.shared.profileChanged()
     }
 
     // MARK: My List
@@ -420,6 +421,47 @@ final class Library {
         progress[metaId] = nil
         touch(metaId)
         save()
+    }
+
+    // MARK: your page on the couch (what friends see)
+
+    /// What you're watching, what you finished and what's on My List, in the shape the PC app sends
+    /// (so a page fills in for someone who only uses this phone).
+    func profileSnapshot() -> [String: Any] {
+        func row(_ m: MetaPreview, _ at: Date, spot: String? = nil, pct: Int? = nil) -> [String: Any] {
+            var r: [String: Any] = ["id": m.id, "type": m.type.rawValue, "name": m.name, "at": Int(at.timeIntervalSince1970 * 1000)]
+            if let x = m.poster { r["poster"] = x }
+            if let x = m.background { r["background"] = x }
+            if let x = m.logo { r["logo"] = x }
+            if let spot { r["spot"] = spot }
+            if let pct { r["pct"] = pct }
+            return r
+        }
+        var watching: [(Date, [String: Any])] = [], recent: [(Date, [String: Any])] = [], plan: [(Date, [String: Any])] = []
+        var seen = Set<String>()
+        for (id, p) in progress where !(p.season == nil && p.finished) {
+            seen.insert(id)
+            if let s = p.season, let e = p.episode {
+                watching.append((p.updated, row(p.meta, p.updated, spot: "S\(s) · E\(e)")))
+            } else {
+                watching.append((p.updated, row(p.meta, p.updated, pct: max(1, min(100, Int(p.fraction * 100))))))
+            }
+        }
+        for id in Set(watched.map(Self.title(of:))) where !seen.contains(id) {
+            guard let m = preview(id) else { continue }
+            seen.insert(id)
+            recent.append((stamp(id), row(m, stamp(id))))
+        }
+        for m in myList where !seen.contains(m.id) {
+            plan.append((stamp(m.id), row(m, stamp(m.id))))
+        }
+        let newest = { (v: [(Date, [String: Any])]) in v.sorted { $0.0 > $1.0 }.prefix(30).map(\.1) }
+        let movies = recent.filter { ($0.1["type"] as? String) == "movie" }.count
+        return [
+            "source": "couch",
+            "watching": newest(watching), "recent": newest(recent), "plan": newest(plan),
+            "stats": ["movies": movies, "shows": recent.count - movies, "episodes": watched.filter { $0.contains(":") }.count, "watching": watching.count, "plan": plan.count],
+        ]
     }
 
     // MARK: the same library on every device (see LibrarySync)

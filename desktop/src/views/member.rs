@@ -222,7 +222,7 @@ impl Render for Member {
         if self.data.is_none() {
             body = body.child(div().text_color(theme::label2()).child("loading…"));
         } else if p.is_null() {
-            body = body.child(div().text_color(theme::label2()).child(format!("{name} hasn't shared their page yet.")));
+            body = body.child(div().text_color(theme::label2()).child(format!("{name}'s page is empty for now. it fills in from what they watch, once they open couch on a PC or Mac, or the latest iPhone app.")));
         }
         // my own page: pick its colour
         if !self.me.is_empty() && self.me == self.id && self.data.is_some() {
