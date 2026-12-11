@@ -140,8 +140,16 @@ jobs:
           codesign --force --timestamp --options runtime --entitlements desktop/resources/mac/entitlements.plist --sign "$ID" $APP
           codesign --verify --deep --strict --verbose=2 $APP
           ditto -c -k --keepParent $APP $RUNNER_TEMP/notarize.zip
-          xcrun notarytool submit $RUNNER_TEMP/notarize.zip --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
+          xcrun notarytool submit $RUNNER_TEMP/notarize.zip --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m --output-format json | tee $RUNNER_TEMP/notary.json
           xcrun stapler staple $APP
+          # why Gatekeeper would say no, before it's asked (all of this only prints; the check below still decides)
+          NID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('id',''))" $RUNNER_TEMP/notary.json || true)
+          [ -n "$NID" ] && xcrun notarytool log "$NID" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+          xcrun stapler validate -v $APP || true
+          codesign -dvvv --entitlements - $APP 2>&1 | head -40 || true
+          syspolicy_check distribution $APP --verbose || true
+          spctl --assess --type execute -vvv $APP || true
+          spctl --status || true
           spctl --assess --type execute --verbose $APP
       - name: Does it open?
         run: |
