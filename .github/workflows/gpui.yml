@@ -147,7 +147,18 @@ jobs:
           $files = @("couch-gpui.zip")
           if (Test-Path couch-setup.exe) { $files += @("couch-setup.exe") }
           if (Test-Path couch.msix) { $files += @("couch.msix", "couch.cer") }
-          gh release create "gpui-$env:COUCH_VERSION" @files --repo "${{ github.repository }}" --prerelease --target "${{ github.sha }}" --title "couch (new) $env:COUCH_VERSION" --notes "$notes"
+          # (the Mac build of this commit may have made this release already, to put its zip in)
+          $tag = "gpui-$env:COUCH_VERSION"
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          if (-not $exists) {
+            gh release create $tag @files --repo "${{ github.repository }}" --prerelease --target "${{ github.sha }}" --title "couch (new) $env:COUCH_VERSION" --notes "$notes"
+            if ($LASTEXITCODE -ne 0) { $exists = $true }
+          }
+          if ($exists) {
+            gh release upload $tag @files --repo "${{ github.repository }}" --clobber
+            gh release edit $tag --repo "${{ github.repository }}" --title "couch (new) $env:COUCH_VERSION" --notes "$notes"
+          }
           # a fixed "couch" release that always holds the newest build, so this link never goes stale:
           # https://github.com/xnite7/lumen/releases/download/couch/couch-gpui.zip
           # (prerelease, so GitHub's "latest" stays on the old app, whose updater reads it)

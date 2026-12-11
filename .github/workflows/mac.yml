@@ -35,6 +35,25 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      # the app's version has to be the Windows build's of this same commit: the updater compares
+      # against the newest gpui-<n> release and looks for couch-mac.zip inside that very release
+      - name: Same version as the Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=""
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            N=$(gh api "repos/${{ github.repository }}/actions/workflows/gpui.yml/runs?head_sha=${{ github.sha }}&per_page=1" --jq '.workflow_runs[0].run_number // empty' 2>/dev/null || true)
+            [ -n "$N" ] && break
+            sleep 10
+          done
+          if [ -n "$N" ]; then
+            echo "COUCH_VERSION=0.9.$N" >> "$GITHUB_ENV"
+            echo "MAC_MATCHED=1" >> "$GITHUB_ENV"
+            echo "version 0.9.$N, the same as the Windows build of this commit"
+          else
+            echo "::warning::no Windows build of this commit: keeping 0.9.${{ github.run_number }}, and the zip is not added to a version's release"
+          fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -184,3 +203,9 @@ jobs:
           R=couch-mac
           gh release view $R >/dev/null 2>&1 || gh release create $R --prerelease --target "$GITHUB_SHA" --title "couch for Mac" --notes "couch.dmg: open it and drag couch to Applications."
           gh release upload $R dist/couch.dmg dist/couch-mac.zip --clobber
+          # and into this version's own release, where the app's updater looks for it
+          if [ "$MAC_MATCHED" = "1" ]; then
+            T="gpui-$COUCH_VERSION"
+            gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --prerelease --target "$GITHUB_SHA" --title "couch (new) $COUCH_VERSION" --notes "$(git log -1 --pretty=%s)" >/dev/null 2>&1 || true
+            gh release upload "$T" dist/couch-mac.zip --clobber
+          fi
