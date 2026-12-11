@@ -1841,7 +1841,10 @@ export class Crew {
       const taste: Taste = { ids: tIds, ratings: tRatings, loved: items(t?.loved, 60) };
       // (another of their apps may not send these: what isn't sent stays)
       const was = await this.storage.get<Profile>(`profile:${who.id}`);
-      const prof: Profile = { watching: items(b?.watching, 30), recent: items(b?.recent, 30), plan: items(b?.plan, 30), list: Array.isArray(b?.list) ? items(b.list, 60) : was?.list, fan: typeof b?.fan === "string" ? str(b.fan, 30) : was?.fan, follows, taste, stats, source: b?.source === "simkl" ? "simkl" : "couch", at: Date.now() };
+      const source = b?.source === "simkl" ? "simkl" : "couch";
+      // (the iPhone app sends what it has seen here; a Simkl page from the PC in the last few days is fuller: kept)
+      if (source === "couch" && was?.source === "simkl" && Date.now() - (was.at ?? 0) < 3 * 86400_000) return json({ ok: true, kept: true });
+      const prof: Profile = { watching: items(b?.watching, 30), recent: items(b?.recent, 30), plan: items(b?.plan, 30), list: Array.isArray(b?.list) ? items(b.list, 60) : was?.list, fan: typeof b?.fan === "string" ? str(b.fan, 30) : was?.fan, follows: Array.isArray(b?.follows) ? follows : (was?.follows ?? []), taste: t ? taste : (was?.taste ?? taste), stats, source, at: Date.now() };
       await this.storage.put(`profile:${who.id}`, prof);
       await this.touchPerson(who);
       return json({ ok: true });
