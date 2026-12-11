@@ -37,6 +37,8 @@ pub struct PlayerView {
     vol_hud: Option<Instant>,
     last_move: Instant,
     last_mouse_pos: Option<gpui::Point<Pixels>>,
+    /// controls hidden: how far the pointer has gone lately (a nudge doesn't bring them back)
+    wake: (f32, Option<Instant>),
     /// where the pointer is (height), and the window's height
     mouse_y: f32,
     mouse_now: f32,
@@ -108,7 +110,7 @@ impl PlayerView {
         cx.observe(&pb, |_, _, cx| cx.notify()).detach();
         // controls fade away after a few still seconds
         cx.spawn(async move |this, cx| loop {
-            crate::timer::after(Duration::from_millis(400)).await;
+            crate::timer::after(Duration::from_millis(150)).await;
             let Ok(()) = this.update(cx, |v, cx| {
                 let paused = v.pb.read(cx).state.paused;
                 // resting on the controls (top or bottom bar, an open slider) keeps them up
@@ -119,11 +121,11 @@ impl PlayerView {
                 // (a pointer left lying at the bottom of the screen kept them up)
                 let idle = v.last_move.elapsed();
                 // an open menu counts as busy (scrolling it keeps it up)
-                let held = (on_bar || busy || v.menu.is_some()) && idle < Duration::from_secs(10);
+                let held = (on_bar || busy || v.menu.is_some()) && idle < Duration::from_secs(5);
                 // paused and left alone a while: the controls go too (the title stays)
-                let paused_fresh = paused && (idle < Duration::from_secs(4) || held);
+                let paused_fresh = paused && (idle < Duration::from_secs(3) || held);
                 // (an open menu doesn't hold them up: when they go, it goes too)
-                let show = paused_fresh || v.drag || v.vol_pinned || held || idle < Duration::from_millis(3200) || v.pb.read(cx).loading;
+                let show = paused_fresh || v.drag || v.vol_pinned || held || idle < Duration::from_millis(1800) || v.pb.read(cx).loading;
                 // the little picture-in-picture window: controls only while the pointer is on it
                 let show = if crate::pip::is_on() { crate::pip::cursor_inside() && !v.pb.read(cx).loading } else { show };
                 if show != v.shown {
@@ -200,7 +202,7 @@ impl PlayerView {
         .detach();
         let reactions = cx.new(super::reactions::Reactions::new);
         cx.observe(&reactions, |_, _, cx| cx.notify()).detach();
-        Self { pb, menu: None, stills: Default::default(), stills_gen: 0, vol_hud: None, last_move: Instant::now(), last_mouse_pos: None, mouse_y: -1., mouse_now: -1., view_h: 0., shown: true, hover_x: None, reactions, next_hover: false, vol_acc: 0., vol_target: None, drag: false, track_w: 1., vol_open: false, click_gen: 0, vol_since: None, vol_pinned: false, next_since: None, scrub_at: std::rc::Rc::new(std::cell::Cell::new((0., 600.))), chrome_on: true, chrome_at: Instant::now(), glow: None, glow_prev: None, glow_at: Instant::now(), pause_on: false, pause_at: Instant::now(), menu_seen: None, menu_at: Instant::now(), tint: None, vol_x: Default::default(), born: Instant::now(), ms: Default::default(), aspect: match couch::state::get().core.settings().playback.aspect.as_str() { "fill" => "fill", "stretch" => "stretch", _ => "fit" }, ep_season: None, signal: None, countdown: None, countdown_off: None, finale_cd: None, finale_off: None, blur_sent: 0., ate_click: false, next_x: Default::default(), chapters: (0, vec![]) }
+        Self { pb, menu: None, stills: Default::default(), stills_gen: 0, vol_hud: None, last_move: Instant::now(), last_mouse_pos: None, mouse_y: -1., mouse_now: -1., view_h: 0., shown: true, hover_x: None, reactions, next_hover: false, vol_acc: 0., vol_target: None, drag: false, track_w: 1., vol_open: false, click_gen: 0, vol_since: None, vol_pinned: false, next_since: None, scrub_at: std::rc::Rc::new(std::cell::Cell::new((0., 600.))), chrome_on: true, chrome_at: Instant::now(), glow: None, glow_prev: None, glow_at: Instant::now(), pause_on: false, pause_at: Instant::now(), menu_seen: None, menu_at: Instant::now(), tint: None, vol_x: Default::default(), born: Instant::now(), ms: Default::default(), aspect: match couch::state::get().core.settings().playback.aspect.as_str() { "fill" => "fill", "stretch" => "stretch", _ => "fit" }, ep_season: None, signal: None, countdown: None, countdown_off: None, finale_cd: None, finale_off: None, blur_sent: 0., ate_click: false, next_x: Default::default(), chapters: (0, vec![]), wake: (0., None) }
     }
 
     /// the controls are tucked away (the film alone on screen)
@@ -224,7 +226,19 @@ impl PlayerView {
             if dx < px(1.0) && dy < px(1.0) {
                 return;
             }
+            // hidden: only a real move brings the controls back (about 60 px within half a second),
+            // not a nudge of the desk or a twitch of the hand
+            if !self.shown && !crate::pip::is_on() {
+                let d = f32::from(dx).hypot(f32::from(dy));
+                let fresh = self.wake.1.map_or(false, |t| t.elapsed() < Duration::from_millis(500));
+                self.wake = (if fresh { self.wake.0 + d } else { d }, Some(Instant::now()));
+                self.last_mouse_pos = Some(e.position);
+                if self.wake.0 < 60. {
+                    return;
+                }
+            }
         }
+        self.wake = (0., None);
         self.last_mouse_pos = Some(e.position);
         self.poke(cx);
     }
