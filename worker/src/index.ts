@@ -617,6 +617,14 @@ export default {
     // the server invite (permanent, made by couch's bot): for people who
     // aren't in the server yet, so it's public
     if (url.pathname === "/v1/invite") return serverInvite(env);
+    // the install page: an iPhone's Apple ID email, kept so they can be added to TestFlight (public: no account yet)
+    if (url.pathname === "/v1/ios-access" && req.method === "POST") {
+      const b: any = await req.json().catch(() => ({}));
+      const email = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
+      if (email.length > 254 || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(email)) return json({ error: "that email doesn't look right" }, 400);
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request("https://couch.internal/internal/ios-access", { method: "POST", body: JSON.stringify({ email, ip: req.headers.get("cf-connecting-ip") ?? "" }) }));
+      return json(await r.json().catch(() => ({})), r.status);
+    }
     // what's switched on (the apps hide what isn't)
     if (url.pathname === "/config") return json({ scenes: !env.CLIPS_PAUSED, clips: !env.CLIPS_PAUSED }, 200, { "cache-control": "public, max-age=300" });
     // Home's rows for where the asker is (public, the same for everyone in a country)
@@ -2226,6 +2234,21 @@ export class Crew {
       const a = b.op === "token" && typeof b.token === "string" ? await this.accounts.byToken(b.token) : null;
       return a ? json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar }) : json({ error: "gone" }, 404);
     }
+    if (url.pathname === "/internal/ios-access" && req.method === "POST") {
+      const b: any = await req.json().catch(() => ({}));
+      const email = String(b.email ?? "").slice(0, 254);
+      const ip = String(b.ip ?? "").slice(0, 64);
+      // (five a minute-ish per address, so the list can't be flooded)
+      const rk = `iosip:${ip}`;
+      const recent = ((await this.storage.get<number[]>(rk)) ?? []).filter((t) => Date.now() - t < 3600_000);
+      if (ip && recent.length >= 5) return json({ error: "too many tries. wait a bit and try again" }, 429);
+      if (ip) await this.storage.put(rk, [...recent, Date.now()]);
+      const k = `iosreq:${email}`;
+      const had = await this.storage.get<{ at: number; n: number; invited?: number }>(k);
+      if (!had && (await this.storage.list({ prefix: "iosreq:", limit: 2000 })).size >= 2000) return json({ error: "the list is full for now" }, 503);
+      await this.storage.put(k, { at: had?.at ?? Date.now(), n: (had?.n ?? 0) + 1, invited: had?.invited });
+      return json({ ok: true });
+    }
     if (url.pathname === "/internal/list") {
       const l = await this.accounts.publicList(url.searchParams.get("id") ?? "");
       return l ? json(l) : json({ error: "gone" }, 404);
@@ -2432,6 +2455,12 @@ export class Crew {
       const ch = await this.storage.get<string>("sources:channel");
       if (!ch || !this.env.GUILD_ID || !/^\d+$/.test(who.id)) return json({ url: null, owner: await this.isOwner(who.id) });
       return json({ url: (await this.inServer(who.id)) ? `https://discord.com/channels/${this.env.GUILD_ID}/${ch}` : null, owner: await this.isOwner(who.id) });
+    }
+    // the server's owner: who asked for TestFlight on the install page (oldest first)
+    if (req.method === "GET" && url.pathname === "/v1/me/ios-requests") {
+      if (!(await this.isOwner(who.id))) return json({ error: "only the server's owner" }, 403);
+      const all = await this.storage.list<{ at: number; n: number; invited?: number }>({ prefix: "iosreq:", limit: 2000 });
+      return json({ requests: [...all].map(([k, v]) => ({ email: k.slice(7), at: v.at, n: v.n, invited: v.invited ?? null })).sort((a, b) => a.at - b.at) });
     }
     // the server's owner: put the "add to couch" button in a channel (the bot posts it), and make that the sources channel
     if (req.method === "POST" && url.pathname === "/v1/me/sources-post") {
