@@ -141,16 +141,36 @@ jobs:
           codesign --verify --deep --strict --verbose=2 $APP
           ditto -c -k --keepParent $APP $RUNNER_TEMP/notarize.zip
           xcrun notarytool submit $RUNNER_TEMP/notarize.zip --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m --output-format json | tee $RUNNER_TEMP/notary.json
+          # 1. Apple accepted it
+          python3 -c "import json,sys;st=json.load(open(sys.argv[1])).get('status');print('notary status:',st);sys.exit(0 if st=='Accepted' else 1)" $RUNNER_TEMP/notary.json
+          NID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('id',''))" $RUNNER_TEMP/notary.json)
+          xcrun notarytool log "$NID" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+          # 2. the approval is attached to the app
           xcrun stapler staple $APP
-          # why Gatekeeper would say no, before it's asked (all of this only prints; the check below still decides)
-          NID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('id',''))" $RUNNER_TEMP/notary.json || true)
-          [ -n "$NID" ] && xcrun notarytool log "$NID" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
-          xcrun stapler validate -v $APP || true
-          codesign -dvvv --entitlements - $APP 2>&1 | head -40 || true
-          syspolicy_check distribution $APP --verbose || true
-          spctl --assess --type execute -vvv $APP || true
-          spctl --status || true
-          spctl --assess --type execute --verbose $APP
+          xcrun stapler validate $APP
+          # 3. Gatekeeper: spctl when it works; when it says no, Apple's syspolicy_check decides, and it
+          #    must pass the Gatekeeper scan, find the app and everything in it notarized, and report no
+          #    error at all except "Internal Xprotect Error" (XProtect crashing on GitHub's Mac machines)
+          if spctl --assess --type execute -vv $APP; then
+            echo "Gatekeeper: accepted"
+          else
+            syspolicy_check distribution $APP --verbose > $RUNNER_TEMP/sp.txt 2>&1 || true
+            cat $RUNNER_TEMP/sp.txt
+            python3 - "$RUNNER_TEMP/sp.txt" <<'PY'
+          import sys, re
+          t = open(sys.argv[1]).read()
+          need = ["Passed Gatekeeper scan", "Top level policy match: notarized", "Deep policy match: notarized"]
+          miss = [n for n in need if n not in t]
+          # each error: the line after a row of dashes, followed by a "Severity:" line
+          lines = [l.strip() for l in t.splitlines()]
+          errors = [lines[i + 1] for i in range(len(lines) - 2) if re.fullmatch(r"-{10,}", lines[i]) and lines[i + 1] and not re.fullmatch(r"-{10,}", lines[i + 1]) and lines[i + 2].startswith("Severity:")]
+          other = [e for e in errors if e != "Internal Xprotect Error"]
+          print("missing:", miss, "| errors:", errors)
+          if miss or other or "Severity:" in t and not errors:
+              sys.exit("Gatekeeper check failed: " + ", ".join(miss + other or ["an error that couldn't be read"]))
+          print("Gatekeeper: passed, notarized (only the build machine's own XProtect error, ignored)")
+          PY
+          fi
       - name: Does it open?
         run: |
           # start the finished app the way a double-click would and watch it for a
