@@ -88,12 +88,13 @@ final class Crew {
     /// Your page for friends: what you watch here (the PC app sends its own). Only when it changed,
     /// or every few hours. Not while "show the crew what you're watching" is off.
     func publishProfile(force: Bool = false) async {
-        guard share, Account.shared.crew else { return }
+        // (everyone signed in, Discord or Apple: friends see it too)
+        guard share, Account.shared.discord != nil || Account.shared.couch != nil else { return }
         let snap = Library.shared.profileSnapshot()
         guard let data = try? JSONSerialization.data(withJSONObject: snap, options: [.sortedKeys]) else { return }
         let hash = data.hashValue
         if !force, let s = profileSent, s.hash == hash, Date().timeIntervalSince(s.at) < 6 * 3600 { return }
-        if await request("PUT", "/v1/profile", snap) != nil { profileSent = (hash, .now) }
+        if await request("PUT", "/v1/profile", snap, anyone: true) != nil { profileSent = (hash, .now) }
     }
 
     /// (for the pieces of this file that live in extensions)
