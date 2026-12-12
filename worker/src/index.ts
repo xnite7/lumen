@@ -32,7 +32,7 @@ import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
 import { INSTALL_HTML } from "./install";
-import { LANDING_HTML, INSTALL_PAGE, LANDING_FILES } from "./landing/landing";
+import { LANDING_HTML, INSTALL_PAGE, LANDING_FILES, MIDNITE_PAGE } from "./landing/landing";
 
 export interface Env {
   CREW: DurableObjectNamespace;
@@ -530,7 +530,10 @@ export default {
     if (url.pathname === "/couch.png" || url.pathname === "/logo.png" || url.pathname === "/favicon.ico" || url.pathname === "/apple-touch-icon.png") {
       return new Response(logo, { headers: { "content-type": "image/png", "cache-control": "public, max-age=3600" } });
     }
-    if (url.pathname === "/" || url.pathname === "/download" || url.pathname === "/couch") {
+    if (url.pathname === "/" || url.pathname === "/club") {
+      return new Response(MIDNITE_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
+    }
+    if (url.pathname === "/download" || url.pathname === "/couch") {
       return new Response(LANDING_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
     const lf = url.pathname.match(/^\/l\/([\w.-]+)$/);
