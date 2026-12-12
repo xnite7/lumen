@@ -18,33 +18,30 @@
 <link rel="preload" href="/l/satoshi.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face{font-family:Satoshi;src:url(/l/satoshi.woff2) format("woff2");font-weight:300 900;font-display:swap}
-:root{--bg:#0b0606;--ink:#f3e9ec;--dim:rgba(243,233,236,.56);--faint:rgba(243,233,236,.3);--pink:#ff4fa3;--line:rgba(243,233,236,.12)}
+:root{--bg:#0c0507;--ink:#f3e9ec;--dim:rgba(243,233,236,.56);--faint:rgba(243,233,236,.3);--pink:#ff4fa3;--line:rgba(243,233,236,.12)}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:var(--bg);color:var(--ink);font-family:Satoshi,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
-body{background:radial-gradient(120% 90% at 70% 40%,#2a1410 0%,#160a09 45%,var(--bg) 100%)}
+body{background:radial-gradient(120% 90% at 70% 40%,#3d0f22 0%,#1d0711 45%,var(--bg) 100%)}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 .grain{position:fixed;inset:-50%;background:url(/l/grain.png);opacity:.07;pointer-events:none;animation:g 1.2s steps(6) infinite}
 @keyframes g{0%{transform:translate(0,0)}33%{transform:translate(-3%,2%)}66%{transform:translate(2%,-3%)}100%{transform:translate(0,0)}}
-.vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(80% 70% at 60% 45%,transparent 40%,rgba(5,2,2,.75) 100%)}
+.vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(80% 70% at 60% 45%,transparent 40%,rgba(6,2,4,.75) 100%)}
 header{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:28px clamp(22px,4vw,48px);font-size:14px;font-weight:700;letter-spacing:.02em}
 header .tag{color:var(--faint);font-weight:500}
 main{position:fixed;left:clamp(22px,4vw,48px);bottom:clamp(28px,6vh,64px);max-width:440px}
 h1{font-size:clamp(44px,7vw,84px);font-weight:900;letter-spacing:-.04em;line-height:.9}
 h1 sup{font-size:.28em;font-weight:700;vertical-align:top;margin-left:2px;letter-spacing:0}
-.who{margin-top:18px;display:inline-flex;gap:8px;align-items:center;padding:7px 14px;border-radius:999px;border:1px solid var(--line);font-size:13px;font-weight:700;color:var(--ink);background:rgba(20,8,8,.5);backdrop-filter:blur(8px)}
-.who i{width:6px;height:6px;border-radius:50%;background:var(--pink);box-shadow:0 0 10px var(--pink)}
+.who{margin-top:14px;font-size:15px;font-weight:700;color:var(--ink);letter-spacing:.01em}
 p.what{margin-top:16px;font-size:16px;line-height:1.5;color:var(--dim);font-weight:500}
 .acts{margin-top:26px;display:flex;gap:10px;flex-wrap:wrap}
 .b{appearance:none;border:0;cursor:pointer;font:inherit;font-size:15px;font-weight:800;padding:14px 22px;border-radius:999px;display:inline-flex;align-items:center;gap:10px;text-decoration:none;transition:transform .2s,background .2s,color .2s}
 .b:active{transform:scale(.97)}
-.b.pri{background:var(--ink);color:#160a09}
+.b.pri{background:var(--ink);color:#1d0711}
 .b.pri:hover{background:#fff}
 .b.sec{background:rgba(243,233,236,.08);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .b.sec:hover{background:rgba(243,233,236,.14)}
-.b small{font-weight:600;opacity:.55;font-size:12px}
-footer{position:fixed;right:clamp(22px,4vw,48px);bottom:clamp(28px,6vh,64px);display:flex;gap:18px;font-size:13px;font-weight:600}
-footer a{color:var(--faint);text-decoration:none}footer a:hover{color:var(--ink)}
-.panel{position:fixed;right:clamp(22px,4vw,48px);bottom:calc(clamp(28px,6vh,64px) + 40px);width:350px;max-width:calc(100vw - 44px);border-radius:18px;overflow:hidden;background:#140909;box-shadow:0 30px 80px rgba(0,0,0,.6),inset 0 0 0 1px var(--line);opacity:0;transform:translateY(12px) scale(.98);pointer-events:none;transition:opacity .25s,transform .25s}
+.ic{width:20px;height:20px;flex:none;display:block}.ic-couch{width:24px;height:24px;background:currentColor;-webkit-mask:url(/l/ic-couch.png) center/contain no-repeat;mask:url(/l/ic-couch.png) center/contain no-repeat}
+.panel{position:fixed;right:clamp(22px,4vw,48px);bottom:calc(clamp(28px,6vh,64px) + 40px);width:350px;max-width:calc(100vw - 44px);border-radius:18px;overflow:hidden;background:#170810;box-shadow:0 30px 80px rgba(0,0,0,.6),inset 0 0 0 1px var(--line);opacity:0;transform:translateY(12px) scale(.98);pointer-events:none;transition:opacity .25s,transform .25s}
 .panel.on{opacity:1;transform:none;pointer-events:auto}
 .panel .top{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;font-size:13px;font-weight:700;color:var(--dim)}
 .panel .top button{background:none;border:0;color:var(--dim);font-size:18px;cursor:pointer}
@@ -52,7 +49,6 @@ footer a{color:var(--faint);text-decoration:none}footer a:hover{color:var(--ink)
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media (max-width:720px){
   main{right:22px;max-width:none}
-  footer{top:30px;bottom:auto;right:22px}
   header .tag{display:none}
   .panel{left:22px;right:22px;width:auto;bottom:24px}
 }
@@ -71,18 +67,14 @@ footer a{color:var(--faint);text-decoration:none}footer a:hover{color:var(--ink)
 
 <main>
 <h1>midnite<sup>™</sup></h1>
-<span class="who"><i></i>apply to join · emiratis + select gulf</span>
-<p class="what">a small, private corner of the internet. we chill, talk, and run party-game and movie nights. no randoms, no spam.</p>
+<p class="who">emiratis / select gulf countries</p>
+<p class="what">a small, private corner of the internet. we chill, talk, and run party-game and movie nights. apply to join.</p>
 <div class="acts">
-<button class="b pri" type="button" id="dc" data-shape="moon">discord <small>apply</small></button>
-<a class="b sec" href="/couch" id="cc" data-shape="couch">couch <small>our watch-together app</small></a>
+<button class="b pri" type="button" id="dc" data-shape="discord"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>discord</button>
+<a class="b sec" href="/couch" id="cc" data-shape="couch"><i class="ic ic-couch" aria-hidden="true"></i>couch</a>
 </div>
 </main>
 
-<footer>
-<a href="/couch">couch</a>
-<a href="/install">install</a>
-</footer>
 
 <div class="panel" id="panel" role="dialog" aria-label="midnite on discord">
 <div class="top"><span>midnite on discord</span><button type="button" id="x" aria-label="close">×</button></div>
@@ -93,21 +85,28 @@ footer a{color:var(--faint);text-decoration:none}footer a:hover{color:var(--ink)
 (() => {
   const cv = document.getElementById('c'), cx = cv.getContext('2d');
   const RAMP = " .'`,:;-~=+*ox%#@";          // dark -> bright
-  const NOISE = "!<>-_\\/[]{}=+*^?#%&$@01";  // what a cell flicks through while it changes
+  const NOISE = "!<>-_\\/[]{}=+*^?#%&$@01";
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const shapes = { m: { src: '/l/mask-m.png', col: [255, 79, 163] }, couch: { src: '/l/mask-couch.png', col: [255, 226, 205] }, moon: { src: '/l/mask-moon.png', col: [222, 214, 214] } };
-  let W, H, cw, ch, cols, rows, dpr, cells = [], cur = 'm', mx = -1e4, my = -1e4;
+  const shapes = {
+    m: { src: '/l/mask-m.png', col: [255, 79, 163] },
+    couch: { src: '/l/mask-couch.png', col: [255, 226, 205] },
+    discord: { src: '/l/mask-discord.png', col: [170, 176, 255] },
+  };
+  let W, H, cw, ch, cols, rows, dpr;
+  // per cell: shown value, where it's going, where it came from, and the same for colour
+  let v, v0, tv, t0, dur, col, c0, tc, seed;
+  let mx = -1e4, my = -1e4, pmx = -1e4, pmy = -1e4, speed = 0;
+  const ripples = [];
 
   const load = (s) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = s; });
+  const ease = (x) => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 
-  // a mask drawn into the grid: one brightness (0..1) per cell
   function sample(img) {
     const out = new Float32Array(cols * rows);
     if (!img) return out;
     const o = document.createElement('canvas'); o.width = cols; o.height = rows;
     const g = o.getContext('2d', { willReadFrequently: true });
     const small = W < 720;
-    // the logo sits right of centre on wide screens (the words are bottom left), centred on phones
     const size = Math.min(rows * (small ? 0.4 : 0.86), cols * (cw / ch) * (small ? 0.86 : 0.6));
     const hcells = size, wcells = size * (ch / cw);
     const x = small ? (cols - wcells) / 2 : cols * 0.62 - wcells / 2, y = small ? rows * 0.1 : (rows - hcells) / 2;
@@ -117,7 +116,8 @@ footer a{color:var(--faint);text-decoration:none}footer a:hover{color:var(--ink)
     return out;
   }
 
-  let imgs = {}, grids = {};
+  const imgs = {}, grids = {};
+  let cur = 'm';
   function layout() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
     W = innerWidth; H = innerHeight;
@@ -125,88 +125,119 @@ footer a{color:var(--faint);text-decoration:none}footer a:hover{color:var(--ink)
     cx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const fs = W < 720 ? 9 : W < 1400 ? 11 : 12;
     cx.font = `600 ${fs}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    cx.textBaseline = 'top';
     cw = Math.ceil(cx.measureText('M').width); ch = Math.round(fs * 1.25);
     cols = Math.ceil(W / cw); rows = Math.ceil(H / ch);
     for (const k in imgs) grids[k] = sample(imgs[k]);
-    cells = new Array(cols * rows);
-    for (let i = 0; i < cells.length; i++) cells[i] = { ch: ' ', v: 0, tv: 0, col: shapes.m.col, tcol: shapes.m.col, until: 0, from: 0, seed: Math.random() };
-    retarget('m', W * 0.62, H * 0.5, true);
+    const n = cols * rows;
+    v = new Float32Array(n); v0 = new Float32Array(n); tv = new Float32Array(n);
+    t0 = new Float32Array(n); dur = new Float32Array(n);
+    col = new Float32Array(n * 3); c0 = new Float32Array(n * 3); tc = new Float32Array(n * 3);
+    seed = new Float32Array(n); for (let i = 0; i < n; i++) seed[i] = Math.random();
+    const c = shapes[cur].col;
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) col[i * 3 + k] = c0[i * 3 + k] = tc[i * 3 + k] = c[k];
+    go(cur, W * 0.62, H * 0.5, true);
   }
 
-  // every cell heads for the new shape, starting near (ox, oy) and rippling outwards
-  function retarget(name, ox, oy, first) {
+  // every cell eases towards the new picture, a wave spreading out from (ox, oy)
+  function go(name, ox, oy, first) {
     cur = name;
     const g = grids[name]; if (!g) return;
-    const now = performance.now(), maxd = Math.hypot(W, H);
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const i = r * cols + c, cell = cells[i];
-      const tv = g[i];
-      cell.tcol = shapes[name].col;
-      // (a cell that stays the same just takes the new colour)
-      if (!first && Math.abs(tv - cell.tv) < 0.02) { cell.col = cell.tcol; continue; }
-      cell.tv = tv;
-      const d = Math.hypot(c * cw - ox, r * ch - oy) / maxd;
-      const delay = still ? 0 : (first ? 250 + cell.seed * 900 + d * 600 : d * 700 + cell.seed * 160);
-      cell.from = now + delay; cell.until = cell.from + (still ? 0 : 220 + cell.seed * 380);
+    const now = performance.now(), maxd = Math.hypot(W, H), c = shapes[name].col;
+    for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
+      const i = r * cols + q;
+      const d = Math.hypot(q * cw - ox, r * ch - oy) / maxd;
+      v0[i] = v[i];
+      for (let k = 0; k < 3; k++) c0[i * 3 + k] = col[i * 3 + k], tc[i * 3 + k] = c[k];
+      tv[i] = g[i];
+      t0[i] = now + (still ? 0 : first ? 200 + d * 900 + seed[i] * 500 : d * 520 + seed[i] * 120);
+      dur[i] = still ? 1 : first ? 900 : 700 + seed[i] * 260;
     }
+    ripples.push({ x: ox, y: oy, t: now });
+    if (ripples.length > 4) ripples.shift();
   }
 
-  const glyph = (v) => RAMP[Math.max(0, Math.min(RAMP.length - 1, Math.round(v * (RAMP.length - 1))))];
   function frame(t) {
     cx.clearRect(0, 0, W, H);
-    cx.textBaseline = 'top';
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const cell = cells[r * cols + c];
-      let ch_ = cell.ch, a;
-      if (t >= cell.until) { cell.v = cell.tv; cell.col = cell.tcol; ch_ = cell.ch = glyph(cell.v); }
-      else if (t >= cell.from) {
-        // changing: a flicker of random glyphs, brightest along the way
-        if (Math.random() < 0.5) cell.ch = NOISE[(Math.random() * NOISE.length) | 0];
-        ch_ = cell.ch; cell.col = cell.tcol;
+    // pointer speed, for how much it stirs
+    const sp = Math.hypot(mx - pmx, my - pmy); pmx = mx; pmy = my;
+    speed = speed * 0.9 + Math.min(sp, 60) * 0.1;
+    const R = 140, R2 = R * R;
+    const n = cols * rows;
+    for (let i = 0; i < n; i++) {
+      const q = i % cols, r = (i / cols) | 0;
+      // easing between pictures (brightness and colour together)
+      let p = (t - t0[i]) / dur[i];
+      p = p <= 0 ? 0 : p >= 1 ? 1 : ease(p);
+      const base = v0[i] + (tv[i] - v0[i]) * p;
+      v[i] = base;
+      for (let k = 0; k < 3; k++) col[i * 3 + k] = c0[i * 3 + k] + (tc[i * 3 + k] - c0[i * 3 + k]) * p;
+      const x = q * cw, y = r * ch;
+      // always moving: a slow wave of light across the picture
+      const wave = still ? 0 : Math.sin(q * 0.12 + r * 0.18 - t * 0.0016) * 0.5 + Math.sin(q * 0.05 - r * 0.07 + t * 0.0009) * 0.5;
+      let val = base > 0.03 ? base * (0.82 + wave * 0.18) : 0;
+      // the pointer: a soft light that lifts what's under it and wakes the empty field around it
+      const dx = x - mx, dy = y - my, dd = dx * dx + dy * dy;
+      let glow = 0;
+      if (dd < R2) {
+        glow = 1 - Math.sqrt(dd) / R;
+        glow *= glow;
+        val = val > 0 ? Math.min(1, val + glow * 0.45) : glow * 0.32 * (0.6 + 0.4 * Math.sin(seed[i] * 40 + t * 0.004));
       }
-      // near the pointer: a soft stir of the glyphs
-      const dx = c * cw - mx, dy = r * ch - my, near = dx * dx + dy * dy < 4200;
-      if (near && cell.v > 0.05 && !still && Math.random() < 0.08) ch_ = NOISE[(Math.random() * NOISE.length) | 0];
-      const changing = t >= cell.from && t < cell.until;
-      a = changing ? 0.55 + Math.random() * 0.4 : cell.v > 0.04 ? 0.25 + cell.v * 0.75 : 0;
-      // the empty field: a faint, slow dust so the page is never flat
-      if (a === 0) {
-        const n = Math.sin(c * 0.31 + t * 0.0004 + cell.seed * 6) * Math.cos(r * 0.27 - t * 0.0003);
-        if (n > 0.86) { a = 0.07; ch_ = n > 0.95 ? '·' : '.'; } else continue;
+      // rings spreading from where a change started
+      for (const rp of ripples) {
+        const age = t - rp.t; if (age > 1400) continue;
+        const rad = age * 1.4, dist = Math.hypot(x - rp.x, y - rp.y);
+        const band = 1 - Math.abs(dist - rad) / 40;
+        if (band > 0) val = Math.max(val, Math.min(1, (val || 0.12) + band * 0.35 * (1 - age / 1400)));
       }
-      if (ch_ === ' ') continue;
-      const [R, G, B] = cell.col;
-      cx.fillStyle = `rgba(${R},${G},${B},${a.toFixed(3)})`;
-      cx.fillText(ch_, c * cw, r * ch);
+      // the empty field: a faint drift of dust
+      if (val <= 0.02) {
+        if (still) continue;
+        const nz = Math.sin(q * 0.31 + t * 0.0004 + seed[i] * 6) * Math.cos(r * 0.27 - t * 0.0003);
+        if (nz > 0.86) { cx.fillStyle = 'rgba(243,233,236,0.06)'; cx.fillText(nz > 0.95 ? '·' : '.', x, y); }
+        continue;
+      }
+      // the glyph: from the brightness, with a little shimmer; mid-change and near a fast pointer, noise
+      let g;
+      const changing = p > 0 && p < 1 && Math.abs(tv[i] - v0[i]) > 0.15;
+      const stir = glow > 0.2 && speed > 6 && Math.random() < glow * 0.35;
+      if ((changing && Math.random() < 0.18) || stir) g = NOISE[(Math.random() * NOISE.length) | 0];
+      else {
+        let k = Math.round(val * (RAMP.length - 1) + (still ? 0 : Math.sin(seed[i] * 60 + t * 0.003) * 0.45));
+        g = RAMP[Math.max(1, Math.min(RAMP.length - 1, k))];
+      }
+      const a = Math.min(1, 0.18 + val * 0.82);
+      const R0 = col[i * 3] + (255 - col[i * 3]) * glow * 0.4, G0 = col[i * 3 + 1] + (255 - col[i * 3 + 1]) * glow * 0.4, B0 = col[i * 3 + 2] + (255 - col[i * 3 + 2]) * glow * 0.4;
+      cx.fillStyle = `rgba(${R0 | 0},${G0 | 0},${B0 | 0},${a.toFixed(2)})`;
+      cx.fillText(g, x, y);
     }
     requestAnimationFrame(frame);
   }
 
-  // hovering a button turns the field into its picture; leaving turns it back into the m
-  const hover = (el) => {
-    const shape = el.dataset.shape;
-    const at = () => { const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
-    el.addEventListener('pointerenter', () => { const [x, y] = at(); retarget(shape, x, y); });
-    el.addEventListener('focus', () => { const [x, y] = at(); retarget(shape, x, y); });
-    el.addEventListener('pointerleave', () => { if (!panel.classList.contains('on') || shape !== 'moon') { const [x, y] = at(); retarget('m', x, y); } });
-    el.addEventListener('blur', () => { if (!panel.classList.contains('on')) { const [x, y] = at(); retarget('m', x, y); } });
-  };
-
   const panel = document.getElementById('panel'), wd = document.getElementById('wd');
+  const centre = (el) => { const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+  document.querySelectorAll('[data-shape]').forEach((el) => {
+    const on = () => { const [x, y] = centre(el); if (cur !== el.dataset.shape) go(el.dataset.shape, x, y); };
+    const off = () => { if (el.dataset.shape === 'discord' && panel.classList.contains('on')) return; const [x, y] = centre(el); if (cur !== 'm') go('m', x, y); };
+    el.addEventListener('pointerenter', on); el.addEventListener('focus', on);
+    el.addEventListener('pointerleave', off); el.addEventListener('blur', off);
+  });
+  const close = () => { panel.classList.remove('on'); go('m', W, H); };
   document.getElementById('dc').addEventListener('click', () => {
     if (!wd.src) wd.src = wd.dataset.src;
-    panel.classList.toggle('on');
-    if (panel.classList.contains('on')) retarget('moon', W, H); else retarget('m', W, H);
+    if (panel.classList.toggle('on')) { if (cur !== 'discord') go('discord', W, H); } else go('m', W, H);
   });
-  document.getElementById('x').addEventListener('click', () => { panel.classList.remove('on'); retarget('m', W, H); });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel.classList.contains('on')) { panel.classList.remove('on'); retarget('m', W, H); } });
+  document.getElementById('x').addEventListener('click', close);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel.classList.contains('on')) close(); });
   addEventListener('pointermove', (e) => { mx = e.clientX; my = e.clientY; }, { passive: true });
-  addEventListener('pointerleave', () => { mx = my = -1e4; });
+  document.addEventListener('pointerleave', () => { mx = my = pmx = pmy = -1e4; });
+  // a tap or click on the field sends a ring out
+  addEventListener('pointerdown', (e) => { if (e.target === document.body || e.target === cv) { ripples.push({ x: e.clientX, y: e.clientY, t: performance.now() }); if (ripples.length > 4) ripples.shift(); } });
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(layout, 120); });
 
   Promise.all(Object.entries(shapes).map(([k, s]) => load(s.src).then((i) => { imgs[k] = i; }))).then(() => {
     layout();
-    document.querySelectorAll('[data-shape]').forEach(hover);
     requestAnimationFrame(frame);
   });
 })();
