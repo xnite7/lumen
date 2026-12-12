@@ -70,6 +70,33 @@ final class Crew {
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
     }
 
+    // MARK: your profile picture
+
+    /// A picture of your own (nil = back to the sign-in one). Returns false when it didn't go through.
+    func setPicture(_ image: UIImage?) async -> Bool {
+        if let image {
+            let side = min(image.size.width, image.size.height)
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+            let sq = UIGraphicsImageRenderer(size: CGSize(width: 512, height: 512), format: fmt).image { _ in
+                let k = 512 / side
+                image.draw(in: CGRect(x: -(image.size.width - side) / 2 * k, y: -(image.size.height - side) / 2 * k, width: image.size.width * k, height: image.size.height * k))
+            }
+            guard let jpg = sq.jpegData(compressionQuality: 0.88),
+                  let r = await request("PUT", "/v1/me/avatar", ["data": jpg.base64EncodedString(), "type": "image/jpeg"], anyone: true),
+                  let u = r["avatar"] as? String else { return false }
+            UserDefaults.standard.set(u, forKey: "own.pic")
+            ownPicture = u
+        } else {
+            guard await request("DELETE", "/v1/me/avatar", anyone: true) != nil else { return false }
+            UserDefaults.standard.removeObject(forKey: "own.pic")
+            ownPicture = nil
+        }
+        return true
+    }
+
+    /// the picture you chose (friends and the crew see it instead of the sign-in one)
+    var ownPicture: String? = UserDefaults.standard.string(forKey: "own.pic")
+
     // MARK: your page on the couch
 
     private var profileSent: (hash: Int, at: Date)?

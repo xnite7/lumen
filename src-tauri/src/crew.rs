@@ -472,6 +472,7 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         // (your own devices: what this one plays, and what the others ask of it)
         || path.starts_with("/v1/me/device")
         || path.starts_with("/v1/me/account")
+        || path == "/v1/me/avatar"
         || path.starts_with("/v1/me/friends")
         || path == "/v1/parties/past"
         || path.starts_with("/v1/me/lists/of/")

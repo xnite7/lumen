@@ -99,7 +99,7 @@ fn keywords(tab: Tab) -> &'static str {
         Tab::Simkl => "simkl connect account watch history watchlist sync ratings",
         Tab::Lights => "philips hue lights bridge room ambilight dim couch mode",
         Tab::Storage => "storage cache clear space",
-        Tab::About => "about version update text smooth sharp sign out discord account remove uninstall intro sound",
+        Tab::About => "about version update text smooth sharp sign out discord account remove uninstall intro sound profile picture avatar pfp photo",
         _ => "",
     }
 }
@@ -152,6 +152,8 @@ pub struct Settings {
     confirm_remove: bool,
     confirm_simkl: bool,
     confirm_out: bool,
+    /// a new profile picture is on its way up
+    pic_busy: bool,
     /// the browser is open on Simkl's page
     simkl_waiting: bool,
 }
@@ -225,6 +227,7 @@ impl Settings {
             confirm_remove: false,
             confirm_simkl: false,
             confirm_out: false,
+            pic_busy: false,
             simkl_waiting: false,
         };
         Self::load(cx);
@@ -798,6 +801,84 @@ impl Settings {
         .into_any_element()]
     }
 
+    /// your profile picture: one of your own (friends and the crew see it), or Discord's
+    fn picture_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let own = couch::state::get().core.db.get::<String>("own_pic").filter(|u| !u.is_empty());
+        let shown = own.clone().or_else(|| self.secrets["discordUser"]["avatar"].as_str().map(String::from));
+        let busy = self.pic_busy;
+        line(0)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(div().size(px(44.)).flex_none().rounded_full().overflow_hidden().bg(theme::white(0.1)).children(shown.map(|u| gpui::img(crate::net::face(&u, 44.)).size_full())))
+                    .child(label("profile picture", if own.is_some() { "your own. friends and the crew see it" } else { "your Discord one. pick your own any time" })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .children(own.is_some().then(|| {
+                        small_btn("pic-reset".into(), "use Discord's", false).on_click(cx.listener(|s, _, _, cx| {
+                            s.pic_busy = true;
+                            cx.notify();
+                            cx.spawn(async move |s, cx| {
+                                let r = api::call::<Value>("crew_social", json!({ "method": "DELETE", "path": "/v1/me/avatar", "body": Value::Null })).await;
+                                let _ = cx.update(|cx| {
+                                    if r.is_ok() {
+                                        let _ = couch::state::get().core.db.set("own_pic", &String::new());
+                                        crate::Nav::my_avatar(None, cx);
+                                    } else {
+                                        crate::Nav::toast("couldn't change it. try again".into(), cx);
+                                    }
+                                });
+                                let _ = s.update(cx, |s, cx| {
+                                    s.pic_busy = false;
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        }))
+                    }))
+                    .child(small_btn("pic-pick".into(), if busy { "uploading…" } else { "change" }, true).on_click(cx.listener(move |s, _, _, cx| {
+                        if s.pic_busy {
+                            return;
+                        }
+                        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose a picture".into()) });
+                        cx.spawn(async move |s, cx| {
+                            let Ok(Ok(Some(paths))) = rx.await else { return };
+                            let Some(path) = paths.into_iter().next() else { return };
+                            let _ = s.update(cx, |s, cx| {
+                                s.pic_busy = true;
+                                cx.notify();
+                            });
+                            // square, 512 px, JPEG: small enough to send, sharp enough anywhere
+                            let made = cx.background_executor().spawn(async move { square_jpeg(&path) }).await;
+                            let r = match made {
+                                Ok(b64) => api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/me/avatar", "body": { "data": b64, "type": "image/jpeg" } })).await.map_err(|e| e.to_string()),
+                                Err(e) => Err(e),
+                            };
+                            let _ = cx.update(|cx| match r {
+                                Ok(v) => {
+                                    let u = v["avatar"].as_str().unwrap_or("").to_string();
+                                    let _ = couch::state::get().core.db.set("own_pic", &u);
+                                    crate::Nav::my_avatar(Some(u), cx);
+                                    crate::Nav::toast("picture changed".into(), cx);
+                                }
+                                Err(e) => crate::Nav::toast(e, cx),
+                            });
+                            let _ = s.update(cx, |s, cx| {
+                                s.pic_busy = false;
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    }))),
+            )
+            .into_any_element()
+    }
+
     fn about(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let me = self.secrets["discordUser"].clone();
         let name = me["global_name"].as_str().or(me["username"].as_str()).or(me["name"].as_str()).unwrap_or("").to_string();
@@ -849,7 +930,7 @@ impl Settings {
             ])
             .into_any_element(),
             caption("account").into_any_element(),
-            group(vec![line(0)
+            group(vec![self.picture_row(cx), line(0)
                 .child(label(if name.is_empty() { "Discord" } else { &name }, "signed in with Discord"))
                 .child(small_btn("sign-out".into(), if sure_out { "sure? sign out" } else { "sign out" }, false).on_click(cx.listener(|s, _, _, cx| {
                     if !s.confirm_out {
@@ -1085,4 +1166,16 @@ impl Render for Settings {
             .child(div().max_w(px(760.)).flex().flex_col().gap(px(12.)).children(body).child(div().flex_none().h(px(80.))));
         div().size_full().flex().child(side).child(page)
     }
+}
+
+/// A picture file made square (the middle of it), 512 px, as base64 JPEG.
+fn square_jpeg(path: &std::path::Path) -> Result<String, String> {
+    use base64::Engine;
+    let img = image::open(path).map_err(|_| "that isn't a picture couch can read (JPG, PNG or WebP)".to_string())?;
+    let (w, h) = (img.width(), img.height());
+    let side = w.min(h);
+    let sq = img.crop_imm((w - side) / 2, (h - side) / 2, side, side).resize_exact(512, 512, image::imageops::FilterType::Lanczos3).to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88).encode_image(&sq).map_err(|_| "couldn't read that picture".to_string())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(out.into_inner()))
 }

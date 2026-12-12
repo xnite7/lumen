@@ -206,6 +206,17 @@ impl Nav {
     fn root(cx: &App) -> Option<Entity<Root>> {
         cx.try_global::<Nav>().and_then(|n| n.0.upgrade())
     }
+    /// your picture changed (None = back to Discord's): the top bar and the sidebar show it at once
+    pub fn my_avatar(url: Option<String>, cx: &mut App) {
+        cx.defer(move |cx| {
+            let Some(r) = Self::root(cx) else { return };
+            r.update(cx, |r, cx| {
+                let discord: serde_json::Value = couch::state::get().core.db.get("discord_user").unwrap_or_default();
+                r.me["avatar"] = match &url { Some(u) => serde_json::json!(u), None => discord["avatar"].clone() };
+                cx.notify();
+            });
+        });
+    }
     // Everything here changes Root, so it happens just after whatever is
     // running now (which may be Root's own handler or render): never "Root is
     // already being updated".
@@ -2267,7 +2278,13 @@ fn main() {
                         })
                         .detach();
                         // not signed in yet: Discord first
-                        let me: serde_json::Value = couch::state::get().core.db.get("discord_user").unwrap_or_default();
+                        let mut me: serde_json::Value = couch::state::get().core.db.get("discord_user").unwrap_or_default();
+                        // (a picture of your own wins over Discord's)
+                        if let Some(u) = couch::state::get().core.db.get::<String>("own_pic").filter(|u| !u.is_empty()) {
+                            if !me.is_null() {
+                                me["avatar"] = serde_json::json!(u);
+                            }
+                        }
                         let first = if me.is_null() { Route::SignIn } else { Route::Home };
                         Root {
                             route: start.unwrap_or(first),

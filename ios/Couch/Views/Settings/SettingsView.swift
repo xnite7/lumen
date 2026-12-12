@@ -1,6 +1,7 @@
 // Settings: your sources (the servers couch plays from), your account, Pro.
 
 import AuthenticationServices
+import PhotosUI
 import SwiftUI
 import TipKit
 
@@ -13,6 +14,9 @@ struct SettingsView: View {
     @State private var simkl = Simkl.shared
     @State private var linking = false
     @State private var naming = false
+    @State private var picItem: PhotosPickerItem?
+    @State private var picBusy = false
+    @State private var crew = Crew.shared
     @State private var deleting = false
     @AppStorage("pref.autoplayNext") private var autoplayNext = true
     @AppStorage("pref.skip") private var skip = 10
@@ -238,6 +242,36 @@ struct SettingsView: View {
             // what others see of you
             if account.isPerson {
                 Section("Your page") {
+                    // your profile picture: your own, or the one from signing in
+                    HStack(spacing: 12) {
+                        AsyncImage(url: (crew.ownPicture ?? account.discord?.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: { Color(white: 0.2) }
+                            .frame(width: 44, height: 44).clipShape(Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Profile picture").foregroundStyle(.white)
+                            Text(crew.ownPicture != nil ? "Your own. Friends and the crew see it" : "Pick your own any time").font(.caption).foregroundStyle(Theme.dim)
+                        }
+                        Spacer()
+                        if picBusy { ProgressView() } else {
+                            PhotosPicker(selection: $picItem, matching: .images) { Text("Change") }
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        if crew.ownPicture != nil {
+                            Button("Remove") {
+                                Task { picBusy = true; let ok = await crew.setPicture(nil); picBusy = false; HUD.show(ok ? "person.crop.circle" : "wifi.slash", ok ? "Back to your sign-in picture" : "couldn't change it") }
+                            }.tint(.gray)
+                        }
+                    }
+                    .onChange(of: picItem) { _, item in
+                        guard let item else { return }
+                        Task {
+                            picBusy = true
+                            defer { picBusy = false; picItem = nil }
+                            guard let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) else { HUD.show("exclamationmark.triangle", "couldn't read that picture"); return }
+                            let ok = await crew.setPicture(img)
+                            HUD.show(ok ? "checkmark.circle" : "wifi.slash", ok ? "Picture changed" : "couldn't upload it")
+                        }
+                    }
                     Toggle("Show what I'm watching", isOn: Binding(get: { Crew.shared.share }, set: { Crew.shared.share = $0 }))
                     if account.discord?.coucher == true {
                         Picker("Banner", selection: $banner) {
