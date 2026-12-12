@@ -15,7 +15,7 @@ use crate::core::Core;
 use serde_json::Value;
 
 /// Where friends get couch (the RPC "Get couch" button).
-const GET_COUCH: &str = "https://ko-fi.com/s/782662b7b5";
+const GET_COUCH: &str = "https://midnite.club/couch";
 
 /// couch's Discord application (its name is what friends see).
 const DEFAULT_APP_ID: &str = "1568062298721886290";
@@ -74,7 +74,8 @@ fn from_meta(meta: &Value, video_id: &str, episode_title: Option<&str>) -> Optio
         title,
         year,
         poster: meta.get("poster").and_then(|p| p.as_str()).filter(|p| p.starts_with("http")).map(|p| p.to_string()),
-        link: id.starts_with("tt").then(|| format!("https://www.imdb.com/title/{id}/")),
+        // (Simkl's own page for it, by the IMDb id)
+        link: id.starts_with("tt").then(|| format!("https://api.simkl.com/redirect?to=Simkl&imdb={id}")),
         episode,
         art: art_of(meta),
         key: key_of(meta, video_id),
@@ -268,7 +269,7 @@ mod imp {
             let mut btns = vec![];
             if let Some(l) = &k.link {
                 a = a.details_url(l.clone());
-                btns.push(Button::new("View on Simkl", l.clone()));
+                btns.push(Button::new("More info", l.clone()));
             }
             btns.push(Button::new("Get couch", GET_COUCH.to_string()));
             a = a.buttons(btns);
