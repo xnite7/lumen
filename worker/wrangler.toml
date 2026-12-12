@@ -16,7 +16,7 @@ CLIPS_POOL_ONLY = ""
 
 [[rules]]
 type = "Data"
-globs = ["**/*.png", "**/*.jpg", "**/*.webp", "**/*.woff2"]
+globs = ["**/*.png", "**/*.jpg", "**/*.webp", "**/*.woff2", "**/*.gif"]
 fallthrough = true
 
 [[rules]]

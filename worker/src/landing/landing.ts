@@ -8,6 +8,7 @@ import m2 from "./mask-moon.png";
 import m3 from "./og-midnite.png";
 import m4 from "./mask-discord.png";
 import m5 from "./ic-couch.png";
+import m6 from "./og-midnite.gif";
 import a0 from "./amb-body.png";
 import a1 from "./amb-cal.png";
 import a2 from "./amb-scrubs.png";
@@ -45,6 +46,7 @@ export const LANDING_FILES: Record<string, [ArrayBuffer, string]> = {
   "og-midnite.png": [m3, "image/png"],
   "mask-discord.png": [m4, "image/png"],
   "ic-couch.png": [m5, "image/png"],
+  "og-midnite.gif": [m6, "image/gif"],
   "amb-body.png": [a0, "image/png"],
   "amb-cal.png": [a1, "image/png"],
   "amb-scrubs.png": [a2, "image/png"],
