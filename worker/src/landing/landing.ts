@@ -1,6 +1,11 @@
 // The landing page and install guide (designed in Claude Design): the pages plus their pictures and font.
 import landing from "./index.html";
 import install from "./install.html";
+import midnite from "./midnite.html";
+import m0 from "./mask-m.png";
+import m1 from "./mask-couch.png";
+import m2 from "./mask-moon.png";
+import m3 from "./og-midnite.png";
 import a0 from "./amb-body.png";
 import a1 from "./amb-cal.png";
 import a2 from "./amb-scrubs.png";
@@ -29,7 +34,13 @@ import a24 from "./th-c.jpg";
 
 export const LANDING_HTML: string = landing;
 export const INSTALL_PAGE: string = install;
+/** midnite.club itself: the club (couch has its own page at /couch) */
+export const MIDNITE_PAGE: string = midnite;
 export const LANDING_FILES: Record<string, [ArrayBuffer, string]> = {
+  "mask-m.png": [m0, "image/png"],
+  "mask-couch.png": [m1, "image/png"],
+  "mask-moon.png": [m2, "image/png"],
+  "og-midnite.png": [m3, "image/png"],
   "amb-body.png": [a0, "image/png"],
   "amb-cal.png": [a1, "image/png"],
   "amb-scrubs.png": [a2, "image/png"],

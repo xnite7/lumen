@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>midnite™</title>
+<meta name="description" content="an apply-only corner for emiratis and a few gulf friends. we chill, talk, and do party-game and movie nights.">
+<meta name="theme-color" content="#ff4fa3">
+<meta property="og:site_name" content="midnite.club">
+<meta property="og:title" content="midnite™">
+<meta property="og:description" content="an apply-only corner for emiratis and a few gulf friends. we chill, talk, and do party-game and movie nights. ✦">
+<meta property="og:image" content="https://midnite.club/l/og-midnite.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:url" content="https://midnite.club/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/l/mask-m.png">
+<link rel="preload" href="/l/satoshi.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Satoshi;src:url(/l/satoshi.woff2) format("woff2");font-weight:300 900;font-display:swap}
+:root{--bg:#0b0606;--ink:#f3e9ec;--dim:rgba(243,233,236,.56);--faint:rgba(243,233,236,.3);--pink:#ff4fa3;--line:rgba(243,233,236,.12)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);font-family:Satoshi,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+body{background:radial-gradient(120% 90% at 70% 40%,#2a1410 0%,#160a09 45%,var(--bg) 100%)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+.grain{position:fixed;inset:-50%;background:url(/l/grain.png);opacity:.07;pointer-events:none;animation:g 1.2s steps(6) infinite}
+@keyframes g{0%{transform:translate(0,0)}33%{transform:translate(-3%,2%)}66%{transform:translate(2%,-3%)}100%{transform:translate(0,0)}}
+.vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(80% 70% at 60% 45%,transparent 40%,rgba(5,2,2,.75) 100%)}
+header{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:28px clamp(22px,4vw,48px);font-size:14px;font-weight:700;letter-spacing:.02em}
+header .tag{color:var(--faint);font-weight:500}
+main{position:fixed;left:clamp(22px,4vw,48px);bottom:clamp(28px,6vh,64px);max-width:440px}
+h1{font-size:clamp(44px,7vw,84px);font-weight:900;letter-spacing:-.04em;line-height:.9}
+h1 sup{font-size:.28em;font-weight:700;vertical-align:top;margin-left:2px;letter-spacing:0}
+.who{margin-top:18px;display:inline-flex;gap:8px;align-items:center;padding:7px 14px;border-radius:999px;border:1px solid var(--line);font-size:13px;font-weight:700;color:var(--ink);background:rgba(20,8,8,.5);backdrop-filter:blur(8px)}
+.who i{width:6px;height:6px;border-radius:50%;background:var(--pink);box-shadow:0 0 10px var(--pink)}
+p.what{margin-top:16px;font-size:16px;line-height:1.5;color:var(--dim);font-weight:500}
+.acts{margin-top:26px;display:flex;gap:10px;flex-wrap:wrap}
+.b{appearance:none;border:0;cursor:pointer;font:inherit;font-size:15px;font-weight:800;padding:14px 22px;border-radius:999px;display:inline-flex;align-items:center;gap:10px;text-decoration:none;transition:transform .2s,background .2s,color .2s}
+.b:active{transform:scale(.97)}
+.b.pri{background:var(--ink);color:#160a09}
+.b.pri:hover{background:#fff}
+.b.sec{background:rgba(243,233,236,.08);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.b.sec:hover{background:rgba(243,233,236,.14)}
+.b small{font-weight:600;opacity:.55;font-size:12px}
+footer{position:fixed;right:clamp(22px,4vw,48px);bottom:clamp(28px,6vh,64px);display:flex;gap:18px;font-size:13px;font-weight:600}
+footer a{color:var(--faint);text-decoration:none}footer a:hover{color:var(--ink)}
+.panel{position:fixed;right:clamp(22px,4vw,48px);bottom:calc(clamp(28px,6vh,64px) + 40px);width:350px;max-width:calc(100vw - 44px);border-radius:18px;overflow:hidden;background:#140909;box-shadow:0 30px 80px rgba(0,0,0,.6),inset 0 0 0 1px var(--line);opacity:0;transform:translateY(12px) scale(.98);pointer-events:none;transition:opacity .25s,transform .25s}
+.panel.on{opacity:1;transform:none;pointer-events:auto}
+.panel .top{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;font-size:13px;font-weight:700;color:var(--dim)}
+.panel .top button{background:none;border:0;color:var(--dim);font-size:18px;cursor:pointer}
+.panel iframe{display:block;width:100%;height:420px;border:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:720px){
+  main{right:22px;max-width:none}
+  footer{top:30px;bottom:auto;right:22px}
+  header .tag{display:none}
+  .panel{left:22px;right:22px;width:auto;bottom:24px}
+}
+@media (prefers-reduced-motion:reduce){.grain{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
+<div class="vig" aria-hidden="true"></div>
+
+<header>
+<span>midnite™</span>
+<span class="tag">✦ · mid · ✦</span>
+</header>
+
+<main>
+<h1>midnite<sup>™</sup></h1>
+<span class="who"><i></i>apply to join · emiratis + select gulf</span>
+<p class="what">a small, private corner of the internet. we chill, talk, and run party-game and movie nights. no randoms, no spam.</p>
+<div class="acts">
+<button class="b pri" type="button" id="dc" data-shape="moon">discord <small>apply</small></button>
+<a class="b sec" href="/couch" id="cc" data-shape="couch">couch <small>our watch-together app</small></a>
+</div>
+</main>
+
+<footer>
+<a href="/couch">couch</a>
+<a href="/install">install</a>
+</footer>
+
+<div class="panel" id="panel" role="dialog" aria-label="midnite on discord">
+<div class="top"><span>midnite on discord</span><button type="button" id="x" aria-label="close">×</button></div>
+<iframe id="wd" title="midnite discord" data-src="https://discord.com/widget?id=891251520161579059&amp;theme=dark" allowtransparency="true" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts"></iframe>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('c'), cx = cv.getContext('2d');
+  const RAMP = " .'`,:;-~=+*ox%#@";          // dark -> bright
+  const NOISE = "!<>-_\\/[]{}=+*^?#%&$@01";  // what a cell flicks through while it changes
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const shapes = { m: { src: '/l/mask-m.png', col: [255, 79, 163] }, couch: { src: '/l/mask-couch.png', col: [255, 226, 205] }, moon: { src: '/l/mask-moon.png', col: [222, 214, 214] } };
+  let W, H, cw, ch, cols, rows, dpr, cells = [], cur = 'm', mx = -1e4, my = -1e4;
+
+  const load = (s) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = s; });
+
+  // a mask drawn into the grid: one brightness (0..1) per cell
+  function sample(img) {
+    const out = new Float32Array(cols * rows);
+    if (!img) return out;
+    const o = document.createElement('canvas'); o.width = cols; o.height = rows;
+    const g = o.getContext('2d', { willReadFrequently: true });
+    const small = W < 720;
+    // the logo sits right of centre on wide screens (the words are bottom left), centred on phones
+    const size = Math.min(rows * (small ? 0.4 : 0.86), cols * (cw / ch) * (small ? 0.86 : 0.6));
+    const hcells = size, wcells = size * (ch / cw);
+    const x = small ? (cols - wcells) / 2 : cols * 0.62 - wcells / 2, y = small ? rows * 0.1 : (rows - hcells) / 2;
+    g.drawImage(img, x, y, wcells, hcells);
+    const d = g.getImageData(0, 0, cols, rows).data;
+    for (let i = 0; i < out.length; i++) out[i] = d[i * 4] / 255;
+    return out;
+  }
+
+  let imgs = {}, grids = {};
+  function layout() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const fs = W < 720 ? 9 : W < 1400 ? 11 : 12;
+    cx.font = `600 ${fs}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    cw = Math.ceil(cx.measureText('M').width); ch = Math.round(fs * 1.25);
+    cols = Math.ceil(W / cw); rows = Math.ceil(H / ch);
+    for (const k in imgs) grids[k] = sample(imgs[k]);
+    cells = new Array(cols * rows);
+    for (let i = 0; i < cells.length; i++) cells[i] = { ch: ' ', v: 0, tv: 0, col: shapes.m.col, tcol: shapes.m.col, until: 0, from: 0, seed: Math.random() };
+    retarget('m', W * 0.62, H * 0.5, true);
+  }
+
+  // every cell heads for the new shape, starting near (ox, oy) and rippling outwards
+  function retarget(name, ox, oy, first) {
+    cur = name;
+    const g = grids[name]; if (!g) return;
+    const now = performance.now(), maxd = Math.hypot(W, H);
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = r * cols + c, cell = cells[i];
+      const tv = g[i];
+      cell.tcol = shapes[name].col;
+      // (a cell that stays the same just takes the new colour)
+      if (!first && Math.abs(tv - cell.tv) < 0.02) { cell.col = cell.tcol; continue; }
+      cell.tv = tv;
+      const d = Math.hypot(c * cw - ox, r * ch - oy) / maxd;
+      const delay = still ? 0 : (first ? 250 + cell.seed * 900 + d * 600 : d * 700 + cell.seed * 160);
+      cell.from = now + delay; cell.until = cell.from + (still ? 0 : 220 + cell.seed * 380);
+    }
+  }
+
+  const glyph = (v) => RAMP[Math.max(0, Math.min(RAMP.length - 1, Math.round(v * (RAMP.length - 1))))];
+  function frame(t) {
+    cx.clearRect(0, 0, W, H);
+    cx.textBaseline = 'top';
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const cell = cells[r * cols + c];
+      let ch_ = cell.ch, a;
+      if (t >= cell.until) { cell.v = cell.tv; cell.col = cell.tcol; ch_ = cell.ch = glyph(cell.v); }
+      else if (t >= cell.from) {
+        // changing: a flicker of random glyphs, brightest along the way
+        if (Math.random() < 0.5) cell.ch = NOISE[(Math.random() * NOISE.length) | 0];
+        ch_ = cell.ch; cell.col = cell.tcol;
+      }
+      // near the pointer: a soft stir of the glyphs
+      const dx = c * cw - mx, dy = r * ch - my, near = dx * dx + dy * dy < 4200;
+      if (near && cell.v > 0.05 && !still && Math.random() < 0.08) ch_ = NOISE[(Math.random() * NOISE.length) | 0];
+      const changing = t >= cell.from && t < cell.until;
+      a = changing ? 0.55 + Math.random() * 0.4 : cell.v > 0.04 ? 0.25 + cell.v * 0.75 : 0;
+      // the empty field: a faint, slow dust so the page is never flat
+      if (a === 0) {
+        const n = Math.sin(c * 0.31 + t * 0.0004 + cell.seed * 6) * Math.cos(r * 0.27 - t * 0.0003);
+        if (n > 0.86) { a = 0.07; ch_ = n > 0.95 ? '·' : '.'; } else continue;
+      }
+      if (ch_ === ' ') continue;
+      const [R, G, B] = cell.col;
+      cx.fillStyle = `rgba(${R},${G},${B},${a.toFixed(3)})`;
+      cx.fillText(ch_, c * cw, r * ch);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // hovering a button turns the field into its picture; leaving turns it back into the m
+  const hover = (el) => {
+    const shape = el.dataset.shape;
+    const at = () => { const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+    el.addEventListener('pointerenter', () => { const [x, y] = at(); retarget(shape, x, y); });
+    el.addEventListener('focus', () => { const [x, y] = at(); retarget(shape, x, y); });
+    el.addEventListener('pointerleave', () => { if (!panel.classList.contains('on') || shape !== 'moon') { const [x, y] = at(); retarget('m', x, y); } });
+    el.addEventListener('blur', () => { if (!panel.classList.contains('on')) { const [x, y] = at(); retarget('m', x, y); } });
+  };
+
+  const panel = document.getElementById('panel'), wd = document.getElementById('wd');
+  document.getElementById('dc').addEventListener('click', () => {
+    if (!wd.src) wd.src = wd.dataset.src;
+    panel.classList.toggle('on');
+    if (panel.classList.contains('on')) retarget('moon', W, H); else retarget('m', W, H);
+  });
+  document.getElementById('x').addEventListener('click', () => { panel.classList.remove('on'); retarget('m', W, H); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel.classList.contains('on')) { panel.classList.remove('on'); retarget('m', W, H); } });
+  addEventListener('pointermove', (e) => { mx = e.clientX; my = e.clientY; }, { passive: true });
+  addEventListener('pointerleave', () => { mx = my = -1e4; });
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(layout, 120); });
+
+  Promise.all(Object.entries(shapes).map(([k, s]) => load(s.src).then((i) => { imgs[k] = i; }))).then(() => {
+    layout();
+    document.querySelectorAll('[data-shape]').forEach(hover);
+    requestAnimationFrame(frame);
+  });
+})();
+</script>
+</body>
+</html>
