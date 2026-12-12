@@ -720,7 +720,9 @@ export default {
     if (url.pathname === "/v1/gpui/latest" || url.pathname === "/v1/gpui/file") return gpui(url, env);
     // your own devices work for anyone signed in; the crew (presence, rooms,
     // reviews…) is for the server's couchers
-    if (who.crew === false && !url.pathname.startsWith("/v1/me/") && !url.pathname.startsWith("/v1/game/")) return json({ error: "for couchers", crew: false }, 403);
+    // (anyone signed in can fill in their own page for friends to see; reading others' stays the crew's)
+    const ownPage = req.method === "PUT" && /^\/v1\/profile(\/(list|style))?$/.test(url.pathname);
+    if (who.crew === false && !ownPage && !url.pathname.startsWith("/v1/me/") && !url.pathname.startsWith("/v1/game/")) return json({ error: "for couchers", crew: false }, 403);
     // the Durable Object trusts this header; set it here, never from the client
     const fwd = new Request(req);
     // (a header can only carry Latin-1: escaped, or "✿" arrives as "â¿")
