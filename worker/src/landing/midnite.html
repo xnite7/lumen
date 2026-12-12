@@ -153,8 +153,6 @@ p.what{margin-top:16px;font-size:16px;line-height:1.5;color:var(--dim);font-weig
       t0[i] = now + (still ? 0 : first ? 200 + d * 900 + seed[i] * 500 : d * 520 + seed[i] * 120);
       dur[i] = still ? 1 : first ? 900 : 700 + seed[i] * 260;
     }
-    ripples.push({ x: ox, y: oy, t: now });
-    if (ripples.length > 4) ripples.shift();
   }
 
   function frame(t) {
@@ -185,11 +183,14 @@ p.what{margin-top:16px;font-size:16px;line-height:1.5;color:var(--dim);font-weig
         val = val > 0 ? Math.min(1, val + glow * 0.45) : glow * 0.32 * (0.6 + 0.4 * Math.sin(seed[i] * 40 + t * 0.004));
       }
       // rings spreading from where a change started
+      // (clicks only: a slow, soft ring)
       for (const rp of ripples) {
-        const age = t - rp.t; if (age > 1400) continue;
-        const rad = age * 1.4, dist = Math.hypot(x - rp.x, y - rp.y);
-        const band = 1 - Math.abs(dist - rad) / 40;
-        if (band > 0) val = Math.max(val, Math.min(1, (val || 0.12) + band * 0.35 * (1 - age / 1400)));
+        const age = t - rp.t; if (age > 3600) continue;
+        const rad = age * 0.42, dist = Math.hypot(x - rp.x, y - rp.y), off = Math.abs(dist - rad);
+        if (off < 110) {
+          const band = 0.5 + 0.5 * Math.cos(Math.PI * off / 110), life = 1 - age / 3600;
+          val = Math.max(val, Math.min(1, (val || 0.1) + band * 0.3 * life * life));
+        }
       }
       // the empty field: a faint drift of dust
       if (val <= 0.02) {
@@ -234,6 +235,8 @@ p.what{margin-top:16px;font-size:16px;line-height:1.5;color:var(--dim);font-weig
   document.addEventListener('pointerleave', () => { mx = my = pmx = pmy = -1e4; });
   // a tap or click on the field sends a ring out
   addEventListener('pointerdown', (e) => { if (e.target === document.body || e.target === cv) { ripples.push({ x: e.clientX, y: e.clientY, t: performance.now() }); if (ripples.length > 4) ripples.shift(); } });
+  // (old rings are dropped once they've faded)
+  setInterval(() => { const now = performance.now(); while (ripples.length && now - ripples[0].t > 3600) ripples.shift(); }, 1000);
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(layout, 120); });
 
   Promise.all(Object.entries(shapes).map(([k, s]) => load(s.src).then((i) => { imgs[k] = i; }))).then(() => {
