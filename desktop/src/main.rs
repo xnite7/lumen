@@ -1932,6 +1932,25 @@ fn play_of(spec: &str) -> Option<(Meta, Option<String>)> {
     }
 }
 
+/// "together:<friend id>:<name>" (a friend's Watch together button): ask to join them
+fn together_of(spec: &str) -> Option<(String, String)> {
+    let spec = spec.trim().trim_matches('"');
+    let spec = spec.strip_prefix("couch://").or(spec.strip_prefix("couch:")).unwrap_or(spec).trim_end_matches('/');
+    let rest = spec.strip_prefix("together:")?;
+    let (id, name) = rest.split_once(':').unwrap_or((rest, "a friend"));
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let name = urlencoding::decode(name).map(|n| n.into_owned()).unwrap_or_else(|_| name.to_string());
+    Some((id.to_string(), name.chars().take(40).collect()))
+}
+
+/// Opens the couch page and asks the friend to let you in.
+fn join_friend(host: String, name: String, cx: &mut App) {
+    Nav::go(Route::Couch, cx);
+    together::get(cx).update(cx, |t, cx| t.ask_to_join(host, name, cx));
+}
+
 fn route_of(spec: &str) -> Option<Route> {
     // (a couch: link from a notification carries the same spec)
     let spec = spec.trim().trim_matches('"');
@@ -2227,6 +2246,14 @@ fn main() {
                             })
                             .detach();
                         }
+                        // started from a friend's "Watch together": ask once couch is up
+                        if let Some((host, name)) = jump::requested().and_then(|v| together_of(&v)) {
+                            cx.spawn(async move |_, cx| {
+                                crate::timer::after(std::time::Duration::from_secs(3)).await;
+                                let _ = cx.update(|cx| join_friend(host, name, cx));
+                            })
+                            .detach();
+                        }
                         // later launches hand their page over here
                         let launches = launches.take();
                         cx.spawn_in(window, async move |this, cx| {
@@ -2240,6 +2267,8 @@ fn main() {
                                     // Nav updates Root itself, so not from inside an update of Root
                                     if let Some((m, vid)) = play_of(&spec) {
                                         let _ = cx.update(|_, cx| playback::quick_play(m, vid, None, cx));
+                                    } else if let Some((host, name)) = together_of(&spec) {
+                                        let _ = cx.update(|_, cx| join_friend(host, name, cx));
                                     } else if let Some(route) = route_of(&spec) {
                                         let _ = cx.update(|_, cx| Nav::go(route, cx));
                                     }

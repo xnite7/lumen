@@ -265,13 +265,17 @@ mod imp {
         let mut a = Activity::new().activity_type(ActivityType::Watching).details(k.title.clone()).state(state);
         if rich {
             a = a.status_display_type(StatusDisplayType::Details);
-            // two buttons on your Discord profile: the title, and how to get couch
-            let mut btns = vec![];
+            // two buttons on your Discord profile: play on couch, and watch together with you
+            // (asks you to let them in; without a Discord sign-in, the title's page instead)
             if let Some(l) = &k.link {
                 a = a.details_url(l.clone());
+            }
+            let mut btns = vec![Button::new("Play on couch", GET_COUCH.to_string())];
+            if let Some(w) = super::together_link() {
+                btns.push(Button::new("Watch together", w));
+            } else if let Some(l) = &k.link {
                 btns.push(Button::new("More info", l.clone()));
             }
-            btns.push(Button::new("Get couch", GET_COUCH.to_string()));
             a = a.buttons(btns);
         }
         // the tilted midnite mark in the corner (opens where to get couch)
@@ -308,6 +312,15 @@ pub fn status() -> String {
 
 /// The small corner mark: the midnite logo, inverted and tilted.
 const SMALL_LOGO: &str = "https://raw.githubusercontent.com/xnite7/lumen/gpui/assets/rpc/couch-tilt.png";
+
+/// You (from your Discord sign-in), for the "Watch together" button.
+static ME: parking_lot::Mutex<Option<(String, String)>> = parking_lot::Mutex::new(None);
+
+/// midnite.club/w/<you>: opens couch on their side and asks to join you.
+fn together_link() -> Option<String> {
+    let (id, name) = ME.lock().clone()?;
+    Some(format!("{}/w/{}?n={}", GET_COUCH.trim_end_matches("/couch"), id, urlencoding::encode(&name)))
+}
 
 /// Who you're watching with ("watching with Mari", "watching with 3 others").
 static COMPANY: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
@@ -354,6 +367,12 @@ pub fn update(core: &Core, m: Msg) {
         let id = if id.is_empty() { DEFAULT_APP_ID.to_string() } else { id };
         let m = if on { m } else { Msg::Clear };
         *LAST.lock() = Some(m.clone());
+        let me = core.db.get::<Value>("discord_user").and_then(|u| {
+            let id = u["id"].as_str().filter(|i| i.chars().all(|c| c.is_ascii_digit()))?.to_string();
+            let name = u["global_name"].as_str().or(u["username"].as_str()).unwrap_or("a friend").to_string();
+            Some((id, name))
+        });
+        *ME.lock() = me;
         // the big-screen card: made once per title, then shown
         if let Msg::Show { known, .. } = &m {
             if let (Some(k), Some(a)) = (known.key.clone(), known.art.clone()) {

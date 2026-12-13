@@ -548,6 +548,7 @@ export default {
       return new Response(INSTALL_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
     if (url.pathname === "/join") return joinPage(url);
+    if (/^\/w\/\d{5,25}$/.test(url.pathname)) return togetherPage(url);
     // a demo source for the App Store app: open movies anyone may stream
     // (Blender Foundation, Creative Commons). Shows how "Add a source" works.
     // full episodes / films that are on YouTube, as a source for couch
@@ -1047,6 +1048,30 @@ a.b{display:inline-block;margin:0 0 26px;padding:12px 26px;border-radius:999px;b
 }
 
 // The invite link friends tap in Discord: it hands the crew to the app.
+/** A friend's "Watch together" button on Discord: opens couch and asks to join them. */
+function togetherPage(url: URL) {
+  const id = url.pathname.split("/")[2];
+  const name = (url.searchParams.get("n") ?? "a friend").replace(/[\u0000-\u001f]/g, "").slice(0, 40) || "a friend";
+  const deep = `couch://together:${id}:${encodeURIComponent(name)}`;
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>watch with ${esc(name)} · couch</title>
+<meta property="og:title" content="watch with ${esc(name)} on couch">
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0C070B;color:#F4EAF0;font:16px system-ui,sans-serif;text-align:center}
+img{width:112px;height:112px;border-radius:26px;box-shadow:0 0 60px -10px #E0309A}
+h1{font:800 26px system-ui,sans-serif;letter-spacing:-.03em;margin:22px 24px 0}
+a.go{display:inline-block;margin-top:22px;padding:12px 26px;border-radius:999px;background:#F4EAF0;color:#0C070B;text-decoration:none;font-weight:600}
+p{color:#9C8A96;margin:18px 24px 0;font-size:14px}p a{color:#F4EAF0}
+</style>
+<div><img src="/couch.png" alt=""><h1>watch with ${esc(name)}</h1>
+<a class=go href="${esc(deep)}">open couch</a>
+<p>couch asks ${esc(name)} to let you in, then you're watching together, in sync.</p>
+<p>no couch yet? <a href="/couch">get it here</a>.</p></div>
+<script>setTimeout(function(){location.href=${JSON.stringify(deep)}},400)</script>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
 function joinPage(url: URL) {
   const code = url.searchParams.get("c") ?? "";
   const deep = `couch://crew?u=${encodeURIComponent(url.origin)}&c=${encodeURIComponent(code)}`;
