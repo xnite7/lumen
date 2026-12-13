@@ -31,6 +31,22 @@ pub struct Known {
     /// the title's wide art (for the big-screen card) and a short key for it
     pub art: Option<String>,
     pub key: Option<String>,
+    /// how to open it in couch: "movie:tt123" / "series:tt123:2:5"
+    pub play: Option<String>,
+}
+
+fn play_spec(meta: &Value, video_id: &str) -> Option<String> {
+    let parts: Vec<&str> = video_id.split(':').collect();
+    let id = meta.get("id").and_then(|i| i.as_str()).unwrap_or(video_id).split(':').next().unwrap_or("");
+    if !id.starts_with("tt") || !id[2..].chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let series = meta.get("type").and_then(|t| t.as_str()) == Some("series");
+    match (series, parts.as_slice()) {
+        (true, [_, s, e]) if s.parse::<u32>().is_ok() && e.parse::<u32>().is_ok() => Some(format!("series:{id}:{s}:{e}")),
+        (true, _) => Some(format!("series:{id}")),
+        _ => Some(format!("movie:{id}")),
+    }
 }
 
 fn art_of(meta: &Value) -> Option<String> {
@@ -79,6 +95,7 @@ fn from_meta(meta: &Value, video_id: &str, episode_title: Option<&str>) -> Optio
         episode,
         art: art_of(meta),
         key: key_of(meta, video_id),
+        play: play_spec(meta, video_id),
     })
 }
 
@@ -142,6 +159,7 @@ async fn from_simkl(core: &Core, meta: &Value, video_id: &str, episode_title: Op
         episode,
         art: art_of(meta),
         key: key_of(meta, video_id),
+        play: play_spec(meta, video_id),
     })
 }
 
@@ -154,7 +172,7 @@ pub enum Msg {
 #[cfg(desktop)]
 mod imp {
     use super::{Known, Msg, GET_COUCH};
-    use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
+    use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, Party, StatusDisplayType, Timestamps};
     use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
     use once_cell::sync::OnceCell;
     use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -270,7 +288,9 @@ mod imp {
             if let Some(l) = &k.link {
                 a = a.details_url(l.clone());
             }
-            let mut btns = vec![Button::new("Play on couch", GET_COUCH.to_string())];
+            // opens couch on that title (and plays it); without couch, where to get it
+            let play = k.play.as_ref().map_or(GET_COUCH.to_string(), |p| format!("{}/watch/{}", GET_COUCH.trim_end_matches("/couch"), p.replace(':', "/")));
+            let mut btns = vec![Button::new("Play on couch", play)];
             if let Some(w) = super::together_link() {
                 btns.push(Button::new("Watch together", w));
             } else if let Some(l) = &k.link {
@@ -292,6 +312,12 @@ mod imp {
             }
         }
         a = a.assets(assets);
+        // "2 of 10" while you're watching with people
+        if let Some(n) = super::party_size() {
+            let id = super::ME.lock().as_ref().map_or("couch".to_string(), |m| format!("couch-{}", m.0));
+            a = a.party(Party::new().id(id).size([n, super::PARTY_MAX.max(n)]));
+        }
+        // start + end: Watching shows a progress bar
         if !paused && duration > 0.0 {
             let start = now_ms() - (pos * 1000.0) as i64;
             a = a.timestamps(Timestamps::new().start(start).end(start + (duration * 1000.0) as i64));
@@ -325,6 +351,19 @@ fn together_link() -> Option<String> {
 /// Who you're watching with ("watching with Mari", "watching with 3 others").
 static COMPANY: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 static LAST: parking_lot::Mutex<Option<Msg>> = parking_lot::Mutex::new(None);
+
+/// How many can be on one couch (shown as "2 of 10").
+const PARTY_MAX: i32 = 10;
+
+/// You + the people in "watching with …".
+fn party_size() -> Option<i32> {
+    let c = COMPANY.lock().clone()?;
+    let rest = c.strip_prefix("watching with ")?;
+    Some(match rest.strip_suffix(" others").and_then(|n| n.parse::<i32>().ok()) {
+        Some(n) => n + 1,
+        None => 2,
+    })
+}
 
 pub fn set_company(c: Option<String>) {
     let changed = *COMPANY.lock() != c;

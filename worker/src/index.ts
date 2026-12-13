@@ -549,6 +549,7 @@ export default {
     }
     if (url.pathname === "/join") return joinPage(url);
     if (/^\/w\/\d{5,25}$/.test(url.pathname)) return togetherPage(url);
+    if (/^\/watch\/(movie|series)\/tt\d{3,12}(\/\d{1,4}\/\d{1,5})?$/.test(url.pathname)) return watchPage(url);
     // a demo source for the App Store app: open movies anyone may stream
     // (Blender Foundation, Creative Commons). Shows how "Add a source" works.
     // full episodes / films that are on YouTube, as a source for couch
@@ -1048,6 +1049,31 @@ a.b{display:inline-block;margin:0 0 26px;padding:12px 26px;border-radius:999px;b
 }
 
 // The invite link friends tap in Discord: it hands the crew to the app.
+/** "Play on couch" on someone's Discord status: opens couch on that title and plays it; without couch, to /couch. */
+function watchPage(url: URL) {
+  const [, , kind, id, se, ep] = url.pathname.split("/");
+  const deep = se ? `couch://play:series:${id}:${se}:${ep}` : kind === "series" ? `couch://detail:series:${id}` : `couch://play:movie:${id}`;
+  const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>midnite™ couch</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0C070B;color:#F4EAF0;font:16px system-ui,sans-serif;text-align:center}
+img{width:96px;height:96px;border-radius:24px;box-shadow:0 0 60px -10px #E0309A}
+p{color:#9C8A96;margin:18px 24px 0;font-size:14px}a{color:#F4EAF0}
+</style>
+<div><img src="/couch.png" alt=""><p id=m>opening couch…</p></div>
+<script>
+var left=false;
+function gone(){left=true}
+addEventListener("blur",gone);document.addEventListener("visibilitychange",function(){if(document.hidden)gone()});
+location.href=${JSON.stringify(deep)};
+setTimeout(function(){
+  if(left){document.getElementById("m").innerHTML='enjoy the show. <a href="/couch">no couch?</a>';return}
+  location.replace("/couch");
+},1800);
+</script>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
 /** A friend's "Watch together" button on Discord: opens couch and asks to join them. */
 function togetherPage(url: URL) {
   const id = url.pathname.split("/")[2];
