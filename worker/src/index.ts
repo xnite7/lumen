@@ -648,6 +648,13 @@ export default {
     }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     // a friend's browser link (outside /v1/, so before the gate)
+    // profile pictures people chose themselves (public, like Discord's)
+    const pfpM = url.pathname.match(/^\/p\/([A-Za-z0-9_-]{1,64})\/([a-z0-9]{4,16})$/);
+    if (pfpM && req.method === "GET") {
+      const o = await env.CLIPS?.get(`pfp/${pfpM[1]}/${pfpM[2]}`);
+      if (!o) return new Response("not here", { status: 404 });
+      return new Response(o.body, { headers: { "content-type": o.httpMetadata?.contentType ?? "image/jpeg", "cache-control": "public, max-age=31536000, immutable" } });
+    }
     const wPage = url.pathname.match(/^\/w\/([a-z0-9]{6,16})$/);
     if (wPage) return new Response(WATCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);
@@ -1676,6 +1683,48 @@ export class Crew {
     return v;
   }
 
+  /** a profile picture of their own (PUT { data: base64, type }), or back to the sign-in one (DELETE) */
+  async setPicture(req: Request, who: Who, had: string | undefined, signInPic: string | undefined): Promise<Response> {
+    let url: string | undefined;
+    if (req.method === "PUT") {
+      const b: any = await req.json().catch(() => ({}));
+      const data = typeof b?.data === "string" ? b.data : "";
+      if (!data || data.length > 2_800_000) return json({ error: "that picture is too big (2 MB at most)" }, 413);
+      let bytes: Uint8Array;
+      try {
+        bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      } catch {
+        return json({ error: "that isn't a picture" }, 400);
+      }
+      const is = (sig: number[], at = 0) => sig.every((x, i) => bytes[at + i] === x);
+      const type = is([0xff, 0xd8, 0xff]) ? "image/jpeg" : is([0x89, 0x50, 0x4e, 0x47]) ? "image/png" : is([0x52, 0x49, 0x46, 0x46]) && is([0x57, 0x45, 0x42, 0x50], 8) ? "image/webp" : is([0x47, 0x49, 0x46, 0x38]) ? "image/gif" : "";
+      if (!type) return json({ error: "use a JPG, PNG, WebP or GIF" }, 400);
+      if (!this.env.CLIPS) return json({ error: "pictures aren't set up" }, 503);
+      const ver = Date.now().toString(36);
+      await this.env.CLIPS.put(`pfp/${who.id}/${ver}`, bytes, { httpMetadata: { contentType: type } });
+      url = `https://midnite.club/p/${encodeURIComponent(who.id)}/${ver}`;
+      await this.storage.put(`pfp:${who.id}`, url);
+    } else {
+      await this.storage.delete(`pfp:${who.id}`);
+    }
+    // the old one goes
+    const old = had?.match(/\/p\/[^/]+\/([a-z0-9]+)$/)?.[1];
+    if (old) await this.env.CLIPS?.delete(`pfp/${who.id}/${old}`).catch(() => {});
+    // and every place that keeps a copy of their picture takes the new one
+    const pic = url ?? signInPic;
+    const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
+    if (people[who.id]) {
+      people[who.id].avatar = pic;
+      await this.storage.put("people", people);
+    }
+    const acct = await this.storage.get<any>(`acct:${who.id}`);
+    if (acct) {
+      acct.avatar = pic;
+      await this.storage.put(`acct:${who.id}`, acct);
+    }
+    return json({ avatar: pic ?? null, own: !!url });
+  }
+
   /** keep the people index (who has a page) current. accent "" = clear it */
   async touchPerson(who: Who, accent?: string) {
     const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
@@ -2278,6 +2327,11 @@ export class Crew {
     } catch {
       return json({ error: "sign in again" }, 401);
     }
+    // a picture they chose themselves wins over Discord's everywhere
+    const ownPic = await this.storage.get<string>(`pfp:${who.id}`);
+    const signInPic = who.avatar;
+    if (ownPic) who.avatar = ownPic;
+    if (url.pathname === "/v1/me/avatar" && (req.method === "PUT" || req.method === "DELETE")) return this.setPicture(req, who, ownPic, signInPic);
     // the scenes game; people with an account (Discord or couch) go on the leaderboards
     if (url.pathname.startsWith("/v1/game/")) return this.game.handle(req, url, who, /^\d+$/.test(who.id) || who.id.startsWith("ap-"), who.pro !== false, !!this.env.CLIPS_PAUSED);
     // couch accounts and friends (for everyone signed in, couchers or not)
