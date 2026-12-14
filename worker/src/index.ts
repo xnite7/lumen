@@ -18,6 +18,7 @@
 //   GET    /v1/presence     -> { members: [...] }
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
+import { person } from "./person";
 import { WATCH_PAGE } from "./watch";
 import logo from "./logo.png";
 import { TERMS_HTML } from "./terms";
@@ -640,6 +641,8 @@ export default {
       // (kept by the edge only once it's whole)
       return json(v, 200, { "cache-control": v.filling ? "no-store" : "public, max-age=1800" });
     }
+    // an actor's or creator's page: who they are and what they're in (public)
+    if (url.pathname === "/person") return person(env.TMDB_KEY, url.searchParams.get("name") ?? "", ctx);
     // a title's one-liner and mood, for its page (public)
     if (url.pathname === "/extras") {
       const id = url.searchParams.get("id") ?? "";
@@ -717,9 +720,11 @@ export default {
     if (clipAsk) {
       if (who.pro === false) return json({ clip: false, pro: true }, 402);
       // already fetched once: it plays from the cache, no request needed
-      const kept = !!(await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`)));
-      // out of ClipCafe requests today: what's kept plays, nothing new (the app shows the artwork)
       if (CLIP_NOT.has(clipAsk[1])) return json({ clip: false });
+      // kept already (the cache, or the bucket where every fetched clip stays): yes, straight away
+      const kept = !!(await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`))) || !!(await env.CLIPS?.head(`${clipAsk[1]}.mp4`));
+      if (kept) return json({ clip: true });
+      // out of ClipCafe requests today: what's kept plays, nothing new (the app shows the artwork)
       if (await clipsOut()) return json({ clip: kept, out: true });
       const pick = await clipPick(env, clipAsk[1], url.searchParams.get("title"), url.searchParams.get("year"));
       // (null = this title has no fitting scene, whatever was kept before)
@@ -900,6 +905,27 @@ function ranged(buf: ArrayBuffer, req: Request, extra: Record<string, string> = 
   return new Response(buf, { headers: { ...h, "content-length": String(size) } });
 }
 
+/** Just the bytes asked for, from the bucket (null = not there). */
+async function bucketRange(env: Env, key: string, req: Request): Promise<Response | null> {
+  if (!env.CLIPS) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "");
+  const head = await env.CLIPS.head(key);
+  if (!head) return null;
+  const size = head.size;
+  const h: Record<string, string> = { "content-type": "video/mp4", "accept-ranges": "bytes", "cache-control": `public, max-age=${CLIP_DAYS * 86400}`, "x-clip-via": "bucket" };
+  if (m && (m[1] || m[2])) {
+    const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+    const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+    if (start >= size || start > end) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+    const o = await env.CLIPS.get(key, { range: { offset: start, length: end - start + 1 } });
+    if (!o) return null;
+    return new Response(o.body, { status: 206, headers: { ...h, "content-range": `bytes ${start}-${end}/${size}`, "content-length": String(end - start + 1) } });
+  }
+  const o = await env.CLIPS.get(key);
+  if (!o) return null;
+  return new Response(o.body, { headers: { ...h, "content-length": String(size) } });
+}
+
 const CLIP_MAX = 60 << 20;
 /// a title's most-watched scene has at least this many views, or it gets no preview
 const CLIP_MIN_VIEWS = 250;
@@ -914,20 +940,21 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   const fileKey = `https://couch.clips/file3/${imdb}.mp4`;
   // a title that turned out to have no fitting scene plays nothing, even if a file was kept
   if (CLIP_NOT.has(imdb)) return new Response("no clip", { status: 404 });
-  const now = (await clipsOut()) ? undefined : await clipPick(env, imdb, title, year);
-  if (now === null) return new Response("no clip", { status: 404 });
-  // our own copy first: Cloudflare's cache, then the bucket (kept for good)
+  // our own copy first (no asking ClipCafe at all): Cloudflare's cache, then the bucket (kept for good)
   const cached = await cache.match(new Request(fileKey));
   if (cached) return ranged(await cached.arrayBuffer(), req, { "x-clip-via": "cache" });
   if (env.CLIPS) {
-    const obj = await env.CLIPS.get(`${imdb}.mp4`);
-    if (obj) {
-      const buf = await obj.arrayBuffer();
-      ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
-      return ranged(buf, req, { "x-clip-via": "bucket" });
+    // a range straight from the bucket (the player asks for the start first: it plays before the rest arrives)
+    const part = await bucketRange(env, `${imdb}.mp4`, req);
+    if (part) {
+      ctx.waitUntil((async () => {
+        const all = await env.CLIPS!.get(`${imdb}.mp4`);
+        if (all) await cache.put(new Request(fileKey), new Response(all.body, { headers: { "content-type": "video/mp4", "content-length": String(all.size), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } }));
+      })().catch(() => {}));
+      return part;
     }
   }
-  const pick = now;
+  const pick = (await clipsOut()) ? undefined : await clipPick(env, imdb, title, year);
   if (!pick) return new Response("no clip", { status: 404 });
   let r: Response | null = null;
   let type = "";
@@ -987,10 +1014,8 @@ async function clipStreamAlt(env: Env, imdb: string, req: Request, ctx: Executio
   const fileKey = `https://couch.clips/file3/${name}`;
   const cached = await cache.match(new Request(fileKey));
   if (cached) return ranged(await cached.arrayBuffer(), req, { "x-clip-via": "cache" });
-  if (env.CLIPS) {
-    const obj = await env.CLIPS.get(name);
-    if (obj) return ranged(await obj.arrayBuffer(), req, { "x-clip-via": "bucket" });
-  }
+  const part = await bucketRange(env, name, req);
+  if (part) return part;
   const pick = await clipPickAlt(env, imdb, v);
   if (!pick) return null;
   for (const d of await clipDownloadUrls(env, pick)) {

@@ -85,7 +85,7 @@ struct StackedAction: View {
                 .font(.system(size: 20, weight: .medium))
                 .frame(height: 24)
                 .contentTransition(.symbolEffect(.replace))
-            Text(title).font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1)
+            Text(title).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.88)).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 52)
@@ -195,6 +195,10 @@ extension View {
 /// Lays its children out in lines, wrapping like words, each line centred.
 struct Flow: Layout {
     var spacing: CGFloat = 8
+    /// lines centred (chips) or from the left (names)
+    var centered = true
+    /// at most this many lines; the rest aren't shown
+    var maxLines: Int? = nil
 
     private func lines(_ subviews: Subviews, width: CGFloat) -> [[(Int, CGSize)]] {
         var out: [[(Int, CGSize)]] = [[]]
@@ -205,6 +209,7 @@ struct Flow: Layout {
             out[out.count - 1].append((i, z))
             x += z.width + spacing
         }
+        if let m = maxLines, out.count > m { out = Array(out.prefix(m)) }
         return out
     }
 
@@ -217,15 +222,21 @@ struct Flow: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
+        var placed = Set<Int>()
         for line in lines(subviews, width: bounds.width) {
             let w = line.reduce(CGFloat(0)) { $0 + $1.1.width } + spacing * CGFloat(max(0, line.count - 1))
             let h = line.map { $0.1.height }.max() ?? 0
-            var x = bounds.minX + (bounds.width - w) / 2
+            var x = bounds.minX + (centered ? (bounds.width - w) / 2 : 0)
             for (i, z) in line {
                 subviews[i].place(at: CGPoint(x: x, y: y + (h - z.height) / 2), proposal: ProposedViewSize(z))
+                placed.insert(i)
                 x += z.width + spacing
             }
             y += h + spacing
+        }
+        // (past the last line: out of sight)
+        for i in subviews.indices where !placed.contains(i) {
+            subviews[i].place(at: CGPoint(x: -10_000, y: -10_000), proposal: .zero)
         }
     }
 }

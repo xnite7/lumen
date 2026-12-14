@@ -49,8 +49,10 @@ struct ClipsFeedView: View {
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(spacing: 0) {
-                        ForEach(items) { m in
-                            ReelPage(meta: m, active: current == m.id && router.tab == .play && router.clips.isEmpty && !Playback.shared.isOpen && !router.searching)
+                        let at = items.firstIndex { $0.id == current } ?? 0
+                        ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
+                            ReelPage(meta: m, active: current == m.id && router.tab == .play && router.clips.isEmpty && !Playback.shared.isOpen && !router.searching,
+                                     near: i > at && i <= at + 2)
                                 .containerRelativeFrame([.horizontal, .vertical])
                                 .id(m.id)
                         }
@@ -218,6 +220,8 @@ struct ClipsFeedView: View {
 struct ReelPage: View {
     let meta: MetaPreview
     let active: Bool
+    /// one of the next two: its scene loads ahead
+    var near = false
     @State private var url: URL?
     @State private var playing = false
     @State private var none = false
@@ -242,7 +246,7 @@ struct ReelPage: View {
     /// one of the round buttons down the right side
     private func side(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 19, weight: .regular))
+            Image(systemName: symbol).font(.system(size: 19, weight: .semibold))
                 .frame(width: 46, height: 46)
                 .background(.ultraThinMaterial, in: Circle())
                 .environment(\.colorScheme, .dark)
@@ -308,7 +312,7 @@ struct ReelPage: View {
                         }
                         .buttonStyle(.plain)
                         if !moods.isEmpty {
-                            Text(moods.prefix(4).map { $0.capitalized }.joined(separator: " \u{2022} "))
+                            Text(moods.prefix(3).map { $0.capitalized }.joined(separator: " \u{2022} "))
                                 .font(.system(size: 12, weight: .bold)).lineLimit(1)
                         }
                         if let about {
@@ -350,7 +354,7 @@ struct ReelPage: View {
                     .opacity(playing || paused ? 1 : 0.25)
                     }
                     .padding(.bottom, 14)
-                    VStack(spacing: 14) {
+                    VStack(spacing: 18) {
                         side(sound.on ? "speaker.wave.2" : "speaker.slash", sound.on ? "Mute" : "Unmute") { sound.on.toggle() }
                         side(lib.inList(meta.id) ? "checkmark" : "plus", "My List") {
                             // saved to My List, and the sheet comes up for your other lists
@@ -362,7 +366,7 @@ struct ReelPage: View {
                         }
                         if let u = URL(string: "\(crewURL)/t/\(meta.type.rawValue)/\(meta.id)") {
                             ShareLink(item: u) {
-                                Image(systemName: "paperplane").font(.system(size: 19)).frame(width: 46, height: 46)
+                                Image(systemName: "paperplane").font(.system(size: 19, weight: .semibold)).frame(width: 46, height: 46)
                                     .background(.ultraThinMaterial, in: Circle()).environment(\.colorScheme, .dark)
                             }
                             .accessibilityLabel("Share")
@@ -380,6 +384,7 @@ struct ReelPage: View {
                     .accessibilityLabel("Go to \(meta.name)")
                     }
                     .frame(width: 78)
+                    .offset(x: 4)
                 }
             }
             .padding(.horizontal, 16)
@@ -407,6 +412,12 @@ struct ReelPage: View {
             withAnimation(.easeOut(duration: 0.5)) { ageOn = false }
             if !folded { folded = true; withAnimation(.snappy(duration: 0.3)) { open = false } }
         }
+        // the next two get their scene ready while you watch this one, so a swipe starts it straight away
+        .task(id: near) {
+            guard near, url == nil, !none else { return }
+            url = await Clips.shared.url(for: meta)
+            none = url == nil
+        }
         .task(id: active) {
             // fetched when it's the one on screen (or about to be)
             guard active else { return }
@@ -421,7 +432,7 @@ struct ReelPage: View {
                 let d = try? await Cinemeta.shared.meta(meta.type, meta.id)
                 about = d?.description ?? meta.description
                 // its mood in a few words (the genres when nobody has described it)
-                moods = (x?.mood ?? []).isEmpty ? Array((d?.genres ?? meta.genres ?? []).prefix(3)) : Array((x?.mood ?? []).prefix(4))
+                moods = (x?.mood ?? []).isEmpty ? Array((d?.genres ?? meta.genres ?? []).prefix(3)) : Array((x?.mood ?? []).prefix(3))
             }
         }
         .contextMenu { TitleMenu(meta: meta) }

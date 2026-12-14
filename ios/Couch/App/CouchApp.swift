@@ -735,6 +735,7 @@ extension View {
                 case .myLists: MyListsView()
                 case .notifications: NotificationsView()
                 case .game: GameHomeView()
+                case .person(let n): PersonView(name: n)
                 }
                 }
                 .toolbar(.hidden, for: .tabBar)
@@ -760,6 +761,8 @@ enum Page: Hashable {
     case myLists
     case notifications
     case game
+    /// an actor's or creator's page, by name
+    case person(String)
 }
 
 /// A spot in a film or an episode that someone shared from the player.

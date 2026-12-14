@@ -87,7 +87,7 @@ struct DetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 if let m = meta {
-                    content(m).padding(.top, 6)
+                    content(m).padding(.top, 0)
                 } else if failed {
                     ContentUnavailableView("couldn't load this title", systemImage: "wifi.slash").padding(.top, 40)
                 } else {
@@ -147,20 +147,17 @@ struct DetailView: View {
             if barless {
                 GeometryReader { g in
                     HStack {
-                        Button { leave() } label: {
-                            Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                                .frame(width: 40, height: 40).glass(Circle()).contentShape(Circle())
-                        }
-                        .accessibilityLabel("Back")
                         Spacer()
-                        ShareLink(item: URL(string: "\(crewURL)/t/\(preview.type.rawValue)/\(preview.id)")!) {
-                            Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold))
-                                .frame(width: 40, height: 40).glass(Circle()).contentShape(Circle())
+                        // close, top right (share is with Save and Watched now)
+                        Button { leave() } label: {
+                            Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
+                                .frame(width: 38, height: 38).glass(Circle()).contentShape(Circle())
                         }
+                        .accessibilityLabel("Close")
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
-                    .padding(.top, g.safeAreaInsets.top + 2)
+                    .padding(.top, max(4, g.safeAreaInsets.top - 8))
                     .opacity(hideTop ? 0 : 1)
                     .offset(y: hideTop ? -70 : 0)
                     .allowsHitTesting(!hideTop)
@@ -180,11 +177,11 @@ struct DetailView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(scrolled ? .visible : .hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ShareLink(item: URL(string: "\(crewURL)/t/\(preview.type.rawValue)/\(preview.id)")!) {
-                    Image(systemName: "square.and.arrow.up")
-                }
+                Button { leave() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .bold)) }
+                    .accessibilityLabel("Close")
             }
         }
         .task(id: preview.id) { await load() }
@@ -247,7 +244,7 @@ struct DetailView: View {
                 ServiceBadge(meta: base, words: true, side: 20)
                 TitleLogo(meta: base, maxHeight: size == .regular ? 130 : 96, maxWidth: size == .regular ? 400 : 280)
             }
-            .padding(.bottom, 10)
+            .padding(.bottom, -4)
         }
         .overlay(alignment: .bottomTrailing) { ClipSoundButton().padding(.trailing, 14).padding(.bottom, 70) }
     }
@@ -256,22 +253,24 @@ struct DetailView: View {
 
     @ViewBuilder
     private func content(_ m: MetaDetail) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             facts(m).frame(maxWidth: .infinity)
+            actions(m)
             if let t = extras?.tagline, !t.isEmpty {
                 // the poster's one-liner, set like a line on the poster
                 Text("\u{201C}\(t)\u{201D}")
-                    .font(.system(.title3, design: .serif).italic())
+                    .font(.system(.body, design: .serif).italic())
+                    .lineSpacing(1)
                     .foregroundStyle(.white.opacity(0.92))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 8)
                     .transition(.opacity.combined(with: .offset(y: 6)))
             }
-            actions(m)
             if let d = m.description, !d.isEmpty {
                 Text(d)
-                    .font(.callout)
+                    .font(.subheadline)
+                    .lineSpacing(2)
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(moreText ? nil : 4)
                     .onTapGesture { withAnimation(.snappy) { moreText.toggle() } }
@@ -348,6 +347,7 @@ struct DetailView: View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 if let y = m.releaseInfo ?? m.year { Text(y) }
+                if let a = extras?.age { dot; Text(a).padding(.horizontal, 5).padding(.vertical, 1).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.dim, lineWidth: 1)) }
                 if let r = m.runtime, !r.isEmpty { dot; Text(r) }
                 if let r = m.imdbRating, !r.isEmpty { dot; Label(r, systemImage: "star.fill").labelStyle(.titleAndIcon) }
                 if m.type == .series, m.seasons.filter({ $0 > 0 }).count > 0 { dot; Text("\(m.seasons.filter { $0 > 0 }.count) Season\(m.seasons.filter { $0 > 0 }.count == 1 ? "" : "s")") }
@@ -437,17 +437,20 @@ struct DetailView: View {
                         }
                         HUD.show(seen ? "eye.slash" : "eye.fill", seen ? "Not watched" : (m.type == .movie ? "Marked \(m.name) watched" : "Marked every episode watched"))
                     } label: {
+                        // (it blinks as it changes)
                         StackedAction(symbol: seen ? "eye.fill" : "eye", title: "Watched")
-                            .foregroundStyle(seen ? GameTint.green : .white)
+                            .keyframeAnimator(initialValue: 1.0, trigger: seen) { v, y in v.scaleEffect(x: 1, y: y, anchor: .top) } keyframes: { _ in
+                                CubicKeyframe(0.08, duration: 0.09)
+                                CubicKeyframe(1.0, duration: 0.13)
+                            }
                     }
                     .sensoryFeedback(.success, trigger: seen)
                 }
                 if Account.shared.crew {
                     Button { Router.shared.party = m.preview } label: { StackedAction(symbol: "party.popper", title: "Party") }
-                } else {
-                    ShareLink(item: URL(string: "\(crewURL)/t/\(m.type.rawValue)/\(m.id)")!) {
-                        StackedAction(symbol: "square.and.arrow.up", title: "Share")
-                    }
+                }
+                ShareLink(item: URL(string: "\(crewURL)/t/\(m.type.rawValue)/\(m.id)")!) {
+                    StackedAction(symbol: "square.and.arrow.up", title: "Share")
                 }
             }
             .buttonStyle(PressScale())
@@ -457,15 +460,26 @@ struct DetailView: View {
 
     @ViewBuilder
     private func people(_ m: MetaDetail) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let c = m.cast, !c.isEmpty {
-                (Text("Starring ").foregroundStyle(Theme.faint) + Text(c.prefix(5).joined(separator: ", "))).font(.footnote)
-            }
-            if let d = m.director, !d.isEmpty {
-                (Text("Director ").foregroundStyle(Theme.faint) + Text(d.joined(separator: ", "))).font(.footnote)
+        // tap a name for their page (what else they're in)
+        VStack(alignment: .leading, spacing: 6) {
+            if let c = m.cast, !c.isEmpty { names("Cast", Array(c.prefix(6))) }
+            if let d = m.director, !d.isEmpty { names("Creator", d) }
+        }
+    }
+
+    private func names(_ label: String, _ list: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(label).foregroundStyle(Theme.dim)
+            Flow(spacing: 0, centered: false) {
+                ForEach(Array(list.enumerated()), id: \.offset) { i, n in
+                    NavigationLink(value: Page.person(n)) {
+                        Text(n + (i < list.count - 1 ? ", " : "")).foregroundStyle(Theme.dim)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
-        .foregroundStyle(Theme.dim)
+        .font(.footnote)
     }
 
     // MARK: data
@@ -506,10 +520,7 @@ struct MoodCloud: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Label("the mood", systemImage: "sparkles")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.faint)
-            Flow(spacing: 7) {
+            Flow(spacing: 7, maxLines: 3) {
                 ForEach(Array(words.prefix(10).enumerated()), id: \.offset) { i, w in
                     Text(w)
                         .font(i < 2 ? .subheadline.weight(.semibold) : i < 5 ? .footnote.weight(.medium) : .caption)
