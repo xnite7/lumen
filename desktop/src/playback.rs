@@ -580,6 +580,28 @@ fn why_lower(order: &[Value], first: &Value, mbps: f64, rt: &Value) -> Option<St
 /// Every addon's streams for one video, gathered for up to `ms`.
 /// what the sources answered in the last search (shown when nothing was found)
 static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static DROPPED: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+/// The "nothing to play" line, in plain words: what was found and why it couldn't be used.
+pub fn none_found() -> String {
+    let d = DROPPED.lock().unwrap().clone();
+    if let Some(first) = d.first() {
+        let n = d.len();
+        let all_same = d.iter().all(|w| w == first);
+        return if all_same {
+            format!("Found {n} {}, but {} {first}.", if n == 1 { "version" } else { "versions" }, if n == 1 { "it's" } else { "they're all" })
+        } else {
+            format!("Found {n} versions, but none could be used here ({}).", d.join(", "))
+        };
+    }
+    let a = ASKED.lock().unwrap();
+    if a.is_empty() {
+        return "Nothing came back in time. Check your connection and try again.".into();
+    }
+    "Nothing to watch this one on yet. It may not be out in a version we can reach.".into()
+}
+
+#[allow(dead_code)]
 pub fn asked() -> String {
     let a = ASKED.lock().unwrap();
     if a.is_empty() { "no source answered in time".into() } else { a.join(" · ") }
@@ -606,11 +628,22 @@ pub async fn gather(kind: &str, id: &str, ms: u64) -> Vec<Value> {
                 }
                 // what each source said, for the "couldn't find a stream" message
                 if let Some(name) = c["addonName"].as_str().filter(|n| !n.is_empty()) {
-                    let said = match (c["error"].as_str(), c["streams"].as_array().map_or(0, |a| a.len())) {
-                        (Some(e), _) => format!("{name}: {}", e.chars().take(70).collect::<String>()),
-                        (None, n) => format!("{name}: {n}"),
+                    // a source's "nothing found" / error card is a link, not a film: count only real ones,
+                    // and keep what the card said
+                    let list = c["streams"].as_array().cloned().unwrap_or_default();
+                    let real = list.iter().filter(|x| x["_couch"]["kind"].as_str() != Some("external")).count();
+                    let card = list.iter().find(|x| x["_couch"]["kind"].as_str() == Some("external")).and_then(|x| {
+                        [&x["description"], &x["title"], &x["name"]].iter().find_map(|v| v.as_str().map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")))
+                    });
+                    let said = match (c["error"].as_str(), real, card) {
+                        (Some(e), _, _) => format!("{name}: {}", e.chars().take(70).collect::<String>()),
+                        (None, 0, Some(t)) => format!("{name}: {}", t.chars().take(70).collect::<String>()),
+                        (None, n, _) => format!("{name}: {n}"),
                     };
-                    ASKED.lock().unwrap().push(said);
+                    let mut a = ASKED.lock().unwrap();
+                    if !a.contains(&said) {
+                        a.push(said);
+                    }
                 }
                 got.extend(c["streams"].as_array().cloned().unwrap_or_default());
             }
@@ -1167,7 +1200,7 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
                 p.episode_title = ep_title;
                 if order.is_empty() {
                     p.loading = false;
-                    p.error = format!("couldn't find a stream for that one ({})", asked());
+                    p.error = none_found();
                     cx.notify();
                     return;
                 }
@@ -1221,26 +1254,32 @@ async fn ranked(kind: String, vid: String, rt: Value, prefer: Option<Value>) -> 
                 api::call::<f64>("net_speed", json!({ "fresh": false })).await.unwrap_or(25.)
             });
             let max_gb = s["maxSizeGb"].as_f64().unwrap_or(0.);
+            let mut dropped: Vec<&'static str> = vec![];
             let ok: Vec<Value> = streams
                 .into_iter()
                 .filter(|x| {
                     let p = &x["_couch"];
-                    if s["hideCam"].as_bool() == Some(true) && p["cam"].as_bool() == Some(true) {
-                        return false;
+                    let why = if p["kind"].as_str() == Some("external") {
+                        Some("")
+                    } else if s["hideCam"].as_bool() == Some(true) && p["cam"].as_bool() == Some(true) {
+                        Some("cinema recordings (you hide those in settings)")
+                    } else if s["hide3d"].as_bool() == Some(true) && p["threeD"].as_bool() == Some(true) {
+                        Some("3D only (you hide those in settings)")
+                    } else if max_gb > 0. && p["sizeBytes"].as_f64().map_or(false, |b| b > max_gb * 1e9) {
+                        Some("bigger than your size limit in settings")
+                    } else if wrong_episode(x, &vid) {
+                        // a season pack's file that says it's another episode
+                        Some("for other episodes")
+                    } else {
+                        None
+                    };
+                    if let Some(w) = why.filter(|w| !w.is_empty()) {
+                        dropped.push(w);
                     }
-                    if s["hide3d"].as_bool() == Some(true) && p["threeD"].as_bool() == Some(true) {
-                        return false;
-                    }
-                    if max_gb > 0. && p["sizeBytes"].as_f64().map_or(false, |b| b > max_gb * 1e9) {
-                        return false;
-                    }
-                    // a season pack's file that says it's another episode
-                    if wrong_episode(x, &vid) {
-                        return false;
-                    }
-                    true
+                    why.is_none()
                 })
                 .collect();
+            *DROPPED.lock().unwrap() = dropped;
             let mut order = rank(ok, mbps, &rt);
             // "prefer HDR" off (an SDR screen): HDR / Dolby Vision files only if nothing else
             if s["preferHdr"].as_bool() == Some(false) {
