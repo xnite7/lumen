@@ -1,3 +1,4 @@
+// The scenes game page.
 // The Play tab: today's five scenes (with your streak), an endless run, and
 // the leaderboards.
 
