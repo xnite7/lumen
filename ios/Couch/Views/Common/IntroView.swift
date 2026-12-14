@@ -128,3 +128,36 @@ struct IntroView: View {
         }
     }
 }
+
+/// The launch: just "midnite™ × couch", in and straight into the app (about a second).
+struct QuickIntro: View {
+    var done: () -> Void
+    @State private var shown = false
+    @State private var gone = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            HStack(spacing: 18) {
+                (Text("mid").fontWeight(.bold) + Text("nite").fontWeight(.regular) + Text("™").font(.system(size: 11)).baselineOffset(14))
+                    .font(.system(size: 30))
+                    .foregroundStyle(.white)
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.45))
+                Image("Mark").resizable().scaledToFit().frame(width: 58)
+            }
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown ? 1 : 0.96)
+        }
+        .opacity(gone ? 0 : 1)
+        .allowsHitTesting(!gone)
+        .task {
+            withAnimation(.easeOut(duration: 0.25)) { shown = true }
+            try? await Task.sleep(for: .seconds(0.7))
+            withAnimation(.easeIn(duration: 0.3)) { gone = true }
+            try? await Task.sleep(for: .seconds(0.3))
+            done()
+        }
+    }
+}

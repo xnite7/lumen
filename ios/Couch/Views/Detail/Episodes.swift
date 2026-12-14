@@ -138,7 +138,7 @@ struct EpisodesSection: View {
 
     @ViewBuilder
     private func menu(_ e: Episode) -> some View {
-        Button { pickStream(e) } label: { Label("Choose stream", systemImage: "list.bullet") }
+        Button { pickStream(e) } label: { Label("Choose how to watch", systemImage: "slider.horizontal.3") }
         if let p = lib.resume(meta.id), p.videoId == e.id, !lib.isWatched(e.id) {
             Button { lib.finish(meta.id) } label: { Label("Mark as finished", systemImage: "checkmark.circle") }
         } else if lib.isWatched(e.id) {
@@ -160,85 +160,114 @@ struct EpisodesSection: View {
     }
 }
 
-/// Every stream your sources have for a title, best first, by source.
+/// Every way to watch a title, in plain words: best first, no server names or file names.
+/// Picking one closes the sheet first and plays once it's gone (playing over a closing sheet crashed).
 struct StreamPicker: View {
     let target: StreamTarget
-    struct Found: Identifiable { let source: Source; let streams: [Stream]; var id: String { source.id } }
-    @State private var results: [Found] = []
-    @State private var errors: [String] = []
+    var onPick: (Stream) -> Void = { _ in }
+    @State private var all: [Stream] = []
     @State private var done = false
     @State private var sources = Sources.shared
     @Environment(\.dismiss) private var dismiss
+
+    private var wanted: [String] { Sources.wantedAudio }
+    /// best for you first: sound you can follow, then picture
+    private var sorted: [Stream] {
+        var seen = Set<String>()
+        return all.filter { st in
+            // the same release from two places shows once
+            let k = (st.behaviorHints?.filename ?? st.url ?? st.id).lowercased()
+            return seen.insert(k).inserted
+        }
+        .sorted { ($0.suits(wanted), $0.rank) > ($1.suits(wanted), $1.rank) }
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 if !sources.any {
                     ContentUnavailableView {
-                        Label("No sources yet", systemImage: "server.rack")
+                        Label("Nothing to play from yet", systemImage: "play.slash")
                     } description: {
-                        Text("Add your own server in Settings → Sources.")
+                        Text("Set up where couch plays from in Settings → Sources.")
                     }
                 }
-                // (by position: two sources, or one source twice, can give the very same link, and a
-                // list with two rows of the same id crashes)
-                ForEach(Array(results.enumerated()), id: \.offset) { _, f in
-                    Section(f.source.name) {
-                        ForEach(Array(f.streams.enumerated()), id: \.offset) { _, st in
-                            Button {
-                                dismiss()
-                                Task { await Playback.shared.play(target.meta, episode: target.episode, stream: st) }
-                            } label: { StreamRow(stream: st) }
-                        }
-                    }
+                let list = sorted
+                ForEach(Array(list.enumerated()), id: \.offset) { i, st in
+                    Button {
+                        onPick(st)
+                        dismiss()
+                    } label: { StreamRow(stream: st, best: i == 0, wanted: wanted) }
+                    .listRowBackground(i == 0 ? Color.white.opacity(0.08) : Color.white.opacity(0.03))
                 }
-                if done && results.isEmpty && sources.any {
-                    Text("Nothing found for this one.").foregroundStyle(Theme.dim)
+                if done && list.isEmpty && sources.any {
+                    ContentUnavailableView("Not available right now", systemImage: "film.stack", description: Text("Try again in a bit, it might show up soon."))
                 }
-                ForEach(errors, id: \.self) { Text($0).font(.footnote).foregroundStyle(Theme.faint) }
             }
-            .overlay { if !done && results.isEmpty && sources.any { ProgressView("asking your sources…") } }
-            .navigationTitle(target.episode.map { "\(target.meta.name) \($0.code)" } ?? target.meta.name)
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg)
+            .overlay { if !done && all.isEmpty && sources.any { ProgressView("finding ways to watch…").foregroundStyle(Theme.dim) } }
+            .navigationTitle(target.episode.map { "\(target.meta.name) · \($0.code)" } ?? target.meta.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
         .task {
-            for await (s, r) in sources.streams(target.meta.type, target.episode?.id ?? target.meta.id) {
-                switch r {
-                case .success(let l) where !l.isEmpty:
-                    results.append(Found(source: s, streams: l.sorted { $0.rank > $1.rank }))
-                    let order = sources.active.map(\.id)
-                    results.sort { (order.firstIndex(of: $0.id) ?? 0) < (order.firstIndex(of: $1.id) ?? 0) }
-                case .failure(let e):
-                    errors.append("\(s.name): \(e.localizedDescription)")
-                default: break
-                }
+            for await (_, r) in sources.streams(target.meta.type, target.episode?.id ?? target.meta.id) {
+                if case .success(let l) = r { all += l.filter(\.playable) }
             }
             done = true
         }
     }
 }
 
+/// One way to watch, said simply: the picture (4K / Full HD / HD), the sound's language, how big it is.
 struct StreamRow: View {
     let stream: Stream
+    var best = false
+    var wanted: [String] = []
+
+    private var picture: String {
+        switch stream.quality {
+        case "4K": return "4K"
+        case "1080p": return "Full HD"
+        case "720p": return "HD"
+        case "480p": return "SD"
+        default: return "Standard"
+        }
+    }
+    private var sound: String {
+        let l = stream.spoken
+        let names = ["eng": "English", "rus": "Russian", "ara": "Arabic", "fre": "French", "spa": "Spanish", "ger": "German", "ita": "Italian", "por": "Portuguese", "tur": "Turkish", "hin": "Hindi", "jpn": "Japanese", "kor": "Korean", "chi": "Chinese", "pol": "Polish", "ukr": "Ukrainian"]
+        if l.isEmpty { return "Original audio" }
+        if l.contains("multi") { return "Several languages" }
+        let mine = l.filter { wanted.contains($0) }.compactMap { names[$0] }
+        if !mine.isEmpty { return mine.sorted().joined(separator: " · ") }
+        return (l.compactMap { names[$0] }.sorted().first.map { "\($0) dub" }) ?? "Other language"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                if let q = stream.quality { Tag(q) }
-                if let h = stream.hdr { Tag(h) }
-                if let s = stream.size { Tag(s) }
-                Spacer()
+        HStack(spacing: 12) {
+            Text(picture)
+                .font(.system(size: 13, weight: .heavy))
+                .frame(width: 66, height: 40)
+                .background(stream.quality == "4K" ? AnyShapeStyle(.white) : AnyShapeStyle(Color.white.opacity(0.12)), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .foregroundStyle(stream.quality == "4K" ? .black : .white)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if best { Text("Best pick").font(.subheadline.weight(.bold)) }
+                    else { Text(sound).font(.subheadline.weight(.semibold)) }
+                    if let h = stream.hdr { Text(h == "Dolby Vision" ? "Dolby Vision" : "HDR").font(.caption2.weight(.bold)).padding(.horizontal, 5).padding(.vertical, 2).background(Color.white.opacity(0.14), in: Capsule()) }
+                }
+                Text([best ? sound : nil, stream.size].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(stream.suits(wanted) == 0 ? Color.orange.opacity(0.85) : Theme.dim)
             }
-            Text(stream.behaviorHints?.filename ?? stream.label)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(2)
-            if !stream.text.isEmpty {
-                Text(stream.text).font(.caption).foregroundStyle(Theme.dim).lineLimit(3)
-            }
+            Spacer(minLength: 0)
+            Image(systemName: "play.fill").font(.footnote).foregroundStyle(Theme.dim)
         }
         .foregroundStyle(.white)
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 }
 

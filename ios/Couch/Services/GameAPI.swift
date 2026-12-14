@@ -95,6 +95,8 @@ enum GameAPI {
         return try await (call("POST", "/reveal", ["game": game]) as R).stage
     }
     static func answer(_ game: String, pick: Int) async throws -> GameAnswer { try await call("POST", "/answer", ["game": game, "pick": pick]) }
+    /// the scene won't load here: swap this round for another film (nothing lost)
+    static func skip(_ game: String) async throws -> GameRound { try await call("POST", "/skip", ["game": game]) }
     /// Leave a game. Today's five is only paused (carry on later, on any
     /// device); an endless run ends, and its summary comes back.
     static func quit(_ game: String) async -> GameDone? {

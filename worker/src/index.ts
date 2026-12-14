@@ -601,8 +601,8 @@ export default {
       const stub = env.CREW.get(env.CREW.idFromName("midnite"));
       const r = await stub.fetch(new Request(`https://couch.internal/internal/game-clip?g=${gameClip[1]}&n=${gameClip[2]}&u=${encodeURIComponent(w.id)}`));
       if (!r.ok) return new Response("that game is over", { status: 404 });
-      const { id } = (await r.json()) as { id: string };
-      const out = await clipStream(env, id, req, ctx);
+      const { id, v } = (await r.json()) as { id: string; v?: number };
+      const out = await clipStream(env, id, req, ctx, null, null, v ?? 0);
       const h = new Headers(out.headers);
       h.set("cache-control", "private, no-store"); // the address is per game
       return new Response(out.body, { status: out.status, headers: h });
@@ -904,7 +904,12 @@ const CLIP_MAX = 60 << 20;
 /// a title's most-watched scene has at least this many views, or it gets no preview
 const CLIP_MIN_VIEWS = 250;
 
-async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionContext, title?: string | null, year?: string | null): Promise<Response> {
+async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionContext, title?: string | null, year?: string | null, v = 0): Promise<Response> {
+  // another of the film's top scenes (the game, so it isn't always the same one); anything off and it's the usual scene
+  if (v > 0) {
+    const alt = await clipStreamAlt(env, imdb, req, ctx, v).catch(() => null);
+    if (alt) return alt;
+  }
   const cache = caches.default;
   const fileKey = `https://couch.clips/file3/${imdb}.mp4`;
   // a title that turned out to have no fitting scene plays nothing, even if a file was kept
@@ -953,6 +958,52 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
   if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(`${imdb}.mp4`, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
   return ranged(buf, req, { "x-clip-via": via, ...(why ? { "x-clip-why": why.replace(/[^\x20-\x7e]/g, " ").slice(0, 300) } : {}) });
+}
+
+/** The film's v-th most-watched scene (v = 1, 2), picked and kept like the main one. null = use the main scene. */
+async function clipPickAlt(env: Env, imdb: string, v: number): Promise<Clip | undefined> {
+  if (!env.CLIPCAFE_KEY || env.CLIPS_PAUSED || CLIP_NOT.has(imdb)) return null;
+  const cache = caches.default;
+  const key = new Request(`https://couch.clips/pickalt/${imdb}/${v}`);
+  const hit = await cache.match(key);
+  if (hit) return (await hit.json()) as Clip;
+  if (await clipsOut()) return undefined;
+  const main = await clipPick(env, imdb);
+  if (!main) return null;
+  const r = await clipSearch(env, `imdb=${imdb}&duration=10-&size=25`);
+  if (r.status !== 200) return undefined;
+  const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75 && (Number(c.views) || 0) >= CLIP_MIN_VIEWS && String(c.slug) !== main.slug);
+  fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
+  const c = fit[v - 1];
+  const pick: Clip = c ? { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 } : null;
+  await cache.put(key, new Response(JSON.stringify(pick), { headers: { "content-type": "application/json", "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } }));
+  return pick;
+}
+
+/** That other scene's video, from our copy or fetched once. null = fall back to the main scene. */
+async function clipStreamAlt(env: Env, imdb: string, req: Request, ctx: ExecutionContext, v: number): Promise<Response | null> {
+  const cache = caches.default;
+  const name = `${imdb}~${v}.mp4`;
+  const fileKey = `https://couch.clips/file3/${name}`;
+  const cached = await cache.match(new Request(fileKey));
+  if (cached) return ranged(await cached.arrayBuffer(), req, { "x-clip-via": "cache" });
+  if (env.CLIPS) {
+    const obj = await env.CLIPS.get(name);
+    if (obj) return ranged(await obj.arrayBuffer(), req, { "x-clip-via": "bucket" });
+  }
+  const pick = await clipPickAlt(env, imdb, v);
+  if (!pick) return null;
+  for (const d of await clipDownloadUrls(env, pick)) {
+    const x = await fetch(d.url, { headers: { "user-agent": "midnite-couch/1.0 (clip.cafe account xnite7; with permission)" } });
+    const t = x.headers.get("content-type") ?? "";
+    if (!x.ok || t.includes("json") || t.includes("html")) continue;
+    const buf = await x.arrayBuffer();
+    if (buf.byteLength < 1000 || buf.byteLength > CLIP_MAX) return null;
+    ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
+    if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(name, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
+    return ranged(buf, req, { "x-clip-via": d.via });
+  }
+  return null;
 }
 
 /** Is ClipCafe answering couch's key? Never shows the key or a download link. */

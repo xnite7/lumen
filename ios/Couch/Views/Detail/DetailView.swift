@@ -11,6 +11,8 @@ struct DetailView: View {
     @State private var season = 1
     @State private var similar: [MetaPreview] = []
     @State private var showStreams: StreamTarget?
+    @State private var picked: (StreamTarget, Stream)?
+    @State private var held = false   // a long press on Play opened the list: the lift-off isn't a tap
     @State private var trailer: String?
     @State private var moreText = false
     @State private var lib = Library.shared
@@ -206,7 +208,13 @@ struct DetailView: View {
             }
         }
         .sheet(isPresented: $choosing) { SaveSheet(meta: base) }
-        .sheet(item: $showStreams) { t in StreamPicker(target: t) }
+        // a stream picked from the list plays once the sheet has gone (playing over it crashed)
+        .sheet(item: $showStreams, onDismiss: {
+            if let (t, st) = picked {
+                picked = nil
+                Task { await playback.play(t.meta, episode: t.episode, stream: st) }
+            }
+        }) { t in StreamPicker(target: t) { st in picked = (t, st) } }
         .sheet(item: Binding(get: { trailer.map { YT(id: $0) } }, set: { trailer = $0?.id })) { t in
             TrailerSheet(id: t.id)
         }
@@ -376,7 +384,9 @@ struct DetailView: View {
                 .buttonStyle(PressScale())
                 .foregroundStyle(.white)
             }
+            // tap plays the best one; hold to choose how to watch (quality, language)
             Button {
+                if held { held = false; return }
                 Task { await playback.play(m, episode: next) }
             } label: {
                 HStack(spacing: 8) {
@@ -386,6 +396,13 @@ struct DetailView: View {
                 }
             }
             .buttonStyle(PillButton())
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                held = true
+                showStreams = StreamTarget(meta: m, episode: next)
+                Task { try? await Task.sleep(for: .seconds(1)); held = false }
+            })
+            .sensoryFeedback(.impact(weight: .medium), trigger: showStreams != nil)
+            .accessibilityAction(named: "Choose how to watch") { showStreams = StreamTarget(meta: m, episode: next) }
             if resuming, let r = resume {
                 HStack(spacing: 10) {
                     ProgressBar(value: r.fraction).frame(height: 3).clipShape(Capsule())
@@ -423,7 +440,6 @@ struct DetailView: View {
                     }
                     .sensoryFeedback(.success, trigger: seen)
                 }
-                Button { showStreams = StreamTarget(meta: m, episode: next) } label: { StackedAction(symbol: "list.bullet", title: "Streams") }
                 if Account.shared.crew {
                     Button { Router.shared.party = m.preview } label: { StackedAction(symbol: "party.popper", title: "Party") }
                 } else {

@@ -15,6 +15,7 @@ final class Snippet {
     private var end: NSObjectProtocol?
     private var status: NSKeyValueObservation?
     private var pending: Double??
+    private var watchdog: Task<Void, Never>?
 
     func load(_ url: URL) {
         clear()
@@ -29,6 +30,7 @@ final class Snippet {
             Task { @MainActor in
                 guard let self else { return }
                 if s == .readyToPlay {
+                    self.watchdog?.cancel()
                     self.ready = true
                     if let p = self.pending { self.pending = nil; self.play(p) }
                 } else if s == .failed {
@@ -37,6 +39,13 @@ final class Snippet {
             }
         }
         player.replaceCurrentItem(with: item)
+        // still not ready after 12 s: count it as not loading (so the round can move on)
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard let self, !Task.isCancelled, !self.ready else { return }
+            self.failed = true
+        }
         end = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.showing = false }
         }
@@ -69,6 +78,7 @@ final class Snippet {
     }
 
     func close() {
+        watchdog?.cancel()
         clear()
         player.pause()
         player.replaceCurrentItem(with: nil)

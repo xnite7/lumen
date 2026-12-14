@@ -56,8 +56,17 @@ struct PosterCard: View {
 
     var body: some View {
         NavigationLink(value: meta) {
+            // parallax: the picture is a touch bigger than its frame and drifts the other way as the row scrolls
             Art(url: meta.posterURL)
+                .frame(width: w * 1.16, height: w * 1.5 * 1.16)
+                .visualEffect { c, g in
+                    let f = g.frame(in: .scrollView(axis: .horizontal))
+                    let span = g.bounds(of: .scrollView(axis: .horizontal))?.width ?? 390
+                    let t = max(-1, min(1, (f.midX - span / 2) / span))   // -1 left … 1 right
+                    return c.offset(x: -t * w * 0.07)
+                }
                 .frame(width: w, height: w * 1.5)
+                .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                 .zoomSource(meta.id, in: zoom)
                 .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
@@ -142,50 +151,63 @@ struct TitleMenu: View {
     }
 }
 
-/// Wide card with a progress line: picks up where you stopped.
+/// Wide card: tap the picture for the title's page, tap the play button to carry on right away.
+/// The progress line sits under the picture, three quarters of its width.
 struct ContinueCard: View {
     let p: Progress
     @State private var art: URL?
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.zoomSpace) private var zoom
 
     var body: some View {
-        let w: CGFloat = size == .regular ? 320 : 250
-        Button {
-            Task {
-                if let m = try? await Cinemeta.shared.meta(p.meta.type, p.meta.id) {
-                    await Playback.shared.play(m, episode: m.videos?.first { $0.id == p.videoId })
+        let w: CGFloat = size == .regular ? 282 : 220   // (12% smaller than they were)
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomTrailing) {
+                NavigationLink(value: p.meta) {
+                    ZStack(alignment: .bottomLeading) {
+                        Color.clear
+                            .frame(width: w, height: w * 9 / 16)
+                            .overlay { if let art { Art(url: art) } else { CleanArt(meta: p.meta) } }
+                            .clipped()
+                            // (a soft blur at the foot, not a dark band)
+                            .footBlur(0.42, darken: 0.3)
+                        // the title's own logo, bottom left (its name when it has none)
+                        SmallLogo(meta: p.meta)
+                            .padding(.leading, 10).padding(.bottom, 11).padding(.trailing, 52)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    }
+                    .frame(width: w, height: w * 9 / 16)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
+                    .zoomSource(p.meta.id, in: zoom)
                 }
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                ZStack(alignment: .bottomLeading) {
-                    Color.clear
-                        .frame(width: w, height: w * 9 / 16)
-                        .overlay { if let art { Art(url: art) } else { CleanArt(meta: p.meta) } }
-                        .clipped()
-                        // (a soft blur at the foot, not a dark band)
-                        .footBlur(0.42, darken: 0.3)
-                    // the title's own logo, bottom left (its name when it has none)
-                    SmallLogo(meta: p.meta)
-                        .padding(.leading, 10).padding(.bottom, 12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    // play, bottom right
+                .buttonStyle(PressScale())
+                // play: straight back in, where you stopped
+                Button {
+                    Task {
+                        if let m = try? await Cinemeta.shared.meta(p.meta.type, p.meta.id) {
+                            await Playback.shared.play(m, episode: m.videos?.first { $0.id == p.videoId })
+                        }
+                    }
+                } label: {
                     Image(systemName: "play.fill")
                         .font(.system(size: 13, weight: .bold))
                         .frame(width: 34, height: 34)
                         .glass(Circle())
-                        .padding(.trailing, 10).padding(.bottom, 12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    VStack { Spacer(); ProgressBar(value: p.fraction).frame(height: 3) }
+                        .padding(10)
+                        .contentShape(Rectangle())
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
-                Text(p.season != nil ? "\(p.subtitle) · \(p.left)" : p.left)
-                    .font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(PressScale())
+                .foregroundStyle(.white)
+                .accessibilityLabel("Play \(p.meta.name)")
             }
-            .frame(width: w)
+            ProgressBar(value: p.fraction)
+                .frame(width: w * 0.75, height: 3)
+                .clipShape(Capsule())
+            Text(p.season != nil ? "\(p.subtitle) · \(p.left)" : p.left)
+                .font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                .frame(width: w, alignment: .leading)
         }
-        .buttonStyle(PressScale())
+        .frame(width: w, alignment: .leading)
         .task(id: p.meta.id) {
             if let u = p.meta.backdropURL, await blankPicture(u) { art = p.meta.posterURL }
         }

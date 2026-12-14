@@ -187,7 +187,8 @@ struct Stream: Codable, Hashable, Identifiable {
         var out: Set<String> = []
         let words: [(String, [String])] = [
             ("eng", [" english ", " eng ", "🇬🇧", "🇺🇸"]),
-            ("rus", [" russian ", " rus ", " ru ", "🇷🇺", " lostfilm ", " newstudio ", " hdrezka ", " кубик ", " дубляж ", " рус "]),
+            ("rus", [" russian ", " rus ", " ru ", "🇷🇺", " lostfilm ", " newstudio ", " hdrezka ", " rezka ", " кубик ", " дубляж ", " рус ",
+                     " mvo ", " dvo ", " avo ", " jaskier ", " coldfilm ", " alexfilm ", " baibako ", " kerob ", " red head sound ", " tvshows ", " ideafilm ", " pazl ", " movie dalen ", " rhs "]),
             ("ara", [" arabic ", " ara ", "🇸🇦", "🇦🇪", "🇪🇬"]),
             ("fre", [" french ", " truefrench ", " vff ", " vfq ", " fre ", " fra ", "🇫🇷"]),
             ("spa", [" spanish ", " castellano ", " latino ", " spa ", " esp ", "🇪🇸", "🇲🇽"]),
@@ -203,6 +204,8 @@ struct Stream: Codable, Hashable, Identifiable {
             ("ukr", [" ukrainian ", " ukr ", "🇺🇦"]),
         ]
         for (code, marks) in words where marks.contains(where: { s.contains($0) }) { out.insert(code) }
+        // written in Cyrillic: a Russian (or Ukrainian) release, whatever its tags say
+        if raw.range(of: "\\p{Script=Cyrillic}", options: .regularExpression) != nil, !out.contains("ukr") { out.insert("rus") }
         if s.contains(" multi ") || s.contains(" dual audio ") || s.contains(" dual ") || s.contains("🌐") { out.insert("multi") }
         return out
     }

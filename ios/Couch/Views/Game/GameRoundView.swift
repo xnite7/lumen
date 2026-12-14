@@ -42,6 +42,11 @@ struct GameRoundView: View {
             }
         }
         .onDisappear { snippet.close() }
+        // a scene that won't load: quietly swap it for another (once you've guessed, it just says so)
+        .onChange(of: snippet.failed) { _, bad in
+            guard bad, result == nil, let r = round else { return }
+            Task { await skip(r) }
+        }
         .sensoryFeedback(.impact, trigger: stage)
         .sensoryFeedback(trigger: haptic) { _, _ in result?.correct == true ? .success : .error }
         .alert("Games", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -143,7 +148,12 @@ struct GameRoundView: View {
             .overlay {
                 SnippetView(player: snippet.player).opacity(snippet.showing ? 1 : 0)
                 if !snippet.showing {
-                    if snippet.failed {
+                    if snippet.failed && skipping {
+                        VStack(spacing: 10) {
+                            ProgressView()
+                            Text("that scene wouldn't load, getting another…").font(.footnote).foregroundStyle(Theme.dim)
+                        }
+                    } else if snippet.failed {
                         VStack(spacing: 10) {
                             Label("couldn't load this scene", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.dim)
                             Button("Try again") { Task { await reload(r) } }.buttonStyle(.bordered)
@@ -229,6 +239,14 @@ struct GameRoundView: View {
         guard let u = await GameAPI.clip(r) else { error = "couldn't reach the couch server"; return }
         snippet.load(u)
         snippet.play(r.stages[r.stage] == 0 ? nil : r.stages[r.stage])
+    }
+
+    @State private var skipping = false
+    private func skip(_ r: GameRound) async {
+        guard !skipping else { return }
+        skipping = true
+        defer { skipping = false }
+        if let n = try? await GameAPI.skip(r.game) { await show(n) }
     }
 
     /// the scene again from the server (a fresh link), at the stage you're on

@@ -22,12 +22,8 @@ struct CouchApp: App {
             Gate { RootView() }
                 .overlay {
                     if intro {
-                        // (the filmed intro when the app carries one, else the drawn one)
-                        if let film = Bundle.main.url(forResource: "intro", withExtension: "mp4") {
-                            IntroFilm(url: film) { intro = false }
-                        } else {
-                            IntroView { intro = false }
-                        }
+                        // just midnite × couch, then straight in
+                        QuickIntro { intro = false }
                     }
                 }
                 .preferredColorScheme(.dark)
@@ -59,9 +55,19 @@ final class Router {
         return count(tab) >= l
     }
     func titleOpened() {
-        let c = count(tab)
+        let c = searching ? search.count : count(tab)
+        titleLevels.insert("\(searching ? "s" : "\(tab)"):\(c)")
+        titleOpenedAt = .now
         guard !searching, c > 0 else { return }
         detailAt[tab] = min(detailAt[tab] ?? c, c)
+    }
+    /// which stack levels are a title's page (those zoom in and out; other pages just slide, with no blur)
+    var titleLevels: Set<String> = []
+    var titleOpenedAt: Date = .distantPast
+    /// the page that was just closed (one level below where you are now) was a title's page; forgets it
+    func closedTitle() -> Bool {
+        let key = "\(searching ? "s" : "\(tab)"):\(level + 1)"
+        return titleLevels.remove(key) != nil
     }
     /// back one page, wherever you are
     func pop() {
@@ -679,13 +685,18 @@ private struct Destinations: ViewModifier {
             .onChange(of: Router.shared.depth) { old, new in
                 guard !UIAccessibility.isReduceMotionEnabled else { return }
                 if new > old {
-                    // (a page is growing over this one: it goes out of focus under it, for as long as that takes)
-                    withAnimation(.easeOut(duration: 0.28)) { mist = 10 }
+                    // (a title's page is growing over this one: it goes out of focus under it, for as long as that takes;
+                    // other pages just slide in, nothing blurs)
                     Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(650))
+                        try? await Task.sleep(for: .milliseconds(40))
+                        guard Date.now.timeIntervalSince(Router.shared.titleOpenedAt) < 0.5 else { return }
+                        withAnimation(.easeOut(duration: 0.28)) { mist = 10 }
+                        try? await Task.sleep(for: .milliseconds(610))
                         mist = 0
                     }
                 } else if new < old {
+                    // (a page that slid in slides out: no blur on the way back either)
+                    guard Router.shared.closedTitle() else { return }
                     // (back: it comes into focus as the card shrinks home, and settles with a little give)
                     mist = 10
                     haze = 0.975

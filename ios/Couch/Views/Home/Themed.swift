@@ -28,7 +28,7 @@ struct WideCard: View {
     }
 
     var body: some View {
-        let w: CGFloat = size == .regular ? 320 : 250
+        let w: CGFloat = size == .regular ? 282 : 220   // (12% smaller than they were)
         let h = (w * 9 / 16).rounded()
         NavigationLink(value: meta) {
             VStack(alignment: .leading, spacing: 0) {
@@ -200,7 +200,7 @@ struct FreshStartCard: View {
     private var link: URL { URL(string: "\(crewURL)/t/series/\(detail.id)")! }
 
     var body: some View {
-        let w: CGFloat = size == .regular ? 320 : 250
+        let w: CGFloat = size == .regular ? 282 : 220   // (12% smaller than they were)
         VStack(alignment: .leading, spacing: 7) {
             Button {
                 Task { await Playback.shared.play(detail, episode: first) }

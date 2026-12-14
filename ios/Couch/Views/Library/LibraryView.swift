@@ -16,6 +16,8 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
+                // the scenes game, one tap away (when it's on)
+                if Router.shared.scenes { ScenesCard().padding(.horizontal, Theme.pad) }
                 // friends who aren't already in the crew row
                 let fw = friends.watching.filter { f in !crew.watching.contains { $0.id == f.id } }
                 if !fw.isEmpty { WatchingNowRow(members: fw, title: "Friends watching now") }
@@ -173,5 +175,36 @@ struct PastPartyCard: View {
         .buttonStyle(PressScale())
         .foregroundStyle(.white)
         .accessibilityLabel("Watched \(party.title.name) with \(party.people.map(\.name).joined(separator: ", "))")
+    }
+}
+
+
+/// My couch's way into the scenes game: guess the film from a blink of a scene.
+struct ScenesCard: View {
+    @State private var on = false
+    var body: some View {
+        NavigationLink(value: Page.game) {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(LinearGradient(colors: [GameTint.gold, GameTint.gold.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Image(systemName: "film.stack.fill").font(.system(size: 22, weight: .bold)).foregroundStyle(.black.opacity(0.8))
+                        .symbolEffect(.bounce, value: on)
+                }
+                .frame(width: 54, height: 54)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Guess the scene").font(.headline)
+                    Text("today's five scenes · beat your friends").font(.subheadline).foregroundStyle(Theme.dim)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Theme.faint)
+            }
+            .padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GameTint.gold.opacity(0.25), lineWidth: 1))
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(.white)
+        .onAppear { on.toggle() }
     }
 }
