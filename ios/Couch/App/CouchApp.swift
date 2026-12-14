@@ -669,6 +669,8 @@ private struct Destinations: ViewModifier {
     @State private var mist: CGFloat = 0
     func body(content: Content) -> some View {
         content
+            // swipe right anywhere on a page to go back (not only from the edge)
+            .background(FullSwipeBackInstaller().frame(width: 0, height: 0).allowsHitTesting(false))
             // a breath of blur on the screen you're leaving, as a title's page grows out of its poster:
             // it comes and goes with the zoom itself, so there's nothing left over to clear on the way back
             .scaleEffect(haze)
