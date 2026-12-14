@@ -21,7 +21,7 @@ struct GameRoundView: View {
 
     var body: some View {
         ZStack {
-            Theme.bg.ignoresSafeArea()
+            Color.black.ignoresSafeArea()
             // the room's light: warm while you guess, green or red once you have
             RadialGradient(colors: [glow.opacity(0.26), .clear], center: .init(x: 0.5, y: 0), startRadius: 0, endRadius: 520)
                 .ignoresSafeArea()
@@ -63,8 +63,9 @@ struct GameRoundView: View {
     // MARK: a round
 
     private func play(_ r: GameRound) -> some View {
-        VStack(spacing: 16) {
-            HStack {
+        VStack(spacing: 14) {
+            // top: leave, which scene, the score
+            HStack(spacing: 10) {
                 Button {
                     Task {
                         // today's five is only paused; an endless run ends here
@@ -73,13 +74,23 @@ struct GameRoundView: View {
                 } label: { RoundIcon(symbol: "xmark", size: 36) }
                     .accessibilityLabel("Quit")
                 Spacer()
-                VStack(spacing: 1) {
-                    Text(r.total > 0 ? "Scene \(r.n) of \(r.total)" : "Scene \(r.n)").font(.subheadline.weight(.semibold))
-                    Text(["", "easy", "film fan", "deep cut"][min(3, r.level)]).font(.caption2.weight(.semibold)).foregroundStyle(GameTint.level(r.level))
+                VStack(spacing: 3) {
+                    Text(r.total > 0 ? "SCENE \(r.n) / \(r.total)" : "SCENE \(r.n)").font(.system(size: 13, weight: .heavy)).kerning(1.6)
+                    Text(["", "easy", "film fan", "deep cut"][min(3, r.level)].uppercased())
+                        .font(.system(size: 9, weight: .heavy)).kerning(1.2)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(GameTint.level(r.level).opacity(0.18), in: Capsule())
+                        .foregroundStyle(GameTint.level(r.level))
                 }
                 Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    CountUp(value: result?.score ?? r.score).font(.headline).foregroundStyle(GameTint.gold)
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill").font(.system(size: 10, weight: .bold))
+                        CountUp(value: result?.score ?? r.score).font(.system(size: 15, weight: .heavy))
+                    }
+                    .padding(.horizontal, 10).frame(height: 28)
+                    .background(GameTint.gold, in: Capsule())
+                    .foregroundStyle(.black)
                     if let l = result?.lives ?? r.lives {
                         HStack(spacing: 2) {
                             ForEach(0..<3, id: \.self) { i in
@@ -90,26 +101,30 @@ struct GameRoundView: View {
                         .accessibilityLabel("\(l) lives")
                     }
                 }
-                .frame(minWidth: 36, alignment: .trailing)
             }
 
             screen(r)
 
+            // how much you've seen: frames of film, lit up as you reveal
             if result == nil {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     ForEach(r.stages.indices, id: \.self) { i in
-                        Capsule().fill(i <= stage ? GameTint.gold : Color.white.opacity(0.18)).frame(height: 4)
+                        let on = i <= stage
+                        VStack(spacing: 3) {
+                            Text(short(r.stages[i])).font(.system(size: 11, weight: .heavy)).monospacedDigit()
+                            Text("\(r.points[i])").font(.system(size: 9, weight: .semibold)).monospacedDigit().opacity(0.7)
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 40)
+                        .background(on ? AnyShapeStyle(GameTint.gold) : AnyShapeStyle(Color.white.opacity(0.06)), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .foregroundStyle(on ? .black : Theme.dim)
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(i == stage ? Color.white.opacity(0.7) : .clear, lineWidth: 1.5))
                     }
                 }
-                HStack {
-                    Text(label(r.stages[stage])).font(.footnote).foregroundStyle(Theme.dim)
-                    Spacer()
-                    Text("worth \(r.points[stage])").font(.footnote.weight(.bold)).monospacedDigit().foregroundStyle(GameTint.gold)
-                        .contentTransition(.numericText())
-                }
+                .animation(.spring(duration: 0.3, bounce: 0.35), value: stage)
             }
 
-            VStack(spacing: 8) {
+            // four guesses, two by two
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(Array(r.options.enumerated()), id: \.offset) { i, o in
                     Button { answer(r, i) } label: { option(o, i) }
                         .buttonStyle(PressScale())
@@ -141,9 +156,11 @@ struct GameRoundView: View {
         .animation(.snappy, value: result?.answer.index)
     }
 
-    /// the scene: dark until you play your bit of it
+    private func short(_ s: Double) -> String { s == 0 ? "ALL" : s < 1 ? "0.1s" : "\(Int(s))s" }
+
+    /// the scene: black until you play your bit of it; tap it (anywhere) to play your bit again
     private func screen(_ r: GameRound) -> some View {
-        Color(white: 0.06)
+        Color.black
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
                 SnippetView(player: snippet.player).opacity(snippet.showing ? 1 : 0)
@@ -161,23 +178,54 @@ struct GameRoundView: View {
                     } else if !snippet.ready {
                         ProgressView()
                     } else {
-                        Button { replay(r) } label: {
-                            VStack(spacing: 8) {
-                                Image(systemName: "play.fill").font(.system(size: 22, weight: .bold))
-                                    .frame(width: 58, height: 58).background(.ultraThinMaterial, in: Circle())
-                                Text(result != nil ? "watch the scene" : "play it again").font(.caption).foregroundStyle(Theme.dim)
-                            }
-                        }
-                        .foregroundStyle(.white)
+                        Text(result != nil ? "tap to watch the scene" : "tap to see it again")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.4))
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(result.map { $0.correct ? GameTint.green : GameTint.red } ?? Theme.line, lineWidth: result == nil ? 0.5 : 2))
+            .contentShape(Rectangle())
+            .onTapGesture { if snippet.ready && !snippet.showing { replay(r) } }
+            // got it: the title's logo drops in from the top, and a save button
             .overlay(alignment: .top) {
+                if let res = result, res.correct {
+                    TitleLogo(meta: answerMeta(res), maxHeight: 56, maxWidth: 220)
+                        .shadow(color: .black.opacity(0.8), radius: 10)
+                        .padding(.top, 14)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let res = result, res.correct {
+                    let m = answerMeta(res)
+                    Button {
+                        let was = Library.shared.inList(m.id)
+                        withAnimation(.snappy) { Library.shared.toggleList(m) }
+                        HUD.show(was ? "bookmark.slash" : "bookmark.fill", was ? "Removed from My List" : "Saved to My List")
+                    } label: {
+                        Image(systemName: Library.shared.inList(m.id) ? "bookmark.fill" : "plus")
+                            .font(.system(size: 14, weight: .bold))
+                            .frame(width: 34, height: 34).glass(Circle())
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(10)
+                    .transition(.scale.combined(with: .opacity))
+                    .accessibilityLabel("Add to My List")
+                }
+            }
+            .overlay(alignment: .bottom) {
                 if let res = result { verdict(res).padding(10).transition(.scale(scale: 0.6).combined(with: .opacity)) }
             }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(result.map { $0.correct ? GameTint.green : GameTint.red } ?? Color.white.opacity(0.08), lineWidth: result == nil ? 1 : 2))
+            .shadow(color: (result.map { $0.correct ? GameTint.green : GameTint.red } ?? GameTint.gold).opacity(0.25), radius: 24, y: 6)
+            .animation(.spring(duration: 0.5, bounce: 0.3), value: result?.correct)
+    }
+
+    private func answerMeta(_ res: GameAnswer) -> MetaPreview {
+        MetaPreview(id: res.answer.id, type: .movie, name: res.answer.title, poster: res.answer.poster)
     }
 
     /// what just happened, said loudly
@@ -206,21 +254,27 @@ struct GameRoundView: View {
     private func option(_ o: GameRound.Option, _ i: Int) -> some View {
         let right = result?.answer.index == i
         let wrong = result != nil && picked == i && !right
-        return HStack {
-            Text(o.title).font(.callout.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-            if !o.year.isEmpty { Text(o.year).font(.footnote).opacity(0.6) }
-            Spacer(minLength: 4)
-            if right { Image(systemName: "checkmark.circle.fill") }
-            if wrong { Image(systemName: "xmark.circle.fill") }
-            if right, let g = result?.gained, g > 0 { Text("+\(g)").font(.subheadline.weight(.bold)).monospacedDigit() }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(["A", "B", "C", "D"][min(3, i)])
+                    .font(.system(size: 11, weight: .heavy))
+                    .frame(width: 22, height: 22)
+                    .background(right ? Color.black.opacity(0.15) : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Spacer()
+                if right { Image(systemName: "checkmark.circle.fill") }
+                if wrong { Image(systemName: "xmark.circle.fill") }
+            }
+            Spacer(minLength: 0)
+            Text(o.title).font(.system(size: 15, weight: .bold)).lineLimit(3).multilineTextAlignment(.leading).lineSpacing(-1)
+            if !o.year.isEmpty { Text(o.year).font(.caption.weight(.medium)).opacity(0.6) }
         }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 52)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
         .foregroundStyle(right ? Color.black : wrong ? GameTint.red : Color.white)
-        .background(right ? AnyShapeStyle(GameTint.green) : wrong ? AnyShapeStyle(GameTint.red.opacity(0.16)) : AnyShapeStyle(Theme.card),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay { if wrong { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GameTint.red.opacity(0.8), lineWidth: 1.5) } }
-        .opacity(result != nil && !right && !wrong ? 0.4 : 1)
+        .background(right ? AnyShapeStyle(GameTint.green) : wrong ? AnyShapeStyle(GameTint.red.opacity(0.14)) : AnyShapeStyle(Color.white.opacity(0.06)),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(wrong ? GameTint.red.opacity(0.8) : Color.white.opacity(right ? 0 : 0.08), lineWidth: wrong ? 1.5 : 1))
+        .opacity(result != nil && !right && !wrong ? 0.35 : 1)
         .scaleEffect(right ? 1.03 : 1)
         .animation(.spring(duration: 0.35, bounce: 0.5), value: right)
     }
