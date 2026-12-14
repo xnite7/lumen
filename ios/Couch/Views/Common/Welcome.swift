@@ -11,13 +11,18 @@ struct Gate<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var account = Account.shared
     @AppStorage("welcome.linked") private var linked = false
+    @AppStorage("welcome.toured") private var toured = false
     /// (the screenshot runs open straight onto a page)
     private let open = !Intro.wanted
 
     var body: some View {
         ZStack {
-            if open || (account.couch != nil && linked) {
+            if open || (account.couch != nil && linked && toured) {
                 content
+            } else if account.couch != nil && linked {
+                // the quick tour, once
+                TourPage { withAnimation(.easeInOut(duration: 0.35)) { toured = true } }
+                    .transition(.opacity)
             } else if account.couch == nil {
                 SignInPage().transition(.opacity)
             } else {

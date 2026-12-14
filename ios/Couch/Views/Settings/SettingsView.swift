@@ -339,6 +339,10 @@ struct SettingsView: View {
             }
 
             Section {
+                Button {
+                    router.settings = false
+                    Task { try? await Task.sleep(for: .milliseconds(400)); UserDefaults.standard.set(false, forKey: "welcome.toured") }
+                } label: { Label("Show the tour again", systemImage: "sparkles") }
                 Link(destination: URL(string: "\(crewURL)/privacy")!) { Label("Privacy Policy", systemImage: "hand.raised") }
                 Link(destination: URL(string: "\(crewURL)/terms")!) { Label("Terms", systemImage: "doc.text") }
                 if account.couch != nil {

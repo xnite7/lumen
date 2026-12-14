@@ -3,6 +3,7 @@
 // story, episodes by season, cast, and More Like This.
 
 import SwiftUI
+import TipKit
 
 struct DetailView: View {
     let preview: MetaPreview
@@ -403,6 +404,7 @@ struct DetailView: View {
             })
             .sensoryFeedback(.impact(weight: .medium), trigger: showStreams != nil)
             .accessibilityAction(named: "Choose how to watch") { showStreams = StreamTarget(meta: m, episode: next) }
+            .popoverTip(HoldPlayTip(), arrowEdge: .bottom)
             if resuming, let r = resume {
                 HStack(spacing: 10) {
                     ProgressBar(value: r.fraction).frame(height: 3).clipShape(Capsule())

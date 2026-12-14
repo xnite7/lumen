@@ -203,6 +203,9 @@ final class CouchMPVPlayer: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(loadNew(_:)), name: Note.load, object: nil)
+        NotificationCenter.default.addObserver(forName: .init("couch.player.nomore"), object: nil, queue: .main) { [weak self] _ in
+            self?.fail("This one won't play right now. Hold Play on its page to pick another version.")
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(addSubNote(_:)), name: Note.addSub, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(control(_:)), name: Note.control, object: nil)
         Self.current = self
@@ -428,7 +431,7 @@ final class CouchMPVPlayer: UIViewController {
                     let end = data.assumingMemoryBound(to: mpv_event_end_file.self).pointee
                     if end.reason == MPV_END_FILE_REASON_ERROR {
                         let msg = String(cString: mpv_error_string(end.error))
-                        DispatchQueue.main.async { self.fail("This stream wouldn't play (\(msg)). Try another stream.") }
+                        DispatchQueue.main.async { self.versionFailed(msg) }
                     }
                 case MPV_EVENT_FILE_LOADED:
                     DispatchQueue.main.async {
@@ -501,7 +504,22 @@ final class CouchMPVPlayer: UIViewController {
         if force { updateNowPlaying() }
     }
 
+    /// This version won't play: couch quietly tries the next best one (a few times), and only says so if none do.
+    private var fallbackWait: DispatchWorkItem?
+    private func versionFailed(_ why: String) {
+        errorLabel.text = "That version wouldn't play, trying another…"
+        errorLabel.isHidden = false
+        buffering = true
+        updateSpinner()
+        NotificationCenter.default.post(name: .init("couch.player.streamfailed"), object: nil, userInfo: ["why": why])
+        fallbackWait?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.fail("This one won't play right now. Hold Play on its page to pick another version.") }
+        fallbackWait = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: w)
+    }
+
     private func fail(_ message: String) {
+        fallbackWait?.cancel()
         buffering = false
         updateSpinner()
         errorLabel.text = message
@@ -798,6 +816,7 @@ final class CouchMPVPlayer: UIViewController {
 
     @objc private func loadNew(_ n: Notification) {
         guard let cfg = n.userInfo?["config"] as? NSDictionary, let url = cfg["url"] as? String else { return }
+        fallbackWait?.cancel()
         config = cfg
         titleLabel.text = Self.title(cfg)
         rating = cfg["rating"] as? Int ?? 0

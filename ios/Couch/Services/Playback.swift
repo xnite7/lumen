@@ -36,7 +36,11 @@ final class Playback {
     private(set) var since: Double = 0
 
     /// `asked`: already settled that it plays here (carrying on from another device, or you said yes)
+    /// versions that wouldn't play, this time round (so the fallback doesn't go back to them)
+    private var tried: Set<String> = []
+
     func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil, asked: Bool = false) async {
+        tried = []
         // something's on on another of your devices: starting here stops it there. Ask first.
         if !asked, !isOpen { await Devices.shared.fresh() }
         if !asked, !isOpen, let d = Devices.shared.busyElsewhere {
@@ -57,7 +61,7 @@ final class Playback {
         var found = picked
         if found == nil { found = await Sources.shared.best(m.type, vid, like: stream) }
         guard let s = found else {
-            problem = "None of your sources has \(ep.map { "\(m.name) \($0.code)" } ?? m.name) right now."
+            problem = "\(ep.map { "\(m.name) \($0.code)" } ?? m.name) isn't available to play right now. Try again in a bit."
             return
         }
         meta = m
@@ -212,7 +216,7 @@ final class Playback {
             let type = Kind(rawValue: u["type"] as? String ?? "movie") ?? .movie
             Task {
                 guard let m = try? await Cinemeta.shared.meta(type, id) else {
-                    NotificationCenter.default.post(name: .init("couch.player.failed"), object: nil, userInfo: ["message": "couldn't load that title"])
+                    NotificationCenter.default.post(name: .init("couch.player.failed"), object: nil, userInfo: ["message": "couldn't open that one, check your connection"])
                     return
                 }
                 await self.play(m)
@@ -228,6 +232,24 @@ final class Playback {
             Clipbook.shared.keep(SavedClip(id: UUID().uuidString, meta: m.preview, videoId: self.episode?.id ?? m.id, code: self.episode?.code,
                                            episodeTitle: self.episode?.label, start: a, end: b, made: .now))
         }
+        // the version playing won't load: the next best one, up to three times, then say so
+        on("couch.player.streamfailed") { [weak self] _ in
+            guard let self, let m = self.meta else { return }
+            if let s = self.stream { self.tried.insert(s.id) }
+            guard self.tried.count <= 3 else {
+                NotificationCenter.default.post(name: .init("couch.player.nomore"), object: nil)
+                return
+            }
+            let e = self.episode
+            Task {
+                guard let s = await Sources.shared.best(m.type, e?.id ?? m.id, skip: self.tried) else {
+                    NotificationCenter.default.post(name: .init("couch.player.nomore"), object: nil)
+                    return
+                }
+                self.stream = s
+                self.present(self.config(m, e, s, resume: true))
+            }
+        }
         on("couch.player.next") { [weak self] _ in
             guard let self, let m = self.meta, let ep = self.episode, let n = m.after(ep.id) else { return }
             self.save()
@@ -239,7 +261,7 @@ final class Playback {
     private func switchTo(_ e: Episode) async {
         guard let m = meta else { return }
         guard let s = await Sources.shared.best(m.type, e.id, like: stream) else {
-            NotificationCenter.default.post(name: .init("couch.player.failed"), object: nil, userInfo: ["message": "no stream for \(e.code)"])
+            NotificationCenter.default.post(name: .init("couch.player.failed"), object: nil, userInfo: ["message": "\(e.code) isn't available to play right now"])
             return
         }
         episode = e
@@ -262,7 +284,7 @@ final class Playback {
     /// Carry on here from another device: same title, same spot.
     func takeOver(type: Kind, metaId: String, videoId: String?, at pos: Double, duration: Double, tag: [String: Any]? = nil) async {
         guard let m = try? await Cinemeta.shared.meta(type, metaId) else {
-            problem = "couldn't load that title"
+            problem = "couldn't open that one, check your connection"
             return
         }
         let ep = m.videos?.first { $0.id == videoId }

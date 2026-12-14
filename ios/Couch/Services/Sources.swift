@@ -163,12 +163,12 @@ final class Sources {
         return all.first { String(($0.title ?? $0.name ?? "").prefix(80)) == t }
     }
 
-    func best(_ type: Kind, _ id: String, like previous: Stream? = nil) async -> Stream? {
+    func best(_ type: Kind, _ id: String, like previous: Stream? = nil, skip: Set<String> = []) async -> Stream? {
         var bySource: [String: [Stream]] = [:]
         for await (s, r) in streams(type, id) {
             if case .success(let l) = r { bySource[s.id] = l }
         }
-        var ordered = active.flatMap { bySource[$0.id] ?? [] }
+        var ordered = active.flatMap { bySource[$0.id] ?? [] }.filter { !skip.contains($0.id) }
         // the most you asked for (Settings); if nothing fits under it, anything goes
         let over: Set<String> = Prefs.maxQuality == "720" ? ["4K", "1080p"] : Prefs.maxQuality == "1080" ? ["4K"] : []
         if !over.isEmpty {
