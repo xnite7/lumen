@@ -83,10 +83,8 @@ struct DetailView: View {
             let hide = new < 80 ? false : d > 4 ? true : d < -4 ? false : hideTop
             if hide != hideTop { withAnimation(.easeOut(duration: 0.22)) { hideTop = hide } }
         }
-        .onChange(of: Router.shared.episodeFocus) { _, f in if let f, f.title == preview.id, meta != nil { Task { await bring(f, proxy) } } }
-        .onChange(of: meta == nil) { _, none in
-            if !none, let f = Router.shared.episodeFocus, f.title == preview.id { Task { await bring(f, proxy) } }
-        }
+        // back from the player: to the episode (once the page has loaded)
+        .task(id: focusKey) { await focusIfAsked(proxy) }
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
@@ -445,6 +443,15 @@ struct DetailView: View {
     }
 
     // MARK: data
+
+    private var focusKey: String {
+        let at: Double = Router.shared.episodeFocus?.at.timeIntervalSince1970 ?? 0
+        return "\(at)|\(meta != nil)"
+    }
+    private func focusIfAsked(_ proxy: ScrollViewProxy) async {
+        guard meta != nil, let f = Router.shared.episodeFocus, f.title == preview.id else { return }
+        await bring(f, proxy)
+    }
 
     /// back from the player: its season, the Episodes tab, scrolled to the episode, ringed for a moment
     private func bring(_ f: Router.EpisodeFocus, _ proxy: ScrollViewProxy) async {

@@ -342,10 +342,14 @@ final class CouchMPVPlayer: UIViewController {
 
     private func sleepMenu() -> UIMenu {
         let on = sleepTimer != nil || sleepAtEnd
-        var items: [UIMenuElement] = [15, 30, 45, 60, 90].map { m in
-            UIAction(title: m < 60 ? "\(m) minutes" : (m == 60 ? "1 hour" : "1½ hours")) { [weak self] _ in self?.setSleep(TimeInterval(m * 60)) }
+        let names: [(Int, String)] = [(15, "15 minutes"), (30, "30 minutes"), (45, "45 minutes"), (60, "1 hour"), (90, "1½ hours")]
+        var items: [UIMenuElement] = []
+        for (m, name) in names {
+            items.append(UIAction(title: name) { [weak self] _ in self?.setSleep(TimeInterval(m * 60)) })
         }
-        items.append(UIAction(title: "End of this \((config["hasNext"] as? Bool ?? false) || !episodes.isEmpty ? "episode" : "film")", image: UIImage(systemName: "flag.checkered")) { [weak self] _ in
+        let hasNext: Bool = (config["hasNext"] as? Bool) ?? false
+        let what: String = hasNext || !episodes.isEmpty ? "episode" : "film"
+        items.append(UIAction(title: "End of this \(what)", image: UIImage(systemName: "flag.checkered")) { [weak self] _ in
             self?.setSleep(nil); self?.sleepAtEnd = true; self?.sleepChanged("at the end")
         })
         if on { items.append(UIAction(title: "Turn off", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in self?.setSleep(nil); self?.sleepAtEnd = false; self?.sleepChanged(nil) }) }
