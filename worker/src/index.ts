@@ -19,6 +19,7 @@
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
 import { person } from "./person";
+const LIVE_CARD = false;
 import { WATCH_PAGE } from "./watch";
 import logo from "./logo.png";
 import { TERMS_HTML } from "./terms";
@@ -1332,6 +1333,8 @@ export class Crew {
 
   /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
   async livePlaying(who: string, id: string, name: string, kind: string, prev: Dev["playing"] | undefined | null, now: Dev["playing"] | undefined | null) {
+    // the "playing on" Lock Screen card is off: it went up with no poster before anything played, and doubled up
+    if (!LIVE_CARD) return;
     if (!pushReady(this.env)) return;
     const l = await this.liveOf(who);
     // (never about the phone's own playing: it runs that card itself)
