@@ -15,6 +15,11 @@ struct CouchApp: App {
         Devices.shared.start()
         Together.shared.listen()
         Hints.start()
+        // (the app's tint is white: a chosen segment is white, so its words go black to stay readable)
+        let seg = UISegmentedControl.appearance()
+        seg.selectedSegmentTintColor = .white
+        seg.setTitleTextAttributes([.foregroundColor: UIColor.black, .font: UIFont.systemFont(ofSize: 13, weight: .semibold)], for: .selected)
+        seg.setTitleTextAttributes([.foregroundColor: UIColor.white.withAlphaComponent(0.8), .font: UIFont.systemFont(ofSize: 13, weight: .medium)], for: .normal)
     }
 
     var body: some Scene {
@@ -29,6 +34,7 @@ struct CouchApp: App {
                 }
                 .preferredColorScheme(.dark)
                 .tint(.white)
+                .toggleStyle(CouchSwitch())
         }
     }
 }
@@ -720,6 +726,7 @@ extension View {
                 case .notifications: NotificationsView()
                 case .game: GameHomeView()
                 case .person(let n): PersonView(name: n)
+                case .upNext: UpNextView()
                 }
                 }
                 .toolbar(.hidden, for: .tabBar)
@@ -749,6 +756,8 @@ enum Page: Hashable {
     case game
     /// an actor's or creator's page, by name
     case person(String)
+    /// new episodes of your shows, by day
+    case upNext
 }
 
 /// A spot in a film or an episode that someone shared from the player.

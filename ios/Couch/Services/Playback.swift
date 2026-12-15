@@ -161,6 +161,10 @@ final class Playback {
         lastPos = (cfg["startAt"] as? Double) ?? 0
         lastDur = 0
         startActivity()
+        if let m = meta, m.id.hasPrefix("tt") {
+            let e = episode
+            Task { await Skips.send(imdb: m.id, season: e?.season, episode: e?.episode) }
+        }
     }
 
     static func top() -> UIViewController? {
@@ -435,5 +439,33 @@ final class Playback {
         activity = nil
         lastState = nil
         Task { await a.end(nil, dismissalPolicy: .immediate) }
+    }
+}
+
+/// Skip Intro / Skip Recap: when an episode's intro and recap are (IntroDB, a free open database the
+/// community times), handed to the player, which offers a button while one is on.
+enum Skips {
+    struct Seg: Decodable { let start_sec: Double; let end_sec: Double }
+    struct R: Decodable { let intro: Seg?; let recap: Seg?; let outro: Seg? }
+
+    static func send(imdb: String, season: Int?, episode: Int?) async {
+        var c = URLComponents(string: "https://api.introdb.app/segments")!
+        c.queryItems = [.init(name: "imdb_id", value: imdb)]
+        if let season, let episode {
+            c.queryItems! += [.init(name: "season", value: String(season)), .init(name: "episode", value: String(episode))]
+        } else {
+            c.queryItems!.append(.init(name: "is_movie", value: "true"))
+        }
+        guard let url = c.url,
+              let (d, r) = try? await URLSession.shared.data(from: url), (r as? HTTPURLResponse)?.statusCode == 200,
+              let v = try? JSONDecoder().decode(R.self, from: d) else { return }
+        var list: [[String: Any]] = []
+        for (kind, s) in [("recap", v.recap), ("intro", v.intro)] {
+            if let s, s.end_sec - s.start_sec >= 5 { list.append(["kind": kind, "start": s.start_sec, "end": s.end_sec]) }
+        }
+        guard !list.isEmpty else { return }
+        await MainActor.run {
+            NotificationCenter.default.post(name: .init("couch.player.control"), object: nil, userInfo: ["action": "skips", "value": list])
+        }
     }
 }

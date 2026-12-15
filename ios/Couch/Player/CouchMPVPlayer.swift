@@ -150,6 +150,14 @@ final class CouchMPVPlayer: UIViewController {
     /// drawn the floatable way for the whole film (not just while floating)
     private var pipAuto = false
     private let clipButton = UIButton(type: .system)
+    /// Skip Intro / Skip Recap
+    private var skips: [(kind: String, start: Double, end: Double)] = []
+    private let skipSegButton = UIButton(type: .system)
+    private var skipSegEnd: Double = 0
+    /// sleep timer: pause after a while, or at the end of this episode (no next one)
+    private let sleepButton = UIButton(type: .system)
+    private var sleepTimer: Timer?
+    private var sleepAtEnd = false
     /// the panels laid over the film: Audio & Subtitles, Speed, the clip editor
     private let panels = PlayerPanels()
     private var panelHost: UIViewController?
@@ -267,7 +275,7 @@ final class CouchMPVPlayer: UIViewController {
         // back and forward sit a quarter of the screen either side of play
         centreStack?.spacing = portrait ? 34 : max(56, view.bounds.width * 0.25 - 84)
         // labels drop off the bottom options when there isn't room for them
-        for b in [clipButton, songButton, speedButton, episodesButton, tracksButton, nextButton] {
+        for b in [clipButton, songButton, speedButton, sleepButton, episodesButton, tracksButton, nextButton] {
             b.configuration?.title = portrait ? nil : b.accessibilityLabel
             b.invalidateIntrinsicContentSize()
         }
@@ -280,6 +288,103 @@ final class CouchMPVPlayer: UIViewController {
     private var hadVideo = false
     private var resizeWork: DispatchWorkItem?
     private var lastTouch = Date()
+
+    // MARK: skip intro / recap
+
+    private func showSkipSeg() {
+        let on = skips.first { pos >= $0.start && pos < $0.end - 1 }
+        let want = on != nil
+        if want, let on {
+            skipSegEnd = on.end
+            let title = on.kind == "recap" ? "Skip Recap" : "Skip Intro"
+            if skipSegButton.configuration?.title != title { skipSegButton.configuration?.title = title }
+        }
+        guard want != !skipSegButton.isHidden else { return }
+        if skipSegButton.superview == nil { buildSkipSeg() }
+        if want { skipSegButton.isHidden = false; skipSegButton.alpha = 0 }
+        UIView.animate(withDuration: 0.25, animations: { self.skipSegButton.alpha = want ? 1 : 0 }) { _ in
+            if !want { self.skipSegButton.isHidden = true }
+        }
+    }
+
+    private func buildSkipSeg() {
+        var c = UIButton.Configuration.filled()
+        c.baseBackgroundColor = UIColor.white
+        c.baseForegroundColor = .black
+        c.cornerStyle = .capsule
+        c.image = UIImage(systemName: "forward.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+        c.imagePlacement = .trailing
+        c.imagePadding = 8
+        c.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 18, bottom: 11, trailing: 16)
+        c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+            var a = a; a.font = .systemFont(ofSize: 15, weight: .bold); return a
+        }
+        skipSegButton.configuration = c
+        skipSegButton.isHidden = true
+        skipSegButton.translatesAutoresizingMaskIntoConstraints = false
+        skipSegButton.addTarget(self, action: #selector(skipSegTapped), for: .touchUpInside)
+        // (over the picture, not part of the controls: it's there whether they're showing or not)
+        view.addSubview(skipSegButton)
+        NSLayoutConstraint.activate([
+            skipSegButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+            skipSegButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -96),
+        ])
+    }
+
+    @objc private func skipSegTapped() {
+        haptic(.light)
+        command(["seek", String(format: "%.2f", skipSegEnd), "absolute"])
+        skips.removeAll { abs($0.end - skipSegEnd) < 0.5 }
+        showSkipSeg()
+    }
+
+    // MARK: sleep timer
+
+    private func sleepMenu() -> UIMenu {
+        let on = sleepTimer != nil || sleepAtEnd
+        var items: [UIMenuElement] = [15, 30, 45, 60, 90].map { m in
+            UIAction(title: m < 60 ? "\(m) minutes" : (m == 60 ? "1 hour" : "1½ hours")) { [weak self] _ in self?.setSleep(TimeInterval(m * 60)) }
+        }
+        items.append(UIAction(title: "End of this \((config["hasNext"] as? Bool ?? false) || !episodes.isEmpty ? "episode" : "film")", image: UIImage(systemName: "flag.checkered")) { [weak self] _ in
+            self?.setSleep(nil); self?.sleepAtEnd = true; self?.sleepChanged("at the end")
+        })
+        if on { items.append(UIAction(title: "Turn off", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in self?.setSleep(nil); self?.sleepAtEnd = false; self?.sleepChanged(nil) }) }
+        return UIMenu(title: on ? "Sleep timer is on" : "Pause playing after…", children: items)
+    }
+
+    private var sleepEnds: Date?
+    private func setSleep(_ after: TimeInterval?) {
+        sleepTimer?.invalidate()
+        sleepTimer = nil
+        sleepEnds = nil
+        if let after {
+            sleepAtEnd = false
+            sleepEnds = Date().addingTimeInterval(after)
+            sleepTimer = Timer.scheduledTimer(withTimeInterval: after, repeats: false) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.command(["set", "pause", "yes"])
+                    self.sleepTimer = nil
+                    self.sleepEnds = nil
+                    self.sleepChanged(nil)
+                    self.showChrome()
+                }
+            }
+            let m = Int(after / 60)
+            sleepChanged(m < 60 ? "\(m)m" : "\(m / 60)h\(m % 60 == 0 ? "" : "\(m % 60)")")
+        }
+    }
+
+    /// the button shows it's set (filled moon, and how long)
+    private func sleepChanged(_ label: String?) {
+        haptic(.light)
+        let portrait = view.bounds.height > view.bounds.width
+        sleepButton.configuration?.image = UIImage(systemName: label == nil ? "moon.zzz" : "moon.zzz.fill",
+                                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
+        sleepButton.accessibilityLabel = label.map { "Sleep · \($0)" } ?? "Sleep"
+        sleepButton.configuration?.title = portrait ? nil : sleepButton.accessibilityLabel
+        sleepButton.menu = sleepMenu()
+    }
 
     /// "are u still on the couch?" after a run of episodes nobody touched
     private func askStill() {
@@ -468,6 +573,7 @@ final class CouchMPVPlayer: UIViewController {
                 note("That's the clip. Press play to keep watching.")
             }
             pipSync()
+            showSkipSeg()
             if !scrubbing, duration > 0 { slider.value = Float(pos / duration) }
             updateTimes()
             report(force: false)
@@ -488,6 +594,14 @@ final class CouchMPVPlayer: UIViewController {
         case "eof-reached":
             if f == true {
                 report(force: true)
+                // (sleep at the end of this one: it stops here, nothing plays next)
+                if sleepAtEnd {
+                    sleepAtEnd = false
+                    setSleep(nil)
+                    command(["set", "pause", "yes"])
+                    showChrome()
+                    return
+                }
                 NotificationCenter.default.post(name: Note.ended, object: nil, userInfo: ["idle": Date().timeIntervalSince(self.lastTouch)])
             }
         default:
@@ -815,6 +929,8 @@ final class CouchMPVPlayer: UIViewController {
     // MARK: new episode in the same player
 
     @objc private func loadNew(_ n: Notification) {
+        skips = []
+        showSkipSeg()
         guard let cfg = n.userInfo?["config"] as? NSDictionary, let url = cfg["url"] as? String else { return }
         fallbackWait?.cancel()
         config = cfg
@@ -850,6 +966,12 @@ final class CouchMPVPlayer: UIViewController {
             if let t = u["value"] as? Double { command(["seek", String(format: "%.3f", t), "absolute"]) }
         case "skip":
             if let by = u["value"] as? Double { command(["seek", String(Int(by)), "relative"]) }
+        case "skips":
+            // this episode's intro / recap times: Skip buttons while they're on
+            skips = ((u["value"] as? [[String: Any]]) ?? []).compactMap { d in
+                guard let k = d["kind"] as? String, let a = d["start"] as? Double, let b = d["end"] as? Double else { return nil }
+                return (k, a, b)
+            }
         case "speed":
             if let v = u["value"] as? Double { command(["set", "speed", String(format: "%.3f", v)]) }
         case "duck":
@@ -1663,9 +1785,12 @@ final class CouchMPVPlayer: UIViewController {
         option(episodesButton, "rectangle.stack", "Episodes", action: #selector(episodesTapped))
         option(tracksButton, "captions.bubble", "Audio & Subtitles", action: nil)
         option(nextButton, "forward.end", "Next Episode", action: #selector(nextTapped))
+        option(sleepButton, "moon.zzz", "Sleep", action: nil)
+        sleepButton.showsMenuAsPrimaryAction = true
+        sleepButton.menu = sleepMenu()
         episodesButton.isHidden = episodes.isEmpty
         nextButton.isHidden = !(config["hasNext"] as? Bool ?? false)
-        [UIView(), clipButton, songButton, speedButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
+        [UIView(), clipButton, songButton, speedButton, sleepButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
         optionsRow.axis = .horizontal
         optionsRow.alignment = .center
         optionsRow.spacing = 6

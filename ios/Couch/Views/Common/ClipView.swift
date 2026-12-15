@@ -228,6 +228,10 @@ struct LoopingVideo: UIViewRepresentable {
         func load(_ u: URL) {
             url = u
             let item = AVPlayerItem(url: u)
+            // (start as soon as there's anything to show, and fill a few seconds ahead even while it waits off screen,
+            // so a swipe to it starts at once)
+            item.preferredForwardBufferDuration = 6
+            player.automaticallyWaitsToMinimizeStalling = false
             looper = AVPlayerLooper(player: player, templateItem: item)
             player.play()
         }

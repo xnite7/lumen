@@ -294,3 +294,29 @@ enum Moods {
         return word.isEmpty ? nil : word
     }
 }
+
+/// The app's switches. (With the app tinted white, the system's switch went white on white when on:
+/// a white pill with nothing in it.) On: a white track with a black knob. Off: a grey track, white knob.
+struct CouchSwitch: ToggleStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.22)) { c.isOn.toggle() }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } label: {
+            HStack(spacing: 12) {
+                c.label.frame(maxWidth: .infinity, alignment: .leading)
+                ZStack(alignment: c.isOn ? .trailing : .leading) {
+                    Capsule().fill(c.isOn ? Color.white : Color.white.opacity(0.18))
+                    Circle().fill(c.isOn ? Color.black : Color.white)
+                        .padding(2.5)
+                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                }
+                .frame(width: 51, height: 31)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(c.isOn ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
+    }
+}

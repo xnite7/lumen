@@ -13,6 +13,7 @@ struct DetailView: View {
     @State private var similar: [MetaPreview] = []
     @State private var showStreams: StreamTarget?
     @State private var picked: (StreamTarget, Stream)?
+    @State private var sharing = false
     @State private var held = false   // a long press on Play opened the list: the lift-off isn't a tap
     @State private var trailer: String?
     @State private var moreText = false
@@ -396,12 +397,23 @@ struct DetailView: View {
                     }
                     .sensoryFeedback(.success, trigger: seen)
                 }
-                if Account.shared.crew {
-                    Button { Router.shared.party = m.preview } label: { StackedAction(symbol: "party.popper", title: "Party") }
+                // Share and Party in one: a small sheet with both (like Play's long press)
+                Button { sharing = true } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 20, weight: .medium))
+                            .frame(height: 24)
+                            .overlay(alignment: .bottomTrailing) {
+                                if Account.shared.crew {
+                                    Image(systemName: "party.popper.fill").font(.system(size: 9, weight: .bold))
+                                        .padding(2.5).background(Circle().fill(Color.black)).offset(x: 9, y: 3)
+                                }
+                            }
+                        Text("Share").font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.88)).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 52).contentShape(Rectangle())
                 }
-                ShareLink(item: URL(string: "\(crewURL)/t/\(m.type.rawValue)/\(m.id)")!) {
-                    StackedAction(symbol: "square.and.arrow.up", title: "Share")
-                }
+                .sheet(isPresented: $sharing) { ShareOrParty(meta: m.preview, link: URL(string: "\(crewURL)/t/\(m.type.rawValue)/\(m.id)")!) }
             }
             .buttonStyle(PressScale())
             .foregroundStyle(.white)
@@ -576,5 +588,47 @@ enum Screen {
     /// the status bar / Dynamic Island's height on this device
     @MainActor static var topInset: CGFloat {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 47
+    }
+}
+
+/// Share's sheet: send the title to someone, or start a watch party for it.
+struct ShareOrParty: View {
+    let meta: MetaPreview
+    let link: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(meta.name).font(.headline).lineLimit(1).padding(.bottom, 4)
+            ShareLink(item: link) { row("square.and.arrow.up", "Share", "Send a link to it") }
+            if Account.shared.crew {
+                Button {
+                    dismiss()
+                    Task { try? await Task.sleep(for: .milliseconds(350)); Router.shared.party = meta }
+                } label: { row("party.popper", "Watch party", "Watch it together, in sync") }
+            }
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(.white)
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .presentationDetents([.height(Account.shared.crew ? 230 : 160)])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(.ultraThinMaterial)
+    }
+
+    private func row(_ symbol: String, _ title: String, _ sub: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(width: 40, height: 40)
+                .background(Color.white.opacity(0.1), in: Circle())
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.body.weight(.semibold))
+                Text(sub).font(.footnote).foregroundStyle(.white.opacity(0.6))
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(Rectangle())
     }
 }

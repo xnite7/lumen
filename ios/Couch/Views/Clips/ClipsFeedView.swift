@@ -52,7 +52,7 @@ struct ClipsFeedView: View {
                         let at = items.firstIndex { $0.id == current } ?? 0
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
                             ReelPage(meta: m, active: current == m.id && router.tab == .play && router.clips.isEmpty && !Playback.shared.isOpen && !router.searching,
-                                     near: i > at && i <= at + 2)
+                                     near: (i > at && i <= at + 3) || i == at - 1)
                                 .containerRelativeFrame([.horizontal, .vertical])
                                 .id(m.id)
                         }

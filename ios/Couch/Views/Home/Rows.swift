@@ -71,10 +71,7 @@ struct PosterCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                 .zoomSource(meta.id, in: zoom)
                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
-                .contextMenu { TitleMenu(meta: meta) } preview: {
-                    // the poster itself, bigger (not a different picture)
-                    Art(url: meta.posterURL).frame(width: 190, height: 285)
-                }
+                .contextMenu { TitleMenu(meta: meta) } preview: { ScenePeek(meta: meta) }
         }
         .buttonStyle(PressScale())
         .accessibilityLabel(meta.name)
@@ -326,6 +323,39 @@ struct SmallLogo: View {
         .task(id: meta.id) {
             guard onArt else { return }
             if let x = await TitleExtras.shared.get(meta, wait: 2.5) { said = x.backdrop == nil && meta.backdropURL != nil }
+        }
+    }
+}
+
+/// A long press on a poster: its scene plays right there (wide, with sound off), over its picture
+/// until it starts; just the poster, bigger, when there's no scene for it.
+struct ScenePeek: View {
+    let meta: MetaPreview
+    @State private var url: URL?
+    @State private var none = false
+    @State private var playing = false
+
+    var body: some View {
+        Group {
+            if none {
+                Art(url: meta.posterURL).frame(width: 220, height: 330)
+            } else {
+                ZStack(alignment: .bottomLeading) {
+                    CleanArt(meta: meta, px: 900)
+                    if let url {
+                        LoopingVideo(url: url, active: true, playing: $playing)
+                            .opacity(playing ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.35), value: playing)
+                    }
+                    LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                    TitleLogo(meta: meta, maxHeight: 44, maxWidth: 180).padding(14)
+                }
+                .frame(width: 340, height: 191)
+            }
+        }
+        .task {
+            url = await Clips.shared.url(for: meta)
+            none = url == nil
         }
     }
 }

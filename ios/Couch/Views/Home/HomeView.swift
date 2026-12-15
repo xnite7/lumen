@@ -619,26 +619,11 @@ struct HomeView: View {
         let kinds: [Kind] = filter == .series ? [.series] : filter == .movies ? [.movie] : [.movie, .series]
         // what your sources list comes first; the wider catalogue only when a
         // source can play any title
-        // your sources' catalogs: the Arabic ones become a few rows picked for you (see Regional), the rest as they are
-        var mine: [Row] = []
-        var arabic: [Regional.Catalog] = []
-        for l in await sources.listed() {
-            let items = l.items.filter(matches)
-            guard !items.isEmpty else { continue }
-            if let f = Regional.flavour(l.title) {
-                Regional.note(l.items, as: f)
-                arabic.append(.init(title: l.title, flavour: f, items: items))
-            } else {
-                mine.append(Row(title: l.title, items: items))
-            }
-        }
-        let regional = Regional.rows(arabic).map { Row(title: $0.title, items: $0.items) }
-        // watching Arabic: right under your sources' rows; otherwise one row further down
-        let regionalAt = (Regional.taste()["all"] ?? 0) >= 3 ? 0 : 3
+        let mine = await sources.listed().map { Row(title: $0.title, items: $0.items.filter(matches)) }.filter { !$0.items.isEmpty }
         guard sources.openEnded else {
             extra = []
             top = []
-            rows = mine + regional
+            rows = mine
             if featured == nil || !mine.contains(where: { $0.items.contains(featured!) }) {
                 if let pick = mine.first?.items.randomElement() { featured = pick }
             }
@@ -670,7 +655,6 @@ struct HomeView: View {
                     out.insert(Row(title: "\(k.label) of \(y - 1)", items: last), at: min(out.count, mine.count + 1))
                 }
             }
-            out.insert(contentsOf: regional, at: min(out.count, mine.count + regionalAt))
             rows = out
             let genres = ["Action", "Comedy", "Thriller", "Animation", "Sci-Fi", "Horror", "Romance", "Documentary"]
             for g in genres {

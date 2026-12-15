@@ -17,6 +17,15 @@ struct SearchView: View {
     @State private var kind: Kind = .movie
     @State private var sources = Sources.shared
     @State private var listed: [MetaPreview] = []
+    /// what you've searched for lately (newest first, a dozen at most)
+    @AppStorage("search.recent") private var recentRaw = ""
+    private var recent: [String] { recentRaw.split(separator: "\n").map(String.init) }
+    private func remember(_ q: String) {
+        var r = recent.filter { $0.lowercased() != q.lowercased() }
+        r.insert(q, at: 0)
+        recentRaw = r.prefix(12).joined(separator: "\n")
+    }
+    private func setQuery(_ q: String) { if let afloat { afloat.wrappedValue = q } else { query = q } }
 
     private let cols = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)]
 
@@ -60,6 +69,9 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             results = r
             searching = false
+            // kept once you've stopped typing for a bit and it found something
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled, !r.isEmpty { remember(q) }
         }
     }
 
@@ -117,6 +129,37 @@ struct SearchView: View {
 
     private var browse: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Recent Searches").font(.rowTitle)
+                        Spacer()
+                        Button("Clear") { withAnimation(.snappy) { recentRaw = "" } }
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
+                    }
+                    .padding(.horizontal, Theme.pad)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(recent, id: \.self) { r in
+                                Button { setQuery(r) } label: {
+                                    Label(r, systemImage: "clock.arrow.circlepath")
+                                        .font(.subheadline.weight(.medium))
+                                        .padding(.horizontal, 14).frame(height: 36)
+                                        .background(Theme.card, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                                }
+                                .buttonStyle(PressScale())
+                                .contextMenu {
+                                    Button("Remove", systemImage: "trash", role: .destructive) {
+                                        recentRaw = recent.filter { $0 != r }.joined(separator: "\n")
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, Theme.pad)
+                    }
+                }
+            }
             Text("More to Explore").font(.rowTitle).padding(.horizontal, Theme.pad)
             // two lines of things to look for, swiped sideways
             ScrollView(.horizontal, showsIndicators: false) {
@@ -145,7 +188,7 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, Theme.pad)
             }
-            Text(genre.map { "\($0) \(kind.label)" } ?? "Recommended Movies & Series").font(.rowTitle).padding(.horizontal, Theme.pad)
+            Text(genre.map { "\($0) \(kind.label)" } ?? "Trending Now").font(.rowTitle).padding(.horizontal, Theme.pad)
             if genreItems.isEmpty {
                 CouchLoader().frame(maxWidth: .infinity).padding(.top, 40)
             } else {
