@@ -64,7 +64,7 @@ struct PosterCard: View {
                     let f = g.frame(in: .scrollView(axis: .horizontal))
                     let span = g.bounds(of: .scrollView(axis: .horizontal))?.width ?? 390
                     let t = max(-1, min(1, (f.midX - span / 2) / span))   // -1 left … 1 right
-                    return c.offset(x: -t * w * 0.07)
+                    return c.offset(x: -t * w * 0.09)
                 }
                 .frame(width: w, height: w * 1.5)
                 .clipped()
@@ -200,6 +200,7 @@ struct ContinueCard: View {
             ProgressBar(value: p.fraction)
                 .frame(width: w * 0.75, height: 3)
                 .clipShape(Capsule())
+                .frame(width: w)
             Text(p.season != nil ? "\(p.subtitle) · \(p.left)" : p.left)
                 .font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
                 .frame(width: w, alignment: .leading)

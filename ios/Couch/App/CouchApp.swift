@@ -779,10 +779,10 @@ struct BarGlass: View {
     var body: some View {
         if #available(iOS 26.0, *) {
             Capsule().fill(.clear)
-                .glassEffect(.clear.tint(.black.opacity(0.42)), in: Capsule())
+                .glassEffect(.clear.tint(.black.opacity(0.66)), in: Capsule())
                 .overlay(Capsule().strokeBorder(rim, lineWidth: 0.8).blendMode(.plusLighter))
         } else {
-            Capsule().fill(Color.black.opacity(0.5))
+            Capsule().fill(Color.black.opacity(0.72))
                 .overlay(Capsule().fill(LinearGradient(colors: [.white.opacity(0.08), .clear], startPoint: .top, endPoint: .center)))
                 .overlay(Capsule().strokeBorder(rim, lineWidth: 1))
         }

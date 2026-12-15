@@ -83,11 +83,22 @@ struct TallCard: View {
 
     var body: some View {
         let w: CGFloat = size == .regular ? 210 : 162
-        Button { Router.shared.open(meta) } label: {
+        TitleLink(meta) {
             ZStack(alignment: .bottom) {
+                // parallax: the (wide) picture sits wider than the card and pans the other way as the row scrolls,
+                // like looking through a window that moves past it
                 Color.clear
                     .frame(width: w, height: w * 2)
-                    .overlay { CleanArt(meta: meta, px: 1400) }
+                    .overlay {
+                        CleanArt(meta: meta, px: 1400)
+                            .frame(width: w * 1.7, height: w * 2)
+                            .visualEffect { c, g in
+                                let f = g.frame(in: .scrollView(axis: .horizontal))
+                                let span = g.bounds(of: .scrollView(axis: .horizontal))?.width ?? 390
+                                let t = max(-1.2, min(1.2, (f.midX - span / 2) / span))   // left … right of the screen
+                                return c.offset(x: -t * w * 0.32)
+                            }
+                    }
                     .clipped()
                 LinearGradient(stops: [.init(color: .clear, location: 0.55), .init(color: .black.opacity(0.75), location: 1)], startPoint: .top, endPoint: .bottom)
                 SmallLogo(meta: meta, maxWidth: w * 0.78, maxHeight: 64, onArt: true)
@@ -96,7 +107,6 @@ struct TallCard: View {
             .frame(width: w, height: w * 2)
             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             .zoomSource(meta.id, in: zoom)
-            .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
