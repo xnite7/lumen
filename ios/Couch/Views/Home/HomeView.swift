@@ -29,6 +29,7 @@ struct HomeView: View {
         var id: String { key }
     }
     @State private var extra: [ServerRow] = []
+    @State private var arabic = ArabicStore.shared
     @State private var loading = true
     @State private var failed = false
     @State private var lib = Library.shared
@@ -225,6 +226,14 @@ struct HomeView: View {
                 }
                 let apart = spread()
                 ForEach(Array(rows.enumerated()), id: \.element.id) { n, r in
+                    // Arabic: its collections as posters (high up once you watch Arabic, further down until then),
+                    // and the more you watch, a row or three of it besides
+                    if n == (arabic.watched >= 3 ? 0 : 3), sources.openEnded, !arabic.all.isEmpty {
+                        Shelf(title: "Arabic") { ForEach(arabic.ordered) { ArabicCard(c: $0) } }
+                        ForEach(arabic.extraRows.filter { $0.items.contains(where: matches) }, id: \.title) { x in
+                            Shelf(title: x.title) { ForEach(x.items.filter(matches)) { PosterCard(meta: $0) } }
+                        }
+                    }
                     Shelf(title: r.title) { ForEach(n < apart.plain.count ? apart.plain[n] : r.items) { PosterCard(meta: $0) } }
                     // between the plain rows: a row with a point of view, and the sign for the game
                     if n < themed.count, sources.openEnded {
@@ -627,6 +636,7 @@ struct HomeView: View {
             return
         }
         Task { await loadServerRows() }
+        Task { await arabic.load() }
         do {
             async let topMovies = c.catalog(.movie)
             async let topSeries = c.catalog(.series)

@@ -744,6 +744,7 @@ extension View {
                 case .newHot: NewHotView()
                 case .category(let g): CategoryView(genre: g)
                 case .collection(let c): CollectionView(key: c)
+                case .arabic(let k): ArabicCollectionView(key: k)
                 case .myLists: MyListsView()
                 case .notifications: NotificationsView()
                 case .game: GameHomeView()
@@ -769,6 +770,8 @@ enum Page: Hashable {
     case category(String)
     /// a collection (Holiday Season, Home of Anime): its name
     case collection(String)
+    /// an Arabic collection (Egyptian, Khaleeji…): its key
+    case arabic(String)
     /// My Lists (from your page)
     case myLists
     case notifications
