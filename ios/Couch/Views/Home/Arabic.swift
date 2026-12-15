@@ -23,8 +23,11 @@ final class ArabicStore {
     private var loading = false
 
     /// The server builds these a bit at a time: ask again while it's filling.
+    private var at = Date.distantPast
     func load() async {
-        guard !loading else { return }
+        // (once in a while is plenty: they change once a day)
+        guard !loading, all.isEmpty || Date().timeIntervalSince(at) > 1800 else { return }
+        at = Date()
         loading = true
         defer { loading = false }
         struct R: Decodable { let collections: [Coll]; let filling: Bool? }

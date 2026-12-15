@@ -36,8 +36,8 @@ struct HomeView: View {
     @State private var scrolled = false
     @State private var bar = true
     /// how far the chips are out (1) or folded into the bar (0), following the scroll
-    @State private var reveal: CGFloat = 1
-    @State private var chipsH: CGFloat = 56
+    /// (kept outside Home's own state: it changes every frame of a scroll, and only the chips should redraw for it)
+    @State private var fold = ChipsFold()
     @State private var under = false
     /// how far Home is pulled down past its top (points)
     @State private var pull: CGFloat = 0
@@ -289,15 +289,15 @@ struct HomeView: View {
             // (Netflix: they follow your finger, folding up into the bar as you scroll down and unfolding as you scroll back,
             // not on a timer; at rest they settle whichever way they were going)
             let d = y - old
-            var r = y < 4 ? 1 : reveal - d / 58
+            var r = y < 4 ? 1 : fold.reveal - d / 58
             r = min(1, max(0, r))
-            if abs(r - reveal) > 0.001 { reveal = r }
-            let show = reveal > 0.5
+            if abs(r - fold.reveal) > 0.001 { fold.reveal = r }
+            let show = r > 0.5
             if show != bar { bar = show }
         }
         // let go past the mark: Search opens (Home loads by itself; there's nothing to "refresh")
         .onScrollPhaseChange { old, new in
-            if new == .idle, reveal > 0, reveal < 1 { withAnimation(.snappy(duration: 0.25)) { reveal = reveal > 0.4 ? 1 : 0 } }
+            if new == .idle, fold.reveal > 0, fold.reveal < 1 { withAnimation(.snappy(duration: 0.25)) { fold.reveal = fold.reveal > 0.4 ? 1 : 0 } }
             guard old == .interacting, new != .interacting, pullStage == 1 else { return }
             openSearch()
         }
@@ -333,13 +333,7 @@ struct HomeView: View {
                 headBar
                 if !floating {
                     // (they fold up under the bar as it scrolls: sliding up, fading, the bar getting shorter with them)
-                    chips
-                        .scaleEffect(0.94 + 0.06 * reveal, anchor: .top)
-                        .offset(y: -22 * (1 - reveal))
-                        .opacity(Double(reveal * reveal))
-                        .frame(height: chipsH * reveal, alignment: .top)
-                        .clipped()
-                        .allowsHitTesting(reveal > 0.6)
+                    FoldingChips(fold: fold) { chips }
                 }
             }
             // (one sheet of blur behind the bar and the chips, there once the page has moved under them)
@@ -878,5 +872,24 @@ struct ServiceLogo: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(on ? 0.95 : 0), lineWidth: 2.5))
         .opacity(on ? 1 : 0.55)
         .scaleEffect(on ? 1 : 0.92)
+    }
+}
+
+/// How far Home's chips are out, following the scroll.
+@MainActor @Observable final class ChipsFold { var reveal: CGFloat = 1 }
+
+/// The chips, folding up under the bar (sliding up, fading, the bar shorter with them) as the page scrolls.
+struct FoldingChips<Content: View>: View {
+    let fold: ChipsFold
+    @ViewBuilder var content: Content
+    var body: some View {
+        let r = fold.reveal
+        content
+            .scaleEffect(0.94 + 0.06 * r, anchor: .top)
+            .offset(y: -22 * (1 - r))
+            .opacity(Double(r * r))
+            .frame(height: 56 * r, alignment: .top)
+            .clipped()
+            .allowsHitTesting(r > 0.6)
     }
 }
