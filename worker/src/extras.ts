@@ -6,7 +6,7 @@ const API = "https://api.themoviedb.org/3";
 const KEEP = 7 * 24 * 3600_000;
 
 type Part = { id: string; type: "movie"; name: string; poster?: string; releaseInfo?: string };
-export type Extras = { tagline?: string; age?: string; reasons?: string[]; backdrop?: string; service?: { name: string; logo?: string }; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
+export type Extras = { tagline?: string; age?: string; reasons?: string[]; backdrop?: string; service?: { name: string; logo?: string; wordmark?: string; network?: number }; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
 
 // How old you should be, the short way ("16+"), from the US rating.
 const AGES: Record<string, string> = {
@@ -51,7 +51,7 @@ const HOMES: [number, number, string][] = [
   [213, 8, "Netflix"], [2552, 350, "Apple TV+"], [1024, 9, "Prime Video"], [2739, 337, "Disney+"],
   [3186, 1899, "Max"], [453, 15, "Hulu"], [4330, 531, "Paramount+"], [3353, 386, "Peacock"],
 ];
-function home(kind: string, full: any): { name: string; logo?: string } | undefined {
+function home(kind: string, full: any): { name: string; logo?: string; wordmark?: string; network?: number } | undefined {
   const regions: any = full["watch/providers"]?.results ?? {};
   const flat = (cc: string): any[] => regions[cc]?.flatrate ?? [];
   let hit: [number, number, string] | undefined;
@@ -69,13 +69,16 @@ function home(kind: string, full: any): { name: string; logo?: string } | undefi
     const p = flat(cc).find((x: any) => Number(x?.provider_id) === hit![1]);
     if (p?.logo_path) { logo = `https://image.tmdb.org/t/p/w92${p.logo_path}`; break; }
   }
-  return { name: hit[2], logo };
+  // its wide name mark (the network's own logo, as TMDB has it)
+  const net = (full.networks ?? []).find((n: any) => Number(n?.id) === hit![0]);
+  const wordmark = net?.logo_path ? `https://image.tmdb.org/t/p/w300${net.logo_path}` : undefined;
+  return { name: hit[2], logo, wordmark, network: hit[0] };
 }
 
 export async function extras(storage: DurableObjectStorage, key: string | undefined, type: string, id: string): Promise<Extras> {
   const none: Extras = { mood: [], at: 0 };
   if (!key || !/^tt\d{5,10}$/.test(id)) return none;
-  const k = `ex5:${id}`;
+  const k = `ex6:${id}`;
   const have = await storage.get<Extras>(k);
   if (have && Date.now() - have.at < KEEP) return have;
   const get = async (path: string, params = ""): Promise<any | null> => {
@@ -102,7 +105,15 @@ export async function extras(storage: DurableObjectStorage, key: string | undefi
       age: age(kind, full),
       reasons: reasons(kind, full),
       backdrop: clean(full),
-      service: home(kind, full),
+      service: await (async () => {
+        const sv = home(kind, full);
+        // (a film has no network: its service's name mark is looked up by the network's id)
+        if (sv && !sv.wordmark && sv.network) {
+          const n = await get(`/network/${sv.network}`);
+          if (n?.logo_path) sv.wordmark = `https://image.tmdb.org/t/p/w300${n.logo_path}`;
+        }
+        return sv;
+      })(),
       mood: words.map((w) => String(w?.name ?? "").trim().slice(0, 40)).filter(Boolean).slice(0, 12),
       at: Date.now(),
     };
