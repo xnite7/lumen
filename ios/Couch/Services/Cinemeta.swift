@@ -62,14 +62,32 @@ actor Cinemeta {
         let enc = q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? q
         async let m = try? Net.json(URL(string: "\(base)/catalog/movie/top/search=\(enc).json")!, as: Catalog.self).metas
         async let s = try? Net.json(URL(string: "\(base)/catalog/series/top/search=\(enc).json")!, as: Catalog.self).metas
-        let (a, b) = await (m ?? [], s ?? [])
+        // (only what can actually open: a title with no picture is an empty stub that won't load; and nothing adult)
+        let ok: (MetaPreview) -> Bool = { x in
+            guard let p = x.poster, !p.isEmpty else { return false }
+            let n = x.name.lowercased()
+            if ["onanii", "porn", "xxx", "hentai", "erotic", "erotica", "nude", "sex tape", "pink film"].contains(where: n.contains) { return false }
+            if (x.genres ?? []).contains(where: { $0.lowercased() == "adult" }) { return false }
+            return true
+        }
+        let (a, b) = await ((m ?? []).filter(ok), (s ?? []).filter(ok))
         // interleave so the best match of each kind is near the top
         var out: [MetaPreview] = []
         for i in 0..<max(a.count, b.count) {
             if i < a.count { out.append(a[i]) }
             if i < b.count { out.append(b[i]) }
         }
-        return out
+        // the first ones are checked: a title whose page can't be loaded (an empty stub) isn't shown at all.
+        // (the pages are kept, so opening one of these is instant)
+        let head = Array(out.prefix(16))
+        var opens = [String: Bool]()
+        await withTaskGroup(of: (String, Bool).self) { g in
+            for x in head {
+                g.addTask { (x.id, (try? await self.meta(x.type, x.id)) != nil) }
+            }
+            for await (id, ok) in g { opens[id] = ok }
+        }
+        return head.filter { opens[$0.id] ?? true } + out.dropFirst(16)
     }
 
     func meta(_ type: Kind, _ id: String) async throws -> MetaDetail {

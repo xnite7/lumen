@@ -1890,10 +1890,9 @@ final class CouchMPVPlayer: UIViewController {
         dbl.numberOfTapsRequired = 2
         tap.require(toFail: dbl)
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
-        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(CouchMPVPlayer.swipedDown))
-        swipe.direction = .down
-        [tap, dbl, pinch, swipe].forEach { view.addGestureRecognizer($0) }
-        for g in [tap, dbl, swipe] { g.cancelsTouchesInView = false; g.delegate = self }
+        // (no swipe down: it used to float the picture, too easy to set off by accident; the PiP button does that)
+        [tap, dbl, pinch].forEach { view.addGestureRecognizer($0) }
+        for g in [tap, dbl] { g.cancelsTouchesInView = false; g.delegate = self }
         rebuildMenus()
     }
 
