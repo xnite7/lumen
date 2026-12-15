@@ -606,6 +606,8 @@ struct CouchTabBar: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // darkened liquid glass: what's behind shows through sharp (not blurred), a bit darker, with a light-catching rim
         .background { BarGlass().allowsHitTesting(false).shadow(color: .black.opacity(0.35), radius: 14, y: 5) }
+        // (it comes up from below as the launch lands)
+        .offset(y: LandingState.shared.landed ? 0 : 110)
         .contentShape(Capsule())
         // one press for the whole bar: a tap picks, a slide carries the pill along with it
         .gesture(

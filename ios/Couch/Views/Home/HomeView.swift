@@ -30,6 +30,7 @@ struct HomeView: View {
     }
     @State private var extra: [ServerRow] = []
     @State private var arabicStore = ArabicStore.shared
+    @State private var landing = LandingState.shared
     @State private var loading = true
     @State private var failed = false
     @State private var lib = Library.shared
@@ -86,7 +87,10 @@ struct HomeView: View {
 
     var body: some View {
         if sources.any {
+            // (as the launch lands: the page settles in from a touch bigger, out of the dark)
             catalogue
+                .scaleEffect(landing.landed ? 1 : 1.04)
+                .opacity(landing.landed ? 1 : 0)
         } else {
             welcome
         }
@@ -426,10 +430,18 @@ struct HomeView: View {
             ZStack(alignment: .topTrailing) {
                 HStack(spacing: 10) {
                     Image("Mark").resizable().scaledToFit().frame(width: 28, height: 28).foregroundStyle(.white)
+                        .opacity(landing.markIn ? 1 : 0)
                     Text(filter == .all ? "Home" : filter.rawValue).font(.system(size: 22, weight: .bold))
+                        .opacity(landing.landed ? 1 : 0)
+                        .offset(x: landing.landed ? 0 : -10)
                     Spacer()
                 }
                 .frame(height: 44)
+                // (where the mark is, for the launch to land its own on: drawn 'big' times its size from the leading edge)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
+                    let s = 28 * big
+                    Landing.mark = CGRect(x: r.minX, y: r.midY - s / 2, width: s, height: s)
+                }
                 .scaleEffect(big, anchor: .leading)
                 .padding(.leading, open ? 18 : 14)
                 .opacity(1 - min(1, Double(p) * 2.2))

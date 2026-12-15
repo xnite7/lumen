@@ -105,7 +105,7 @@ struct DetailView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
                     // (level with Home's top bar: the screen's own top inset, not whatever this view is told, which counts a hidden bar too)
-                    .padding(.top, Screen.topInset + 3)
+                    .padding(.top, Screen.top + 3)
                     .opacity(hideTop ? 0 : 1)
                     .offset(y: hideTop ? -70 : 0)
                     .allowsHitTesting(!hideTop)
@@ -584,12 +584,6 @@ struct StreamTarget: Identifiable {
     var id: String { episode?.id ?? meta.id }
 }
 
-enum Screen {
-    /// the status bar / Dynamic Island's height on this device
-    @MainActor static var topInset: CGFloat {
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 47
-    }
-}
 
 /// Share's sheet: send the title to someone, or start a watch party for it.
 struct ShareOrParty: View {
