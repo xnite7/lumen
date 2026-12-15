@@ -198,6 +198,7 @@ final class Playback {
             if let p = u["pos"] as? Double, p > 0 { self.lastPos = p }
             if let d = u["duration"] as? Double, d > 0 { self.lastDur = d }
             self.save()
+            if let m = self.meta { Router.shared.backFromPlayer(m.preview, season: self.episode?.season, episode: self.episode?.id) }
             if let m = self.meta, let p = Library.shared.resume(m.id), p.videoId == (self.episode?.id ?? m.id) { Simkl.shared.paused(p) }
             self.endActivity()
             self.observers.forEach { NotificationCenter.default.removeObserver($0) }

@@ -92,6 +92,16 @@ final class Router {
     var lists = NavigationPath()
     /// a title's page asked to open on a season (from "Episode details"): (title id, season)
     var focus: (String, Int)?
+    /// the title page on top right now (set as one appears)
+    var frontTitle: String?
+    /// after the player: the episode to bring into view on its title's page
+    struct EpisodeFocus: Equatable { let title: String; let season: Int; let episode: String; let at: Date }
+    var episodeFocus: EpisodeFocus?
+    /// the player closed: back on the title's page (opened if it isn't the one on top), a series at the episode
+    func backFromPlayer(_ m: MetaPreview, season: Int?, episode: String?) {
+        if let s = season, let e = episode { episodeFocus = .init(title: m.id, season: s, episode: e, at: .now) }
+        if frontTitle != m.id { open(m) }
+    }
     var clips = NavigationPath()
     /// a moment someone shared (couch://title/…?at=…), waiting on that title's page
     var moment: Moment?
@@ -603,9 +613,11 @@ struct CouchTabBar: View {
                     .clipShape(FootCapsule(height: 62))
                 // …and over it the bar's own dark grey glass, a hair smaller: what's left showing around it is the rim
                 // (widest along the top, where the light comes from)
+                // (liquid glass: what's behind shows through, softened and darkened a little)
                 ZStack {
-                    ClearBlur(radius: 9).clipShape(Capsule())
-                    Capsule().fill(Color(white: 0.16).opacity(0.86))
+                    ClearBlur(radius: 3.5).clipShape(Capsule())
+                    Capsule().fill(Color.black.opacity(0.34))
+                    Capsule().fill(LinearGradient(colors: [.white.opacity(0.07), .clear], startPoint: .top, endPoint: .center))
                 }
                 .padding(.top, 2.2).padding(.horizontal, 1.3).padding(.bottom, 1)
                 .frame(height: 62)

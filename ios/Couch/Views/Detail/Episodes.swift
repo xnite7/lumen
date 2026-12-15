@@ -8,6 +8,8 @@ struct EpisodesSection: View {
     let meta: MetaDetail
     @Binding var season: Int
     var pickStream: (Episode) -> Void
+    /// the episode just watched: ringed for a moment as the page comes to it
+    var lit: String? = nil
     @State private var lib = Library.shared
     @Environment(\.horizontalSizeClass) private var size
 
@@ -47,18 +49,26 @@ struct EpisodesSection: View {
             if size == .regular {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(meta.episodes(season)) { e in card(e).frame(width: 300) }
+                        ForEach(meta.episodes(season)) { e in card(e).frame(width: 300).id("ep:\(e.id)").overlay(ring(e)) }
                     }
                     .padding(.horizontal, Theme.pad)
                 }
             } else {
                 LazyVStack(spacing: 18) {
-                    ForEach(meta.episodes(season)) { e in row(e) }
+                    ForEach(meta.episodes(season)) { e in row(e).id("ep:\(e.id)").overlay(ring(e).padding(-8)) }
                 }
                 .padding(.horizontal, Theme.pad)
             }
         }
         .animation(.snappy, value: season)
+    }
+
+    private func ring(_ e: Episode) -> some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(.white, lineWidth: 1.5)
+            .opacity(lit == e.id ? 1 : 0)
+            .animation(.easeInOut(duration: 0.45), value: lit)
+            .allowsHitTesting(false)
     }
 
     private func progress(_ e: Episode) -> Double {

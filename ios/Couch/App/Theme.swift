@@ -2,6 +2,7 @@
 // Apple TV's calm with Netflix's rows. No neon.
 
 import SwiftUI
+import UIKit
 
 enum Theme {
     static let bg = Color.black
@@ -26,7 +27,7 @@ enum Screen {
 extension Font {
     static let billboardTitle = Font.system(size: 34, weight: .heavy, design: .default)
     // text styles, so everything follows the reader's text size (Dynamic Type)
-    static let rowTitle = Font.system(size: 18, weight: .semibold)
+    static let rowTitle = Font(UIFont.systemFont(ofSize: 18, weight: UIFont.Weight(0.36)))
     static let meta = Font.footnote.weight(.medium)
 }
 

@@ -16,8 +16,12 @@ import UIKit
 private struct CardSnap: ScrollTargetBehavior {
     let step: CGFloat
     let last: Int
+    /// the card in the frame when the swipe began: a swipe moves at most one card on from it
+    let from: Int
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let i = min(max((target.rect.origin.x / step).rounded(), 0), CGFloat(max(last, 0)))
+        var i = (target.rect.origin.x / step).rounded()
+        i = min(max(i, CGFloat(from - 1)), CGFloat(from + 1))
+        i = min(max(i, 0), CGFloat(max(last, 0)))
         target.rect.origin.x = i * step
     }
 }
@@ -42,7 +46,8 @@ struct PreviewRow: View {
     private var cardW: CGFloat { size == .regular ? 216 : 154 }
     private var cardH: CGFloat { cardW * 9 / 16 }
 
-    private var step: CGFloat { cardW + 6 }
+    private var step: CGFloat { cardW + gap }
+    private let gap: CGFloat = 11
 
     /// slide to a title (both strips)
     private func go(_ m: MetaPreview, animated: Bool = true) {
@@ -120,26 +125,27 @@ struct PreviewRow: View {
                 }
                 .onScrollVisibilityChange(threshold: 0.7) { inView = $0 }
                 NavigationLink(value: m) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(m.name).font(.subheadline.weight(.bold)).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 7.2) {
+                            Text(m.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                             Image(systemName: "chevron.right").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.dim)
                         }
                         Text(facts[m.id] ?? (m.genres?.first ?? (m.type == .movie ? "Movie" : "Series")))
-                            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.dim).lineLimit(1)
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                             .contentTransition(.opacity)
+                            .padding(.bottom, 4)
                     }
                     .padding(.horizontal, Theme.row)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, -3)
+                .padding(.top, 4)
                 .task(id: m.id) { await learn(m) }
             }
             // the cards slide under a white frame that stays put: whichever is in it is on the screen
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 6) {
+                LazyHStack(spacing: gap) {
                     ForEach(items) { m in
                         Button {
                             // in the frame already: on to its page; else it slides into the frame
@@ -164,7 +170,7 @@ struct PreviewRow: View {
                 .padding(.leading, Theme.row)
                 .padding(.trailing, max(Theme.row, pageW - cardW - Theme.row))
             }
-            .scrollTargetBehavior(CardSnap(step: step, last: items.count - 1))
+            .scrollTargetBehavior(CardSnap(step: step, last: items.count - 1, from: items.firstIndex { $0.id == current?.id } ?? 0))
             .scrollPosition($cards)
             .onScrollPhaseChange { _, now, c in
                 if now == .interacting { lead = .cards } else if now == .idle, lead == .cards {
@@ -181,10 +187,10 @@ struct PreviewRow: View {
             }
             .frame(height: cardH)
             .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: Theme.posterRadius + 2, style: .continuous)
-                    .strokeBorder(.white, lineWidth: 2.5)
-                    .frame(width: cardW + 4, height: cardH + 4)
-                    .padding(.leading, Theme.row - 2)
+                RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous)
+                    .strokeBorder(.white, lineWidth: 2)
+                    .frame(width: cardW, height: cardH)
+                    .padding(.leading, Theme.row)
                     .allowsHitTesting(false)
             }
             .sensoryFeedback(.selection, trigger: at)
@@ -280,7 +286,7 @@ struct CollectionCard: View {
         NavigationLink(value: Page.collection(collection.key)) {
             ZStack(alignment: .bottom) {
                 Image(collection.art).resizable().scaledToFill()
-                    .frame(width: width, height: width * 1.5)
+                    .frame(width: width, height: width * 1.38)
                     .clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
                 VStack(spacing: 2) {
@@ -289,7 +295,7 @@ struct CollectionCard: View {
                 }
                 .padding(.horizontal, 6).padding(.bottom, 10)
             }
-            .frame(width: width, height: width * 1.5)
+            .frame(width: width, height: width * 1.38)
             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))
         }

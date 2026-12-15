@@ -43,6 +43,7 @@ struct DetailView: View {
     }
     enum Section: String { case episodes = "Episodes", collection = "Collection", more = "More Like This" }
     @State private var section: Section?
+    @State private var lit: String?
     @State private var extras: Extras?
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.dismiss) private var dismiss
@@ -83,6 +84,7 @@ struct DetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
@@ -130,6 +132,13 @@ struct DetailView: View {
                 .accessibilityHidden(true)
             }
         }
+        .onChange(of: Router.shared.episodeFocus) { _, f in if let f, f.title == preview.id, meta != nil { Task { await bring(f, proxy) } } }
+        .onChange(of: meta == nil) { _, none in
+            if !none, let f = Router.shared.episodeFocus, f.title == preview.id { Task { await bring(f, proxy) } }
+        }
+        }
+        .onAppear { Router.shared.frontTitle = preview.id }
+        .onDisappear { if Router.shared.frontTitle == preview.id { Router.shared.frontTitle = nil } }
         .onAppear {
             Router.shared.titleOpened()
             guard level == 0 else { return }
@@ -318,9 +327,9 @@ struct DetailView: View {
 
             switch on {
             case .episodes:
-                EpisodesSection(meta: m, season: $season) { e in
+                EpisodesSection(meta: m, season: $season, pickStream: { e in
                     showStreams = StreamTarget(meta: m, episode: e)
-                }
+                }, lit: lit)
                 .padding(.top, 16)
             case .collection:
                 grid(col).padding(.top, 16)
@@ -486,6 +495,20 @@ struct DetailView: View {
     }
 
     // MARK: data
+
+    /// back from the player: its season, the Episodes tab, scrolled to the episode, ringed for a moment
+    private func bring(_ f: Router.EpisodeFocus, _ proxy: ScrollViewProxy) async {
+        Router.shared.episodeFocus = nil
+        guard let m = meta, m.type == .series else { return }
+        if m.seasons.contains(f.season) { season = f.season }
+        section = .episodes
+        try? await Task.sleep(for: .seconds(0.45))
+        withAnimation(.snappy(duration: 0.5)) { proxy.scrollTo("ep:\(f.episode)", anchor: .center) }
+        try? await Task.sleep(for: .seconds(0.4))
+        lit = f.episode
+        try? await Task.sleep(for: .seconds(2.2))
+        if lit == f.episode { lit = nil }
+    }
 
     private func load() async {
         failed = false

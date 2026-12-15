@@ -135,7 +135,7 @@ struct HomeView: View {
                     Theme.card.frame(height: 520).overlay(CouchLoader())
                 }
                 if filter == .all, !lib.continueWatching.isEmpty {
-                    Shelf(title: "Continue Watching") {
+                    Shelf(title: "Continue Watching", snap: true) {
                         ForEach(lib.continueWatching, id: \.meta.id) { ContinueCard(p: $0) }
                     }
                 }
@@ -155,7 +155,7 @@ struct HomeView: View {
                 }
                 // the shows you saved and never started: one tap from episode one
                 if filter != .movies, !fresh.isEmpty {
-                    Shelf(title: "Still Haven't Started") {
+                    Shelf(title: "Still Haven't Started", snap: true) {
                         ForEach(fresh, id: \.0.id) { FreshStartCard(detail: $0.0, first: $0.1) }
                     }
                 }
@@ -174,7 +174,7 @@ struct HomeView: View {
                     if r.id == (plain.count > 1 ? plain[1].id : plain.last?.id) {
                         let picks = forYou.filter(matches)
                         if picks.count >= 4 {
-                            Shelf(title: "We Think You'll Love These", symbol: "hand.thumbsup.fill", tint: GameTint.green) { ForEach(picks) { WideCard(meta: $0) } }
+                            Shelf(title: "We Think You'll Love These", symbol: "hand.thumbsup.fill", tint: GameTint.green, snap: true) { ForEach(picks) { WideCard(meta: $0) } }
                         }
                     }
                     // a sign for Clips after the first of these rows
@@ -219,7 +219,7 @@ struct HomeView: View {
                 }
                 // (the catalogue's own Top 10 only when the server has none for where you are)
                 if !top.isEmpty, !extra.contains(where: { $0.kind == "top10" }) {
-                    Shelf(title: "Top 10 \(filter == .series ? "Series" : "Movies") Today") {
+                    Shelf(title: "Top 10 \(filter == .series ? "TV Shows" : "Movies") Today") {
                         ForEach(Array(top.prefix(10).enumerated()), id: \.element.id) { i, m in RankCard(rank: i + 1, meta: m) }
                     }
                 }
@@ -231,7 +231,7 @@ struct HomeView: View {
                         let t = themed[n]
                         let items = n < apart.mood.count ? apart.mood[n] : t.1.filter(matches)
                         if items.count >= 4 {
-                            Shelf(title: t.0.title, symbol: t.0.symbol, tint: t.0.tint, snap: n != 2) {
+                            Shelf(title: t.0.title, symbol: t.0.symbol, tint: t.0.tint, snap: false) {
                                 // (one of them tall, for a change of pace; never right beside another row that stands out)
                                 ForEach(items) { m in if n == 2 { TallCard(meta: m) } else { PosterCard(meta: m) } }
                             }

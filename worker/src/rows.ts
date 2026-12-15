@@ -100,7 +100,7 @@ export class Rows {
         return v && this.raw({ results: (v.results ?? []).filter((x: any) => { const d = String(x.release_date ?? x.first_air_date ?? ""); return d && d <= now; }) });
       } },
       { key: "topm", title: `Top 10 Movies in ${region}`, kind: "top10", get: async () => { const v = await this.tmdb("/movie/popular", `&region=${cc}`); return v && this.raw(v, "movie").slice(0, 10); } },
-      { key: "tops", title: `Top 10 Series in ${region}`, kind: "top10", get: async () => {
+      { key: "tops", title: `Top 10 TV Shows in ${region}`, kind: "top10", get: async () => {
         const v = await this.tmdb("/discover/tv", `&watch_region=${cc}&with_watch_monetization_types=flatrate&sort_by=popularity.desc`);
         return v && this.raw(v, "tv").slice(0, 10);
       } },
@@ -127,10 +127,10 @@ export class Rows {
     const out: List[] = [];
     for (const w of want) {
       const old = by.get(w.key);
-      if (old && Date.now() - old.at < FRESH) { out.push(old); continue; }
+      if (old && Date.now() - old.at < FRESH) { out.push({ ...old, title: w.title }); continue; }
       const items = this.left >= 2 ? await w.get() : null;
       if (items) { out.push({ key: w.key, title: w.title, kind: w.kind, service: w.service, items, at: Date.now() }); changed = true; }
-      else if (old) out.push(old); // couldn't refresh now: yesterday's is better than nothing
+      else if (old) out.push({ ...old, title: w.title }); // couldn't refresh now: yesterday's is better than nothing
     }
     if (changed) await this.storage.put(k, out);
     return out;
@@ -179,7 +179,7 @@ export class Rows {
     let region = cc;
     try { region = new Intl.DisplayNames(["en"], { type: "region" }).of(cc) ?? cc; } catch { /* the code will do */ }
     this.left = BUDGET;
-    const lists = await this.lists(cc, region === "United Arab Emirates" ? "the UAE" : region);
+    const lists = await this.lists(cc, ["United States", "United Kingdom", "Netherlands", "Philippines"].includes(region) ? `the ${region}` : region);
     const logos = lists.some((l) => l.kind === "service") ? await this.logos(cc) : {};
     const ids = await this.imdb(lists.flatMap((l) => l.items));
     // (more services than one call can fetch: the rest come with the next asks)

@@ -12,7 +12,7 @@ struct Shelf<Content: View>: View {
     var symbol: String? = nil
     var tint: Color = .white
     /// the row stops on a card's edge (off for the tall ones: they glide)
-    var snap = true
+    var snap = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -21,7 +21,8 @@ struct Shelf<Content: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     // (always white, whatever tint was asked for)
                     if let symbol { Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white) }
-                    Text(title).font(.rowTitle)
+                    Text(title).font(.rowTitle).tracking(0.35)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     if let subtitle { Text(subtitle).font(.meta).foregroundStyle(Theme.faint) }
                 }
                 .padding(.horizontal, Theme.row)
@@ -69,7 +70,6 @@ struct PosterCard: View {
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                 .zoomSource(meta.id, in: zoom)
-                .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                 .contextMenu { TitleMenu(meta: meta) } preview: {
                     // the poster itself, bigger (not a different picture)
@@ -239,7 +239,7 @@ struct RankCard: View {
     var body: some View {
         NavigationLink(value: meta) {
             // the place as a tall outlined numeral, the poster standing a little over its right side
-            HStack(alignment: .bottom, spacing: rank >= 10 ? -30 : -20) {
+            HStack(alignment: .bottom, spacing: rank >= 10 ? -36 : -24) {
                 OutlineNumber(n: rank)
                     .fixedSize()
                     .offset(y: 30)
@@ -267,10 +267,10 @@ private struct OutlineNumber: UIViewRepresentable {
     }
     func updateUIView(_ l: UILabel, context: Context) {
         l.attributedText = NSAttributedString(string: "\(n)", attributes: [
-            .font: UIFont.systemFont(ofSize: 148, weight: .bold, width: .condensed),
+            .font: UIFont.systemFont(ofSize: 148, weight: .bold, width: .standard),
             .strokeColor: UIColor(white: 0.92, alpha: 1),
-            .strokeWidth: 1.3,
-            .kern: n >= 10 ? -10 : 0,
+            .strokeWidth: 0.8,
+            .kern: n >= 10 ? -12 : 0,
         ])
     }
 }
