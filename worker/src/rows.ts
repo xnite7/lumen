@@ -100,7 +100,7 @@ export class Rows {
         return v && this.raw({ results: (v.results ?? []).filter((x: any) => { const d = String(x.release_date ?? x.first_air_date ?? ""); return d && d <= now; }) });
       } },
       { key: "topm", title: `Top 10 Movies in ${region}`, kind: "top10", get: async () => { const v = await this.tmdb("/movie/popular", `&region=${cc}`); return v && this.raw(v, "movie").slice(0, 10); } },
-      { key: "tops", title: `Top 10 Series in ${region}`, kind: "top10", get: async () => {
+      { key: "tops", title: `Top 10 TV Shows in ${region}`, kind: "top10", get: async () => {
         const v = await this.tmdb("/discover/tv", `&watch_region=${cc}&with_watch_monetization_types=flatrate&sort_by=popularity.desc`);
         return v && this.raw(v, "tv").slice(0, 10);
       } },
@@ -127,10 +127,10 @@ export class Rows {
     const out: List[] = [];
     for (const w of want) {
       const old = by.get(w.key);
-      if (old && Date.now() - old.at < FRESH) { out.push(old); continue; }
+      if (old && Date.now() - old.at < FRESH) { out.push({ ...old, title: w.title }); continue; }
       const items = this.left >= 2 ? await w.get() : null;
       if (items) { out.push({ key: w.key, title: w.title, kind: w.kind, service: w.service, items, at: Date.now() }); changed = true; }
-      else if (old) out.push(old); // couldn't refresh now: yesterday's is better than nothing
+      else if (old) out.push({ ...old, title: w.title }); // couldn't refresh now: yesterday's is better than nothing
     }
     if (changed) await this.storage.put(k, out);
     return out;
@@ -173,13 +173,83 @@ export class Rows {
     return all;
   }
 
+  /** Arabic collections (Egyptian, Khaleeji, Levant, Maghreb, comedy, new): each a few rows, from TMDB's
+   *  Arabic-language titles by country. Built a bit at a time like the rows; kept a day. */
+  async arabic(): Promise<{ collections: any[]; filling: boolean }> {
+    if (!this.key) return { collections: [], filling: false };
+    this.left = BUDGET;
+    const ago = new Date(Date.now() - 365 * 86400_000).toISOString().slice(0, 10);
+    const d = (t: "movie" | "tv", q: string) => async () => {
+      const v = await this.tmdb(`/discover/${t}`, `&with_original_language=ar&sort_by=popularity.desc&include_adult=false${q}`);
+      return v && this.raw(v, t);
+    };
+    const defs: { key: string; name: string; flavour: string; blurb: string; rows: { key: string; title: string; get: () => Promise<Raw[] | null> }[] }[] = [
+      { key: "egypt", name: "Egyptian", flavour: "egyptian", blurb: "Cairo's series, films and the classics", rows: [
+        { key: "eg-tv", title: "Egyptian Series", get: d("tv", "&with_origin_country=EG") },
+        { key: "eg-mv", title: "Egyptian Movies", get: d("movie", "&with_origin_country=EG") },
+        { key: "eg-old", title: "Egyptian Classics", get: d("movie", "&with_origin_country=EG&primary_release_date.lte=1999-12-31&sort_by=vote_count.desc") },
+      ] },
+      { key: "gulf", name: "Khaleeji", flavour: "gulf", blurb: "Saudi, Emirati, Kuwaiti and the rest of the Gulf", rows: [
+        { key: "gl-tv", title: "Khaleeji Series", get: d("tv", "&with_origin_country=SA|AE|KW|QA|BH|OM") },
+        { key: "gl-mv", title: "Khaleeji Movies", get: d("movie", "&with_origin_country=SA|AE|KW|QA|BH|OM") },
+      ] },
+      { key: "levant", name: "Syrian & Lebanese", flavour: "levant", blurb: "From Damascus, Beirut and Amman", rows: [
+        { key: "lv-tv", title: "Syrian & Lebanese Series", get: d("tv", "&with_origin_country=SY|LB|JO|PS") },
+        { key: "lv-mv", title: "Syrian & Lebanese Movies", get: d("movie", "&with_origin_country=SY|LB|JO|PS") },
+      ] },
+      { key: "maghreb", name: "Maghreb", flavour: "maghreb", blurb: "Moroccan, Algerian and Tunisian", rows: [
+        { key: "mg-tv", title: "Maghreb Series", get: d("tv", "&with_origin_country=MA|DZ|TN") },
+        { key: "mg-mv", title: "Maghreb Movies", get: d("movie", "&with_origin_country=MA|DZ|TN") },
+      ] },
+      { key: "comedy", name: "Arabic Comedy", flavour: "comedy", blurb: "Something to laugh at", rows: [
+        { key: "cm-mv", title: "Comedy Movies", get: d("movie", "&with_genres=35") },
+        { key: "cm-tv", title: "Comedy Series", get: d("tv", "&with_genres=35") },
+      ] },
+      { key: "new", name: "New in Arabic", flavour: "arabic", blurb: "Out in the last year", rows: [
+        { key: "nw-tv", title: "New Arabic Series", get: d("tv", `&first_air_date.gte=${ago}`) },
+        { key: "nw-mv", title: "New Arabic Movies", get: d("movie", `&primary_release_date.gte=${ago}`) },
+      ] },
+    ];
+    const k = "rows:arabic";
+    const have = new Map(((await this.storage.get<List[]>(k)) ?? []).filter((l) => l && Array.isArray(l.items)).map((l) => [l.key, l]));
+    let changed = false;
+    const lists = new Map<string, List>();
+    for (const c of defs) for (const r of c.rows) {
+      const old = have.get(r.key);
+      if (old && Date.now() - old.at < 2 * FRESH) { lists.set(r.key, old); continue; }
+      const items = this.left >= 2 ? await r.get() : null;
+      if (items) { lists.set(r.key, { key: r.key, title: r.title, kind: "row", items, at: Date.now() }); changed = true; }
+      else if (old) lists.set(r.key, old);
+    }
+    if (changed) await this.storage.put(k, [...lists.values()]);
+    const ids = await this.imdb([...lists.values()].flatMap((l) => l.items));
+    let filling = this.left <= 1 || lists.size < defs.reduce((n, c) => n + c.rows.length, 0);
+    const collections: any[] = [];
+    for (const c of defs) {
+      const rows: any[] = [];
+      for (const r of c.rows) {
+        const l = lists.get(r.key);
+        if (!l) continue;
+        const items = l.items
+          .map((x) => ({ x, id: ids.get(`tmid:${x.t}:${x.id}`) }))
+          .filter((p) => { if (p.id === undefined) filling = true; return !!p.id; })
+          .map(({ x, id }) => ({ id, type: x.t === "tv" ? "series" : "movie", name: x.name, poster: `${IMG}/w342${x.poster}`, background: x.backdrop ? `${IMG}/w780${x.backdrop}` : undefined, releaseInfo: x.year }));
+        if (items.length >= 5) rows.push({ title: r.title, items });
+      }
+      if (!rows.length) continue;
+      const lead = rows[0].items.find((x: any) => x.background) ?? rows[0].items[0];
+      collections.push({ key: c.key, name: c.name, flavour: c.flavour, blurb: c.blurb, poster: lead.poster, background: lead.background, rows });
+    }
+    return { collections, filling };
+  }
+
   async get(country: string): Promise<{ rows: any[]; filling: boolean }> {
     if (!this.key) return { rows: [], filling: false };
     const cc = /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : "US";
     let region = cc;
     try { region = new Intl.DisplayNames(["en"], { type: "region" }).of(cc) ?? cc; } catch { /* the code will do */ }
     this.left = BUDGET;
-    const lists = await this.lists(cc, region === "United Arab Emirates" ? "the UAE" : region);
+    const lists = await this.lists(cc, ["United States", "United Kingdom", "Netherlands", "Philippines"].includes(region) ? `the ${region}` : region);
     const logos = lists.some((l) => l.kind === "service") ? await this.logos(cc) : {};
     const ids = await this.imdb(lists.flatMap((l) => l.items));
     // (more services than one call can fetch: the rest come with the next asks)

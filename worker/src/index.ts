@@ -642,6 +642,12 @@ export default {
       // (kept by the edge only once it's whole)
       return json(v, 200, { "cache-control": v.filling ? "no-store" : "public, max-age=1800" });
     }
+    // Arabic collections (public, the same for everyone)
+    if (url.pathname === "/arabic") {
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request("https://couch.internal/internal/arabic"));
+      const v: any = await r.json().catch(() => ({ collections: [] }));
+      return json(v, 200, { "cache-control": v.filling ? "no-store" : "public, max-age=3600" });
+    }
     // an actor's or creator's page: who they are and what they're in (public)
     if (url.pathname === "/person") return person(env.TMDB_KEY, url.searchParams.get("name") ?? "", ctx);
     // a title's one-liner and mood, for its page (public)
@@ -2445,6 +2451,7 @@ export class Crew {
       return link ? json({ link }) : json({ error: "gone" }, 404);
     }
     if (url.pathname === "/internal/extras") return json(await extras(this.storage, this.env.TMDB_KEY, url.searchParams.get("type") ?? "movie", url.searchParams.get("id") ?? ""));
+    if (url.pathname === "/internal/arabic") return json(await new Rows(this.storage, this.env.TMDB_KEY).arabic());
     if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
     if (url.pathname === "/internal/game-clip") {
       const c = await this.game.clipOf(url.searchParams.get("g") ?? "", Number(url.searchParams.get("n")), url.searchParams.get("u") ?? "");
