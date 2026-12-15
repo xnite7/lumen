@@ -677,7 +677,7 @@ struct Billboard: View {
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
-        let h: CGFloat = size == .regular ? 640 : 560
+        let h: CGFloat = size == .regular ? 560 : 476
         ZStack(alignment: .bottom) {
             // the artwork fills the space without widening the page
             Color.clear
@@ -689,6 +689,7 @@ struct Billboard: View {
                         .clipped()
                         .overlay(Color.black.opacity(0.4 * min(1, Double(pull) / 78)))
                         .footBlur(0.42)
+                        .overlay(Grain())
                         .overlay(LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)))
                         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.09), .init(color: .black.opacity(0.9), location: 0.18), .init(color: .black, location: 0.26)],
                                              startPoint: .top, endPoint: .bottom))

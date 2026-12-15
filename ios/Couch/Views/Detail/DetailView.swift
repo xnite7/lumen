@@ -231,10 +231,13 @@ struct DetailView: View {
             // (going up the page, the artwork lags behind: it's further away)
             let drift = min(140, max(0, -y) * 0.38)
             // (it runs on under the facts and Play, blurring as it goes)
-            ClipBackdrop(meta: base, active: !scrolled)
+            // (an overlay on a fixed box: a wide picture is cut evenly from both sides, its middle in view)
+            Color.clear
                 .frame(width: g.size.width, height: h + under + pull)
+                .overlay(alignment: .center) { ClipBackdrop(meta: base, active: !scrolled) }
                 .clipped()
                 .footBlur(0.52)
+                .overlay(Grain())
                 .offset(y: -pull + drift)
         }
         .frame(height: h)
