@@ -47,49 +47,17 @@ struct DetailView: View {
     @State private var extras: Extras?
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.isPresented) private var isPresented
-    @Environment(ZoomDepth.self) private var depth: ZoomDepth?
+    @Environment(TitleCard.self) private var card: TitleCard?
     @State private var me = UUID()
     /// the page is at its very top (so a pull down means "back", not "scroll")
     @State private var atTop = true
-    @State private var pullFromTop = false
-    @State private var leaving = false
     /// opened straight from a screen that has no navigation bar (Home, Clips): this page has none either, and draws its own
     /// back and share. (A bar that comes and goes between two pages shoves the one underneath down and back as you return.)
-    @State private var barless = Router.shared.barlessNext
-    /// the page is out of focus as it grows from its poster, and again as it shrinks back into it
-    @State private var haze: CGFloat = 0
-    /// what grows out of the poster is a dark card with the poster melting into it; the page comes up through it after
-    @State private var veil: CGFloat = 0
-    @State private var veilArt: CGFloat = 0
-    @State private var level = 0
+    @State private var barless = true
 
-    /// Back, now. (While the page is still zooming in, iOS drops a "back": so it's asked again once that's done.)
+    /// Back: the card comes off (or, on a page pushed some other way, a plain back).
     private func leave() {
-        guard !leaving else { return }
-        leaving = true
-        let r = Router.shared, was = r.level
-        guard was >= level, level > 0 else { dismiss(); return }
-        // (Netflix's close: the page sinks, shrinks and melts away over the screen behind, rather than flying back into its poster)
-        if !UIAccessibility.isReduceMotionEnabled, Date.now.timeIntervalSince(r.titleOpenedAt) > 0.6 {
-            CloseFX.shared.begin()
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { r.pop() }
-            CloseFX.shared.run()
-            return
-        }
-        withAnimation(.easeIn(duration: 0.24)) { haze = 16; veil = 0.8; veilArt = 0.9 }
-        dismiss()
-        Task { @MainActor in
-            for _ in 0..<3 {
-                try? await Task.sleep(for: .milliseconds(280))
-                guard r.level >= was else { return }
-                r.pop()
-            }
-            // (still here: back in focus)
-            if r.level >= was { withAnimation(.easeOut(duration: 0.2)) { haze = 0; veil = 0 } }
-        }
+        if let card { card.close() } else { dismiss() }
     }
 
     var body: some View {
@@ -108,56 +76,16 @@ struct DetailView: View {
             .padding(.bottom, 40)
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, v in scrolled = v }
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 2 } action: { _, v in atTop = v }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 2 } action: { _, v in atTop = v; card?.atTop = v }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
             let d = new - old
             let hide = new < 80 ? false : d > 4 ? true : d < -4 ? false : hideTop
             if hide != hideTop { withAnimation(.easeOut(duration: 0.22)) { hideTop = hide } }
         }
-        // going back always works: a swipe in from the left edge, or a pull down from the top of the page
-        // (iOS's own gestures do this most of the time; a row that scrolls sideways or a bounce can swallow them)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { v in
-                    let w = v.translation.width, h = v.translation.height
-                    if abs(w) + abs(h) < 30 { pullFromTop = atTop }
-                    // (as soon as it's clearly a "back": no waiting for the finger to lift, or for the page to settle in)
-                    let edge = v.startLocation.x < 64 && w > 44 && abs(h) < w * 0.8
-                    let down = pullFromTop && h > 90 && abs(w) < h * 0.6
-                    if edge || down { leave() }
-                }
-                .onEnded { _ in pullFromTop = false; leaving = false }
-        )
-        .blur(radius: haze)
-        .overlay {
-            if veil > 0 {
-                ZStack {
-                    Color(white: 0.14)
-                    Art(url: preview.posterURL, px: 300).blur(radius: 34).opacity(veilArt)
-                }
-                .ignoresSafeArea()
-                .opacity(veil)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }
         .onChange(of: Router.shared.episodeFocus) { _, f in if let f, f.title == preview.id, meta != nil { Task { await bring(f, proxy) } } }
         .onChange(of: meta == nil) { _, none in
             if !none, let f = Router.shared.episodeFocus, f.title == preview.id { Task { await bring(f, proxy) } }
         }
-        }
-        .onAppear { Router.shared.frontTitle = preview.id }
-        .onDisappear { if Router.shared.frontTitle == preview.id { Router.shared.frontTitle = nil } }
-        .onAppear {
-            Router.shared.titleOpened()
-            guard level == 0 else { return }
-            level = Router.shared.level
-            // the poster, out of focus, fades into the dark card as it grows; then the page fades up
-            veil = 1; veilArt = 0
-            withAnimation(.easeOut(duration: 0.28).delay(0.3)) { veil = 0 }
-        }
-        .onChange(of: isPresented) { _, on in
-            if !on { withAnimation(.easeIn(duration: 0.24)) { haze = 16; veil = 0.8; veilArt = 0.9 } }
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
@@ -265,7 +193,7 @@ struct DetailView: View {
                 ServiceBadge(meta: base, words: true, side: 20)
                 TitleLogo(meta: base, maxHeight: size == .regular ? 130 : 96, maxWidth: size == .regular ? 400 : 280)
             }
-            .padding(.bottom, -4)
+            .padding(.bottom, 12)
         }
         .overlay(alignment: .bottomTrailing) { ClipSoundButton().padding(.trailing, 14).padding(.bottom, 70) }
     }
@@ -351,7 +279,7 @@ struct DetailView: View {
     private func grid(_ items: [MetaPreview]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)], spacing: 12) {
             ForEach(items) { x in
-                NavigationLink(value: x) {
+                TitleLink(x) {
                     Art(url: x.posterURL)
                         .aspectRatio(2 / 3, contentMode: .fill)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))

@@ -20,7 +20,7 @@ struct CouchApp: App {
     var body: some Scene {
         WindowGroup {
             Gate { RootView() }
-                .overlay { CloseFXLayer() }
+                .overlay { TitleCardsLayer() }
                 .overlay {
                     if intro {
                         // just midnite × couch, then straight in
@@ -93,15 +93,13 @@ final class Router {
     var lists = NavigationPath()
     /// a title's page asked to open on a season (from "Episode details"): (title id, season)
     var focus: (String, Int)?
-    /// the title page on top right now (set as one appears)
-    var frontTitle: String?
     /// after the player: the episode to bring into view on its title's page
     struct EpisodeFocus: Equatable { let title: String; let season: Int; let episode: String; let at: Date }
     var episodeFocus: EpisodeFocus?
     /// the player closed: back on the title's page (opened if it isn't the one on top), a series at the episode
     func backFromPlayer(_ m: MetaPreview, season: Int?, episode: String?) {
         if let s = season, let e = episode { episodeFocus = .init(title: m.id, season: s, episode: e, at: .now) }
-        if frontTitle != m.id { open(m) }
+        if titles.last?.meta.id != m.id { present(m) }
     }
     var clips = NavigationPath()
     /// a moment someone shared (couch://title/…?at=…), waiting on that title's page
@@ -191,18 +189,13 @@ final class Router {
         }
     }
 
-    func open(_ m: MetaPreview) {
-        if searching { search.append(m); return }
-        switch tab {
-        case .me: me.append(m)
-        case .library: library.append(m)
-        case .lists: lists.append(m)
-        case .play: clips.append(m)
-        default:
-            tab = .home
-            home.append(m)
-        }
+    /// the title pages open, as cards over everything (see TitleCards)
+    var titles: [TitleCard] = []
+    func present(_ m: MetaPreview, from: CGRect? = nil) {
+        titleOpened()
+        titles.append(TitleCard(meta: m, from: from))
     }
+    func open(_ m: MetaPreview) { present(m) }
 
     /// couch://title/<type>/<id>, couch://pro
     func handle(_ url: URL) {
@@ -605,30 +598,8 @@ struct CouchTabBar: View {
         .padding(.horizontal, 6)
         .frame(height: 62)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .background(alignment: .bottom) {
-            ZStack(alignment: .bottom) {
-                // The rim's light. Under everything: a wide, colour-rich, very soft look at the screen from well above the
-                // bar down to its foot (so what's playing above the bar is in it), cut to the bar's outline…
-                ClearBlur(radius: 54, vivid: 3.6)
-                    .frame(height: 62 + 180)
-                    .clipShape(FootCapsule(height: 62))
-                // …and over it the bar's own dark grey glass, a hair smaller: what's left showing around it is the rim
-                // (widest along the top, where the light comes from)
-                // (liquid glass: what's behind shows through, softened and darkened a little)
-                ZStack {
-                    ClearBlur(radius: 3.5).clipShape(Capsule())
-                    Capsule().fill(Color.black.opacity(0.34))
-                    Capsule().fill(LinearGradient(colors: [.white.opacity(0.07), .clear], startPoint: .top, endPoint: .center))
-                }
-                .padding(.top, 2.2).padding(.horizontal, 1.3).padding(.bottom, 1)
-                .frame(height: 62)
-                // (a hairline of plain light on top, for when there's nothing bright above to catch)
-                Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    .frame(height: 62)
-            }
-            .allowsHitTesting(false)
-            .shadow(color: .black.opacity(0.4), radius: 14, y: 5)
-        }
+        // darkened liquid glass: what's behind shows through sharp (not blurred), a bit darker, with a light-catching rim
+        .background { BarGlass().allowsHitTesting(false).shadow(color: .black.opacity(0.35), radius: 14, y: 5) }
         .contentShape(Capsule())
         // one press for the whole bar: a tap picks, a slide carries the pill along with it
         .gesture(
@@ -722,19 +693,18 @@ private struct Destinations: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 64 + (Devices.shared.playingElsewhere != nil ? 58 : 0)) }
             .environment(\.zoomSpace, zoom)
             .navigationDestination(for: MetaPreview.self) { m in
-                DetailView(preview: m)
-                    .toolbar(.hidden, for: .tabBar)
-                    .navigationTransition(.zoom(sourceID: m.id, in: zoom))
-                    .environment(\.zoomSpace, nil)
-                    .environment(depth)
+                // (titles are cards now: anything still pushing one by value opens it as a card instead)
+                Color.clear.onAppear { Router.shared.pop(); Router.shared.present(m) }
             }
     }
 }
 
 extension View {
     func withDestinations() -> some View {
-        modifier(Destinations())
-            .navigationDestination(for: Page.self) { p in
+        modifier(Destinations()).withPageDestinations()
+    }
+    func withPageDestinations() -> some View {
+        navigationDestination(for: Page.self) { p in
                 Group {
                 switch p {
                 case .member(let who): MemberView(person: who)
@@ -789,5 +759,26 @@ struct Moment: Equatable {
     var clock: String {
         let t = Int(at)
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
+}
+
+/// The tab bar's glass. iOS 26: Apple's clear Liquid Glass, tinted dark (it bends the light at its edge and catches it
+/// along the rim by itself). Before that: a dark see-through fill with a drawn rim.
+struct BarGlass: View {
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Capsule().fill(.clear)
+                .glassEffect(.clear.tint(.black.opacity(0.42)), in: Capsule())
+                .overlay(Capsule().strokeBorder(rim, lineWidth: 0.8).blendMode(.plusLighter))
+        } else {
+            Capsule().fill(Color.black.opacity(0.5))
+                .overlay(Capsule().fill(LinearGradient(colors: [.white.opacity(0.08), .clear], startPoint: .top, endPoint: .center)))
+                .overlay(Capsule().strokeBorder(rim, lineWidth: 1))
+        }
+    }
+    /// bright along the top, a glint low on the right, faint between
+    private var rim: AngularGradient {
+        AngularGradient(colors: [.white.opacity(0.55), .white.opacity(0.08), .white.opacity(0.3), .white.opacity(0.06), .white.opacity(0.55)],
+                        center: .center, startAngle: .degrees(-100), endAngle: .degrees(260))
     }
 }

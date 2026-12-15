@@ -719,7 +719,7 @@ struct Billboard: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             VStack(spacing: 12) {
                 VStack(spacing: 6) {
-                    NavigationLink(value: meta) {
+                    TitleLink(meta) {
                         TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
                     }
                     // Movie or Series (bold), its mood, then what kind

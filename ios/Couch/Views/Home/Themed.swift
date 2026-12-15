@@ -30,7 +30,7 @@ struct WideCard: View {
     var body: some View {
         let w: CGFloat = size == .regular ? 282 : 220   // (12% smaller than they were)
         let h = (w * 9 / 16).rounded()
-        NavigationLink(value: meta) {
+        TitleLink(meta) {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear
                     .frame(width: w, height: h)
@@ -236,10 +236,10 @@ struct FreshStartCard: View {
                         Button {
                             // the title's page, on this episode
                             Router.shared.focus = (detail.id, first.season ?? 1)
-                            Router.shared.home.append(meta)
+                            Router.shared.present(meta)
                         } label: { Label("Episode details", systemImage: "list.bullet.rectangle") }
                         ShareLink(item: link, message: Text(detail.name)) { Label("Share", systemImage: "square.and.arrow.up") }
-                        Button { Router.shared.home.append(meta) } label: { Label("Show info", systemImage: "info.circle") }
+                        Button { Router.shared.present(meta) } label: { Label("Show info", systemImage: "info.circle") }
                     }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)).frame(width: 34, height: 30).contentShape(Rectangle())

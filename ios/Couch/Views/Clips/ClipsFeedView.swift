@@ -263,7 +263,12 @@ struct ReelPage: View {
             // the scene fills the whole screen (cropped at the sides), its art until it starts
             Color.black.overlay {
                 ZStack {
-                    CleanArt(meta: meta, px: 1400, under: true)
+                    // (held to the screen's size and centred, so a wide picture is cut evenly from both sides)
+                    GeometryReader { g in
+                        CleanArt(meta: meta, px: 1400, under: true)
+                            .frame(width: g.size.width, height: g.size.height)
+                            .position(x: g.size.width / 2, y: g.size.height / 2)
+                    }
                     if let url {
                         LoopingVideo(url: url, active: active && !paused, playing: $playing, muted: !sound.on, left: { l, d in
                             guard active else { return }
@@ -307,7 +312,7 @@ struct ReelPage: View {
                     VStack(alignment: .leading, spacing: 9) {
                     // what it is, in words
                     VStack(alignment: .leading, spacing: 6) {
-                        NavigationLink(value: meta) {
+                        TitleLink(meta) {
                             Text(meta.name).font(.system(size: 21, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
                         }
                         .buttonStyle(.plain)
@@ -371,7 +376,7 @@ struct ReelPage: View {
                             }
                             .accessibilityLabel("Share")
                         }
-                    NavigationLink(value: meta) {
+                    TitleLink(meta) {
                         VStack(spacing: -8) {
                             Art(url: meta.posterURL, px: 300).frame(width: 64, height: 64).clipShape(Circle())
                                 .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))

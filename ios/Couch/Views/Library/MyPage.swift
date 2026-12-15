@@ -310,7 +310,7 @@ struct RecentCard: View {
     }
 
     var body: some View {
-        NavigationLink(value: meta) {
+        TitleLink(meta) {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .bottomLeading) {
                     Color.clear.frame(width: 224, height: 124)

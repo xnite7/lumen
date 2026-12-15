@@ -47,7 +47,7 @@ struct PersonView: View {
                     Text("Known for").font(.rowTitle).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.pad).padding(.top, 8)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)], spacing: 14) {
                         ForEach(items) { x in
-                            NavigationLink(value: x) {
+                            TitleLink(x) {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Art(url: x.posterURL)
                                         .aspectRatio(2 / 3, contentMode: .fill)

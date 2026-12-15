@@ -73,7 +73,7 @@ struct HotCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: meta) {
+            TitleLink(meta) {
                 Color.clear.aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { CleanArt(meta: meta) }
                     .clipped()
@@ -151,7 +151,7 @@ struct CategoryView: View {
                         Text("More \(genre)").font(.rowTitle).padding(.horizontal, Theme.pad)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 10)], spacing: 12) {
                             ForEach(Array(rest)) { m in
-                                NavigationLink(value: m) {
+                                TitleLink(m) {
                                     Art(url: m.posterURL).aspectRatio(2 / 3, contentMode: .fill)
                                         .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                                 }

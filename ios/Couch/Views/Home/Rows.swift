@@ -56,7 +56,7 @@ struct PosterCard: View {
     @Environment(\.zoomSpace) private var zoom
 
     var body: some View {
-        NavigationLink(value: meta) {
+        TitleLink(meta) {
             // parallax: the picture is a touch bigger than its frame and drifts the other way as the row scrolls
             Art(url: meta.posterURL)
                 .frame(width: w * 1.16, height: w * 1.5 * 1.16)
@@ -163,7 +163,7 @@ struct ContinueCard: View {
         let w: CGFloat = size == .regular ? 282 : 220   // (12% smaller than they were)
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomTrailing) {
-                NavigationLink(value: p.meta) {
+                TitleLink(p.meta) {
                     ZStack(alignment: .bottomLeading) {
                         Color.clear
                             .frame(width: w, height: w * 9 / 16)
@@ -212,7 +212,7 @@ struct ContinueCard: View {
             if let u = p.meta.backdropURL, await blankPicture(u) { art = p.meta.posterURL }
         }
         .contextMenu {
-            NavigationLink(value: p.meta) { Label("Details", systemImage: "info.circle") }
+            Button { Router.shared.present(p.meta) } label: { Label("Details", systemImage: "info.circle") }
             TitleMenu(meta: p.meta)
         }
     }
@@ -237,7 +237,7 @@ struct RankCard: View {
     @Environment(\.zoomSpace) private var zoom
 
     var body: some View {
-        NavigationLink(value: meta) {
+        TitleLink(meta) {
             // the place as a tall outlined numeral, the poster standing a little over its right side
             HStack(alignment: .bottom, spacing: rank >= 10 ? -36 : -24) {
                 OutlineNumber(n: rank)

@@ -66,7 +66,7 @@ struct SearchView: View {
     private func grid(_ items: [MetaPreview]) -> some View {
         LazyVGrid(columns: cols, spacing: 12) {
             ForEach(items) { m in
-                NavigationLink(value: m) {
+                TitleLink(m) {
                     Art(url: m.posterURL)
                         .aspectRatio(2 / 3, contentMode: .fill)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
@@ -84,7 +84,7 @@ struct SearchView: View {
     private func list(_ items: [MetaPreview]) -> some View {
         LazyVStack(spacing: 10) {
             ForEach(items) { m in
-                NavigationLink(value: m) {
+                TitleLink(m) {
                     HStack(spacing: 14) {
                         Color.clear.frame(width: 138, height: 78)
                             .overlay { CleanArt(meta: m) }

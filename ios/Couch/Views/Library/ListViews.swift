@@ -137,7 +137,7 @@ struct ListItems: View {
         if layout == .grid {
             LazyVGrid(columns: cols, spacing: 12) {
                 ForEach(items) { m in
-                    NavigationLink(value: m) {
+                    TitleLink(m) {
                         Art(url: m.posterURL).aspectRatio(2 / 3, contentMode: .fill)
                             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
                     }
@@ -151,7 +151,7 @@ struct ListItems: View {
         } else {
             LazyVStack(spacing: 8) {
                 ForEach(items) { m in
-                    NavigationLink(value: m) {
+                    TitleLink(m) {
                         HStack(spacing: 12) {
                             Art(url: m.posterURL).frame(width: 50, height: 75).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
