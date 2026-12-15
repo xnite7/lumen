@@ -439,7 +439,12 @@ struct HomeView: View {
                 }
                 .frame(height: 44)
                 // (where the mark is, for the launch to land its own on: drawn 'big' times its size from the leading edge)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r0 in
+                    // (before the launch lands, the whole page is drawn 4% bigger about the screen's middle: measure
+                    // where the mark will be once it's settled, not where it is in that bigger page)
+                    let k: CGFloat = landing.landed ? 1 : 1.04
+                    let c = CGPoint(x: UIScreen.main.bounds.midX, y: UIScreen.main.bounds.midY)
+                    let r = CGRect(x: c.x + (r0.minX - c.x) / k, y: c.y + (r0.minY - c.y) / k, width: r0.width / k, height: r0.height / k)
                     let s = 28 * big
                     Landing.mark = CGRect(x: r.minX, y: r.midY - s / 2, width: s, height: s)
                 }
