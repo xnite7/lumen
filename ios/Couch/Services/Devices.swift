@@ -172,7 +172,21 @@ final class Devices {
 
     /// Once: the tokens that let the couch server start the card and keep it
     /// current while the app is shut, and the buttons on the card.
+    /// The "playing on your PC" Lock Screen card: off. It couldn't carry the poster when the server
+    /// started it, and it hung around after playing stopped.
+    static let remoteCard = false
+    private var remoteCleared = false
+
     private func wireRemote() {
+        if !Self.remoteCard {
+            guard !remoteCleared else { return }
+            remoteCleared = true
+            for a in Activity<CouchActivityAttributes>.activities { Task { await a.end(nil, dismissalPolicy: .immediate) } }
+            // the server keeps a token to start the card while the app is shut: swap it for a dead one
+            // (Apple refuses it, and the server forgets it), and tell a newer server to stop outright
+            live(["start": String(repeating: "0", count: 64), "stop": true])
+            return
+        }
         guard tokenTasks.isEmpty else { return }
         NotificationCenter.default.addObserver(forName: .init("couch.remote.control"), object: nil, queue: .main) { [weak self] n in
             let u = n.userInfo ?? [:]
@@ -224,6 +238,7 @@ final class Devices {
     /// when its clock would be wrong, down a little after it stops.
     private func syncRemote(_ d: OtherDevice?) {
         wireRemote()
+        guard Self.remoteCard else { return }
         guard let d else {
             guard let a = remote else { return }
             // (a missed beat isn't a stop: give it a few seconds)

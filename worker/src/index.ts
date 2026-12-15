@@ -2732,6 +2732,8 @@ export class Crew {
       const tok = (x: unknown) => (typeof x === "string" && /^[0-9a-f]{32,400}$/i.test(x) ? x.toLowerCase() : undefined);
       if (typeof b.from === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.from)) l.from = b.from;
       if (tok(b.start)) l.start = tok(b.start);
+      // the app turned the "playing on" card off: never start or move one again
+      if (b.stop === true) { l.start = undefined; l.acts = {}; }
       if (tok(b.party)) l.party = tok(b.party);
       const dev = typeof b.device === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.device) ? b.device : null;
       if (dev && tok(b.activity)) l.acts[dev] = { token: tok(b.activity)!, video: str(b.video, 120) ?? "", at: Date.now() };
