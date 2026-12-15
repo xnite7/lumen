@@ -154,7 +154,7 @@ struct QuickIntro: View {
         .allowsHitTesting(!gone)
         .task {
             withAnimation(.easeOut(duration: 0.25)) { shown = true }
-            try? await Task.sleep(for: .seconds(0.7))
+            try? await Task.sleep(for: .seconds(1.6))
             withAnimation(.easeIn(duration: 0.3)) { gone = true }
             try? await Task.sleep(for: .seconds(0.3))
             done()
