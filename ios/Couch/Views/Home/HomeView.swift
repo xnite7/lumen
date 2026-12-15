@@ -287,7 +287,7 @@ struct HomeView: View {
             scrolled = y > 300
             let p = max(0, -y)
             if abs(p - pull) > 0.5 { pull = p }
-            let u = y > 12
+            let u = y > 50
             if u != under { under = u }
             // the chips: there at the top of the page; further down they leave as you scroll on and come back as soon as you scroll up a little
             // (Netflix: they follow your finger, folding up into the bar as you scroll down and unfolding as you scroll back,
@@ -344,10 +344,11 @@ struct HomeView: View {
             .background {
                 // (a deep blur with no grey in it; only a little dark so the white words read)
                 // (always there, like Netflix's: the page's own colours, blurred deep and a bit richer, show through)
+                // (nothing at the very top of the page; once it's scrolled 50pt, the blur comes in)
                 ClearBlur(radius: 30, vivid: 1.15)
-                    .overlay(Color.black.opacity(under ? 0.46 : 0.3))
+                    .overlay(Color.black.opacity(0.46))
                     .ignoresSafeArea(edges: .top)
-                    .opacity(floating ? 0 : 1)
+                    .opacity(under && !floating ? 1 : 0)
                     .animation(.easeInOut(duration: 0.25), value: under)
             }
             .animation(.snappy(duration: 0.3), value: bar)

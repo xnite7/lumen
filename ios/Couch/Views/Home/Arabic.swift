@@ -74,13 +74,13 @@ final class ArabicStore {
 /// A collection as a poster: its picture, its name, "Collection".
 struct ArabicCard: View {
     let c: ArabicStore.Coll
-    var width: CGFloat = 103
+    var width: CGFloat = 107
 
     var body: some View {
         NavigationLink(value: Page.arabic(c.key)) {
             ZStack(alignment: .bottom) {
                 Art(url: c.poster.flatMap(URL.init(string:)))
-                    .frame(width: width, height: width * 1.38)
+                    .frame(width: width, height: width * 1.5)
                     .clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
                 VStack(spacing: 2) {
@@ -89,7 +89,7 @@ struct ArabicCard: View {
                 }
                 .padding(.horizontal, 6).padding(.bottom, 10)
             }
-            .frame(width: width, height: width * 1.38)
+            .frame(width: width, height: width * 1.5)
             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))
         }

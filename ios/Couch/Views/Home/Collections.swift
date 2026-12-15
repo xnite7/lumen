@@ -280,13 +280,13 @@ struct Collection: Identifiable {
 /// The card that leads a row into its collection.
 struct CollectionCard: View {
     let collection: Collection
-    var width: CGFloat = 103
+    var width: CGFloat = 107
 
     var body: some View {
         NavigationLink(value: Page.collection(collection.key)) {
             ZStack(alignment: .bottom) {
                 Image(collection.art).resizable().scaledToFill()
-                    .frame(width: width, height: width * 1.38)
+                    .frame(width: width, height: width * 1.5)
                     .clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
                 VStack(spacing: 2) {
@@ -295,7 +295,7 @@ struct CollectionCard: View {
                 }
                 .padding(.horizontal, 6).padding(.bottom, 10)
             }
-            .frame(width: width, height: width * 1.38)
+            .frame(width: width, height: width * 1.5)
             .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))
         }

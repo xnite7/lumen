@@ -14,6 +14,8 @@ struct DetailView: View {
     @State private var showStreams: StreamTarget?
     @State private var picked: (StreamTarget, Stream)?
     @State private var sharing = false
+    @State private var pulling = false
+    @State private var overPull: CGFloat = 0
     @State private var held = false   // a long press on Play opened the list: the lift-off isn't a tap
     @State private var trailer: String?
     @State private var moreText = false
@@ -74,10 +76,27 @@ struct DetailView: View {
                     CouchLoader().frame(maxWidth: .infinity).padding(.top, 40)
                 }
             }
+            .offset(y: -overPull)
             .padding(.bottom, 40)
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, v in scrolled = v }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 2 } action: { _, v in atTop = v; card?.atTop = v }
+        // pulled down past the top: the card comes with it, shrinking; let go far enough and it closes
+        .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, over in
+            // (the page itself stays put at the top; it's the card that moves, under the finger)
+            if card != nil { overPull = over }
+            guard let card, !card.leaving, pulling else { return }
+            card.drag = CGSize(width: 0, height: over)
+        }
+        .onScrollPhaseChange { old, new in
+            guard let card else { return }
+            if new == .interacting { pulling = true }
+            if old == .interacting, new != .interacting {
+                pulling = false
+                if card.drag.height > 70 { card.close() }
+                else if card.drag != .zero { withAnimation(.spring(duration: 0.35, bounce: 0.2)) { card.drag = .zero } }
+            }
+        }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
             let d = new - old
             let hide = new < 80 ? false : d > 4 ? true : d < -4 ? false : hideTop

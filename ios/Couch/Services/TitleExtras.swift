@@ -88,7 +88,7 @@ struct ServiceBadge: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            if words, meta.type == .movie, let s = service, let w = s.wordmark.flatMap(URL.init(string:)) {
+            if words, let s = service, let w = s.wordmark.flatMap(URL.init(string:)) {
                 // a film on its own service's page: the service's wide name mark, on its own (Netflix's red NETFLIX;
                 // the others' dark marks drawn white so they read on the dark page)
                 Pic(url: w, px: 600) { img, _ in

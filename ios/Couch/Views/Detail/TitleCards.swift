@@ -37,19 +37,35 @@ final class TitleCard: Identifiable {
     /// how far a drag has taken it, 0…1
     var lift: CGFloat { min(1, hypot(drag.width, drag.height) / 520) }
 
-    /// X, a pull or a flick: it sinks, shrinks and fades, then it's gone
+    /// X, a pull or a flick: the page melts into the grey card, which shrinks back into the poster it came
+    /// out of (the poster comes back as it lands); with no poster to go back to, it sinks and fades.
     func close() {
         guard !leaving else { return }
-        withAnimation(.timingCurve(0.3, 0, 0.6, 1, duration: 0.32)) {
+        if from != nil {
             leaving = true
-            drag = CGSize(width: drag.width * 1.25, height: max(90, drag.height * 1.25))
-            grown = 1
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(320))
-            Router.shared.titles.removeAll { $0 === self }
+            withAnimation(.easeOut(duration: 0.16)) { shown = false }
+            withAnimation(.spring(duration: 0.46, bounce: 0.06)) {
+                grown = 0
+                drag = .zero
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(440))
+                Router.shared.titles.removeAll { $0 === self }
+            }
+        } else {
+            withAnimation(.timingCurve(0.3, 0, 0.6, 1, duration: 0.32)) {
+                leaving = true
+                gone = true
+                drag = CGSize(width: drag.width * 1.25, height: max(90, drag.height * 1.25))
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(320))
+                Router.shared.titles.removeAll { $0 === self }
+            }
         }
     }
+    /// faded right out (only when it has no poster to go back to)
+    var gone = false
 }
 
 /// Opens a title as a card, growing out of this poster.
@@ -67,6 +83,8 @@ struct TitleLink<Label: View>: View {
     var body: some View {
         Button { Router.shared.present(meta, from: box.rect == .zero ? nil : box.rect) } label: { label }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.rect = $0 }
+            // (while its card is out, the poster it grew from is the card: it isn't also left behind here)
+            .opacity(Router.shared.titles.contains { $0.meta.id == meta.id && $0.from.map { abs($0.minX - box.rect.minX) < 2 && abs($0.minY - box.rect.minY) < 2 } == true } ? 0 : 1)
     }
 }
 
@@ -84,7 +102,7 @@ struct TitleCardsLayer: View {
                     // the screen behind: out of focus and darker, coming back as the card is pulled away
                     ClearBlur(radius: 24)
                         .overlay(Color.black.opacity(0.35))
-                        .opacity(Double(top.leaving ? 0 : top.grown * (1 - top.lift * 0.85)))
+                        .opacity(Double(top.gone ? 0 : top.grown * (1 - top.lift * 0.85)))
                         .ignoresSafeArea()
                         .allowsHitTesting(!top.leaving)
                         .accessibilityHidden(true)
@@ -114,7 +132,7 @@ private struct CardView: View {
                           width: start.width + (full.width - start.width) * g,
                           height: start.height + (full.height - start.height) * g)
         let s = 1 - card.lift * 0.42
-        let corner = g < 1 ? 14 + 30 * g : (card.lift > 0.001 || card.leaving ? 40 : 0)
+        let corner = g < 1 ? Theme.posterRadius + (40 - Theme.posterRadius) * g : (card.lift > 0.001 || card.leaving ? 40 : 0)
 
         ZStack(alignment: .topLeading) {
             // (the grey card that grows, with the poster melting into it)
@@ -142,7 +160,7 @@ private struct CardView: View {
         .frame(width: full.width, height: full.height, alignment: .topLeading)
         .scaleEffect(s)
         .offset(card.drag)
-        .opacity(card.leaving ? 0 : 1)
+        .opacity(card.gone ? 0 : 1)
         .shadow(color: .black.opacity(card.lift > 0 ? 0.5 : 0), radius: 30)
         .allowsHitTesting(isTop && !card.leaving)
         .simultaneousGesture(lift, including: card.shown && card.path.isEmpty ? .all : .subviews)
@@ -167,9 +185,7 @@ private struct CardView: View {
                 guard !card.leaving else { return }
                 let w = v.translation.width, h = v.translation.height
                 if engaged == nil {
-                    let sideways = abs(w) > abs(h) * 1.3 && w > 0
-                    let down = h > 0 && abs(h) > abs(w) * 1.2 && card.atTop
-                    engaged = sideways || down
+                    engaged = abs(w) > abs(h) * 1.3 && w > 0
                 }
                 guard engaged == true else { return }
                 card.drag = CGSize(width: w, height: h)
