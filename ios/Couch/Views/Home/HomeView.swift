@@ -340,9 +340,8 @@ struct HomeView: View {
             .background {
                 // (a deep blur with no grey in it; only a little dark so the white words read)
                 // (always there, like Netflix's: the page's own colours, blurred deep and a bit richer, show through)
-                ClearBlur(radius: 30, vivid: 1.5)
-                    .overlay(Color.black.opacity(under ? 0.18 : 0.08))
-                    .overlay(Color.white.opacity(0.05))
+                ClearBlur(radius: 30, vivid: 1.15)
+                    .overlay(Color.black.opacity(under ? 0.46 : 0.3))
                     .ignoresSafeArea(edges: .top)
                     .opacity(floating ? 0 : 1)
                     .animation(.easeInOut(duration: 0.25), value: under)
@@ -697,7 +696,7 @@ struct Billboard: View {
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
-        let h: CGFloat = size == .regular ? 560 : 476
+        let h: CGFloat = size == .regular ? 600 : 522
         ZStack(alignment: .bottom) {
             // the artwork fills the space without widening the page
             Color.clear

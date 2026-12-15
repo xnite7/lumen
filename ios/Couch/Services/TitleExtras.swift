@@ -88,7 +88,21 @@ struct ServiceBadge: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            if let s = service, let u = s.logo.flatMap(URL.init(string:)) {
+            if words, meta.type == .movie, let s = service, let w = s.wordmark.flatMap(URL.init(string:)) {
+                // a film on its own service's page: the service's wide name mark, on its own (Netflix's red NETFLIX;
+                // the others' dark marks drawn white so they read on the dark page)
+                Pic(url: w, px: 600) { img, _ in
+                    if let img {
+                        if s.name.lowercased().contains("netflix") {
+                            Image(uiImage: img).resizable().scaledToFit()
+                        } else {
+                            Image(uiImage: img).renderingMode(.template).resizable().scaledToFit().foregroundStyle(.white)
+                        }
+                    } else { Color.clear }
+                }
+                .frame(maxWidth: 120, maxHeight: side * 1.15)
+                .accessibilityLabel(s.name)
+            } else if let s = service, let u = s.logo.flatMap(URL.init(string:)) {
                 Pic(url: u, px: 120) { img, _ in
                     if let img { Image(uiImage: img).resizable().scaledToFill() } else { Color.clear }
                 }

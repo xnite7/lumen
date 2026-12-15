@@ -36,7 +36,7 @@ struct DetailView: View {
         /// its wide artwork with no title painted on it
         var backdrop: String?
         /// the one service it belongs to
-        struct Service: Decodable { let name: String; let logo: String? }
+        struct Service: Decodable { let name: String; let logo: String?; var wordmark: String? }
         var service: Service?
         let mood: [String]?
         let collection: Collection?
@@ -103,7 +103,8 @@ struct DetailView: View {
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
-                    .padding(.top, max(4, g.safeAreaInsets.top - 8))
+                    // (level with Home's top bar: the screen's own top inset, not whatever this view is told, which counts a hidden bar too)
+                    .padding(.top, Screen.topInset + 3)
                     .opacity(hideTop ? 0 : 1)
                     .offset(y: hideTop ? -70 : 0)
                     .allowsHitTesting(!hideTop)
@@ -569,4 +570,11 @@ struct StreamTarget: Identifiable {
     let meta: MetaDetail
     let episode: Episode?
     var id: String { episode?.id ?? meta.id }
+}
+
+enum Screen {
+    /// the status bar / Dynamic Island's height on this device
+    @MainActor static var topInset: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 47
+    }
 }
