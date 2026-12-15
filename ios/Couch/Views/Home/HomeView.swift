@@ -35,6 +35,9 @@ struct HomeView: View {
     @State private var lib = Library.shared
     @State private var scrolled = false
     @State private var bar = true
+    /// how far the chips are out (1) or folded into the bar (0), following the scroll
+    @State private var reveal: CGFloat = 1
+    @State private var chipsH: CGFloat = 56
     @State private var under = false
     /// how far Home is pulled down past its top (points)
     @State private var pull: CGFloat = 0
@@ -283,11 +286,18 @@ struct HomeView: View {
             let u = y > 12
             if u != under { under = u }
             // the chips: there at the top of the page; further down they leave as you scroll on and come back as soon as you scroll up a little
-            let show = y < 110 ? true : (y < old - 6 ? true : (y > old + 6 ? false : bar))
+            // (Netflix: they follow your finger, folding up into the bar as you scroll down and unfolding as you scroll back,
+            // not on a timer; at rest they settle whichever way they were going)
+            let d = y - old
+            var r = y < 4 ? 1 : reveal - d / 58
+            r = min(1, max(0, r))
+            if abs(r - reveal) > 0.001 { reveal = r }
+            let show = reveal > 0.5
             if show != bar { bar = show }
         }
         // let go past the mark: Search opens (Home loads by itself; there's nothing to "refresh")
         .onScrollPhaseChange { old, new in
+            if new == .idle, reveal > 0, reveal < 1 { withAnimation(.snappy(duration: 0.25)) { reveal = reveal > 0.4 ? 1 : 0 } }
             guard old == .interacting, new != .interacting, pullStage == 1 else { return }
             openSearch()
         }
@@ -321,23 +331,29 @@ struct HomeView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 headBar
-                if bar && !floating {
-                    // (they come down out of the bar growing, and go back up into it shrinking)
-                    chips.transition(.scale(scale: 0.82, anchor: .top).combined(with: .opacity).combined(with: .move(edge: .top)))
+                if !floating {
+                    // (they fold up under the bar as it scrolls: sliding up, fading, the bar getting shorter with them)
+                    chips
+                        .scaleEffect(0.94 + 0.06 * reveal, anchor: .top)
+                        .offset(y: -22 * (1 - reveal))
+                        .opacity(Double(reveal * reveal))
+                        .frame(height: chipsH * reveal, alignment: .top)
+                        .clipped()
+                        .allowsHitTesting(reveal > 0.6)
                 }
             }
             // (one sheet of blur behind the bar and the chips, there once the page has moved under them)
             .background {
                 // (a deep blur with no grey in it; only a little dark so the white words read)
-                ClearBlur(radius: 30)
-                    // (a little light in it, so the bar stands off the page)
-                    .overlay(Color.white.opacity(0.07))
+                // (always there, like Netflix's: the page's own colours, blurred deep and a bit richer, show through)
+                ClearBlur(radius: 30, vivid: 1.5)
+                    .overlay(Color.black.opacity(under ? 0.18 : 0.08))
+                    .overlay(Color.white.opacity(0.05))
                     .ignoresSafeArea(edges: .top)
-                    .opacity(under && !floating ? 1 : 0)
+                    .opacity(floating ? 0 : 1)
                     .animation(.easeInOut(duration: 0.25), value: under)
             }
-            // (slow, and easing a long way out)
-            .animation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.8), value: bar)
+            .animation(.snappy(duration: 0.3), value: bar)
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }

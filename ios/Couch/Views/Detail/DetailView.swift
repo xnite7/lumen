@@ -68,9 +68,18 @@ struct DetailView: View {
     private func leave() {
         guard !leaving else { return }
         leaving = true
-        withAnimation(.easeIn(duration: 0.24)) { haze = 16; veil = 0.8; veilArt = 0.9 }
         let r = Router.shared, was = r.level
         guard was >= level, level > 0 else { dismiss(); return }
+        // (Netflix's close: the page sinks, shrinks and melts away over the screen behind, rather than flying back into its poster)
+        if !UIAccessibility.isReduceMotionEnabled, Date.now.timeIntervalSince(r.titleOpenedAt) > 0.6 {
+            CloseFX.shared.begin()
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { r.pop() }
+            CloseFX.shared.run()
+            return
+        }
+        withAnimation(.easeIn(duration: 0.24)) { haze = 16; veil = 0.8; veilArt = 0.9 }
         dismiss()
         Task { @MainActor in
             for _ in 0..<3 {
@@ -123,7 +132,7 @@ struct DetailView: View {
         .overlay {
             if veil > 0 {
                 ZStack {
-                    Theme.bg
+                    Color(white: 0.14)
                     Art(url: preview.posterURL, px: 300).blur(radius: 34).opacity(veilArt)
                 }
                 .ignoresSafeArea()
@@ -144,8 +153,8 @@ struct DetailView: View {
             guard level == 0 else { return }
             level = Router.shared.level
             // the poster, out of focus, fades into the dark card as it grows; then the page fades up
-            veil = 1; veilArt = 0.9
-            withAnimation(.easeOut(duration: 0.3).delay(0.16)) { veil = 0 }
+            veil = 1; veilArt = 0
+            withAnimation(.easeOut(duration: 0.28).delay(0.3)) { veil = 0 }
         }
         .onChange(of: isPresented) { _, on in
             if !on { withAnimation(.easeIn(duration: 0.24)) { haze = 16; veil = 0.8; veilArt = 0.9 } }

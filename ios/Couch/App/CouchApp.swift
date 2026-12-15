@@ -20,6 +20,7 @@ struct CouchApp: App {
     var body: some Scene {
         WindowGroup {
             Gate { RootView() }
+                .overlay { CloseFXLayer() }
                 .overlay {
                     if intro {
                         // just midnite × couch, then straight in
@@ -693,7 +694,7 @@ private struct Destinations: ViewModifier {
             // it comes and goes with the zoom itself, so there's nothing left over to clear on the way back
             .scaleEffect(haze)
             .blur(radius: mist)
-            .brightness(-0.03 * mist)
+            .brightness(-0.014 * mist)
             .onChange(of: Router.shared.depth) { old, new in
                 guard !UIAccessibility.isReduceMotionEnabled else { return }
                 if new > old {
@@ -702,7 +703,7 @@ private struct Destinations: ViewModifier {
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(40))
                         guard Date.now.timeIntervalSince(Router.shared.titleOpenedAt) < 0.5 else { return }
-                        withAnimation(.easeOut(duration: 0.28)) { mist = 10 }
+                        withAnimation(.easeOut(duration: 0.22)) { mist = 22 }
                         try? await Task.sleep(for: .milliseconds(610))
                         mist = 0
                     }
