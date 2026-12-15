@@ -18,6 +18,8 @@
 //   GET    /v1/presence     -> { members: [...] }
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
+import { person } from "./person";
+const LIVE_CARD = false;
 import { WATCH_PAGE } from "./watch";
 import logo from "./logo.png";
 import { TERMS_HTML } from "./terms";
@@ -548,6 +550,8 @@ export default {
       return new Response(INSTALL_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
     if (url.pathname === "/join") return joinPage(url);
+    if (/^\/w\/\d{5,25}$/.test(url.pathname)) return togetherPage(url);
+    if (/^\/watch\/(movie|series)\/tt\d{3,12}(\/\d{1,4}\/\d{1,5})?$/.test(url.pathname)) return watchPage(url);
     // a demo source for the App Store app: open movies anyone may stream
     // (Blender Foundation, Creative Commons). Shows how "Add a source" works.
     // full episodes / films that are on YouTube, as a source for couch
@@ -599,8 +603,8 @@ export default {
       const stub = env.CREW.get(env.CREW.idFromName("midnite"));
       const r = await stub.fetch(new Request(`https://couch.internal/internal/game-clip?g=${gameClip[1]}&n=${gameClip[2]}&u=${encodeURIComponent(w.id)}`));
       if (!r.ok) return new Response("that game is over", { status: 404 });
-      const { id } = (await r.json()) as { id: string };
-      const out = await clipStream(env, id, req, ctx);
+      const { id, v } = (await r.json()) as { id: string; v?: number };
+      const out = await clipStream(env, id, req, ctx, null, null, v ?? 0);
       const h = new Headers(out.headers);
       h.set("cache-control", "private, no-store"); // the address is per game
       return new Response(out.body, { status: out.status, headers: h });
@@ -638,6 +642,8 @@ export default {
       // (kept by the edge only once it's whole)
       return json(v, 200, { "cache-control": v.filling ? "no-store" : "public, max-age=1800" });
     }
+    // an actor's or creator's page: who they are and what they're in (public)
+    if (url.pathname === "/person") return person(env.TMDB_KEY, url.searchParams.get("name") ?? "", ctx);
     // a title's one-liner and mood, for its page (public)
     if (url.pathname === "/extras") {
       const id = url.searchParams.get("id") ?? "";
@@ -715,9 +721,11 @@ export default {
     if (clipAsk) {
       if (who.pro === false) return json({ clip: false, pro: true }, 402);
       // already fetched once: it plays from the cache, no request needed
-      const kept = !!(await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`)));
-      // out of ClipCafe requests today: what's kept plays, nothing new (the app shows the artwork)
       if (CLIP_NOT.has(clipAsk[1])) return json({ clip: false });
+      // kept already (the cache, or the bucket where every fetched clip stays): yes, straight away
+      const kept = !!(await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`))) || !!(await env.CLIPS?.head(`${clipAsk[1]}.mp4`));
+      if (kept) return json({ clip: true });
+      // out of ClipCafe requests today: what's kept plays, nothing new (the app shows the artwork)
       if (await clipsOut()) return json({ clip: kept, out: true });
       const pick = await clipPick(env, clipAsk[1], url.searchParams.get("title"), url.searchParams.get("year"));
       // (null = this title has no fitting scene, whatever was kept before)
@@ -898,29 +906,56 @@ function ranged(buf: ArrayBuffer, req: Request, extra: Record<string, string> = 
   return new Response(buf, { headers: { ...h, "content-length": String(size) } });
 }
 
+/** Just the bytes asked for, from the bucket (null = not there). */
+async function bucketRange(env: Env, key: string, req: Request): Promise<Response | null> {
+  if (!env.CLIPS) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "");
+  const head = await env.CLIPS.head(key);
+  if (!head) return null;
+  const size = head.size;
+  const h: Record<string, string> = { "content-type": "video/mp4", "accept-ranges": "bytes", "cache-control": `public, max-age=${CLIP_DAYS * 86400}`, "x-clip-via": "bucket" };
+  if (m && (m[1] || m[2])) {
+    const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+    const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+    if (start >= size || start > end) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+    const o = await env.CLIPS.get(key, { range: { offset: start, length: end - start + 1 } });
+    if (!o) return null;
+    return new Response(o.body, { status: 206, headers: { ...h, "content-range": `bytes ${start}-${end}/${size}`, "content-length": String(end - start + 1) } });
+  }
+  const o = await env.CLIPS.get(key);
+  if (!o) return null;
+  return new Response(o.body, { headers: { ...h, "content-length": String(size) } });
+}
+
 const CLIP_MAX = 60 << 20;
 /// a title's most-watched scene has at least this many views, or it gets no preview
 const CLIP_MIN_VIEWS = 250;
 
-async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionContext, title?: string | null, year?: string | null): Promise<Response> {
+async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionContext, title?: string | null, year?: string | null, v = 0): Promise<Response> {
+  // another of the film's top scenes (the game, so it isn't always the same one); anything off and it's the usual scene
+  if (v > 0) {
+    const alt = await clipStreamAlt(env, imdb, req, ctx, v).catch(() => null);
+    if (alt) return alt;
+  }
   const cache = caches.default;
   const fileKey = `https://couch.clips/file3/${imdb}.mp4`;
   // a title that turned out to have no fitting scene plays nothing, even if a file was kept
   if (CLIP_NOT.has(imdb)) return new Response("no clip", { status: 404 });
-  const now = (await clipsOut()) ? undefined : await clipPick(env, imdb, title, year);
-  if (now === null) return new Response("no clip", { status: 404 });
-  // our own copy first: Cloudflare's cache, then the bucket (kept for good)
+  // our own copy first (no asking ClipCafe at all): Cloudflare's cache, then the bucket (kept for good)
   const cached = await cache.match(new Request(fileKey));
   if (cached) return ranged(await cached.arrayBuffer(), req, { "x-clip-via": "cache" });
   if (env.CLIPS) {
-    const obj = await env.CLIPS.get(`${imdb}.mp4`);
-    if (obj) {
-      const buf = await obj.arrayBuffer();
-      ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
-      return ranged(buf, req, { "x-clip-via": "bucket" });
+    // a range straight from the bucket (the player asks for the start first: it plays before the rest arrives)
+    const part = await bucketRange(env, `${imdb}.mp4`, req);
+    if (part) {
+      ctx.waitUntil((async () => {
+        const all = await env.CLIPS!.get(`${imdb}.mp4`);
+        if (all) await cache.put(new Request(fileKey), new Response(all.body, { headers: { "content-type": "video/mp4", "content-length": String(all.size), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } }));
+      })().catch(() => {}));
+      return part;
     }
   }
-  const pick = now;
+  const pick = (await clipsOut()) ? undefined : await clipPick(env, imdb, title, year);
   if (!pick) return new Response("no clip", { status: 404 });
   let r: Response | null = null;
   let type = "";
@@ -951,6 +986,50 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
   if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(`${imdb}.mp4`, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
   return ranged(buf, req, { "x-clip-via": via, ...(why ? { "x-clip-why": why.replace(/[^\x20-\x7e]/g, " ").slice(0, 300) } : {}) });
+}
+
+/** The film's v-th most-watched scene (v = 1, 2), picked and kept like the main one. null = use the main scene. */
+async function clipPickAlt(env: Env, imdb: string, v: number): Promise<Clip | undefined> {
+  if (!env.CLIPCAFE_KEY || env.CLIPS_PAUSED || CLIP_NOT.has(imdb)) return null;
+  const cache = caches.default;
+  const key = new Request(`https://couch.clips/pickalt/${imdb}/${v}`);
+  const hit = await cache.match(key);
+  if (hit) return (await hit.json()) as Clip;
+  if (await clipsOut()) return undefined;
+  const main = await clipPick(env, imdb);
+  if (!main) return null;
+  const r = await clipSearch(env, `imdb=${imdb}&duration=10-&size=25`);
+  if (r.status !== 200) return undefined;
+  const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75 && (Number(c.views) || 0) >= CLIP_MIN_VIEWS && String(c.slug) !== main.slug);
+  fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
+  const c = fit[v - 1];
+  const pick: Clip = c ? { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 } : null;
+  await cache.put(key, new Response(JSON.stringify(pick), { headers: { "content-type": "application/json", "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } }));
+  return pick;
+}
+
+/** That other scene's video, from our copy or fetched once. null = fall back to the main scene. */
+async function clipStreamAlt(env: Env, imdb: string, req: Request, ctx: ExecutionContext, v: number): Promise<Response | null> {
+  const cache = caches.default;
+  const name = `${imdb}~${v}.mp4`;
+  const fileKey = `https://couch.clips/file3/${name}`;
+  const cached = await cache.match(new Request(fileKey));
+  if (cached) return ranged(await cached.arrayBuffer(), req, { "x-clip-via": "cache" });
+  const part = await bucketRange(env, name, req);
+  if (part) return part;
+  const pick = await clipPickAlt(env, imdb, v);
+  if (!pick) return null;
+  for (const d of await clipDownloadUrls(env, pick)) {
+    const x = await fetch(d.url, { headers: { "user-agent": "midnite-couch/1.0 (clip.cafe account xnite7; with permission)" } });
+    const t = x.headers.get("content-type") ?? "";
+    if (!x.ok || t.includes("json") || t.includes("html")) continue;
+    const buf = await x.arrayBuffer();
+    if (buf.byteLength < 1000 || buf.byteLength > CLIP_MAX) return null;
+    ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
+    if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(name, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
+    return ranged(buf, req, { "x-clip-via": d.via });
+  }
+  return null;
 }
 
 /** Is ClipCafe answering couch's key? Never shows the key or a download link. */
@@ -1047,6 +1126,55 @@ a.b{display:inline-block;margin:0 0 26px;padding:12px 26px;border-radius:999px;b
 }
 
 // The invite link friends tap in Discord: it hands the crew to the app.
+/** "Play on couch" on someone's Discord status: opens couch on that title and plays it; without couch, to /couch. */
+function watchPage(url: URL) {
+  const [, , kind, id, se, ep] = url.pathname.split("/");
+  const deep = se ? `couch://play:series:${id}:${se}:${ep}` : kind === "series" ? `couch://detail:series:${id}` : `couch://play:movie:${id}`;
+  const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>midnite™ couch</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0C070B;color:#F4EAF0;font:16px system-ui,sans-serif;text-align:center}
+img{width:96px;height:96px;border-radius:24px;box-shadow:0 0 60px -10px #E0309A}
+p{color:#9C8A96;margin:18px 24px 0;font-size:14px}a{color:#F4EAF0}
+</style>
+<div><img src="/couch.png" alt=""><p id=m>opening couch…</p></div>
+<script>
+var left=false;
+function gone(){left=true}
+addEventListener("blur",gone);document.addEventListener("visibilitychange",function(){if(document.hidden)gone()});
+location.href=${JSON.stringify(deep)};
+setTimeout(function(){
+  if(left){document.getElementById("m").innerHTML='enjoy the show. <a href="/couch">no couch?</a>';return}
+  location.replace("/couch");
+},1800);
+</script>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
+/** A friend's "Watch together" button on Discord: opens couch and asks to join them. */
+function togetherPage(url: URL) {
+  const id = url.pathname.split("/")[2];
+  const name = (url.searchParams.get("n") ?? "a friend").replace(/[\u0000-\u001f]/g, "").slice(0, 40) || "a friend";
+  const deep = `couch://together:${id}:${encodeURIComponent(name)}`;
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>watch with ${esc(name)} · couch</title>
+<meta property="og:title" content="watch with ${esc(name)} on couch">
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0C070B;color:#F4EAF0;font:16px system-ui,sans-serif;text-align:center}
+img{width:112px;height:112px;border-radius:26px;box-shadow:0 0 60px -10px #E0309A}
+h1{font:800 26px system-ui,sans-serif;letter-spacing:-.03em;margin:22px 24px 0}
+a.go{display:inline-block;margin-top:22px;padding:12px 26px;border-radius:999px;background:#F4EAF0;color:#0C070B;text-decoration:none;font-weight:600}
+p{color:#9C8A96;margin:18px 24px 0;font-size:14px}p a{color:#F4EAF0}
+</style>
+<div><img src="/couch.png" alt=""><h1>watch with ${esc(name)}</h1>
+<a class=go href="${esc(deep)}">open couch</a>
+<p>couch asks ${esc(name)} to let you in, then you're watching together, in sync.</p>
+<p>no couch yet? <a href="/couch">get it here</a>.</p></div>
+<script>setTimeout(function(){location.href=${JSON.stringify(deep)}},400)</script>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
 function joinPage(url: URL) {
   const code = url.searchParams.get("c") ?? "";
   const deep = `couch://crew?u=${encodeURIComponent(url.origin)}&c=${encodeURIComponent(code)}`;
@@ -1205,6 +1333,8 @@ export class Crew {
 
   /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
   async livePlaying(who: string, id: string, name: string, kind: string, prev: Dev["playing"] | undefined | null, now: Dev["playing"] | undefined | null) {
+    // the "playing on" Lock Screen card is off: it went up with no poster before anything played, and doubled up
+    if (!LIVE_CARD) return;
     if (!pushReady(this.env)) return;
     const l = await this.liveOf(who);
     // (never about the phone's own playing: it runs that card itself)
@@ -2605,6 +2735,8 @@ export class Crew {
       const tok = (x: unknown) => (typeof x === "string" && /^[0-9a-f]{32,400}$/i.test(x) ? x.toLowerCase() : undefined);
       if (typeof b.from === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.from)) l.from = b.from;
       if (tok(b.start)) l.start = tok(b.start);
+      // the app turned the "playing on" card off: never start or move one again
+      if (b.stop === true) { l.start = undefined; l.acts = {}; }
       if (tok(b.party)) l.party = tok(b.party);
       const dev = typeof b.device === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.device) ? b.device : null;
       if (dev && tok(b.activity)) l.acts[dev] = { token: tok(b.activity)!, video: str(b.video, 120) ?? "", at: Date.now() };

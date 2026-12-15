@@ -49,7 +49,8 @@ const POOL: string[][] = [
 export const POOL_IDS = new Set(POOL.flat());
 
 type Title = { n: string; y: string; p?: string };
-type Round = { id: string; options: string[]; stage: number; at: number; done: boolean };
+// v: which of the film's most-watched scenes (0 = the top one, 1 and 2 = the next): the same film isn't always the same scene
+type Round = { id: string; options: string[]; stage: number; at: number; done: boolean; v?: number; skips?: number };
 type Run = {
   user: string;
   name: string;
@@ -193,7 +194,8 @@ export class Game {
   }
 
   private async round(run: Run, id: string): Promise<Round> {
-    const r: Round = { id, options: await this.options(id, Math.random), stage: 0, at: Date.now(), done: false };
+    const x = Math.random();
+    const r: Round = { id, options: await this.options(id, Math.random), stage: 0, at: Date.now(), done: false, v: x < 0.4 ? 0 : x < 0.7 ? 1 : 2 };
     run.rounds.push(r);
     run.used.push(id);
     return r;
@@ -311,11 +313,11 @@ export class Game {
   }
 
   /** which film a round's video is (only the worker asks, for the owner of the game) */
-  async clipOf(gid: string, n: number, user: string): Promise<{ id: string } | null> {
+  async clipOf(gid: string, n: number, user: string): Promise<{ id: string; v: number } | null> {
     const run = await this.run(gid);
     if (!run || run.user !== user) return null;
     const r = run.rounds[n - 1];
-    return r ? { id: r.id } : null;
+    return r ? { id: r.id, v: r.v ?? 0 } : null;
   }
 
   async handle(req: Request, url: URL, who: Who, ranked: boolean, pro: boolean, paused = false): Promise<Response> {
@@ -398,6 +400,22 @@ export class Game {
       await this.round(run, nextId);
       await this.keep(gid, run);
       return j({ ...base, next: await this.view(gid, run), done: null });
+    }
+
+    // the scene wouldn't load on their phone: swap it for another film (same shelf), nothing lost.
+    // a few per game, and never once they've guessed
+    if (path === "/skip") {
+      if (r.done) return j({ error: "already answered" }, 409);
+      const skips = run.rounds.reduce((n, x) => n + (x.skips ?? 0), 0);
+      if (skips >= 5) return j({ error: "this scene won't load, guess anyway or try again later" }, 429);
+      const tier = run.mode === "daily" ? DAILY_TIERS[run.rounds.length - 1] : Math.min(2, Math.floor((run.rounds.length - 1) / 5));
+      const next = (await this.pick(shuffled(POOL[tier], Math.random), run.used)) ?? (await this.pick(shuffled(POOL.flat(), Math.random), run.used));
+      if (!next) return j({ error: "no other scenes right now" }, 503);
+      run.rounds.pop();
+      await this.round(run, next);
+      run.rounds[run.rounds.length - 1].skips = (r.skips ?? 0) + 1;
+      await this.keep(gid, run);
+      return j(await this.view(gid, run));
     }
 
     if (path === "/quit") {
