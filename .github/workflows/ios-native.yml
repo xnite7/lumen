@@ -73,6 +73,21 @@ jobs:
           gh release view $R >/dev/null 2>&1 || gh release create $R --prerelease --target "$GITHUB_SHA" --title "couch for iPhone / iPad" --notes "unsigned .ipa, sideload with AltStore or Sideloadly."
           gh release upload $R couch.ipa --clobber
           gh release edit $R --notes "unsigned .ipa, sideload with AltStore or Sideloadly. this one: $COUCH_VERSION"
+      - name: Publish the vphone .ipa (iOS on Windows)
+        # unencrypted (never through the App Store) and ad-hoc signed: drop it on
+        # vphone-windows' window, or Phone > Install app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf vp && mkdir vp && cd vp
+          unzip -q ../couch.ipa
+          codesign --force --deep -s - Payload/Couch.app
+          zip -qr ../couch-vphone.ipa Payload
+          cd ..
+          R=couch-vphone
+          gh release view $R >/dev/null 2>&1 || gh release create $R --prerelease --target "$GITHUB_SHA" --title "couch for vphone (iOS on Windows)" --notes "drop couch-vphone.ipa on the vphone-windows window."
+          gh release upload $R couch-vphone.ipa --clobber
+          gh release edit $R --notes "drop couch-vphone.ipa on the vphone-windows window (or Phone > Install app). this one: $COUCH_VERSION from ${GITHUB_REF_NAME}"
       - name: Simulator screenshots (test branch only)
         if: github.ref == 'refs/heads/ios-native'
         working-directory: ios
