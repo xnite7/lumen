@@ -187,7 +187,10 @@ final class CouchMPVPlayer: UIViewController {
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     // always on its side: turning to portrait meant restarting the picture (a stall, and a frame drawn off the screen)
     // (on the way out: upright, so the app comes back the right way up)
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { closing ? .portrait : (lockedMask ?? .landscape) }
+    // (iPad: the app turns any way it likes outside the player, so on the way out it's let go, not stood upright)
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        closing ? (UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait) : (lockedMask ?? .landscape)
+    }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
 
     override func viewDidLoad() {
@@ -778,7 +781,9 @@ final class CouchMPVPlayer: UIViewController {
             // and once it's gone, the app itself turns upright (the player was the only sideways thing)
             if #available(iOS 16.0, *) {
                 scene?.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-                scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+                if UIDevice.current.userInterfaceIdiom != .pad {
+                    scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+                }
             }
         }
     }
