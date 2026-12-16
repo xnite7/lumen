@@ -278,7 +278,7 @@ final class CouchMPVPlayer: UIViewController {
         // back and forward sit a quarter of the screen either side of play
         centreStack?.spacing = portrait ? 34 : max(56, view.bounds.width * 0.25 - 84)
         // labels drop off the bottom options when there isn't room for them
-        for b in [clipButton, songButton, speedButton, sleepButton, episodesButton, tracksButton, nextButton] {
+        for b in [clipButton, speedButton, sleepButton, episodesButton, tracksButton, nextButton] {
             b.configuration?.title = portrait ? nil : b.accessibilityLabel
             b.invalidateIntrinsicContentSize()
         }
@@ -1718,10 +1718,16 @@ final class CouchMPVPlayer: UIViewController {
         pipButton.isHidden = !AVPictureInPictureController.isPictureInPictureSupported()
         pipButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         pipButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        [closeButton, titleLabel, spacer, route, pipButton, lockButton].forEach { topBar.addArrangedSubview($0) }
+        // what's this song: up here beside AirPlay
+        iconButton(songButton, "music.note", point: 20, action: #selector(songTapped))
+        songButton.accessibilityLabel = "Song"
+        songButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        songButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        [closeButton, titleLabel, spacer, songButton, route, pipButton, lockButton].forEach { topBar.addArrangedSubview($0) }
         topBar.axis = .horizontal
         topBar.alignment = .center
         topBar.spacing = 10
+        topBar.setCustomSpacing(14, after: songButton)
         topBar.setCustomSpacing(14, after: route)
         topBar.setCustomSpacing(14, after: pipButton)
         topBar.translatesAutoresizingMaskIntoConstraints = false
@@ -1789,7 +1795,6 @@ final class CouchMPVPlayer: UIViewController {
 
         option(clipButton, "scissors", "Clip", action: #selector(clipTapped))
         clipButton.isHidden = (config["shareId"] as? String ?? "").isEmpty
-        option(songButton, "music.note", "Song", action: #selector(songTapped))
         option(speedButton, "gauge.with.dots.needle.67percent", "Speed (1x)", action: nil)
         option(episodesButton, "rectangle.stack", "Episodes", action: #selector(episodesTapped))
         option(tracksButton, "captions.bubble", "Audio & Subtitles", action: nil)
@@ -1799,7 +1804,7 @@ final class CouchMPVPlayer: UIViewController {
         sleepButton.menu = sleepMenu()
         episodesButton.isHidden = episodes.isEmpty
         nextButton.isHidden = !(config["hasNext"] as? Bool ?? false)
-        [UIView(), clipButton, songButton, speedButton, sleepButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
+        [UIView(), clipButton, speedButton, sleepButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
         optionsRow.axis = .horizontal
         optionsRow.alignment = .center
         optionsRow.spacing = 6
