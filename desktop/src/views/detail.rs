@@ -584,10 +584,18 @@ impl Render for Detail {
                 .detach();
             }
         }
-        let vh = window.viewport_size().height;
-        let vw = window.viewport_size().width;
-        // opened from a card: its picture (and logo) fly into place, the rest follows
-        let op = crate::ui::zoom::opening(window);
+        // as a card over the page behind: laid out in the card's width, at a wide picture's height;
+        // pictures fly in to the card's corner, not the window's
+        let card = crate::ui::card();
+        let (vw, vh) = match card {
+            Some((_, _, w)) => (px(w), px(w * 0.64)),
+            None => (window.viewport_size().width, window.viewport_size().height),
+        };
+        let mut op = crate::ui::zoom::opening(window);
+        if let (Some(o), Some((cx0, cy0, _))) = (op.as_mut(), card) {
+            o.from.origin.x -= px(cx0);
+            o.from.origin.y -= px(cy0);
+        }
         let grow = op.as_ref().map_or(1., |o| o.k);
         let rz: Vec<(f32, f32)> = (0..8).map(|i| crate::ui::zoom::rise(window, i)).collect();
         let art_h = vh * 0.92;

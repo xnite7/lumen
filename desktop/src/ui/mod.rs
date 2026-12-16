@@ -97,6 +97,15 @@ static VIEW_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(
 pub fn view_w() -> f32 {
     VIEW_W.load(std::sync::atomic::Ordering::Relaxed) as f32
 }
+/// A title's page opened as a card over the page you came from (Netflix's way): the card's place on screen
+/// (x, y, width) while it's up. The page lays itself out in that width, and pictures fly into it, not the window.
+static CARD: std::sync::Mutex<Option<(f32, f32, f32)>> = std::sync::Mutex::new(None);
+pub fn set_card(c: Option<(f32, f32, f32)>) {
+    *CARD.lock().unwrap() = c;
+}
+pub fn card() -> Option<(f32, f32, f32)> {
+    *CARD.lock().unwrap()
+}
 static WIN_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1600);
 /// the window's real width (view_w is rounded up, for picture sizes)
 pub fn window_w() -> f32 {

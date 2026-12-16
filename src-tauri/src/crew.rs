@@ -481,7 +481,9 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path.starts_with("/v1/reviews/")
         || path.starts_with("/v1/react/")
         || path.starts_with("/v1/frame/")
-        || path.starts_with("/v1/profile/");
+        || path.starts_with("/v1/profile/")
+        // (the Arabic collections: the same for everyone)
+        || path == "/arabic";
     if !ok || path.contains("..") {
         return Err(AppError::msg("not a social path"));
     }

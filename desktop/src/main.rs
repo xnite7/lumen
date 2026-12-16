@@ -573,6 +573,19 @@ fn tab_icon(label: &str) -> &'static str {
 const DROP_ORDER: &[&str] = &["Calendar", "Games", "Clips", "My Lists", "Live TV", "Couch", "Movies", "Shows"];
 
 impl Root {
+    /// The page a title's card sits over: the one you came from, if it's already made and is one that can
+    /// (Home, Shows, Movies, Search, a catalog, your lists).
+    fn behind(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        match self.back.last()? {
+            Route::Home => Some(self.home.clone().into_any_element()),
+            Route::Shows => self.shows.clone().map(|e| e.into_any_element()),
+            Route::Movies => self.movies.clone().map(|e| e.into_any_element()),
+            Route::Search => self.search.clone().map(|e| e.into_any_element()),
+            Route::Catalog(_) => self.catalog.clone().map(|e| e.into_any_element()),
+            Route::Lists => self.library.clone().map(|e| e.into_any_element()),
+            _ => None,
+        }
+    }
     /// the icons down the left: the mark, search, every tab (named on hover), TV mode, you
     fn side_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route.clone();
@@ -1779,9 +1792,78 @@ impl Render for Root {
                     let m = m.clone();
                     self.detail = Some(cx.new(|cx| views::detail::Detail::new(m, cx)));
                 }
-                self.detail.clone().unwrap().into_any_element()
+                let detail = self.detail.clone().unwrap().into_any_element();
+                // Netflix's way: the title opens as a card over the page you were on (dimmed behind it, a
+                // click outside or Esc closes it). On a narrow window, or from a page that can't sit behind
+                // it, it's the whole page as before.
+                let ww = f32::from(window.viewport_size().width);
+                match self.behind(cx).filter(|_| ww >= 900. && !views::detail::theater_on()) {
+                    Some(under) => {
+                        let w = (ww - 96.).min(1240.);
+                        let x = (ww - w) / 2.;
+                        let y = 34.;
+                        ui::set_card(Some((x, y, w)));
+                        div()
+                            .size_full()
+                            .relative()
+                            .child(div().absolute().inset_0().child(under))
+                            .child(
+                                div()
+                                    .id("card-shade")
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(theme::black(0.66))
+                                    .occlude()
+                                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| Nav::back(cx)),
+                            )
+                            .child(
+                                div()
+                                    .id("card")
+                                    .absolute()
+                                    .left(px(x))
+                                    .top(px(y))
+                                    .w(px(w))
+                                    .bottom_0()
+                                    .rounded_t(px(18.))
+                                    .overflow_hidden()
+                                    .bg(theme::bg())
+                                    .shadow(vec![gpui::BoxShadow { color: theme::black(0.6), offset: gpui::point(px(0.), px(18.)), blur_radius: px(60.), spread_radius: px(0.), inset: false }])
+                                    .occlude()
+                                    .child(detail)
+                                    // its own close, top right
+                                    .child(
+                                        div()
+                                            .id("card-x")
+                                            .absolute()
+                                            .top(px(16.))
+                                            .right(px(16.))
+                                            .size(px(38.))
+                                            .rounded_full()
+                                            .bg(theme::black(0.55))
+                                            .border_1()
+                                            .border_color(theme::white(0.18))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(16.))
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(theme::black(0.8)))
+                                            .on_click(|_, _, cx| Nav::back(cx))
+                                            .child("✕"),
+                                    ),
+                            )
+                            .into_any_element()
+                    }
+                    None => {
+                        ui::set_card(None);
+                        detail
+                    }
+                }
             }
         };
+        if !matches!(self.route, Route::Detail(_)) {
+            ui::set_card(None);
+        }
         // a page change eases in: it fades up from a little below (from a little
         // above when going back) instead of snapping
         const TURN: f32 = 0.32;
@@ -1833,7 +1915,7 @@ impl Render for Root {
             .font_family(theme::font())
             .text_color(theme::text())
             .child(page)
-            .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on && !(self.route == Route::Live && views::live::full_on()), |d| d.child(gpui::deferred(self.nav_bar(window, cx)).with_priority(2)))
+            .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on && !(self.route == Route::Live && views::live::full_on()) && ui::card().is_none(), |d| d.child(gpui::deferred(self.nav_bar(window, cx)).with_priority(2)))
             .when(tv_on && !playing && self.route != Route::SignIn, |d| d.child(gpui::deferred(self.tv.clone()).with_priority(2)))
             .when(self.route == Route::SignIn, |d| d.when(!cfg!(target_os = "macos"), |d| d.child(window_controls())))
             .children(fps.map(|n| div().absolute().bottom(px(12.)).left(px(12.)).px(px(10.)).py(px(4.)).rounded(px(8.)).bg(theme::black(0.7)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if n >= 130 { gpui::rgb(0x7ee08a) } else if n >= 90 { gpui::rgb(0xf4c76a) } else { gpui::rgb(0xff6b6b) }).child(format!("{n} fps"))))

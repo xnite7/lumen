@@ -41,6 +41,8 @@ pub struct Home {
     /// nights in a row (theirs, and the ones you watched together)
     streaks: Vec<crate::views::crewx::Streak>,
     scroll: ScrollHandle,
+    /// the Arabic collections (Egyptian, Khaleeji…): a row of their posters
+    arabic: Vec<Value>,
 }
 
 fn ago(at: f64) -> String {
@@ -58,7 +60,7 @@ impl Home {
     /// scope: "all" (Home), "series" (Shows) or "movie" (Movies)
     pub fn new(scope: &'static str, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::ui::video::get(cx), |_, _, cx| cx.notify()).detach();
-        let me = Self { scope, away: None, resumed: None, clip_end: None, clip: None, hero: None, rows: vec![], services: vec![], browse: vec![], genres: (None, vec![]), live: vec![], feed: vec![], streaks: vec![], scroll: ScrollHandle::new() };
+        let me = Self { arabic: vec![], scope, away: None, resumed: None, clip_end: None, clip: None, hero: None, rows: vec![], services: vec![], browse: vec![], genres: (None, vec![]), live: vec![], feed: vec![], streaks: vec![], scroll: ScrollHandle::new() };
         if scope == "all" {
             cx.spawn(async move |this, cx| {
                 let mut n = 0u32;
@@ -156,6 +158,27 @@ impl Home {
             }
         })
         .detach();
+        if scope == "all" {
+            cx.spawn(async move |this, cx| {
+                // (built on the server a bit at a time: ask again a few times while it's filling)
+                for _ in 0..6 {
+                    let v = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/arabic", "body": Value::Null })).await.unwrap_or_default();
+                    let list = v["collections"].as_array().cloned().unwrap_or_default();
+                    let filling = v["filling"].as_bool() == Some(true);
+                    let ok = this.update(cx, |h, cx| {
+                        if list.len() >= h.arabic.len() {
+                            h.arabic = list;
+                            cx.notify();
+                        }
+                    });
+                    if ok.is_err() || !filling {
+                        break;
+                    }
+                    crate::timer::after(std::time::Duration::from_secs(5)).await;
+                }
+            })
+            .detach();
+        }
         cx.spawn(async move |this, cx| {
             // continue watching first (Home only)
             if scope == "all" {
@@ -552,14 +575,19 @@ impl Render for Home {
         }
         // after continue watching / who you follow
         let lead = self.rows.iter().take_while(|r| r.key == "cw" || r.key == "follow").count();
+        let arabic_at = lead + 3;
         for (ri, r) in self.rows.iter().enumerate() {
             if ri == lead {
                 for c in crew_rows.drain(..) {
                     below = below.child(c);
                 }
             }
+            if ri == arabic_at && !self.arabic.is_empty() {
+                below = below.child(arabic_row(&self.arabic));
+            }
             // only rows on (or near) the screen are drawn
             let key = format!("{}:{}", self.scope, r.key);
+            let top10 = r.key.contains("motn-top") || r.title.to_lowercase().starts_with("top 10");
             below = below.child(crate::ui::lazy::section(key, &self.scroll, vh, || {
                 div()
                     .flex()
@@ -579,6 +607,24 @@ impl Render for Home {
                                     // its page, with Resume ready
                                     let clip = if m.id == card_owner { card_clip.clone() } else { None };
                                     card::card_with(SharedString::from(format!("c-{ri}-{i}")), m, p, sub, Some(clip), move |_, _, cx| Nav::detail(&mm, cx))
+                                } else if top10 && i < 10 {
+                                    // Top 10: a big number standing behind each poster, like Netflix's
+                                    let clip = if m.id == card_owner { card_clip.clone() } else { None };
+                                    div()
+                                        .flex_none()
+                                        .flex()
+                                        .items_end()
+                                        .child(
+                                            div()
+                                                .text_size(px(190.))
+                                                .line_height(px(170.))
+                                                .font_weight(FontWeight::BLACK)
+                                                .text_color(theme::white(0.16))
+                                                .mr(px(if i == 9 { -34. } else { -26. }))
+                                                .child(format!("{}", i + 1)),
+                                        )
+                                        .child(card::card_preview(SharedString::from(format!("c-{ri}-{i}")), m, clip, move |_, _, cx| Nav::detail(&mm, cx)))
+                                        .into_any_element()
                                 } else {
                                     let clip = if m.id == card_owner { card_clip.clone() } else { None };
                                     card::card_preview(SharedString::from(format!("c-{ri}-{i}")), m, clip, move |_, _, cx| Nav::detail(&mm, cx))
@@ -1208,4 +1254,57 @@ impl Home {
         })
         .detach();
     }
+}
+
+/// "Arabic": a row of collections, each a poster (its picture, its name, "Collection") that opens all of it.
+fn arabic_row(list: &[Value]) -> gpui::AnyElement {
+    let tiles = list.iter().enumerate().map(|(i, c)| {
+        let name = c["name"].as_str().unwrap_or("").to_string();
+        let items: Vec<Meta> = c["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|r| r["items"].as_array().cloned().unwrap_or_default())
+            .filter_map(|x| serde_json::from_value::<Meta>(x).ok())
+            .collect();
+        let spec = views_catalog::Spec { title: name.clone(), fixed: Some(items), ..Default::default() };
+        let poster = c["poster"].as_str().map(|u| crate::net::fit(u, 400.));
+        div()
+            .id(("arabic", i))
+            .flex_none()
+            .w(px(176.))
+            .h(px(264.))
+            .relative()
+            .rounded(px(10.))
+            .overflow_hidden()
+            .bg(theme::black(0.4))
+            .border_1()
+            .border_color(theme::white(0.22))
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.88))
+            .on_click(move |_, _, cx| Nav::go(crate::Route::Catalog(spec.clone()), cx))
+            .children(poster.map(|u| gpui::img(u).absolute().size_full().object_fit(gpui::ObjectFit::Cover)))
+            .child(div().absolute().inset_0().bg(gpui::linear_gradient(180., gpui::linear_color_stop(theme::black(0.0), 0.45), gpui::linear_color_stop(theme::black(0.85), 1.))))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(14.))
+                    .px(px(10.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(div().text_size(px(17.)).font_weight(FontWeight::BLACK).text_center().child(name.to_uppercase()))
+                    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("Collection")),
+            )
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(div().px(px(theme::GUTTER)).text_size(px(21.)).font_weight(FontWeight::SEMIBOLD).child("Arabic"))
+        .child(crate::ui::rows::scroller("row-arabic", div().id("row-arabic").overflow_x_scroll().flex().gap(px(10.)).px(px(theme::GUTTER)).children(tiles)))
+        .into_any_element()
 }
