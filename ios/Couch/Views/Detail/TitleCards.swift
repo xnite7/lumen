@@ -1,4 +1,4 @@
-// couch: title pages as cards (over the app).
+// couch: title pages as cards.
 // Title pages as cards over the app, the way Netflix does them.
 //
 // Open: the screen goes out of focus and darker, a plain card grows out of the
