@@ -49,6 +49,10 @@ final class Crew {
     private var sent = Date.distantPast
 
     /// show the crew what you're watching (Settings)
+    /// Gatekeeper: friends see you're on the couch, not what's on
+    var gatekeeper: Bool = UserDefaults.standard.bool(forKey: "crew.gatekeeper") {
+        didSet { UserDefaults.standard.set(gatekeeper, forKey: "crew.gatekeeper") }
+    }
     var share: Bool = UserDefaults.standard.object(forKey: "crew.share") as? Bool ?? true {
         didSet { UserDefaults.standard.set(share, forKey: "crew.share") }
     }
@@ -226,7 +230,7 @@ final class Crew {
             if let x = m.poster { w["poster"] = x }
             if let x = m.backdropURL?.absoluteString { w["background"] = x }
             if let y = Int(m.preview.year) { w["year"] = y }
-            body = ["watching": w, "paused": pb.paused, "pos": pb.lastPos, "duration": pb.lastDur]
+            body = ["watching": gatekeeper ? NSNull() : w, "paused": pb.paused, "pos": pb.lastPos, "duration": pb.lastDur]
         } else {
             // only say "stopped" if we'd said "watching"
             guard sent != .distantPast else { return }

@@ -320,6 +320,15 @@ impl Nav {
         views::detail::to_top();
         Self::go(Route::Detail(m.clone()), cx);
     }
+    /// play without a trace: nothing saved, nothing shared, for as long as this title's on
+    pub fn play_private(m: &Meta, video_id: Option<String>, cx: &mut App) {
+        if !views::player::may("title", None, cx) {
+            return;
+        }
+        playback::PRIVATE_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
+        playback::quick_play(m.clone(), video_id, None, cx);
+        Self::toast("watching privately: nothing's saved or shared".into(), cx);
+    }
     pub fn play(m: &Meta, cx: &mut App) {
         // on someone's couch, what's on is theirs to pick
         if !views::player::may("title", None, cx) {

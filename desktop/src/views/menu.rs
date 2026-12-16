@@ -85,7 +85,7 @@ impl Render for Menu {
             window.request_animation_frame();
         }
         let vs = window.viewport_size();
-        let (w, h) = (290., if self.in_cw { 345. } else { 300. });
+        let (w, h) = (290., if self.in_cw { 390. } else { 345. });
         let x = f32::from(at.x).min(f32::from(vs.width) - w - 12.);
         let y = f32::from(at.y).min(f32::from(vs.height) - h - 12.);
         let (seen, listed) = crate::seen::status(&m.id);
@@ -93,6 +93,7 @@ impl Render for Menu {
         let now_playing = crate::playback::playing_title(&m.id, cx);
         let mut items: Vec<(&'static str, &'static str, Box<dyn Fn(&Meta, &mut gpui::App)>)> = vec![
             if now_playing { ("play", "continue watching", Box::new(|_m, cx| Nav::go(crate::Route::Player, cx))) } else { ("play", "play", Box::new(|m, cx| Nav::play(m, cx))) },
+            ("eyeOff", "watch privately", Box::new(|m, cx| Nav::play_private(m, None, cx))),
             ("info", "open", Box::new(|m, cx| Nav::detail(m, cx))),
             if listed { ("check", "added", Box::new(|m, cx| Nav::add(m, cx))) } else { ("plus", "add to…", Box::new(|m, cx| Nav::add(m, cx))) },
             (
@@ -135,7 +136,7 @@ impl Render for Menu {
             ),
         ];
         if now_playing {
-            items.retain(|x| x.1 != "mark watched" && x.1 != "unwatch");
+            items.retain(|x| x.1 != "mark watched" && x.1 != "unwatch" && x.1 != "watch privately");
         }
         if self.in_cw {
             items.push((

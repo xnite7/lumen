@@ -147,9 +147,16 @@ fn who(core: &Core) -> (String, Option<String>) {
 /// changed, otherwise a heartbeat every 45 s.
 pub fn playing(core: &Core, known: &Known, meta: &Value, video_id: &str, pos: f64, duration: f64, paused: bool) {
     host_tick(core, known, meta, video_id, pos, paused);
-    let Some((url, code)) = server(core) else { return };
-    // gatekeeper mode: you're on the couch, but what you're watching is yours
+    // "show what I'm watching" off: not on the couch row at all
+    if !core.settings.read().integrations.crew_share {
+        if LAST.lock().take().is_some() {
+            stopped(core);
+        }
+        return;
+    }
     // the session lapses every couple of minutes: earn a new one quietly
+    // (this used to come after an early return, so it never ran and you
+    // quietly dropped off the couch until something else signed in)
     if server(core).is_none() {
         static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !BUSY.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -161,6 +168,8 @@ pub fn playing(core: &Core, known: &Known, meta: &Value, video_id: &str, pos: f6
         }
         return;
     }
+    let Some((url, code)) = server(core) else { return };
+    // gatekeeper mode: you're on the couch, but what you're watching is yours
     let gate = core.settings.read().integrations.crew_gatekeeper;
     let key = format!("{}|{}|{}|{gate}", known.title, known.episode.clone().unwrap_or_default(), paused);
     {

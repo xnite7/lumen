@@ -1110,8 +1110,18 @@ fn now_ms() -> f64 {
 }
 
 /// Play it, no questions (carrying on from another device, or you've said yes).
+/// the next play is a private one (set by "watch privately")
+pub static PRIVATE_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>, prefer: Option<Value>, cx: &mut App) {
     let pb = get(cx);
+    // private stays private for the same title (its next episode too);
+    // anything else you start is an ordinary watch again
+    {
+        let asked = PRIVATE_NEXT.swap(false, std::sync::atomic::Ordering::Relaxed);
+        let same = pb.read(cx).meta.as_ref().map_or(false, |m| m.id == base.id);
+        couch::privacy::set(asked || (same && couch::privacy::on()));
+    }
     // already playing (the corner picture, the page behind it): back to it,
     // not a fresh search that drops the film you're watching
     {

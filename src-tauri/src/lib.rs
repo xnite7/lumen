@@ -6,6 +6,7 @@ pub mod commands;
 pub mod core;
 pub mod db;
 pub mod crew;
+pub mod privacy;
 pub mod discord;
 pub mod discord_art;
 pub mod engine;

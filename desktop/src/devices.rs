@@ -70,7 +70,7 @@ pub fn start(cx: &mut App) {
         crate::timer::after(std::time::Duration::from_millis(if busy { 2000 } else { 4000 })).await;
         let playing = cx.update(|cx| {
             let p = playback::get(cx).read(cx);
-            if !p.open || p.meta.is_none() {
+            if !p.open || p.meta.is_none() || couch::privacy::on() {
                 return Value::Null;
             }
             let m = p.meta.clone().unwrap_or_default();

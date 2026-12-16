@@ -273,6 +273,12 @@ struct SettingsView: View {
                         }
                     }
                     Toggle("Show what I'm watching", isOn: Binding(get: { Crew.shared.share }, set: { Crew.shared.share = $0 }))
+                    Toggle(isOn: Binding(get: { Crew.shared.gatekeeper }, set: { Crew.shared.gatekeeper = $0 })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Gatekeeper")
+                            Text("Friends see you're on the couch, not what's on").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if account.discord?.coucher == true {
                         Picker("Banner", selection: $banner) {
                             Text("Discord banner").tag("discord")

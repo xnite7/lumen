@@ -77,7 +77,7 @@ fn rows(tab: Tab) -> Vec<R> {
             Switch("new episode alerts", "a notification when something you watch is out", "general.episodeAlerts"),
             Switch("big releases on the calendar", "", "general.calendarHits"),
             Switch("show what I'm watching on the couch", "your crew sees it on their Home", "integrations.crewShare"),
-            Switch("gatekeeper", "people ask before joining your couch", "integrations.crewGatekeeper"),
+            Switch("gatekeeper", "friends see you're on the couch, not what you're watching (Discord still shows it)", "integrations.crewGatekeeper"),
             Switch("Discord status", "\"watching …\" on your Discord profile", "integrations.discordPresence"),
         ],
         Tab::Simkl => vec![

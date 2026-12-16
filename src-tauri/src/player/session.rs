@@ -54,7 +54,7 @@ impl Session {
     }
 
     fn save(&self, core: &Core) {
-        if self.duration <= 0.0 || self.pos <= 0.0 {
+        if self.duration <= 0.0 || self.pos <= 0.0 || crate::privacy::on() {
             return;
         }
         let th = core.settings.read().playback.watched_threshold;
@@ -89,6 +89,7 @@ pub fn spawn_tracker(player: Arc<Player>) {
     crate::rt::spawn(async move {
         let mut last_save = Instant::now();
         let mut was_paused: Option<bool> = None;
+        let mut hushed = false;
         let mut was_hue: Option<bool> = None;
         // Discord: (paused, projected end in ms) last sent
         let mut sent: Option<(bool, i64)> = None;
@@ -113,6 +114,15 @@ pub fn spawn_tracker(player: Arc<Player>) {
             let Some(s) = player.session().filter(|s| s.id == sid) else { break };
             let core = &player.core;
             crate::crew::alive();
+            // watching privately: nothing below (Simkl, Discord, the couch) hears a thing
+            if crate::privacy::on() {
+                if !hushed {
+                    hushed = true;
+                    crate::discord::update(core, crate::discord::Msg::Clear);
+                    crate::crew::stopped(core);
+                }
+                continue;
+            }
 
             // Simkl hears about real user actions only -- play and pause,
             // never buffering stalls, seeks or a timer (its guide: one call

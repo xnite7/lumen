@@ -1002,6 +1002,14 @@ impl Render for Detail {
                                             go(cx);
                                         })
                                     })
+                                    // right-click: the title's menu, "watch privately" among it
+                                    .on_mouse_down(gpui::MouseButton::Right, {
+                                        let m = m.clone();
+                                        move |e: &gpui::MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            Nav::menu(&m, e.position, cx);
+                                        }
+                                    })
                                     .child(icon_fill("play", 26.).text_color(gpui::rgb(0x000000)))
                                     .child(plabel.clone())
                                     .children((!psub.is_empty()).then(|| div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).opacity(0.6).child(psub))),
