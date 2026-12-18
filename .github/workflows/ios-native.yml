@@ -26,7 +26,9 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-latest
+    # Xcode 27.1+ (iOS 27.1 SDK): without it the app runs on iPhone Duo's inner
+    # display in an iPhone-shaped box instead of filling it
+    runs-on: xcode-27
     permissions:
       contents: write
     steps:
@@ -125,6 +127,20 @@ jobs:
           go -open couch://play/daily; sleep 16; shot round
           go -open couch://play/daily -revealAll; sleep 16; shot scene
           xcrun simctl spawn "$DEV" log show --last 2m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -i -E "fatal|crash|error" | head -15
+          # iPhone Duo (when this Xcode has its simulator): Home and a title page, as it opens up
+          DUO=$(xcrun simctl list devices available | grep -i "iPhone Duo" | head -1 | grep -oE "[0-9A-F-]{36}")
+          if [ -n "$DUO" ]; then
+            xcrun simctl shutdown "$DEV" >/dev/null 2>&1
+            xcrun simctl boot "$DUO"; xcrun simctl bootstatus "$DUO" -b
+            xcrun simctl install "$DUO" "$APP"
+            DEV0=$DEV; DEV=$DUO
+            go -demo; sleep 25; shot duo-home
+            go -open couch://title/movie/tt1727587; sleep 16; shot duo-title
+            DEV=$DEV0
+            xcrun simctl shutdown "$DUO" >/dev/null 2>&1
+          else
+            echo "COUCH-NOTE: no iPhone Duo simulator"; xcrun simctl list devicetypes | grep -i iphone | tail -8
+          fi
           # App Store pictures: full size, from the biggest iPhone and the 13" iPad,
           # with the demo source only (open films), kept on the store-shots release
           # (only when the commit message says [store]: it takes a quarter of an hour)

@@ -189,7 +189,7 @@ final class CouchMPVPlayer: UIViewController {
     // (on the way out: upright, so the app comes back the right way up)
     // (iPad: the app turns any way it likes outside the player, so on the way out it's let go, not stood upright)
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        closing ? (UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait) : (lockedMask ?? .landscape)
+        closing ? (Screen.roomy ? .all : .portrait) : (lockedMask ?? .landscape)
     }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
 
@@ -781,7 +781,7 @@ final class CouchMPVPlayer: UIViewController {
             // and once it's gone, the app itself turns upright (the player was the only sideways thing)
             if #available(iOS 16.0, *) {
                 scene?.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-                if UIDevice.current.userInterfaceIdiom != .pad {
+                if !Screen.roomy {
                     scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
                 }
             }

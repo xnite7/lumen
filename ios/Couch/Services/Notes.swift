@@ -243,8 +243,9 @@ final class CouchDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
 
     /// iPhone: upright everywhere; sideways only while the player is up
+    /// (iPad and iPhone Duo's inner display turn freely)
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        if UIDevice.current.userInterfaceIdiom == .pad { return .all }
+        if UIDevice.current.userInterfaceIdiom == .pad || window?.traitCollection.horizontalSizeClass == .regular { return .all }
         if let p = CouchMPVPlayer.current, !p.closing { return .allButUpsideDown }
         return .portrait
     }

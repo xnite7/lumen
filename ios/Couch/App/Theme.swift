@@ -22,6 +22,15 @@ enum Screen {
     @MainActor static var top: CGFloat {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 59
     }
+    @MainActor static var window: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    }
+    /// the app's own window (not the whole screen: on iPhone Duo or in Split View they differ)
+    @MainActor static var bounds: CGRect { window?.bounds ?? UIScreen.main.bounds }
+    /// room to turn freely: an iPad, or iPhone Duo's inner display (both regular-width)
+    @MainActor static var roomy: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad || window?.traitCollection.horizontalSizeClass == .regular
+    }
 }
 
 extension Font {

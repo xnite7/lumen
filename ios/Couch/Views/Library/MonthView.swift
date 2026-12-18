@@ -92,7 +92,7 @@ struct MonthView: View {
             }
             .onEnded { v in
                 guard swiping else { return }
-                let w = UIScreen.main.bounds.width
+                let w = Screen.bounds.width
                 let far = abs(pull) > 90 || abs(v.predictedEndTranslation.width) > 260
                 let d = pull < 0 ? 1 : -1
                 let can = !(d > 0 && Calendar.current.isDate(month, equalTo: .now, toGranularity: .month))

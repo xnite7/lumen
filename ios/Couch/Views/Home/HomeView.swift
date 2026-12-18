@@ -443,7 +443,7 @@ struct HomeView: View {
                     // (before the launch lands, the whole page is drawn 4% bigger about the screen's middle: measure
                     // where the mark will be once it's settled, not where it is in that bigger page)
                     let k: CGFloat = landing.landed ? 1 : 1.04
-                    let c = CGPoint(x: UIScreen.main.bounds.midX, y: UIScreen.main.bounds.midY)
+                    let c = CGPoint(x: Screen.bounds.midX, y: Screen.bounds.midY)
                     let r = CGRect(x: c.x + (r0.minX - c.x) / k, y: c.y + (r0.minY - c.y) / k, width: r0.width / k, height: r0.height / k)
                     let s = 28 * big
                     Landing.mark = CGRect(x: r.minX, y: r.midY - s / 2, width: s, height: s)
@@ -698,7 +698,8 @@ struct Billboard: View {
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
-        let h: CGFloat = size == .regular ? 600 : 522
+        // (never taller than most of the window: iPhone Duo's inner display, or an iPad, held sideways)
+        let h: CGFloat = min(size == .regular ? 600 : 522, max(380, Screen.bounds.height * 0.8))
         ZStack(alignment: .bottom) {
             // the artwork fills the space without widening the page
             Color.clear

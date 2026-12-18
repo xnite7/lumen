@@ -40,7 +40,7 @@ struct PreviewRow: View {
     @State private var cards = ScrollPosition()
     private enum Lead { case none, screen, cards }
     @State private var lead = Lead.none
-    @State private var pageW: CGFloat = UIScreen.main.bounds.width
+    @State private var pageW: CGFloat = Screen.bounds.width
     @Environment(\.horizontalSizeClass) private var size
     private var current: MetaPreview? { items.first { $0.id == at } ?? items.first }
     private var cardW: CGFloat { size == .regular ? 216 : 154 }
