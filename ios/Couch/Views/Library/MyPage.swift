@@ -100,6 +100,17 @@ struct MyPage: View {
         }
     }
 
+    /// (its own function: inline, Xcode 27 gives up type-checking the row)
+    @ViewBuilder private func clipMenu(_ c: SavedClip) -> some View {
+        if let l = c.link {
+            ShareLink(item: l) { Label("Share", systemImage: "square.and.arrow.up") }
+        }
+        Button { Router.shared.present(c.meta, from: nil) } label: { Label("Go to title", systemImage: "info.circle") }
+        Button(role: .destructive) {
+            withAnimation(.snappy) { clipbook.remove(c) }
+        } label: { Label("Delete clip", systemImage: "trash") }
+    }
+
     var body: some View {
         let watched = history.year(year)
         let mins = watched.reduce(0) { n, w in n + (w.type == .movie ? (w.minutes ?? 110) : max(1, w.episodes ?? 1) * (w.minutes ?? 45)) }
@@ -168,11 +179,7 @@ struct MyPage: View {
                                     Button { clipbook.play(c) } label: { ClipCard(clip: c) }
                                         .buttonStyle(PressScale())
                                         .foregroundStyle(.white)
-                                        .contextMenu {
-                                            if let l = c.link { ShareLink(item: l) { Label("Share", systemImage: "square.and.arrow.up") } }
-                                            NavigationLink(value: c.meta) { Label("Go to title", systemImage: "info.circle") }
-                                            Button(role: .destructive) { withAnimation(.snappy) { clipbook.remove(c) } } label: { Label("Delete clip", systemImage: "trash") }
-                                        }
+                                        .contextMenu { clipMenu(c) }
                                 }
                             }
                         }
