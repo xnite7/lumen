@@ -5,16 +5,16 @@ import UIKit
 // the app (for screen recordings). A dot where a finger lands, a trail as it
 // moves, and a word when it lifts: tap, hold, swipe ←/→/↑/↓, or the drag's distance.
 
-enum TouchDebug {
+@MainActor enum TouchDebug {
     static var on: Bool {
         get { UserDefaults.standard.bool(forKey: "debug.touches") }
         set { UserDefaults.standard.set(newValue, forKey: "debug.touches"); apply() }
     }
 
-    @MainActor private static var watchers: [ObjectIdentifier: Watcher] = [:]
+    private static var watchers: [ObjectIdentifier: Watcher] = [:]
 
     /// put the watcher on every window (or take it off)
-    @MainActor static func apply() {
+    static func apply() {
         for scene in UIApplication.shared.connectedScenes {
             guard let ws = scene as? UIWindowScene else { continue }
             for w in ws.windows where !(w is TouchWindow) {

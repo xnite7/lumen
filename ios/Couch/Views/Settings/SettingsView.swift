@@ -13,7 +13,7 @@ struct SettingsView: View {
     @State private var error: String?
     @State private var simkl = Simkl.shared
     @State private var linking = false
-    @State private var showTouches = TouchDebug.on
+    @State private var showTouches = UserDefaults.standard.bool(forKey: "debug.touches")
     @State private var naming = false
     @State private var picItem: PhotosPickerItem?
     @State private var picBusy = false
