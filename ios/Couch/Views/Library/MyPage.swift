@@ -100,6 +100,28 @@ struct MyPage: View {
         }
     }
 
+    /// your saved clips (a view of its own: inline, Xcode 27 gives up type-checking the page)
+    private var clipsRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Your clips").font(.rowTitle)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 10) {
+                    ForEach(clipbook.clips) { (c: SavedClip) in
+                        clipCard(c)
+                    }
+                }
+            }
+            .scrollClipDisabled()
+        }
+    }
+
+    private func clipCard(_ c: SavedClip) -> some View {
+        Button { clipbook.play(c) } label: { ClipCard(clip: c) }
+            .buttonStyle(PressScale())
+            .foregroundStyle(.white)
+            .contextMenu { clipMenu(c) }
+    }
+
     /// (its own function: inline, Xcode 27 gives up type-checking the row)
     @ViewBuilder private func clipMenu(_ c: SavedClip) -> some View {
         if let l = c.link {
@@ -170,22 +192,7 @@ struct MyPage: View {
                     }
                 }
 
-                if !clipbook.clips.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Your clips").font(.rowTitle)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 10) {
-                                ForEach(clipbook.clips) { c in
-                                    Button { clipbook.play(c) } label: { ClipCard(clip: c) }
-                                        .buttonStyle(PressScale())
-                                        .foregroundStyle(.white)
-                                        .contextMenu { clipMenu(c) }
-                                }
-                            }
-                        }
-                        .scrollClipDisabled()
-                    }
-                }
+                if !clipbook.clips.isEmpty { clipsRow }
 
                 links
             }
