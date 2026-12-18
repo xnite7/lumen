@@ -139,8 +139,11 @@ private struct CardView: View {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .fill(Color(white: 0.14))
                 .overlay {
+                    // (it softens as it grows instead of fading to grey: the page opens on the same
+                    // soft poster under its art, so there's no dark beat in between)
                     Art(url: card.meta.posterURL, px: 300)
-                        .opacity(Double(max(0, 1 - g * 1.6)))
+                        .blur(radius: 24 * g)
+                        .overlay(Color.black.opacity(0.28 * Double(g)))
                         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 }
                 .frame(width: rect.width, height: rect.height)

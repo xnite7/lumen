@@ -346,6 +346,7 @@ struct RootView: View {
         .onChange(of: Account.shared.pro, initial: true) { _, _ in Library.shared.refreshWidgets() }
         .onChange(of: phase) { _, p in
             if p == .active {
+                if TouchDebug.on { TouchDebug.apply() }
                 if let u = CouchGo.take() { router.handle(u) }
                 Library.shared.refreshWidgets()
                 Task { await LibrarySync.shared.run() }

@@ -73,7 +73,8 @@ struct DetailView: View {
                 } else if failed {
                     ContentUnavailableView("couldn't load this title", systemImage: "wifi.slash").padding(.top, 40)
                 } else {
-                    CouchLoader().frame(maxWidth: .infinity).padding(.top, 40)
+                    // (only if it's slow: a quick load never flashes a spinner)
+                    CouchLoader().frame(maxWidth: .infinity).padding(.top, 40).appearsAfter(0.8)
                 }
             }
             .offset(y: -overPull)

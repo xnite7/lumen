@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var error: String?
     @State private var simkl = Simkl.shared
     @State private var linking = false
+    @State private var showTouches = TouchDebug.on
     @State private var naming = false
     @State private var picItem: PhotosPickerItem?
     @State private var picBusy = false
@@ -364,6 +365,15 @@ struct SettingsView: View {
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                 // widgets and the Lock Screen card read what the app saves in a shared folder
                 LabeledContent("Widgets", value: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Shared.group) != nil ? "connected" : "not connected")
+            }
+            Section {
+                Toggle(isOn: Binding(get: { showTouches }, set: { showTouches = $0; TouchDebug.on = $0 })) {
+                    Label("Show touches", systemImage: "hand.tap")
+                }
+            } header: {
+                Text("Debug")
+            } footer: {
+                Text("Draws every tap, hold and swipe on screen, so they show up in screen recordings.")
             }
         }
         .navigationTitle("Settings")
