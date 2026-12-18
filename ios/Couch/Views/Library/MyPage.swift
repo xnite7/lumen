@@ -100,6 +100,24 @@ struct MyPage: View {
         }
     }
 
+    /// what you watched last
+    @ViewBuilder private var recentRow: some View {
+        let lately: [WatchedTitle] = history.recent(14)
+        if !lately.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Recently Watched").font(.rowTitle)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(lately) { (w: WatchedTitle) in RecentCard(watched: w) }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollClipDisabled()
+            }
+        }
+    }
+
     /// your saved clips (a view of its own: inline, Xcode 27 gives up type-checking the page)
     private var clipsRow: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -133,9 +151,17 @@ struct MyPage: View {
         } label: { Label("Delete clip", systemImage: "trash") }
     }
 
+    /// roughly how long a watched title took (a film ~110 min, an episode ~45)
+    private static func minutes(_ w: WatchedTitle) -> Int {
+        if w.type == .movie { return w.minutes ?? 110 }
+        let eps: Int = max(1, w.episodes ?? 1)
+        let each: Int = w.minutes ?? 45
+        return eps * each
+    }
+
     var body: some View {
         let watched = history.year(year)
-        let mins = watched.reduce(0) { n, w in n + (w.type == .movie ? (w.minutes ?? 110) : max(1, w.episodes ?? 1) * (w.minutes ?? 45)) }
+        let mins: Int = watched.reduce(0) { (n: Int, w) -> Int in n + Self.minutes(w) }
         let seen: String = String(watched.count)
         let seenWord: String = "titles in " + String(year)
         let hours: String = "~" + String(Int((Double(mins) / 60).rounded()))
@@ -177,20 +203,7 @@ struct MyPage: View {
                 }
 
                 // what you watched last
-                let lately = history.recent(14)
-                if !lately.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Recently Watched").font(.rowTitle)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 8) {
-                                ForEach(lately) { w in RecentCard(watched: w) }
-                            }
-                            .scrollTargetLayout()
-                        }
-                        .scrollTargetBehavior(.viewAligned)
-                        .scrollClipDisabled()
-                    }
-                }
+                recentRow
 
                 if !clipbook.clips.isEmpty { clipsRow }
 
