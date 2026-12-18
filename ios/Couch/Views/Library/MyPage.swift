@@ -159,60 +159,66 @@ struct MyPage: View {
         return eps * each
     }
 
-    var body: some View {
-        let watched = history.year(year)
-        let mins: Int = watched.reduce(0) { (n: Int, w) -> Int in n + Self.minutes(w) }
+    /// the year so far
+    private var yearTiles: some View {
+        let watched: [WatchedTitle] = history.year(year)
+        let mins: Int = watched.reduce(0) { (n: Int, w: WatchedTitle) -> Int in n + Self.minutes(w) }
         let seen: String = String(watched.count)
         let seenWord: String = "titles in " + String(year)
         let hours: String = "~" + String(Int((Double(mins) / 60).rounded()))
         let listed: String = String(lib.myList.count)
         let pals: String = String(friends.friends.count)
         let palsWord: String = friends.friends.count == 1 ? "friend" : "friends"
+        return HStack(spacing: 10) {
+            tile(seen, seenWord, GameTint.gold)
+            tile(hours, "hours", GameTint.flame)
+            tile(listed, "on My List", GameTint.green)
+            // (friends themselves are on My couch: this takes you to them)
+            NavigationLink(value: Page.friends) { tile(pals, palsWord, GameTint.violet) }.buttonStyle(PressScale())
+        }
+    }
+
+    /// your banner (the one your page shows everyone), from the very top of the screen; pulled down, more of it shows
+    private func bannerView(_ banner: URL) -> some View {
+        GeometryReader { (g: GeometryProxy) in
+            let pull: CGFloat = max(0, g.frame(in: .scrollView).minY)
+            let fade = LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom)
+            Color(white: 0.1)
+                .frame(width: g.size.width, height: 190 + pull)
+                .overlay { Art(url: banner, px: 1400) }
+                .clipped()
+                .overlay(fade)
+                .offset(y: -pull)
+        }
+        .frame(height: 190)
+        .padding(.bottom, -64)
+        .transition(.opacity)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            // who you are
+            HStack(spacing: 14) {
+                face
+                who
+                Spacer(minLength: 0)
+            }
+            earned
+            yearTiles
+            recentRow
+            if !clipbook.clips.isEmpty { clipsRow }
+            links
+        }
+        .padding(Theme.pad)
+        .padding(.bottom, 20)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+    }
+
+    var body: some View {
         ScrollView {
-            // your banner (the one your page shows everyone), from the very top of the screen; pulled down, more of it shows
-            if let banner {
-                GeometryReader { g in
-                    let pull = max(0, g.frame(in: .scrollView).minY)
-                    Color(white: 0.1)
-                        .frame(width: g.size.width, height: 190 + pull)
-                        .overlay { Art(url: banner, px: 1400) }
-                        .clipped()
-                        .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom))
-                        .offset(y: -pull)
-                }
-                .frame(height: 190)
-                .padding(.bottom, -64)
-                .transition(.opacity)
-            }
-            VStack(alignment: .leading, spacing: 22) {
-                // who you are
-                HStack(spacing: 14) {
-                    face
-                    who
-                    Spacer(minLength: 0)
-                }
-                earned
-
-                // the year so far
-                HStack(spacing: 10) {
-                    tile(seen, seenWord, GameTint.gold)
-                    tile(hours, "hours", GameTint.flame)
-                    tile(listed, "on My List", GameTint.green)
-                    // (friends themselves are on My couch: this takes you to them)
-                    NavigationLink(value: Page.friends) { tile(pals, palsWord, GameTint.violet) }.buttonStyle(PressScale())
-                }
-
-                // what you watched last
-                recentRow
-
-                if !clipbook.clips.isEmpty { clipsRow }
-
-                links
-            }
-            .padding(Theme.pad)
-            .padding(.bottom, 20)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity)
+            if let banner { bannerView(banner) }
+            content
         }
         .background(Theme.bg)
         // (with a banner the page starts under the clock, like anyone's page)
