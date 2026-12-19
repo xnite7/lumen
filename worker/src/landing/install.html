@@ -308,8 +308,10 @@ ol,ul{padding:0;list-style:none}
 <div class="n"><i>1</i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></div>
 <div>
 <p class="where">on your phone or computer</p>
-<h2>send us your Apple ID email</h2>
-<p>we add you to the couch beta on TestFlight. Apple then emails you an invite. no cables, no computer needed.</p>
+<h2>join the couch beta</h2>
+<p>tap the button on your iPhone or iPad. it opens Apple’s TestFlight page for couch. no cables, no computer needed.</p>
+<p><a class="btn pri lg" id="ios-join" href="https://testflight.apple.com/join/K8sYVvTx" target="_blank" rel="noopener">join the beta on TestFlight</a></p>
+<p class="where" style="margin-top:18px">or get an email invite instead</p>
 <form class="ask" id="ios-ask" novalidate>
 <input type="email" id="ios-email" name="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" aria-label="your Apple ID email" required>
 <button class="btn pri" type="submit" id="ios-send">send</button>
@@ -541,6 +543,12 @@ ol,ul{padding:0;list-style:none}
   }));
 
   /* -- iPhone: send the Apple ID email (we add you to TestFlight) -- */
+  /* the TestFlight link: step 1 counts as done once it's been opened */
+  const join = d.getElementById('ios-join');
+  if (join) join.addEventListener('click', () => {
+    const b = d.querySelector('[data-toggle="i1"]');
+    if (b) { b.hidden = false; if (!done.i1) setTimeout(() => b.click(), 400); }
+  });
   const ask = d.getElementById('ios-ask');
   if (ask) {
     const box = d.getElementById('ios-email'), msg = d.getElementById('ios-msg'), go = d.getElementById('ios-send');
