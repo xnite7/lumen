@@ -89,12 +89,15 @@ struct DetailView: View {
             guard let card, !card.leaving, pulling else { return }
             card.drag = CGSize(width: 0, height: over)
         }
-        .onScrollPhaseChange { old, new in
+        .onScrollPhaseChange { old, new, context in
             guard let card else { return }
             if new == .interacting { pulling = true }
             if old == .interacting, new != .interacting {
                 pulling = false
-                if card.drag.height > 70 { card.close() }
+                // a slow pull past about 40pt closes it, and so does a quick flick down from the top
+                // (the overscroll is rubber-banded, so a flick only shows a few points of it)
+                let flick = (context.velocity?.dy ?? 0) < -250 && card.drag.height > 6
+                if card.drag.height > 40 || flick { card.close() }
                 else if card.drag != .zero { withAnimation(.spring(duration: 0.35, bounce: 0.2)) { card.drag = .zero } }
             }
         }
