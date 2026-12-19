@@ -37,3 +37,7 @@ class_name = "Crew"
 tag = "v1"
 new_sqlite_classes = ["Crew"]
 # bot token picked up 2026-11-07
+
+# hourly: the newest TestFlight build goes out to the testers' group
+[triggers]
+crons = ["23 * * * *"]

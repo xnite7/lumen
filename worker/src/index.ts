@@ -18,7 +18,7 @@
 //   GET    /v1/presence     -> { members: [...] }
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
-import { inviteToTestFlight, testflightReady } from "./testflight";
+import { inviteToTestFlight, shareNewestBuild, testflightReady } from "./testflight";
 import { person } from "./person";
 const LIVE_CARD = false;
 import { WATCH_PAGE } from "./watch";
@@ -529,6 +529,10 @@ async function serverInvite(env: Env): Promise<Response> {
 }
 
 export default {
+  // hourly: the newest TestFlight build goes out to the testers' group
+  async scheduled(_ev: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    if (testflightReady(env)) ctx.waitUntil(shareNewestBuild(env));
+  },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     // the couch mark: the favicon and every logo on the site. /logo.png is the old name

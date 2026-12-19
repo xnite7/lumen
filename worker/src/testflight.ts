@@ -104,3 +104,12 @@ export async function inviteToTestFlight(env: E, email: string): Promise<boolean
     return false;
   }
 }
+
+/** Every hour: the newest processed build goes out to the testers' group (and to Beta App Review),
+ *  so people on TestFlight get each new build without anyone adding it by hand. */
+export async function shareNewestBuild(env: E): Promise<void> {
+  try {
+    const w = await where(env);
+    if (w) await newestBuild(env, w);
+  } catch {}
+}
