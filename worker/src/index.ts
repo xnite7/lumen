@@ -18,6 +18,7 @@
 //   GET    /v1/presence     -> { members: [...] }
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
+import { inviteToTestFlight, testflightReady } from "./testflight";
 import { person } from "./person";
 const LIVE_CARD = false;
 import { WATCH_PAGE } from "./watch";
@@ -44,6 +45,10 @@ export interface Env {
   APPLE_SIWA_P8?: string;
   /** a key with Apple Push Notifications on: keeps the "playing on your PC" Live Activity current */
   APNS_KEY_ID?: string;
+  /** App Store Connect API key (the one the iOS build uploads with): install-page emails go straight to TestFlight */
+  ASC_KEY_ID?: string;
+  ASC_ISSUER_ID?: string;
+  ASC_KEY_P8?: string;
   APNS_KEY_P8?: string;
   /** TMDB: Home's rows (trending, Top 10 where you are, streaming services) */
   TMDB_KEY?: string;
@@ -2440,6 +2445,19 @@ export class Crew {
       const had = await this.storage.get<{ at: number; n: number; invited?: number }>(k);
       if (!had && (await this.storage.list({ prefix: "iosreq:", limit: 2000 })).size >= 2000) return json({ error: "the list is full for now" }, 503);
       await this.storage.put(k, { at: had?.at ?? Date.now(), n: (had?.n ?? 0) + 1, invited: had?.invited });
+      // straight into couch's TestFlight group (Apple emails the invite); then anyone still waiting from before
+      if (testflightReady(this.env)) {
+        const go = async (addr: string) => {
+          if (!(await inviteToTestFlight(this.env, addr))) return false;
+          const v = await this.storage.get<{ at: number; n: number; invited?: number }>(`iosreq:${addr}`);
+          if (v) await this.storage.put(`iosreq:${addr}`, { ...v, invited: Date.now() });
+          return true;
+        };
+        if (await go(email)) {
+          const waiting = [...(await this.storage.list<{ invited?: number }>({ prefix: "iosreq:", limit: 2000 }))].filter(([kk, v]) => !v.invited && kk !== k).slice(0, 10);
+          for (const [kk] of waiting) await go(kk.slice(7));
+        }
+      }
       return json({ ok: true });
     }
     if (url.pathname === "/internal/list") {
