@@ -16,6 +16,8 @@ struct DetailView: View {
     @State private var sharing = false
     @State private var pulling = false
     @State private var overPull: CGFloat = 0
+    /// the furthest past the top this pull went (a quick flick has bounced back by the time the finger lifts)
+    @State private var peakPull: CGFloat = 0
     @State private var held = false   // a long press on Play opened the list: the lift-off isn't a tap
     @State private var trailer: String?
     @State private var moreText = false
@@ -87,17 +89,20 @@ struct DetailView: View {
             // (the page itself stays put at the top; it's the card that moves, under the finger)
             if card != nil { overPull = over }
             guard let card, !card.leaving, pulling else { return }
+            peakPull = max(peakPull, over)
             card.drag = CGSize(width: 0, height: over)
         }
         .onScrollPhaseChange { old, new, context in
             guard let card else { return }
-            if new == .interacting { pulling = true }
+            if new == .interacting { pulling = true; peakPull = 0 }
             if old == .interacting, new != .interacting {
                 pulling = false
                 // a slow pull past about 40pt closes it, and so does a quick flick down from the top
                 // (the overscroll is rubber-banded, so a flick only shows a few points of it)
-                let flick = (context.velocity?.dy ?? 0) < -250 && card.drag.height > 6
-                if card.drag.height > 40 || flick { card.close() }
+                // (the velocity's sign isn't to be trusted here: it's a flick if it was fast and went past the top at all)
+                let fast = abs(context.velocity?.dy ?? 0) > 200
+                let flick = fast && peakPull > 4
+                if card.drag.height > 40 || peakPull > 24 || flick { card.close() }
                 else if card.drag != .zero { withAnimation(.spring(duration: 0.35, bounce: 0.2)) { card.drag = .zero } }
             }
         }
