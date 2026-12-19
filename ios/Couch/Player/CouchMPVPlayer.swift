@@ -229,8 +229,6 @@ final class CouchMPVPlayer: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         rotate(to: .landscape)
-        // (over the controls, so the couch buttons can always be reached)
-        view.bringSubviewToFront(couchStack)
     }
 
     override func viewDidLayoutSubviews() {
@@ -706,10 +704,11 @@ final class CouchMPVPlayer: UIViewController {
         talk.addTarget(self, action: #selector(talkUp(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         couchStack.addArrangedSubview(couch)
         couchStack.addArrangedSubview(talk)
-        view.addSubview(couchStack)
+        // (with the other controls: they come and go together, under the brightness button)
+        chrome.addSubview(couchStack)
         NSLayoutConstraint.activate([
-            couchStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
-            couchStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            couchStack.centerXAnchor.constraint(equalTo: brightnessBox.centerXAnchor),
+            couchStack.topAnchor.constraint(equalTo: brightnessBox.bottomAnchor, constant: 12),
         ])
     }
     @objc private func couchTapped() {
@@ -1435,6 +1434,31 @@ final class CouchMPVPlayer: UIViewController {
     @objc private func brightnessChanged() {
         UIScreen.main.brightness = CGFloat(brightness.value)
         scheduleHide()
+        collapseBrightnessLater()
+    }
+
+    // brightness: a sun button that opens into the slider, and closes again on its own
+    private lazy var brightnessHeight = brightnessBox.heightAnchor.constraint(equalToConstant: 46)
+    private var brightnessOpen = false
+    private var brightnessTimer: Timer?
+    @objc private func brightnessTapped() { setBrightness(open: !brightnessOpen) }
+    private func setBrightness(open: Bool) {
+        guard open != brightnessOpen else { if open { collapseBrightnessLater() }; return }
+        brightnessOpen = open
+        if open { brightness.value = Float(UIScreen.main.brightness); haptic(.light) }
+        brightness.isUserInteractionEnabled = open
+        brightnessHeight.constant = open ? 170 : 46
+        UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0) {
+            self.brightness.alpha = open ? 1 : 0
+            self.view.layoutIfNeeded()
+        }
+        if open { collapseBrightnessLater(); scheduleHide() } else { brightnessTimer?.invalidate() }
+    }
+    private func collapseBrightnessLater() {
+        brightnessTimer?.invalidate()
+        brightnessTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setBrightness(open: false) }
+        }
     }
 
     @objc private func nextTapped() {
@@ -1757,6 +1781,14 @@ final class CouchMPVPlayer: UIViewController {
         brightness.translatesAutoresizingMaskIntoConstraints = false
         brightness.addTarget(self, action: #selector(brightnessChanged), for: .valueChanged)
         brightnessBox.addSubview(brightness)
+        brightness.alpha = 0
+        brightness.isUserInteractionEnabled = false
+        brightnessBox.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        brightnessBox.layer.cornerRadius = 23
+        brightnessBox.clipsToBounds = true
+        brightnessBox.accessibilityLabel = "Brightness"
+        brightnessBox.isAccessibilityElement = false
+        brightnessBox.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(brightnessTapped)))
 
         // centre: back 10 · play/pause · forward 10 (plain glyphs, no discs)
         iconButton(backButton, "gobackward.\(skipBy)", point: 38, action: #selector(skipBack))
@@ -1863,14 +1895,15 @@ final class CouchMPVPlayer: UIViewController {
             topBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
             topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
 
-            brightnessBox.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 18),
-            brightnessBox.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -14),
-            brightnessBox.widthAnchor.constraint(equalToConstant: 40),
-            brightnessBox.heightAnchor.constraint(equalToConstant: 138),
-            sun.centerXAnchor.constraint(equalTo: brightnessBox.centerXAnchor), sun.topAnchor.constraint(equalTo: brightnessBox.topAnchor),
+            // (a round sun button; tapped, it grows down into the slider)
+            brightnessBox.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
+            brightnessBox.topAnchor.constraint(equalTo: view.centerYAnchor, constant: -84),
+            brightnessBox.widthAnchor.constraint(equalToConstant: 46),
+            brightnessHeight,
+            sun.centerXAnchor.constraint(equalTo: brightnessBox.centerXAnchor), sun.centerYAnchor.constraint(equalTo: brightnessBox.topAnchor, constant: 23),
             brightness.centerXAnchor.constraint(equalTo: brightnessBox.centerXAnchor),
-            brightness.centerYAnchor.constraint(equalTo: brightnessBox.centerYAnchor, constant: 18),
-            brightness.widthAnchor.constraint(equalToConstant: 96),
+            brightness.centerYAnchor.constraint(equalTo: brightnessBox.topAnchor, constant: 46 + 56),
+            brightness.widthAnchor.constraint(equalToConstant: 100),
 
             centre.centerXAnchor.constraint(equalTo: view.centerXAnchor), centre.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
@@ -1943,6 +1976,7 @@ final class CouchMPVPlayer: UIViewController {
     private func hideChrome() {
         guard errorLabel.isHidden, !scrubbing, !episodesOpen else { return }
         chromeVisible = false
+        setBrightness(open: false)
         set("sub-pos", "100")
         UIView.animate(withDuration: 0.35) { self.chrome.alpha = 0 }
         setNeedsStatusBarAppearanceUpdate()
