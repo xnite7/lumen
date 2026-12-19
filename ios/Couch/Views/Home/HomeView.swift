@@ -701,10 +701,13 @@ struct Billboard: View {
         // (never taller than most of the window: iPhone Duo's inner display, or an iPad, held sideways)
         let h: CGFloat = min(size == .regular ? 600 : 522, max(380, Screen.bounds.height * 0.8))
         ZStack(alignment: .bottom) {
-            // the artwork fills the space without widening the page
+            // the artwork fills the space without widening the page; a tap anywhere on it opens the title,
+            // and the card grows out of (and closes back into) the whole billboard
+            TitleLink(meta) {
             Color.clear
                 .frame(maxWidth: .infinity)
                 .frame(height: h)
+                .contentShape(Rectangle())
                 .overlay(alignment: .bottom) {
                     ClipBackdrop(meta: meta, active: active)
                         .frame(height: h + pull)
@@ -716,14 +719,16 @@ struct Billboard: View {
                         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.09), .init(color: .black.opacity(0.9), location: 0.18), .init(color: .black, location: 0.26)],
                                              startPoint: .top, endPoint: .bottom))
                 }
+            }
+            .buttonStyle(.plain)
             ClipSoundButton()
                 .padding(.trailing, 14).padding(.bottom, 190)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             VStack(spacing: 12) {
                 VStack(spacing: 6) {
-                    TitleLink(meta) {
-                        TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
-                    }
+                    // (taps go through to the artwork's link)
+                    TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
+                        .allowsHitTesting(false)
                     // Movie or Series (bold), its mood, then what kind
                     (Text(meta.type == .movie ? "Movie" : "Series").fontWeight(.bold).foregroundStyle(.white)
                      + Text((([mood].compactMap { $0 }) + (meta.genres ?? []).prefix(2)).map { "  ·  " + $0 }.joined()).foregroundStyle(.white.opacity(0.82)))
@@ -731,6 +736,7 @@ struct Billboard: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .padding(.horizontal, Theme.pad)
+                        .allowsHitTesting(false)
                 }
                 .task(id: meta.id) {
                     mood = nil
