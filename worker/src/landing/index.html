@@ -114,7 +114,7 @@ ol,ul{padding:0;list-style:none}
 .hlede{margin-top:26px;max-width:29.5em;font-size:clamp(17px,1.4vw,19.5px);line-height:1.5;color:rgba(244,234,240,.72)}
 .ctas{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:32px}
 .ios .cta-ios{order:-1}
-.ios .cta-mac{display:none}
+.ios .cta-mac,.ios .cta-win{display:none}
 .mac .cta-mac{order:-1}
 .fine{margin-top:20px;font-size:13px;font-weight:600;color:var(--i2)}
 .guide{margin-top:12px}
@@ -834,6 +834,9 @@ ol,ul{padding:0;list-style:none}
     const a = $('.cta-win'), b = $('.cta-ios');
     if (a && b) { a.classList.replace('pri', 'onart'); b.classList.replace('onart', 'pri'); }
     $$('[data-dl]').forEach((el) => el.setAttribute('href', '/install'));
+    /* no Windows setup file on a phone: every .exe link goes to the iPhone guide instead */
+    $$('a[href$=".exe"], a[href$=".dmg"]').forEach((el) => el.setAttribute('href', '/install#ios'));
+    $$('[data-exe]').forEach((el) => { el.lastChild.textContent = 'open the iPhone guide'; });
   }
   /* on a Mac the dmg is the main button, and the other download links follow it */
   const mac = !ios && /Macintosh|Mac OS X/.test(ua);
