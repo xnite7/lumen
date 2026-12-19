@@ -2679,6 +2679,17 @@ export class Crew {
       const all = await this.storage.list<{ at: number; n: number; invited?: number }>({ prefix: "iosreq:", limit: 2000 });
       return json({ requests: [...all].map(([k, v]) => ({ email: k.slice(7), at: v.at, n: v.n, invited: v.invited ?? null })).sort((a, b) => a.at - b.at) });
     }
+    // the server's owner: send everyone still waiting to TestFlight now (50 at a time)
+    if (req.method === "POST" && url.pathname === "/v1/me/ios-invite-all") {
+      if (!(await this.isOwner(who.id))) return json({ error: "only the server's owner" }, 403);
+      if (!testflightReady(this.env)) return json({ error: "the App Store Connect key isn't on the server" }, 503);
+      const all = await this.storage.list<{ at: number; n: number; invited?: number }>({ prefix: "iosreq:", limit: 2000 });
+      let sent = 0, failed = 0;
+      for (const [k, v] of [...all].filter(([, v]) => !v.invited).slice(0, 50)) {
+        if (await inviteToTestFlight(this.env, k.slice(7))) { await this.storage.put(k, { ...v, invited: Date.now() }); sent++; } else failed++;
+      }
+      return json({ sent, failed });
+    }
     // the server's owner: put the "add to couch" button in a channel (the bot posts it), and make that the sources channel
     if (req.method === "POST" && url.pathname === "/v1/me/sources-post") {
       if (!(await this.isOwner(who.id))) return json({ error: "only the server's owner" }, 403);

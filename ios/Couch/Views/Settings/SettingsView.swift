@@ -480,6 +480,7 @@ struct SourcesView: View {
                         }
                     }
                     .disabled(posting || postChannel.isEmpty || postLink.isEmpty)
+                    NavigationLink { TestFlightRequests() } label: { Label("iPhone requests", systemImage: "envelope") }
                 } header: {
                     Text("Owner")
                 } footer: {
@@ -550,4 +551,67 @@ enum AppIcons {
         ("Chrome", "IconChrome", "IconPreviewChrome"),
         ("Popcorn", "IconPopcorn", "IconPreviewPopcorn"),
     ]
+}
+
+/// The server's owner: who asked for the iPhone app on the install page, oldest first.
+struct TestFlightRequests: View {
+    struct Req: Identifiable { let email: String; let at: Date; let invited: Date?; var id: String { email } }
+    @State private var list: [Req] = []
+    @State private var loading = true
+    @State private var inviting = false
+
+    var body: some View {
+        List {
+            if loading { ProgressView().frame(maxWidth: .infinity) }
+            else if list.isEmpty { Text("Nobody has asked yet.").foregroundStyle(Theme.dim) }
+            Section {
+                ForEach(list) { r in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(r.email).textSelection(.enabled)
+                            Text(r.at, style: .date).font(.caption).foregroundStyle(Theme.dim)
+                        }
+                        Spacer()
+                        Text(r.invited == nil ? "waiting" : "invited")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(r.invited == nil ? GameTint.gold : GameTint.green)
+                    }
+                    .contextMenu { Button { UIPasteboard.general.string = r.email } label: { Label("Copy", systemImage: "doc.on.doc") } }
+                }
+            } footer: {
+                if !list.isEmpty { Text("\(list.filter { $0.invited == nil }.count) waiting · \(list.count) in all") }
+            }
+        }
+        .navigationTitle("iPhone requests")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { UIPasteboard.general.string = list.map(\.email).joined(separator: ", "); HUD.show("checkmark.circle.fill", "Copied \(list.count) emails") } label: { Image(systemName: "doc.on.doc") }
+                    .disabled(list.isEmpty)
+                Button(inviting ? "Inviting…" : "Invite all") {
+                    inviting = true
+                    Task {
+                        let r = await SourcesView.api("POST", "/v1/me/ios-invite-all")
+                        inviting = false
+                        if let e = r["error"] as? String { HUD.show("exclamationmark.triangle.fill", e) }
+                        else { HUD.show("checkmark.circle.fill", "Sent \((r["sent"] as? Int) ?? 0) to TestFlight"); await load() }
+                    }
+                }
+                .disabled(inviting || !list.contains { $0.invited == nil })
+            }
+        }
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    func load() async {
+        let r = await SourcesView.api("GET", "/v1/me/ios-requests")
+        let rows = (r["requests"] as? [[String: Any]]) ?? []
+        list = rows.compactMap { d in
+            guard let e = d["email"] as? String else { return nil }
+            let at = Date(timeIntervalSince1970: ((d["at"] as? Double) ?? 0) / 1000)
+            let inv = (d["invited"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
+            return Req(email: e, at: at, invited: inv)
+        }
+        loading = false
+    }
 }
