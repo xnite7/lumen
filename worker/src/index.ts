@@ -2881,7 +2881,7 @@ a.b{display:block;background:#fff;color:#000;font-weight:600;text-decoration:non
 <script>
 var h=location.hash.slice(1);try{if(/^https?%3A/i.test(h))h=decodeURIComponent(h)}catch(e){}
 var w=document.getElementById("w"),go=document.getElementById("go");
-if(/^https?:\/\//i.test(h)){try{w.textContent="A source from "+new URL(h).host+"."}catch(e){}
+if(h.indexOf("https://")===0||h.indexOf("http://")===0){try{w.textContent="A source from "+new URL(h).host+"."}catch(e){}
 var deep="couch://source?url="+encodeURIComponent(h);go.href=deep;
 /* (Safari sometimes ignores a tap on an app link: open it from script too, on the tap and once on arrival) */
 go.addEventListener("click",function(e){e.preventDefault();location.href=deep});
