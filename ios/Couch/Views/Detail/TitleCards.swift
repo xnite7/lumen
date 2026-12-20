@@ -12,6 +12,10 @@
 // and a title opened from a card is another card on top.
 
 import SwiftUI
+import CoreImage
+
+/// One Core Image context for the app's blurs (making one is slow).
+enum Blur { nonisolated(unsafe) static let context = CIContext(options: [.cacheIntermediates: false]) }
 
 /// One open title page.
 @MainActor @Observable
@@ -31,6 +35,8 @@ final class TitleCard: Identifiable {
     var leaving = false
     /// the page is scrolled to its very top (so a pull down lifts the card)
     var atTop = true
+    /// the screen behind it, as it was when it opened, with a true gaussian blur (made off the main thread)
+    var behind: UIImage?
 
     init(meta: MetaPreview, from: CGRect?) { self.meta = meta; self.from = from }
 
@@ -45,12 +51,12 @@ final class TitleCard: Identifiable {
             leaving = true
             // one smooth (sine) motion: the whole page shrinks, unsquashed, back into the poster,
             // the poster coming up through it as it lands, so the real one takes over without a jump
-            withAnimation(TitleCard.ease(0.46)) {
+            withAnimation(TitleCard.ease(0.36)) {
                 grown = 0
                 drag = .zero
             }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(470))
+                try? await Task.sleep(for: .milliseconds(370))
                 Router.shared.titles.removeAll { $0 === self }
             }
         } else {
@@ -68,8 +74,30 @@ final class TitleCard: Identifiable {
     /// faded right out (only when it has no poster to go back to)
     var gone = false
 
-    /// sine in and out
-    static func ease(_ d: Double) -> Animation { .timingCurve(0.37, 0, 0.63, 1, duration: d) }
+    /// a quick start and a long, soft landing (the ease out is longer than the ease in)
+    static func ease(_ d: Double) -> Animation { .timingCurve(0.42, 0, 0.12, 1, duration: d) }
+
+    /// The screen as it is now, small (the blur hides it), blurred for real: a gaussian, edges clamped so it doesn't go dark at the sides.
+    static func snapshotBehind(into card: TitleCard) {
+        guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        let f = UIGraphicsImageRendererFormat()
+        f.scale = 0.5
+        let shot = UIGraphicsImageRenderer(bounds: win.bounds, format: f).image { _ in
+            win.drawHierarchy(in: win.bounds, afterScreenUpdates: false)
+        }
+        guard let cg = shot.cgImage else { return }
+        Task { @MainActor in
+            let ui = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let ci = CIImage(cgImage: cg)
+                let out = ci.clampedToExtent().applyingGaussianBlur(sigma: 11).cropped(to: ci.extent)
+                guard let img = Blur.context.createCGImage(out, from: ci.extent) else { return nil }
+                return UIImage(cgImage: img, scale: 0.5, orientation: .up)
+            }.value
+            guard let ui else { return }
+            withAnimation(.easeOut(duration: 0.15)) { card.behind = ui }
+        }
+    }
+    }
 
 }
 
@@ -105,7 +133,14 @@ struct TitleCardsLayer: View {
             ZStack {
                 if let top = router.titles.last {
                     // the screen behind: out of focus and darker, coming back as the card is pulled away
-                    ClearBlur(radius: 24)
+                    ZStack {
+                        Color.black
+                        if let img = top.behind {
+                            Image(uiImage: img).resizable().scaledToFill()
+                        } else {
+                            ClearBlur(radius: 24)
+                        }
+                    }
                         .overlay(Color.black.opacity(0.35))
                         .opacity(Double(top.gone ? 0 : top.grown * (1 - top.lift * 0.85)))
                         .ignoresSafeArea()
@@ -149,8 +184,9 @@ private struct CardView: View {
         // (corners in the page's own points, so they come out as the poster's once it's scaled down)
         let corner = (Theme.posterRadius / small) * (1 - g) + (card.lift > 0.001 || card.leaving ? 44 : 0) * g
         // opening: the poster softens into a dark card, then the page fades up; closing: the page shows until late, then the poster comes up through it
-        let posterUp = card.leaving ? 1 - step(0.08, 0.5, g) : 1 - step(0.1, 0.7, g)
-        let pageUp = card.leaving ? step(0.12, 0.55, g) : step(0.5, 0.95, g)
+        let posterUp = card.leaving ? 1 - step(0.02, 0.4, g) : 1 - step(0.15, 0.6, g)
+        let pageUp = card.leaving ? step(0.12, 0.55, g) : step(0.42, 0.9, g)
+        let soft = min(1, g * 3.5)
         let dragScale = 1 - min(0.22, card.lift * 0.32)
 
         ZStack(alignment: .top) {
@@ -162,12 +198,14 @@ private struct CardView: View {
             }
             .environment(card)
             .frame(width: full.width, height: full.height)
+            // (the page lays itself out once at full size and is only scaled: nothing inside shifts as it lands)
+            .geometryGroup()
             .opacity(Double(pageUp))
             // the poster: sharp at its own size, softening as it grows
             Art(url: card.meta.posterURL, px: 400)
                 .frame(width: full.width, height: windowH)
-                .blur(radius: 26 * g)
-                .overlay(Color.black.opacity(0.35 * Double(g)))
+                .blur(radius: 30 * soft)
+                .overlay(Color.black.opacity(0.4 * Double(soft)))
                 .opacity(Double(posterUp))
                 .allowsHitTesting(false)
         }
@@ -191,10 +229,12 @@ private struct CardView: View {
                 card.grown = 1; card.shown = true
                 return
             }
-            withAnimation(TitleCard.ease(0.52)) { card.grown = 1 }
+            withAnimation(TitleCard.ease(0.42)) { card.grown = 1 }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(520))
-                card.shown = true
+                try? await Task.sleep(for: .milliseconds(440))
+                var t = Transaction(animation: nil)
+                t.disablesAnimations = true
+                withTransaction(t) { card.shown = true }
             }
         }
     }

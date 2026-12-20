@@ -198,7 +198,6 @@ struct DetailView: View {
             }
             .padding(.bottom, 12)
         }
-        .overlay(alignment: .bottomTrailing) { ClipSoundButton().padding(.trailing, 14).padding(.bottom, 70) }
     }
 
     // MARK: body

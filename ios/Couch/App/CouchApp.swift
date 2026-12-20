@@ -220,7 +220,9 @@ final class Router {
         // (the keyboard goes: a title opened from search shouldn't open with it still up over the page)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         titleOpened()
-        titles.append(TitleCard(meta: m, from: from))
+        let card = TitleCard(meta: m, from: from)
+        TitleCard.snapshotBehind(into: card)
+        titles.append(card)
     }
     func open(_ m: MetaPreview) { present(m) }
 
