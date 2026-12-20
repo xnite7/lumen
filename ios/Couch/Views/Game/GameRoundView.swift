@@ -47,6 +47,11 @@ struct GameRoundView: View {
             guard bad, result == nil, let r = round else { return }
             Task { await skip(r) }
         }
+        // a scene too short to play the game with (Show more would show nothing new): swapped the same way
+        .onChange(of: snippet.length) { _, len in
+            guard len > 0, len < 8, result == nil, let r = round else { return }
+            Task { await skip(r) }
+        }
         .sensoryFeedback(.impact, trigger: stage)
         .sensoryFeedback(trigger: haptic) { _, _ in result?.correct == true ? .success : .error }
         .alert("Games", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {

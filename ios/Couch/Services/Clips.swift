@@ -46,10 +46,12 @@ actor Clips {
         if known[m.id] == true { return link() }
         var r = URLRequest(url: URL(string: "\(crewURL)/v1/clip/\(m.id)\(q.string ?? "")")!)
         r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
-        struct A: Decodable { let clip: Bool? }
+        struct A: Decodable { let clip: Bool?; let out: Bool? }
+        // (only a plain "no clip" from the server is remembered: a hiccup or a busy day is asked again next time)
         guard let (d, res) = try? await Net.session.data(for: r), (res as? HTTPURLResponse)?.statusCode == 200,
-              (try? JSONDecoder().decode(A.self, from: d))?.clip == true else {
-            known[m.id] = false
+              let a = try? JSONDecoder().decode(A.self, from: d) else { return nil }
+        guard a.clip == true else {
+            if a.out != true { known[m.id] = false }
             return nil
         }
         known[m.id] = true

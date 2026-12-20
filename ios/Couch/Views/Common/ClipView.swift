@@ -64,11 +64,13 @@ struct ClipBackdrop: View {
     /// plays only while it's the page in front, and never under the player
     private var on: Bool { active && shown && front && sound.owner == me && !playback.isOpen }
     /// where it was put: which tab, how deep (it's in front only while that's where you are)
-    @State private var home: (tab: AppTab, level: Int, search: Bool)?
+    /// (and how many title cards were open over it: a card opened on top means it's no longer in front)
+    @State private var home: (tab: AppTab, level: Int, search: Bool, cards: Int)?
+    private static var cards: Int { Router.shared.titles.filter { !$0.leaving }.count }
     private var front: Bool {
         guard let home else { return true }
         let r = Router.shared
-        return r.searching == home.search && r.level == home.level && (home.search || r.tab == home.tab)
+        return Self.cards == home.cards && r.searching == home.search && r.level == home.level && (home.search || r.tab == home.tab)
     }
 
     var body: some View {
@@ -83,7 +85,7 @@ struct ClipBackdrop: View {
         // (one scene plays at a time: the one that's in view takes the floor, and gives it up when it leaves)
         .onAppear {
             let r = Router.shared
-            if home == nil { home = (r.tab, r.level, r.searching) }
+            if home == nil { home = (r.tab, r.level, r.searching, Self.cards) }
             shown = true
             if active, front { sound.owner = me }
         }
@@ -109,11 +111,12 @@ struct ClipBackdrop: View {
         .task(id: meta.id) {
             playing = false
             url = nil
-            // a beat on the artwork first, like Apple TV
-            try? await Task.sleep(for: .seconds(1.2))
             // Settings → Accessibility → Motion → Auto-Play Video Previews off: artwork only
             guard UIAccessibility.isVideoAutoplayEnabled else { return }
-            url = await Clips.shared.url(for: meta)
+            // (asking for the clip runs during the beat on the artwork, not after it)
+            async let ask = Clips.shared.url(for: meta)
+            try? await Task.sleep(for: .seconds(0.5))
+            url = await ask
             if subs, url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true { lines = await Clips.shared.subs(for: meta) }
         }
     }
@@ -230,7 +233,7 @@ struct LoopingVideo: UIViewRepresentable {
             let item = AVPlayerItem(url: u)
             // (start as soon as there's anything to show, and fill a few seconds ahead even while it waits off screen,
             // so a swipe to it starts at once)
-            item.preferredForwardBufferDuration = 6
+            item.preferredForwardBufferDuration = 2
             player.automaticallyWaitsToMinimizeStalling = false
             looper = AVPlayerLooper(player: player, templateItem: item)
             player.play()

@@ -532,6 +532,7 @@ export default {
   // hourly: the newest TestFlight build goes out to the testers' group
   async scheduled(_ev: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     if (testflightReady(env)) ctx.waitUntil(shareNewestBuild(env));
+    ctx.waitUntil(warmGameClips(env, ctx).catch(() => {}));
   },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
@@ -943,6 +944,64 @@ async function bucketRange(env: Env, key: string, req: Request): Promise<Respons
 }
 
 const CLIP_MAX = 60 << 20;
+
+/** A kept clip straight from Cloudflare's cache, just the bytes asked for (it answers ranges itself). */
+async function cachedRange(fileKey: string, req: Request): Promise<Response | null> {
+  const range = req.headers.get("range");
+  const hit = await caches.default.match(new Request(fileKey, range ? { headers: { range } } : undefined));
+  if (!hit) return null;
+  const h = new Headers(hit.headers);
+  h.set("accept-ranges", "bytes");
+  h.set("x-clip-via", "cache");
+  return new Response(hit.body, { status: hit.status, headers: h });
+}
+
+/** An MP4's length in seconds, from its movie header (null if it can't be read). */
+function mp4Seconds(buf: ArrayBuffer): number | null {
+  const v = new DataView(buf);
+  const find = (from: number, to: number, type: string): number => {
+    let i = from;
+    while (i + 8 <= to) {
+      let size = v.getUint32(i);
+      const t = String.fromCharCode(v.getUint8(i + 4), v.getUint8(i + 5), v.getUint8(i + 6), v.getUint8(i + 7));
+      if (size === 1 && i + 16 <= to) size = Number(v.getBigUint64(i + 8));
+      if (size < 8) return -1;
+      if (t === type) return i;
+      i += size;
+    }
+    return -1;
+  };
+  try {
+    const moov = find(0, buf.byteLength, "moov");
+    if (moov < 0) return null;
+    const mvhd = find(moov + 8, moov + v.getUint32(moov), "mvhd");
+    if (mvhd < 0) return null;
+    const ver = v.getUint8(mvhd + 8);
+    const scale = ver === 1 ? v.getUint32(mvhd + 28) : v.getUint32(mvhd + 20);
+    const dur = ver === 1 ? Number(v.getBigUint64(mvhd + 32)) : v.getUint32(mvhd + 24);
+    return scale ? dur / scale : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every hour: today's five and tomorrow's (each with the other scenes a round may use) fetched
+ *  into the bucket ahead, so nobody waits on ClipCafe when they play. Already kept = nothing to do. */
+async function warmGameClips(env: Env, ctx: ExecutionContext) {
+  if (!env.CLIPS || env.CLIPS_PAUSED) return;
+  const stub = env.CREW.get(env.CREW.idFromName("midnite"));
+  const r = await stub.fetch(new Request("https://couch.internal/internal/game-upcoming"));
+  if (!r.ok) return;
+  const { ids } = (await r.json()) as { ids: string[] };
+  for (const id of ids.slice(0, 10)) {
+    for (const v of [0, 1, 2]) {
+      const name = v ? `${id}~${v}.mp4` : `${id}.mp4`;
+      if (await env.CLIPS.head(name)) continue;
+      const res = await clipStream(env, id, new Request(`https://couch.internal/clip/${id}`, { headers: { range: "bytes=0-1" } }), ctx, null, null, v).catch(() => null);
+      await res?.body?.cancel().catch(() => {});
+    }
+  }
+}
 /// a title's most-watched scene has at least this many views, or it gets no preview
 const CLIP_MIN_VIEWS = 250;
 
@@ -957,8 +1016,8 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   // a title that turned out to have no fitting scene plays nothing, even if a file was kept
   if (CLIP_NOT.has(imdb)) return new Response("no clip", { status: 404 });
   // our own copy first (no asking ClipCafe at all): Cloudflare's cache, then the bucket (kept for good)
-  const cached = await cache.match(new Request(fileKey));
-  if (cached) return ranged(await cached.arrayBuffer(), req, { "x-clip-via": "cache" });
+  const cached = await cachedRange(fileKey, req);
+  if (cached) return cached;
   if (env.CLIPS) {
     // a range straight from the bucket (the player asks for the start first: it plays before the rest arrives)
     const part = await bucketRange(env, `${imdb}.mp4`, req);
@@ -1028,8 +1087,8 @@ async function clipStreamAlt(env: Env, imdb: string, req: Request, ctx: Executio
   const cache = caches.default;
   const name = `${imdb}~${v}.mp4`;
   const fileKey = `https://couch.clips/file3/${name}`;
-  const cached = await cache.match(new Request(fileKey));
-  if (cached) return ranged(await cached.arrayBuffer(), req, { "x-clip-via": "cache" });
+  const cached = await cachedRange(fileKey, req);
+  if (cached) return cached;
   const part = await bucketRange(env, name, req);
   if (part) return part;
   const pick = await clipPickAlt(env, imdb, v);
@@ -1040,6 +1099,12 @@ async function clipStreamAlt(env: Env, imdb: string, req: Request, ctx: Executio
     if (!x.ok || t.includes("json") || t.includes("html")) continue;
     const buf = await x.arrayBuffer();
     if (buf.byteLength < 1000 || buf.byteLength > CLIP_MAX) return null;
+    // too short for the game (Show more would show nothing new): never this one again, the main scene instead
+    const secs = mp4Seconds(buf);
+    if (secs !== null && secs < 8) {
+      await cache.put(new Request(`https://couch.clips/pickalt/${imdb}/${v}`), new Response("null", { headers: { "content-type": "application/json", "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } }));
+      return null;
+    }
     ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
     if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(name, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
     return ranged(buf, req, { "x-clip-via": d.via });
@@ -2475,6 +2540,7 @@ export class Crew {
     if (url.pathname === "/internal/extras") return json(await extras(this.storage, this.env.TMDB_KEY, url.searchParams.get("type") ?? "movie", url.searchParams.get("id") ?? ""));
     if (url.pathname === "/internal/arabic") return json(await new Rows(this.storage, this.env.TMDB_KEY).arabic());
     if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
+    if (url.pathname === "/internal/game-upcoming") return json({ ids: await this.game.upcoming() });
     if (url.pathname === "/internal/game-clip") {
       const c = await this.game.clipOf(url.searchParams.get("g") ?? "", Number(url.searchParams.get("n")), url.searchParams.get("u") ?? "");
       return c ? json(c) : json({ error: "gone" }, 404);

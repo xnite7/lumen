@@ -11,6 +11,8 @@ final class Snippet {
     private(set) var showing = false
     private(set) var ready = false
     private(set) var failed = false
+    /// the scene's length in seconds, once it's ready (0 until then)
+    private(set) var length: Double = 0
     private var stop: Any?
     private var end: NSObjectProtocol?
     private var status: NSKeyValueObservation?
@@ -21,17 +23,22 @@ final class Snippet {
         clear()
         ready = false
         failed = false
+        length = 0
         showing = false
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 3
+        player.automaticallyWaitsToMinimizeStalling = false
         status = item.observe(\.status) { [weak self] i, _ in
             let s = i.status
+            let d = i.duration.seconds
             Task { @MainActor in
                 guard let self else { return }
                 if s == .readyToPlay {
                     self.watchdog?.cancel()
                     self.ready = true
+                    if d.isFinite { self.length = d }
                     if let p = self.pending { self.pending = nil; self.play(p) }
                 } else if s == .failed {
                     self.failed = true
