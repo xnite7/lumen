@@ -58,10 +58,24 @@ final class Playback {
         let vid = ep?.id ?? m.id
         finding = m.id
         defer { finding = nil }
+        let like = stream
+        // the player opens at once, on the title's picture, while the stream is found (no wait on the page)
+        var openedEarly = false
+        if picked == nil, !isOpen {
+            presentPending(m, ep)
+            openedEarly = true
+        }
         var found = picked
-        if found == nil { found = await Sources.shared.best(m.type, vid, like: stream) }
+        if found == nil { found = await Sources.shared.best(m.type, vid, like: like) }
+        // (closed while it looked: nothing more to do)
+        if openedEarly && !isOpen { return }
         guard let s = found else {
-            problem = "\(ep.map { "\(m.name) \($0.code)" } ?? m.name) isn't available to play right now. Try again in a bit."
+            let why = "\(ep.map { "\(m.name) \($0.code)" } ?? m.name) isn't available to play right now. Try again in a bit."
+            if openedEarly {
+                NotificationCenter.default.post(name: .init("couch.player.control"), object: nil, userInfo: ["action": "fail", "value": why])
+            } else {
+                problem = why
+            }
             return
         }
         meta = m
@@ -145,6 +159,26 @@ final class Playback {
     }
 
     // MARK: the player
+
+    /// the player, straight away: the title's picture and the spinner, the stream following in a moment
+    private func presentPending(_ m: MetaDetail, _ ep: Episode?) {
+        guard let host = Self.top(), !NSStringFromClass(type(of: host)).contains("CouchMPVPlayer") else { return }
+        meta = m
+        episode = ep
+        lastPos = 0
+        lastDur = 0
+        let vc = CouchMPVPlayer()
+        vc.config = [
+            "url": "",
+            "title": m.name,
+            "subtitle": ep.map { "\($0.code)  \($0.label)" } ?? m.preview.year,
+            "artwork": m.backdropURL?.absoluteString ?? "",
+            "pending": true,
+        ] as NSDictionary
+        vc.modalPresentationStyle = .fullScreen
+        listen()
+        host.present(vc, animated: true)
+    }
 
     private func present(_ cfg: [String: Any]) {
         guard let host = Self.top() else { return }
@@ -460,7 +494,8 @@ enum Skips {
               let (d, r) = try? await URLSession.shared.data(from: url), (r as? HTTPURLResponse)?.statusCode == 200,
               let v = try? JSONDecoder().decode(R.self, from: d) else { return }
         var list: [[String: Any]] = []
-        for (kind, s) in [("recap", v.recap), ("intro", v.intro)] {
+        // (the outro is where the credits start: Next Episode comes up there)
+        for (kind, s) in [("recap", v.recap), ("intro", v.intro), ("outro", v.outro)] {
             if let s, s.end_sec - s.start_sec >= 5 { list.append(["kind": kind, "start": s.start_sec, "end": s.end_sec]) }
         }
         guard !list.isEmpty else { return }

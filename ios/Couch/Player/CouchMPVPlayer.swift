@@ -121,7 +121,7 @@ final class CouchMPVPlayer: UIViewController {
     private let playButton = UIButton(type: .system)
     private let backButton = UIButton(type: .system)
     private let fwdButton = UIButton(type: .system)
-    private let slider = UISlider()
+    private let slider = SlimSlider()
     private let remainLabel = UILabel()
     private let speedButton = UIButton(type: .system)
     private let episodesButton = UIButton(type: .system)
@@ -208,7 +208,17 @@ final class CouchMPVPlayer: UIViewController {
         setupMpv()
         setupRemoteCommands()
         loadArtwork()
-        if let url = config["url"] as? String { load(url) }
+        if let url = config["url"] as? String, !url.isEmpty { load(url) } else {
+            // opened before the stream is found: the title's picture, softly, under the spinner
+            pendingArt.contentMode = .scaleAspectFill
+            pendingArt.clipsToBounds = true
+            pendingArt.alpha = 0.45
+            pendingArt.frame = view.bounds
+            pendingArt.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.insertSubview(pendingArt, belowSubview: chrome)
+            buffering = true
+            updateSpinner()
+        }
         scheduleHide()
 
         NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -276,7 +286,7 @@ final class CouchMPVPlayer: UIViewController {
         // back and forward sit a quarter of the screen either side of play
         centreStack?.spacing = portrait ? 34 : max(56, view.bounds.width * 0.25 - 84)
         // labels drop off the bottom options when there isn't room for them
-        for b in [clipButton, speedButton, sleepButton, episodesButton, tracksButton, nextButton] {
+        for b in [clipButton, speedButton, episodesButton, tracksButton, nextButton] {
             b.configuration?.title = portrait ? nil : b.accessibilityLabel
             b.invalidateIntrinsicContentSize()
         }
@@ -293,7 +303,7 @@ final class CouchMPVPlayer: UIViewController {
     // MARK: skip intro / recap
 
     private func showSkipSeg() {
-        let on = skips.first { pos >= $0.start && pos < $0.end - 1 }
+        let on = skips.first { $0.kind != "outro" && pos >= $0.start && pos < $0.end - 1 }
         let want = on != nil
         if want, let on {
             skipSegEnd = on.end
@@ -326,9 +336,10 @@ final class CouchMPVPlayer: UIViewController {
         skipSegButton.addTarget(self, action: #selector(skipSegTapped), for: .touchUpInside)
         // (over the picture, not part of the controls: it's there whether they're showing or not)
         view.addSubview(skipSegButton)
+        let b = skipSegButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: chromeVisible ? -92 : -26)
+        cornerBottoms.append(b)
         NSLayoutConstraint.activate([
-            skipSegButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
-            skipSegButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -96),
+            skipSegButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20), b,
         ])
     }
 
@@ -384,10 +395,10 @@ final class CouchMPVPlayer: UIViewController {
     private func sleepChanged(_ label: String?) {
         haptic(.light)
         let portrait = view.bounds.height > view.bounds.width
+        _ = portrait
         sleepButton.configuration?.image = UIImage(systemName: label == nil ? "moon.zzz" : "moon.zzz.fill",
-                                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
+                                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))
         sleepButton.accessibilityLabel = label.map { "Sleep · \($0)" } ?? "Sleep"
-        sleepButton.configuration?.title = portrait ? nil : sleepButton.accessibilityLabel
         sleepButton.menu = sleepMenu()
     }
 
@@ -619,6 +630,7 @@ final class CouchMPVPlayer: UIViewController {
         lastReport = pos
         // the credits: offer what to watch next (once; not when another episode follows)
         if !finaleShown, duration > 300, pos >= duration * 0.955, !finaleItems.isEmpty, config["hasNext"] as? Bool != true { showFinale() }
+        checkNextUp()
         NotificationCenter.default.post(name: Note.progress, object: nil, userInfo: ["pos": pos, "duration": duration, "paused": paused])
         if force { updateNowPlaying() }
     }
@@ -787,6 +799,97 @@ final class CouchMPVPlayer: UIViewController {
         }
     }
 
+    // MARK: next episode at the credits (a countdown, or tap)
+
+    /// where corner buttons (skip, next episode) sit: higher while the controls show
+    private var cornerBottoms: [NSLayoutConstraint] = []
+    private let nextUpButton = UIButton(type: .system)
+    private let creditsButton = UIButton(type: .system)
+    private var nextUpStack: UIStackView?
+    private var nextUpShown = false
+    private var nextUpDismissed = false
+    private var nextUpLeft = 0
+    private var nextUpTimer: Timer?
+    /// where the credits start (IntroDB's outro), else the last 40 seconds
+    private var creditsStart: Double? {
+        if let o = skips.first(where: { $0.kind == "outro" }) { return o.start }
+        return duration > 300 ? duration - 40 : nil
+    }
+    private func checkNextUp() {
+        guard config["hasNext"] as? Bool == true, let at = creditsStart, duration > 0 else { return }
+        let inCredits = pos >= at && pos < duration - 1
+        if inCredits && !nextUpShown && !nextUpDismissed { showNextUp() }
+        else if !inCredits && nextUpShown { hideNextUp(); nextUpDismissed = false }
+        else if !inCredits { nextUpDismissed = false }
+    }
+    private func buildNextUp() {
+        var c = UIButton.Configuration.filled()
+        c.baseBackgroundColor = .white
+        c.baseForegroundColor = .black
+        c.cornerStyle = .capsule
+        c.image = UIImage(systemName: "forward.end.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+        c.imagePlacement = .leading
+        c.imagePadding = 8
+        c.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 18)
+        c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in var a = a; a.font = .monospacedDigitSystemFont(ofSize: 15, weight: .bold); return a }
+        nextUpButton.configuration = c
+        nextUpButton.addTarget(self, action: #selector(nextUpTapped), for: .touchUpInside)
+        var w = UIButton.Configuration.plain()
+        w.title = "Watch credits"
+        w.baseForegroundColor = .warmWhite
+        w.background.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        w.cornerStyle = .capsule
+        w.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16)
+        w.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in var a = a; a.font = .systemFont(ofSize: 15, weight: .semibold); return a }
+        creditsButton.configuration = w
+        creditsButton.addTarget(self, action: #selector(watchCredits), for: .touchUpInside)
+        let st = UIStackView(arrangedSubviews: [creditsButton, nextUpButton])
+        st.spacing = 10
+        st.alignment = .center
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.isHidden = true
+        view.addSubview(st)
+        let b = st.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: chromeVisible ? -92 : -26)
+        cornerBottoms.append(b)
+        NSLayoutConstraint.activate([st.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20), b])
+        nextUpStack = st
+    }
+    private func showNextUp() {
+        if nextUpStack == nil { buildNextUp() }
+        guard let st = nextUpStack else { return }
+        nextUpShown = true
+        nextUpLeft = 10
+        nextUpButton.configuration?.title = "Next Episode · \(nextUpLeft)"
+        st.alpha = 0
+        st.isHidden = false
+        UIView.animate(withDuration: 0.3) { st.alpha = 1 }
+        nextUpTimer?.invalidate()
+        nextUpTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.paused { return }
+                self.nextUpLeft -= 1
+                if self.nextUpLeft <= 0 { self.nextUpTapped() }
+                else { self.nextUpButton.configuration?.title = "Next Episode · \(self.nextUpLeft)" }
+            }
+        }
+    }
+    private func hideNextUp() {
+        nextUpTimer?.invalidate()
+        nextUpShown = false
+        guard let st = nextUpStack, !st.isHidden else { return }
+        UIView.animate(withDuration: 0.25, animations: { st.alpha = 0 }) { _ in st.isHidden = true }
+    }
+    @objc private func nextUpTapped() {
+        hideNextUp()
+        nextUpDismissed = true
+        nextTapped()
+    }
+    @objc private func watchCredits() {
+        hideNextUp()
+        nextUpDismissed = true
+    }
+
     // MARK: watch next (at the credits)
 
     private func buildFinale() {
@@ -920,7 +1023,87 @@ final class CouchMPVPlayer: UIViewController {
 
     @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
         let x = g.location(in: view).x
-        if x < view.bounds.width / 3 { skipBack() } else if x > view.bounds.width * 2 / 3 { skipForward() } else { togglePause() }
+        if x < view.bounds.width / 3 { skipBack(); seekFlash(forward: false) }
+        else if x > view.bounds.width * 2 / 3 { skipForward(); seekFlash(forward: true) }
+        else { togglePause() }
+    }
+
+    // the double-tap overlay: a soft arc on that side, chevrons that run, and how far ("20 seconds" on a second double tap)
+    private var flashViews: [Bool: UIView] = [:]
+    private var flashTotal: [Bool: Int] = [:]
+    private var flashWork: [Bool: DispatchWorkItem] = [:]
+    private func seekFlash(forward: Bool) {
+        haptic(.light)
+        let total = (flashViews[forward] != nil ? (flashTotal[forward] ?? 0) : 0) + skipBy
+        flashTotal[forward] = total
+        let box: UIView
+        if let v = flashViews[forward] { box = v } else {
+            box = UIView()
+            box.isUserInteractionEnabled = false
+            box.backgroundColor = UIColor.white.withAlphaComponent(0.12)
+            box.translatesAutoresizingMaskIntoConstraints = false
+            let icon = UIImageView(image: UIImage(systemName: forward ? "chevron.forward.2" : "chevron.backward.2",
+                                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .light)))
+            icon.tintColor = .white
+            icon.tag = 1
+            let label = UILabel()
+            label.tag = 2
+            label.font = .systemFont(ofSize: 14, weight: .medium)
+            label.textColor = .white
+            let col = UIStackView(arrangedSubviews: [icon, label])
+            col.axis = .vertical
+            col.alignment = .center
+            col.spacing = 6
+            col.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(col)
+            view.insertSubview(box, belowSubview: chrome)
+            NSLayoutConstraint.activate([
+                box.topAnchor.constraint(equalTo: view.topAnchor), box.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                box.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.36),
+                forward ? box.trailingAnchor.constraint(equalTo: view.trailingAnchor) : box.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                col.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+                col.centerXAnchor.constraint(equalTo: box.centerXAnchor, constant: forward ? 14 : -14),
+            ])
+            view.layoutIfNeeded()
+            // (an arc: the box's inner edge is a wide curve)
+            let r = box.bounds.height * 0.9
+            let m = CAShapeLayer()
+            let path = UIBezierPath()
+            if forward {
+                path.move(to: CGPoint(x: box.bounds.width, y: 0)); path.addLine(to: CGPoint(x: box.bounds.width * 0.28, y: 0))
+                path.addQuadCurve(to: CGPoint(x: box.bounds.width * 0.28, y: box.bounds.height), controlPoint: CGPoint(x: -box.bounds.width * 0.18, y: box.bounds.height / 2))
+                path.addLine(to: CGPoint(x: box.bounds.width, y: box.bounds.height))
+            } else {
+                path.move(to: .zero); path.addLine(to: CGPoint(x: box.bounds.width * 0.72, y: 0))
+                path.addQuadCurve(to: CGPoint(x: box.bounds.width * 0.72, y: box.bounds.height), controlPoint: CGPoint(x: box.bounds.width * 1.18, y: box.bounds.height / 2))
+                path.addLine(to: CGPoint(x: 0, y: box.bounds.height))
+            }
+            _ = r
+            path.close()
+            m.path = path.cgPath
+            box.layer.mask = m
+            box.alpha = 0
+            flashViews[forward] = box
+        }
+        (box.viewWithTag(2) as? UILabel)?.text = "\(total) seconds"
+        UIView.animate(withDuration: 0.15) { box.alpha = 1 }
+        if let icon = box.viewWithTag(1) {
+            icon.transform = CGAffineTransform(translationX: forward ? -8 : 8, y: 0)
+            icon.alpha = 0.4
+            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0) {
+                icon.transform = .identity; icon.alpha = 1
+            }
+        }
+        flashWork[forward]?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            UIView.animate(withDuration: 0.3, animations: { box.alpha = 0 }) { _ in
+                box.removeFromSuperview()
+                self?.flashViews[forward] = nil
+                self?.flashTotal[forward] = 0
+            }
+        }
+        flashWork[forward] = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
     }
 
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
@@ -941,13 +1124,20 @@ final class CouchMPVPlayer: UIViewController {
         showSkipSeg()
         guard let cfg = n.userInfo?["config"] as? NSDictionary, let url = cfg["url"] as? String else { return }
         fallbackWait?.cancel()
+        let wasPending = config["pending"] as? Bool == true
         config = cfg
+        if pendingArt.superview != nil {
+            UIView.animate(withDuration: 0.4, animations: { self.pendingArt.alpha = 0 }) { _ in self.pendingArt.removeFromSuperview() }
+        }
+        if wasPending { loadArtwork() }
         titleLabel.text = Self.title(cfg)
         rating = cfg["rating"] as? Int ?? 0
         updateRating()
         nextButton.isHidden = !(cfg["hasNext"] as? Bool ?? false)
         hideFinale()
         finaleShown = false
+        hideNextUp()
+        nextUpDismissed = false
         episodesButton.isHidden = episodes.isEmpty
         episodesTable.reloadData()
         errorLabel.isHidden = true
@@ -980,6 +1170,9 @@ final class CouchMPVPlayer: UIViewController {
                 guard let k = d["kind"] as? String, let a = d["start"] as? Double, let b = d["end"] as? Double else { return nil }
                 return (k, a, b)
             }
+        case "fail":
+            // (opened before a stream was found, and none was)
+            fail((u["value"] as? String) ?? "This one won't play right now.")
         case "speed":
             if let v = u["value"] as? Double { command(["set", "speed", String(format: "%.3f", v)]) }
         case "duck":
@@ -1629,16 +1822,62 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private var artwork: MPMediaItemArtwork?
+    private let pendingArt = UIImageView()
 
     private func loadArtwork() {
         guard let s = config["artwork"] as? String, let url = URL(string: s), url.scheme?.hasPrefix("http") == true else { return }
         URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
             guard let data = data, let img = UIImage(data: data) else { return }
+            let tint = Self.chameleon(img)
             DispatchQueue.main.async {
                 self?.artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
                 self?.updateNowPlaying()
+                if let tint { self?.paintBar(tint) }
+                if self?.pendingArt.superview != nil, self?.pendingArt.image == nil {
+                    self?.pendingArt.image = img
+                    self?.pendingArt.alpha = 0
+                    UIView.animate(withDuration: 0.3) { self?.pendingArt.alpha = 0.45 }
+                }
             }
         }.resume()
+    }
+
+    /// chameleon, like on PC: the bar runs from one colour of the picture to another
+    private func paintBar(_ c: (UIColor, UIColor)) {
+        let size = CGSize(width: 64, height: 4)
+        let img = UIGraphicsImageRenderer(size: size).image { ctx in
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [c.0.cgColor, c.1.cgColor] as CFArray, locations: [0, 1])!
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 2).addClip()
+            ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: 0), options: [])
+        }
+        slider.setMinimumTrackImage(img.resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 2), resizingMode: .stretch), for: .normal)
+        slider.setThumbImage(Self.thumb(c.1, 13), for: .normal)
+        slider.setThumbImage(Self.thumb(c.1, 22), for: .highlighted)
+    }
+
+    /// two colours from the picture: its left and right halves, the bold pixels counting most, made bright enough for a bar
+    nonisolated static func chameleon(_ img: UIImage) -> (UIColor, UIColor)? {
+        guard let cg = img.cgImage else { return nil }
+        let w = 32, h = 18
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        func half(_ from: Int, _ to: Int) -> UIColor {
+            var acc = [CGFloat](repeating: 0, count: 3), ws: CGFloat = 0
+            for y in 0..<h { for x in from..<to {
+                let i = (y * w + x) * 4
+                let r = CGFloat(px[i]) / 255, g = CGFloat(px[i + 1]) / 255, b = CGFloat(px[i + 2]) / 255
+                let mx = max(r, g, b), mn = min(r, g, b)
+                let wt = 0.05 + (mx - mn) * 3 + mx * 0.2
+                acc[0] += r * wt; acc[1] += g * wt; acc[2] += b * wt; ws += wt
+            } }
+            let c = UIColor(red: acc[0] / ws, green: acc[1] / ws, blue: acc[2] / ws, alpha: 1)
+            var hu: CGFloat = 0, sa: CGFloat = 0, br: CGFloat = 0, al: CGFloat = 0
+            c.getHue(&hu, saturation: &sa, brightness: &br, alpha: &al)
+            return UIColor(hue: hu, saturation: min(1, max(sa * 1.35, 0.35)), brightness: max(br, 0.85), alpha: 1)
+        }
+        return (half(0, w / 2), half(w / 2, w))
     }
 
     private func updateNowPlaying() {
@@ -1705,7 +1944,8 @@ final class CouchMPVPlayer: UIViewController {
         view.addSubview(chrome)
         // shade top and bottom so the controls read on any frame
         let shade = CAGradientLayer()
-        shade.colors = [UIColor.black.withAlphaComponent(0.6).cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.7).cgColor]
+        // (and a slight veil over all of it while they show)
+        shade.colors = [UIColor.black.withAlphaComponent(0.62).cgColor, UIColor.black.withAlphaComponent(0.16).cgColor, UIColor.black.withAlphaComponent(0.16).cgColor, UIColor.black.withAlphaComponent(0.72).cgColor]
         shade.locations = [0, 0.28, 0.6, 1]
         let shadeView = GradientView(gradient: shade)
         shadeView.translatesAutoresizingMaskIntoConstraints = false
@@ -1743,17 +1983,30 @@ final class CouchMPVPlayer: UIViewController {
         pipButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         pipButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         // what's this song: up here beside AirPlay
-        iconButton(songButton, "music.note", point: 20, action: #selector(songTapped))
-        songButton.accessibilityLabel = "Song"
+        iconButton(songButton, "shazam.logo", point: 20, action: #selector(songTapped))
+        songButton.accessibilityLabel = "What's this song"
         songButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         songButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        [closeButton, titleLabel, spacer, songButton, route, pipButton, lockButton].forEach { topBar.addArrangedSubview($0) }
+        // sleep: up here too, an icon with its menu
+        var sc = UIButton.Configuration.plain()
+        sc.image = UIImage(systemName: "moon.zzz", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))
+        sc.baseForegroundColor = .warmWhite
+        sc.contentInsets = .zero
+        sleepButton.configuration = sc
+        sleepButton.accessibilityLabel = "Sleep"
+        sleepButton.showsMenuAsPrimaryAction = true
+        sleepButton.menu = sleepMenu()
+        sleepButton.translatesAutoresizingMaskIntoConstraints = false
+        sleepButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        sleepButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        // (no PiP button: leaving the app floats the picture by itself)
+        [closeButton, titleLabel, spacer, sleepButton, songButton, route, lockButton].forEach { topBar.addArrangedSubview($0) }
         topBar.axis = .horizontal
         topBar.alignment = .center
         topBar.spacing = 10
+        topBar.setCustomSpacing(14, after: sleepButton)
         topBar.setCustomSpacing(14, after: songButton)
         topBar.setCustomSpacing(14, after: route)
-        topBar.setCustomSpacing(14, after: pipButton)
         topBar.translatesAutoresizingMaskIntoConstraints = false
         chrome.addSubview(topBar)
 
@@ -1791,9 +2044,12 @@ final class CouchMPVPlayer: UIViewController {
         brightnessBox.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(brightnessTapped)))
 
         // centre: back 10 · play/pause · forward 10 (plain glyphs, no discs)
-        iconButton(backButton, "gobackward.\(skipBy)", point: 38, action: #selector(skipBack))
-        iconButton(playButton, "pause.fill", point: 52, action: #selector(togglePause))
-        iconButton(fwdButton, "goforward.\(skipBy)", point: 38, action: #selector(skipForward))
+        iconButton(backButton, "gobackward.\(skipBy)", point: 30, action: #selector(skipBack))
+        iconButton(playButton, "pause.fill", point: 40, action: #selector(togglePause))
+        iconButton(fwdButton, "goforward.\(skipBy)", point: 30, action: #selector(skipForward))
+        for b in [backButton, fwdButton, playButton] {
+            b.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: b === playButton ? 40 : 30, weight: .light), forImageIn: .normal)
+        }
         for b in [backButton, fwdButton] {
             b.widthAnchor.constraint(equalToConstant: 72).isActive = true
             b.heightAnchor.constraint(equalToConstant: 72).isActive = true
@@ -1811,19 +2067,19 @@ final class CouchMPVPlayer: UIViewController {
         // bottom: scrubber with time left, then the labelled options
         slider.minimumTrackTintColor = .lamp
         slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.28)
-        slider.setThumbImage(Self.thumb(.lamp, 20), for: .normal)
-        slider.setThumbImage(Self.thumb(.lamp, 28), for: .highlighted)
+        slider.setThumbImage(Self.thumb(.lamp, 13), for: .normal)
+        slider.setThumbImage(Self.thumb(.lamp, 22), for: .highlighted)
         slider.addTarget(self, action: #selector(sliderBegan), for: .touchDown)
         slider.addTarget(self, action: #selector(sliderMoved), for: .valueChanged)
         slider.addTarget(self, action: #selector(sliderEnded), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        remainLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        remainLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .regular)
         remainLabel.textColor = .warmWhite
         remainLabel.text = "--:--"
         remainLabel.setContentHuggingPriority(.required, for: .horizontal)
         let scrubRow = UIStackView(arrangedSubviews: [slider, remainLabel])
         scrubRow.axis = .horizontal
         scrubRow.alignment = .center
-        scrubRow.spacing = 16
+        scrubRow.spacing = 12
 
         option(clipButton, "scissors", "Clip", action: #selector(clipTapped))
         clipButton.isHidden = (config["shareId"] as? String ?? "").isEmpty
@@ -1831,12 +2087,9 @@ final class CouchMPVPlayer: UIViewController {
         option(episodesButton, "rectangle.stack", "Episodes", action: #selector(episodesTapped))
         option(tracksButton, "captions.bubble", "Audio & Subtitles", action: nil)
         option(nextButton, "forward.end", "Next Episode", action: #selector(nextTapped))
-        option(sleepButton, "moon.zzz", "Sleep", action: nil)
-        sleepButton.showsMenuAsPrimaryAction = true
-        sleepButton.menu = sleepMenu()
         episodesButton.isHidden = episodes.isEmpty
         nextButton.isHidden = !(config["hasNext"] as? Bool ?? false)
-        [UIView(), clipButton, speedButton, sleepButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
+        [UIView(), clipButton, speedButton, episodesButton, tracksButton, nextButton, UIView()].forEach { optionsRow.addArrangedSubview($0) }
         optionsRow.axis = .horizontal
         optionsRow.alignment = .center
         optionsRow.spacing = 6
@@ -1844,7 +2097,7 @@ final class CouchMPVPlayer: UIViewController {
 
         let bottom = UIStackView(arrangedSubviews: [scrubRow, optionsRow])
         bottom.axis = .vertical
-        bottom.spacing = 10
+        bottom.spacing = 0
         bottom.translatesAutoresizingMaskIntoConstraints = false
         chrome.addSubview(bottom)
 
@@ -1907,8 +2160,8 @@ final class CouchMPVPlayer: UIViewController {
 
             centre.centerXAnchor.constraint(equalTo: view.centerXAnchor), centre.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
-            bottom.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 28),
-            bottom.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -28),
+            bottom.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 18),
+            bottom.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -18),
             bottom.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -10),
 
             episodesPanel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 12),
@@ -1951,7 +2204,7 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private func updatePlayButton() {
-        playButton.setImage(UIImage(systemName: paused ? "play.fill" : "pause.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 52, weight: .bold)), for: .normal)
+        playButton.setImage(UIImage(systemName: paused ? "play.fill" : "pause.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .light)), for: .normal)
     }
 
     private func updateSpinner() {
@@ -1968,7 +2221,8 @@ final class CouchMPVPlayer: UIViewController {
         guard panels.open == .none else { return }
         chromeVisible = true
         set("sub-pos", "74") // clear of the scrubber and the buttons
-        UIView.animate(withDuration: 0.25) { self.chrome.alpha = 1 }
+        cornerBottoms.forEach { $0.constant = -92 }
+        UIView.animate(withDuration: 0.25) { self.chrome.alpha = 1; self.view.layoutIfNeeded() }
         setNeedsStatusBarAppearanceUpdate()
         scheduleHide()
     }
@@ -1978,7 +2232,8 @@ final class CouchMPVPlayer: UIViewController {
         chromeVisible = false
         setBrightness(open: false)
         set("sub-pos", "100")
-        UIView.animate(withDuration: 0.35) { self.chrome.alpha = 0 }
+        cornerBottoms.forEach { $0.constant = -26 }
+        UIView.animate(withDuration: 0.35) { self.chrome.alpha = 0; self.view.layoutIfNeeded() }
         setNeedsStatusBarAppearanceUpdate()
         showRating()
     }
@@ -2340,5 +2595,16 @@ private final class ClipPanel: UIView {
             onMove?(end)
         }
         setNeedsLayout()
+    }
+}
+
+
+/// The scrubber: a 3pt track (the system one is thicker), with a wider touch area.
+final class SlimSlider: UISlider {
+    override func trackRect(forBounds bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.minX, y: bounds.midY - 1.5, width: bounds.width, height: 3)
+    }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -6, dy: -14).contains(point)
     }
 }
