@@ -44,12 +44,13 @@ final class TitleCard: Identifiable {
         if from != nil {
             leaving = true
             withAnimation(.easeOut(duration: 0.16)) { shown = false }
-            withAnimation(.spring(duration: 0.46, bounce: 0.06)) {
+            // exponential in and out
+            withAnimation(.timingCurve(0.87, 0, 0.13, 1, duration: 0.5)) {
                 grown = 0
                 drag = .zero
             }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(440))
+                try? await Task.sleep(for: .milliseconds(500))
                 Router.shared.titles.removeAll { $0 === self }
             }
         } else {
@@ -173,9 +174,10 @@ private struct CardView: View {
                 card.grown = 1; card.shown = true
                 return
             }
-            withAnimation(.spring(duration: 0.42, bounce: 0.12)) { card.grown = 1 }
+            // exponential in and out
+            withAnimation(.timingCurve(0.87, 0, 0.13, 1, duration: 0.55)) { card.grown = 1 }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(300))
+                try? await Task.sleep(for: .milliseconds(380))
                 withAnimation(.easeOut(duration: 0.22)) { card.shown = true }
             }
         }

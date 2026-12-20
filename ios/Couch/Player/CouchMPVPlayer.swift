@@ -1962,7 +1962,8 @@ final class CouchMPVPlayer: UIViewController {
 
         // top right: rotation lock, close
         iconButton(lockButton, "lock.rotation.open", point: 20, action: #selector(toggleLock))
-        iconButton(closeButton, "xmark", point: 22, action: #selector(CouchMPVPlayer.close))
+        iconButton(closeButton, "xmark", point: 18, action: #selector(CouchMPVPlayer.close))
+        closeButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 18, weight: .light), forImageIn: .normal)
         closeButton.accessibilityLabel = "Close"
         for b in [lockButton, closeButton] {
             b.widthAnchor.constraint(equalToConstant: 44).isActive = true

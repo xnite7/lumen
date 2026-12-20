@@ -130,8 +130,8 @@ struct DetailView: View {
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
-                    // (level with Home's top bar: the screen's own top inset, not whatever this view is told, which counts a hidden bar too)
-                    .padding(.top, Screen.top + 3)
+                    // (right at the top, just under the battery: the screen's own top inset less a little)
+                    .padding(.top, max(8, Screen.top - 12))
                     .opacity(hideTop ? 0 : 1)
                     .offset(y: hideTop ? -70 : 0)
                     .allowsHitTesting(!hideTop)
