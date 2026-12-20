@@ -160,6 +160,13 @@ export class Game {
     return null;
   }
 
+  /** today's five and tomorrow's (so their scenes can be fetched ahead) */
+  async upcoming(): Promise<string[]> {
+    const t = today();
+    const next = new Date(Date.parse(t + "T00:00:00Z") + 86400_000).toISOString().slice(0, 10);
+    return [...(await this.daily(t)), ...(await this.daily(next))];
+  }
+
   private async daily(day: string): Promise<string[]> {
     const k = `gday:${day}`;
     const have = await this.storage.get<string[]>(k);
