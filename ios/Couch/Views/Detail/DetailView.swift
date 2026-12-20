@@ -241,6 +241,16 @@ struct DetailView: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
 
+        // the trailer, right there: its picture with a play button; a tap plays it in place
+        if let yt = m.trailerStreams?.compactMap(\.ytId).first {
+            TrailerEmbed(id: yt)
+                .id(yt)
+                .padding(.horizontal, Theme.pad)
+                .padding(.top, 28)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+        }
+
         // Episodes · Collection · More Like This: one at a time, picked along the top
         let col = extras?.collection?.items.filter { $0.id != m.id } ?? []
         let tabs: [Section] = (m.type == .series && !m.seasons.isEmpty ? [.episodes] : []) + (col.isEmpty ? [] : [.collection]) + (similar.isEmpty ? [] : [.more])
@@ -378,9 +388,6 @@ struct DetailView: View {
                     .sensoryFeedback(.selection, trigger: choosing)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(named: "Choose lists") { choosing = true }
-                if let yt = m.trailerStreams?.compactMap(\.ytId).first {
-                    Button { trailer = yt } label: { StackedAction(symbol: "film", title: "Trailer") }
-                }
                 if m.type == .movie || !m.seasons.isEmpty {
                     let seen = m.type == .movie ? lib.isWatched(m.id) : lib.seriesWatched(m)
                     Button {

@@ -307,6 +307,54 @@ struct TrailerSheet: View {
     }
 }
 
+/// The trailer on the title page: a 16:9 still with a play button, which turns into the video when tapped.
+struct TrailerEmbed: View {
+    let id: String
+    @State private var playing = false
+    @State private var still: URL?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Trailer").font(.rowTitle)
+            ZStack {
+                Color.white.opacity(0.06)
+                if playing {
+                    YouTubePlayer(id: id)
+                } else {
+                    Button { withAnimation(.easeInOut(duration: 0.2)) { playing = true } } label: {
+                        ZStack {
+                            AsyncImage(url: still ?? URL(string: "https://i.ytimg.com/vi/\(id)/maxresdefault.jpg")) { phase in
+                                switch phase {
+                                case .success(let img):
+                                    img.resizable().scaledToFill()
+                                case .failure:
+                                    // (no big still for this one: the smaller one, which every video has)
+                                    Color.clear.onAppear { if still == nil { still = URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg") } }
+                                default:
+                                    Color.clear
+                                }
+                            }
+                            LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 22, weight: .regular))
+                                .foregroundStyle(.white)
+                                .offset(x: 2)
+                                .frame(width: 58, height: 58)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .environment(\.colorScheme, .dark)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Play trailer")
+                }
+            }
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+}
+
 struct YouTubePlayer: UIViewRepresentable {
     let id: String
     func makeUIView(context: Context) -> WKWebView {

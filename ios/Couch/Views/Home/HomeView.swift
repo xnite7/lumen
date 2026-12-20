@@ -778,22 +778,37 @@ struct ActivityCard: View {
         }
     }
 
+    /// wide enough for their name, the title and the words (2 lines), measured, within 160...270
+    private func textWidth(_ t: String) -> CGFloat {
+        func w(_ s: String, _ f: UIFont) -> CGFloat { (s as NSString).size(withAttributes: [.font: f]).width }
+        let name = 23 + w(said.name, .systemFont(ofSize: 12, weight: .semibold))
+        let title = w(said.title.name, .systemFont(ofSize: 13, weight: .semibold))
+        let words = w(t, .systemFont(ofSize: 12)) / 2 + 12
+        return min(270, max(160, 68 + max(name, title, words) + 2))
+    }
+
     var body: some View {
         Group {
             if let score = said.score {
                 // a game they played: the score to beat
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 0) {
                     who
-                    Text(said.mode == "endless" ? "Endless best" : "Today's five").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)
-                    Text(score.formatted()).font(.system(size: 30, weight: .heavy)).monospacedDigit().foregroundStyle(GameTint.gold).lineLimit(1).minimumScaleFactor(0.6)
                     Spacer(minLength: 0)
-                    Label("Beat it", systemImage: "gamecontroller.fill").font(.caption.weight(.bold))
+                    Text(score.formatted()).font(.system(size: 28, weight: .heavy)).monospacedDigit().foregroundStyle(GameTint.gold)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                    HStack(spacing: 6) {
+                        Text(said.mode == "endless" ? "Endless best" : "Today's five").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text("Beat it").font(.caption2.weight(.bold)).foregroundStyle(.black)
+                            .padding(.horizontal, 8).frame(height: 20)
+                            .background(GameTint.gold, in: Capsule())
+                    }
                 }
-                .frame(width: 132, height: 87, alignment: .topLeading)
+                .frame(width: 150, height: 87, alignment: .topLeading)
                 .padding(9)
                 .background {
                     RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card)
-                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(LinearGradient(colors: [GameTint.gold.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(LinearGradient(colors: [GameTint.gold.opacity(0.16), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
             } else if let t = said.text {
                 HStack(alignment: .top, spacing: 10) {
@@ -808,7 +823,7 @@ struct ActivityCard: View {
                     Spacer(minLength: 0)
                 }
                 // (as wide as the words need: a few words make a narrow card, a long thought a wide one)
-                .frame(width: min(244, max(150, 96 + CGFloat(max(t.count, said.title.name.count)) * 3.4)), height: 87, alignment: .topLeading)
+                .frame(width: textWidth(t), height: 87, alignment: .topLeading)
                 .padding(9)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else {
@@ -828,6 +843,8 @@ struct ActivityCard: View {
                 .frame(width: 70, height: 105, alignment: .top)
             }
         }
+        // (laid out to fixed sizes: bigger text would spill out of the row's height)
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(said.score.map { "\(said.name) scored \($0) on \(said.title.name)" } ?? "\(said.name) on \(said.title.name)")
     }

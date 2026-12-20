@@ -15,7 +15,7 @@ struct GameHomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 24) {
                 hero(home)
                 if let h = home, h.paused == true {
                     Label("Scenes is taking a break while we sort out where the clips come from. Back soon.", systemImage: "pause.circle")
@@ -24,7 +24,7 @@ struct GameHomeView: View {
                 } else if let h = home {
                     daily(h)
                     endless(h)
-                    boards(h).padding(.top, 8)
+                    boards(h)
                 } else if let error {
                     ContentUnavailableView {
                         Label("couldn't load", systemImage: "wifi.slash")
@@ -76,9 +76,9 @@ struct GameHomeView: View {
         }
     }
 
-    // MARK: cards
+    // MARK: the page
 
-    /// The top: a cinema marquee (bulbs chasing round), today's five as a strip of film, and the button.
+    /// The top: the name, one line on where you stand, today's five as five squares, and the button.
     private func hero(_ h: GameHome?) -> some View {
         let me = account.discord?.id ?? account.personId
         let rival = h?.boards.daily.first { $0.id != me }
@@ -88,103 +88,106 @@ struct GameHomeView: View {
         var line: String {
             if played, let s = h?.daily.score {
                 if let r = rival, r.score > s { return "\(r.name) is ahead by \((r.score - s).formatted())." }
-                return h?.ranks.daily == 1 ? "\(s.formatted()) points. Top of the board." : "\(s.formatted()) points today."
+                return h?.ranks.daily == 1 ? "Top of the board today." : "Done for today."
             }
             if let r = rival { return "\(r.name) scored \(r.score.formatted()). Beat it." }
-            return "Name the film from a blink of a scene."
+            return "Name the film from a few seconds of a scene."
         }
-        return VStack(spacing: 18) {
-            VStack(spacing: 10) {
-                Bulbs()
-                Text("SCENES").font(.system(size: 44, weight: .black)).kerning(6)
-                    .foregroundStyle(LinearGradient(colors: [.white, GameTint.gold], startPoint: .top, endPoint: .bottom))
-                    .shadow(color: GameTint.gold.opacity(0.45), radius: 18)
-                Bulbs(reverse: true)
-            }
-            .padding(.vertical, 18).frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(red: 0.11, green: 0.07, blue: 0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(GameTint.gold.opacity(0.35), lineWidth: 1.5))
-
-            Text(line).font(.system(size: 17, weight: .semibold)).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.9))
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("Scenes").font(.system(size: 34, weight: .bold))
+            Text(line).font(.subheadline).foregroundStyle(Theme.dim)
                 .contentTransition(.opacity)
+                .padding(.top, 4)
 
-            // today's five, as five frames of film
-            FilmStrip(results: results, at: at)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Today's five").font(.rowTitle)
+                Spacer()
+                if played, let s = h?.daily.score {
+                    Text("\(s.formatted()) pts").font(.subheadline.weight(.semibold)).monospacedDigit()
+                }
+            }
+            .padding(.top, 26)
+
+            FiveSquares(results: results, at: played ? -1 : at)
+                .padding(.top, 12)
 
             if let h, h.paused != true, !played {
                 Button { start(daily: true) } label: {
-                    Label(h.daily.resume != nil ? "Carry on · scene \((h.daily.resume?.n ?? 0) + 1)" : "Play today's five", systemImage: "play.fill")
+                    Label(h.daily.resume != nil ? "Carry on · scene \((h.daily.resume?.n ?? 0) + 1)" : "Play", systemImage: "play.fill")
                 }
                 .buttonStyle(PillButton())
                 .disabled(starting)
+                .padding(.top, 16)
             } else if let h, played {
                 HStack(spacing: 12) {
                     (Text("Next five in ") + Text(Date().addingTimeInterval(Double(h.nextIn)), style: .timer))
-                        .font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.dim)
+                        .font(.footnote).monospacedDigit().foregroundStyle(Theme.dim)
                     Spacer()
                     ShareCardButton(d: GameCardData(daily: true, score: h.daily.score ?? 0, right: results.filter { $0 >= 0 }.count,
                                                    rounds: results.count, results: results, streak: h.streak,
                                                    rank: h.ranks.daily, name: account.discord?.name ?? "", day: GameCardData.day(h.day)))
                 }
+                .padding(.top, 14)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(.white)
     }
 
-    /// streak, best run, where you are today: three tiles
+    /// streak, best run, today's place: three numbers in a row, thin lines between
     private func daily(_ h: GameHome) -> some View {
-        HStack(spacing: 10) {
-            tile("flame.fill", "\(h.streak)", "day streak", h.streak > 0 ? GameTint.flame : Theme.faint)
-            tile("infinity", "\(h.bestRun)", "best run", GameTint.violet)
-            tile("trophy.fill", h.ranks.daily.map { "#\($0)" } ?? "–", "today", GameTint.gold)
+        HStack(spacing: 0) {
+            stat("\(h.streak)", h.streak == 1 ? "day streak" : "day streak")
+            Divider().frame(height: 32).overlay(Color.white.opacity(0.12))
+            stat("\(h.bestRun)", "best run")
+            Divider().frame(height: 32).overlay(Color.white.opacity(0.12))
+            stat(h.ranks.daily.map { "#\($0)" } ?? "–", "today")
         }
+        .padding(.vertical, 4)
     }
-    private func tile(_ symbol: String, _ value: String, _ label: String, _ tint: Color) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(tint)
-            Text(value).font(.system(size: 22, weight: .heavy)).monospacedDigit()
-            Text(label).font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit()
+            Text(label).font(.caption).foregroundStyle(Theme.dim)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 14)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(maxWidth: .infinity)
     }
 
-    /// Endless, as a cinema ticket (a perforated stub on the right)
+    /// Endless: one plain row
     private func endless(_ h: GameHome) -> some View {
         let open = h.pro ?? account.pro
         return Button {
             if open { start(daily: false) } else { router.paywall = true }
         } label: {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("ADMIT ONE").font(.system(size: 10, weight: .heavy)).kerning(2).foregroundStyle(.black.opacity(0.55))
-                    Text("Endless").font(.system(size: 26, weight: .black)).foregroundStyle(.black)
-                    Text("Easy first, then deep cuts. Three misses and it's over.").font(.caption.weight(.medium)).foregroundStyle(.black.opacity(0.65))
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Endless").font(.headline)
+                    Text("Easy first, then deep cuts. Three misses and it's over.").font(.footnote).foregroundStyle(Theme.dim)
                         .multilineTextAlignment(.leading)
+                    if open, h.bestRun > 0 {
+                        Text("Your best: \(h.bestRun)").font(.footnote.weight(.medium)).monospacedDigit().padding(.top, 2)
+                    }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // the tear line
-                Path { p in p.move(to: .zero); p.addLine(to: CGPoint(x: 0, y: 110)) }
-                    .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [4, 4])).foregroundStyle(.black.opacity(0.3))
-                    .frame(width: 1.5, height: 110)
-                VStack(spacing: 6) {
-                    Image(systemName: open ? "play.fill" : "lock.fill").font(.system(size: 20, weight: .bold))
-                    Text(open ? (h.bestRun > 0 ? "best \(h.bestRun)" : "play") : "Pro").font(.caption.weight(.heavy)).monospacedDigit()
-                }
-                .foregroundStyle(.black)
-                .frame(width: 84)
+                Spacer(minLength: 0)
+                Label(open ? "Play" : "Pro", systemImage: open ? "play.fill" : "lock.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(open ? .black : .white)
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .background(open ? Color.white : Color.white.opacity(0.14), in: Capsule())
             }
-            .frame(height: 110)
-            .background(LinearGradient(colors: [GameTint.violet, Color(red: 0.86, green: 0.72, blue: 1)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: TicketShape())
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
+        .foregroundStyle(.white)
         .disabled(starting)
     }
 
     private func boards(_ h: GameHome) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let me = account.discord?.id
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Leaderboard").font(.rowTitle)
                 Spacer()
@@ -193,124 +196,60 @@ struct GameHomeView: View {
                     Text("Best runs").tag(1)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 190)
+                .frame(width: 180)
             }
             let rows = board == 0 ? h.boards.daily : h.boards.runs
             if rows.isEmpty {
-                Text(board == 0 ? "Nobody has played today yet. Be first." : "No runs yet.").font(.subheadline).foregroundStyle(Theme.dim).padding(.vertical, 8)
+                Text(board == 0 ? "Nobody has played today yet." : "No runs yet.").font(.subheadline).foregroundStyle(Theme.dim).padding(.vertical, 8)
             } else {
-                // the top three on a podium
-                HStack(alignment: .bottom, spacing: 10) {
-                    ForEach([1, 0, 2], id: \.self) { i in
-                        if i < rows.count { podium(rows[i], place: i) } else { Color.clear.frame(maxWidth: .infinity) }
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
+                        HStack(spacing: 12) {
+                            Text("\(i + 1)").font(.subheadline.weight(.semibold)).monospacedDigit()
+                                .foregroundStyle(i == 0 ? GameTint.gold : Theme.dim)
+                                .frame(width: 24, alignment: .leading)
+                            AsyncImage(url: r.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Color(white: 0.2) }
+                                .frame(width: 30, height: 30).clipShape(Circle())
+                            Text(r.name).font(.subheadline.weight(r.id == me ? .semibold : .regular)).lineLimit(1)
+                            if r.id == me { Text("you").font(.caption).foregroundStyle(Theme.dim) }
+                            Spacer()
+                            Text(r.score.formatted()).font(.subheadline.weight(.medium)).monospacedDigit()
+                        }
+                        .frame(height: 48)
+                        if i < rows.count - 1 { Divider().overlay(Color.white.opacity(0.08)).padding(.leading, 66) }
                     }
-                }
-                ForEach(Array(rows.enumerated()).dropFirst(3), id: \.element.id) { i, r in
-                    HStack(spacing: 12) {
-                        Text("\(i + 1)").font(.subheadline.weight(.bold)).monospacedDigit().frame(width: 26, alignment: .trailing).foregroundStyle(Theme.dim)
-                        AsyncImage(url: r.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Color(white: 0.2) }
-                            .frame(width: 30, height: 30).clipShape(Circle())
-                        Text(r.name).font(.subheadline.weight(r.id == account.discord?.id ? .bold : .regular)).lineLimit(1)
-                        Spacer()
-                        Text("\(r.score)").font(.subheadline.weight(.semibold)).monospacedDigit()
-                    }
-                    .padding(.vertical, 2)
                 }
             }
             if !h.ranked {
                 Button { router.settings = true } label: {
-                    Label("Sign in to get on the leaderboard", systemImage: "person.crop.circle.badge.plus")
-                        .font(.footnote.weight(.semibold))
+                    Text("Sign in to get on the leaderboard").font(.footnote.weight(.semibold))
                 }
                 .padding(.top, 4)
             }
         }
         .padding(.top, 6)
     }
-
-    private func podium(_ r: GameRow, place: Int) -> some View {
-        let tint = [GameTint.gold, Color(white: 0.8), GameTint.flame][place]
-        let height: CGFloat = [96, 70, 56][place]
-        return VStack(spacing: 6) {
-            AsyncImage(url: r.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Color(white: 0.2) }
-                .frame(width: place == 0 ? 56 : 46, height: place == 0 ? 56 : 46).clipShape(Circle())
-                .overlay(Circle().strokeBorder(tint, lineWidth: 2))
-                .overlay(alignment: .top) { if place == 0 { Image(systemName: "crown.fill").font(.system(size: 14)).foregroundStyle(GameTint.gold).offset(y: -14) } }
-            Text(r.name).font(.caption.weight(.bold)).lineLimit(1)
-            Text("\(r.score)").font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.dim)
-            ZStack(alignment: .top) {
-                UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10).fill(tint.opacity(0.2))
-                Text("\(place + 1)").font(.system(size: 22, weight: .black)).foregroundStyle(tint).padding(.top, 6)
-            }
-            .frame(height: height)
-        }
-        .frame(maxWidth: .infinity)
-    }
 }
 
-/// Marquee bulbs, chasing.
-struct Bulbs: View {
-    var reverse = false
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 0.18)) { t in
-            let step = Int(t.date.timeIntervalSinceReferenceDate / 0.18)
-            HStack(spacing: 9) {
-                ForEach(0..<14, id: \.self) { i in
-                    let on = (i + (reverse ? -step : step)) % 3 == 0
-                    Circle().fill(on ? GameTint.gold : GameTint.gold.opacity(0.25))
-                        .frame(width: 6, height: 6)
-                        .shadow(color: on ? GameTint.gold : .clear, radius: 4)
-                }
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// Today's five as frames of film: lit by how soon you got each, the one you're on outlined.
-struct FilmStrip: View {
+/// Today's five as five squares: a check (coloured by how soon you got it) or a cross; the one you're on outlined.
+struct FiveSquares: View {
     let results: [Int]
     let at: Int
     var body: some View {
-        VStack(spacing: 0) {
-            holes
-            HStack(spacing: 6) {
-                ForEach(0..<5, id: \.self) { i in
-                    let r = i < results.count ? results[i] : nil
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(r.map { $0 < 0 ? Color.white.opacity(0.06) : GameTint.result($0) } ?? Color.white.opacity(0.06))
-                        .overlay {
-                            if let r { Image(systemName: r < 0 ? "xmark" : "checkmark").font(.system(size: 14, weight: .heavy)).foregroundStyle(r < 0 ? Theme.faint : .black) }
-                            else { Text("\(i + 1)").font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.faint) }
-                        }
-                        .overlay { if r == nil && i == at { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(GameTint.gold, lineWidth: 1.5) } }
-                        .aspectRatio(1.25, contentMode: .fit)
-                }
-            }
-            .padding(.horizontal, 8)
-            holes
-        }
-        .background(Color(white: 0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-    private var holes: some View {
-        HStack(spacing: 0) {
-            ForEach(0..<16, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 1.5).fill(Color.black).frame(width: 8, height: 5).frame(maxWidth: .infinity)
+        HStack(spacing: 8) {
+            ForEach(0..<5, id: \.self) { i in
+                let r = i < results.count ? results[i] : nil
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(r.map { $0 < 0 ? Color.white.opacity(0.06) : GameTint.result($0) } ?? Color.white.opacity(0.06))
+                    .overlay {
+                        if let r { Image(systemName: r < 0 ? "xmark" : "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(r < 0 ? Theme.faint : .black) }
+                        else { Text("\(i + 1)").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.faint) }
+                    }
+                    .overlay { if r == nil && i == at { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.7), lineWidth: 1.5) } }
+                    .aspectRatio(1, contentMode: .fit)
             }
         }
-        .padding(.vertical, 5)
-    }
-}
-
-/// A ticket: rounded, with a notch either side where it tears.
-struct TicketShape: Shape {
-    func path(in r: CGRect) -> Path {
-        let body = Path(roundedRect: r, cornerRadius: 16, style: .continuous)
-        let x = r.maxX - 84
-        var notches = Path()
-        notches.addEllipse(in: CGRect(x: x - 8, y: r.minY - 8, width: 16, height: 16))
-        notches.addEllipse(in: CGRect(x: x - 8, y: r.maxY - 8, width: 16, height: 16))
-        return body.subtracting(notches)
+        .frame(maxWidth: 360)
     }
 }
 
