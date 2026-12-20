@@ -409,6 +409,12 @@ struct RootView: View {
             if ProcessInfo.processInfo.arguments.contains("-demo") { _ = try? await Sources.shared.add(demoSource) }
             await Sources.shared.refresh()
         }
+        .task(id: Account.shared.discord?.id ?? "") {
+            // in the midnite server with no source yet: midnite's source, offered with one "Add"
+            guard Account.shared.discord != nil, Sources.shared.list.isEmpty, router.offeredSource == nil else { return }
+            let r = await SourcesView.api("GET", "/v1/me/sources-channel")
+            if let c = r["crew"] as? String, Sources.shared.list.isEmpty { router.offeredSource = c }
+        }
         .task {
             // `-open couch://…` at launch (used by the CI screenshots)
             let a = ProcessInfo.processInfo.arguments

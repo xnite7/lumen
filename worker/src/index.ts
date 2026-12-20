@@ -2674,8 +2674,25 @@ export class Crew {
     // where sources are handed out: a channel on the Discord server, for the people who are in it
     if (req.method === "GET" && url.pathname === "/v1/me/sources-channel") {
       const ch = await this.storage.get<string>("sources:channel");
-      if (!ch || !this.env.GUILD_ID || !/^\d+$/.test(who.id)) return json({ url: null, owner: await this.isOwner(who.id) });
-      return json({ url: (await this.inServer(who.id)) ? `https://discord.com/channels/${this.env.GUILD_ID}/${ch}` : null, owner: await this.isOwner(who.id) });
+      const owner = await this.isOwner(who.id);
+      const member = !!this.env.GUILD_ID && /^\d+$/.test(who.id) && (owner || (await this.inServer(who.id)));
+      // midnite's source: the one the owner posted last, one tap away for anyone in the server
+      const crewId = member ? await this.storage.get<string>("sources:crew") : undefined;
+      const crew = crewId ? await this.storage.get<string>(`src:${crewId}`) : undefined;
+      return json({ url: ch && member ? `https://discord.com/channels/${this.env.GUILD_ID}/${ch}` : null, owner, crew: crew ?? null });
+    }
+    // a link to send a friend: midnite.club/add/<id> opens couch and offers that source (the link itself stays out of the message)
+    if (req.method === "POST" && url.pathname === "/v1/me/share-source") {
+      const b: any = await req.json().catch(() => ({}));
+      const link = typeof b.link === "string" ? b.link.trim().replace(/^stremio:\/\//i, "https://") : "";
+      if (!/^https:\/\/[^\s]{8,3000}$/.test(link)) return json({ error: "that isn't a source link" }, 400);
+      // (the same source shared twice gets the same link)
+      const known = await this.storage.get<string>(`srcby:${link}`);
+      if (known && (await this.storage.get<string>(`src:${known}`)) === link) return json({ url: `https://midnite.club/add/${known}` });
+      const id = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => (x % 36).toString(36)).join("");
+      await this.storage.put(`src:${id}`, link);
+      await this.storage.put(`srcby:${link}`, id);
+      return json({ url: `https://midnite.club/add/${id}` });
     }
     // the server's owner: who asked for TestFlight on the install page (oldest first)
     if (req.method === "GET" && url.pathname === "/v1/me/ios-requests") {
@@ -2693,6 +2710,17 @@ export class Crew {
         if (await inviteToTestFlight(this.env, k.slice(7))) { await this.storage.put(k, { ...v, invited: Date.now() }); sent++; } else failed++;
       }
       return json({ sent, failed });
+    }
+    // the server's owner: make a source midnite's source (members get it in one tap), without posting anything
+    if (req.method === "POST" && url.pathname === "/v1/me/crew-source") {
+      if (!(await this.isOwner(who.id))) return json({ error: "only the server's owner" }, 403);
+      const b: any = await req.json().catch(() => ({}));
+      const link = typeof b.link === "string" ? b.link.trim().replace(/^stremio:\/\//i, "https://") : "";
+      if (!/^https:\/\/[^\s]{8,3000}$/.test(link)) return json({ error: "that isn't a source link" }, 400);
+      const id = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => (x % 36).toString(36)).join("");
+      await this.storage.put(`src:${id}`, link);
+      await this.storage.put("sources:crew", id);
+      return json({ ok: true });
     }
     // the server's owner: put the "add to couch" button in a channel (the bot posts it), and make that the sources channel
     if (req.method === "POST" && url.pathname === "/v1/me/sources-post") {
@@ -2723,6 +2751,8 @@ export class Crew {
         return json({ error: r.status === 403 || r.status === 404 ? "the bot can't post in that channel (check it can see it and send messages there)" : `discord said no: ${why?.message ?? r.status}` }, 400);
       }
       await this.storage.put("sources:channel", channel);
+      // and this is midnite's source now: members get it in one tap in the app
+      await this.storage.put("sources:crew", id);
       return json({ ok: true, url: `https://discord.com/channels/${this.env.GUILD_ID}/${channel}` });
     }
     if (req.method === "POST" && url.pathname === "/v1/me/lib") return this.libSync(who.id, await req.json().catch(() => ({})));

@@ -410,6 +410,34 @@ struct SourcesView: View {
     @State private var postChannel = ""
     @State private var postLink = ""
     @State private var posting = false
+    /// midnite's source (the owner's), for people in the server
+    @State private var crew: String?
+    @State private var addingCrew = false
+
+    /// is this link one of the sources already here?
+    private func have(_ link: String) -> Bool {
+        let k = Self.key(link)
+        return sources.list.contains { Self.key($0.base) == k }
+    }
+    static func key(_ link: String) -> String {
+        link.lowercased().replacingOccurrences(of: "stremio://", with: "https://").replacingOccurrences(of: "/manifest.json", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    /// a midnite.club link that opens couch and offers this source (sent from the share sheet)
+    private func share(_ s: Source) {
+        Task {
+            let r = await Self.api("POST", "/v1/me/share-source", ["link": s.base + "/manifest.json"])
+            guard let u = (r["url"] as? String).flatMap(URL.init(string:)) else {
+                HUD.show("exclamationmark.triangle.fill", (r["error"] as? String) ?? "Sign in with Discord to share")
+                return
+            }
+            let sheet = UIActivityViewController(activityItems: ["Add my source to couch: tap this on your iPhone", u], applicationActivities: nil)
+            var top = Screen.window?.rootViewController
+            while let p = top?.presentedViewController { top = p }
+            sheet.popoverPresentationController?.sourceView = top?.view
+            top?.present(sheet, animated: true)
+        }
+    }
 
     static func api(_ method: String, _ path: String, _ body: [String: Any]? = nil) async -> [String: Any] {
         guard Account.shared.discord != nil, let tok = await Account.shared.token() else { return [:] }
@@ -427,6 +455,33 @@ struct SourcesView: View {
 
     var body: some View {
         List {
+            // in the midnite server: midnite's source, one tap
+            if let crew, !have(crew) {
+                Section {
+                    Button {
+                        addingCrew = true
+                        Task {
+                            do { _ = try await sources.add(crew); HUD.show("checkmark.circle.fill", "Added midnite's source") }
+                            catch { self.error = error.localizedDescription }
+                            addingCrew = false
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "star.circle.fill").font(.title2).foregroundStyle(GameTint.gold)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("midnite's source").font(.headline)
+                                Text("For everyone in the server. One tap and it's here.").font(.caption).foregroundStyle(Theme.dim)
+                            }
+                            Spacer(minLength: 0)
+                            Text(addingCrew ? "Adding…" : "Add").font(.subheadline.weight(.bold))
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(Capsule().fill(.white)).foregroundStyle(.black)
+                        }
+                    }
+                    .disabled(addingCrew)
+                    .foregroundStyle(.white)
+                }
+            }
             Section {
                 ForEach(sources.list) { s in
                     Toggle(isOn: Binding(get: { s.on }, set: { _ in sources.toggle(s) })) {
@@ -435,13 +490,28 @@ struct SourcesView: View {
                             Text(s.host).font(.caption).foregroundStyle(Theme.dim)
                         }
                     }
+                    .contextMenu {
+                        Button { share(s) } label: { Label("Share with a friend", systemImage: "square.and.arrow.up") }
+                        if owner {
+                            Button {
+                                Task {
+                                    let r = await Self.api("POST", "/v1/me/crew-source", ["link": s.base + "/manifest.json"])
+                                    HUD.show(r["ok"] as? Bool == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                                             r["ok"] as? Bool == true ? "That's midnite's source now" : (r["error"] as? String ?? "couldn't set that"))
+                                }
+                            } label: { Label("Make it midnite's source", systemImage: "star") }
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button { share(s) } label: { Label("Share", systemImage: "square.and.arrow.up") }.tint(.blue)
+                    }
                 }
                 .onDelete { idx in idx.map { sources.list[$0] }.forEach(sources.remove) }
                 .onMove(perform: sources.move)
             } footer: {
                 Text(sources.list.isEmpty
                      ? "Add the address of your own media server or addon. couch asks it for streams when you press Play."
-                     : "Play uses the first source that has the title. Drag to reorder.")
+                     : "Play uses the first source that has the title. Drag to reorder. Swipe right on one to send it to a friend.")
             }
             // in the midnite Discord server: where sources are handed out
             if let channel {
@@ -510,6 +580,7 @@ struct SourcesView: View {
             let r = await Self.api("GET", "/v1/me/sources-channel")
             channel = (r["url"] as? String).flatMap(URL.init(string:))
             owner = r["owner"] as? Bool ?? false
+            crew = r["crew"] as? String
         }
         .toolbar { if !sources.list.isEmpty { EditButton() } }
         .alert("Add a source", isPresented: $adding) {
