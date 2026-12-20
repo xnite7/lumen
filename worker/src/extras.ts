@@ -6,7 +6,7 @@ const API = "https://api.themoviedb.org/3";
 const KEEP = 7 * 24 * 3600_000;
 
 type Part = { id: string; type: "movie"; name: string; poster?: string; releaseInfo?: string };
-export type Extras = { tagline?: string; age?: string; reasons?: string[]; backdrop?: string; service?: { name: string; logo?: string; wordmark?: string; network?: number }; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
+export type Extras = { tagline?: string; age?: string; reasons?: string[]; backdrop?: string; tall?: string; service?: { name: string; logo?: string; wordmark?: string; network?: number }; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
 
 // How old you should be, the short way ("16+"), from the US rating.
 const AGES: Record<string, string> = {
@@ -45,6 +45,13 @@ function clean(full: any): string | undefined {
   return all[0] ? `https://image.tmdb.org/t/p/w1280${all[0].file_path}` : undefined;
 }
 
+// The title's art standing up, with no words on it: a textless poster (for full-screen phones, the clips page).
+function tall(full: any): string | undefined {
+  const all: any[] = (full.images?.posters ?? []).filter((p: any) => p?.file_path && !p.iso_639_1 && (p.height ?? 0) >= 1200);
+  all.sort((a, b) => (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0) || (Number(b.vote_count) || 0) - (Number(a.vote_count) || 0));
+  return all[0] ? `https://image.tmdb.org/t/p/w780${all[0].file_path}` : undefined;
+}
+
 // The one service a title belongs to: the network that made a series, or the
 // only place a film streams. [network id, provider id, name]
 const HOMES: [number, number, string][] = [
@@ -78,7 +85,7 @@ function home(kind: string, full: any): { name: string; logo?: string; wordmark?
 export async function extras(storage: DurableObjectStorage, key: string | undefined, type: string, id: string): Promise<Extras> {
   const none: Extras = { mood: [], at: 0 };
   if (!key || !/^tt\d{5,10}$/.test(id)) return none;
-  const k = `ex6:${id}`;
+  const k = `ex7:${id}`;
   const have = await storage.get<Extras>(k);
   if (have && Date.now() - have.at < KEEP) return have;
   const get = async (path: string, params = ""): Promise<any | null> => {
@@ -105,6 +112,7 @@ export async function extras(storage: DurableObjectStorage, key: string | undefi
       age: age(kind, full),
       reasons: reasons(kind, full),
       backdrop: clean(full),
+      tall: tall(full),
       service: await (async () => {
         const sv = home(kind, full);
         // (a film has no network: its service's name mark is looked up by the network's id)
