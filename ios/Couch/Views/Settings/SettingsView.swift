@@ -116,7 +116,7 @@ struct SettingsView: View {
                 // couch account (Sign in with Apple)
                 if let c = account.couch {
                     Button { naming = true } label: {
-                        accountRow("apple.logo", c.name, c.handle.map { "@\($0)" } ?? "Tap to pick a couch name")
+                        accountRow(c.id.hasPrefix("go-") ? "g.circle" : "apple.logo", c.name, c.handle.map { "@\($0)" } ?? "Tap to pick a couch name")
                     }
                     .swipeActions(edge: .leading) {
                         Button("Sign out") { Task { await account.signOutCouch() } }.tint(.gray)
@@ -142,6 +142,8 @@ struct SettingsView: View {
                     .signInWithAppleButtonStyle(.white)
                     .frame(height: 46)
                     .listRowInsets(EdgeInsets())
+                    GoogleButton(height: 46, radius: 0) { if Friends.shared.handle == nil { naming = true } }
+                        .listRowInsets(EdgeInsets())
                 }
 
                 // Discord

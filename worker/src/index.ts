@@ -26,7 +26,7 @@ import logo from "./logo.png";
 import { TERMS_HTML } from "./terms";
 import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
-import { Social, appleSubject, cleanName } from "./social";
+import { Social, appleSubject, googleSubject, cleanName } from "./social";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
 import { extras } from "./extras";
@@ -41,6 +41,8 @@ export interface Env {
   CREW: DurableObjectNamespace;
   /** Sign in with Apple, for revoking on account deletion (see applesiwa.ts) */
   APPLE_TEAM_ID?: string;
+  /** Sign in with Google: the iOS app's OAuth client id(s), comma-separated (public, not a secret) */
+  GOOGLE_IOS_CLIENT_ID?: string;
   APPLE_SIWA_KEY_ID?: string;
   APPLE_SIWA_P8?: string;
   /** a key with Apple Push Notifications on: keeps the "playing on your PC" Live Activity current */
@@ -329,7 +331,7 @@ async function auth(req: Request, env: Env): Promise<Response> {
   }
   // a couch account: Sign in with Apple the first time (Apple's identity
   // token), couch's own token after that. Pro comes from a purchase sent along.
-  if (typeof b?.apple === "string" || typeof b?.account === "string") {
+  if (typeof b?.apple === "string" || typeof b?.google === "string" || typeof b?.account === "string") {
     const stub = env.CREW.get(env.CREW.idFromName("midnite"));
     let body: any;
     if (typeof b.apple === "string") {
@@ -340,6 +342,11 @@ async function auth(req: Request, env: Env): Promise<Response> {
       const once = typeof b.apple_code === "string" ? b.apple_code : typeof b.code === "string" ? b.code : "";
       const refresh = once && once.length < 2000 ? await appleExchange(env, once) : null;
       body = { op: "apple", sub, name: cleanName(b.name), refresh };
+    } else if (typeof b.google === "string") {
+      const ids = (env.GOOGLE_IOS_CLIENT_ID ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const g = await googleSubject(b.google, ids);
+      if (!g) return json({ error: "Google didn't recognise that sign-in" }, 401);
+      body = { op: "google", sub: g.sub, name: cleanName(g.name) };
     } else {
       body = { op: "token", token: b.account };
     }
@@ -595,6 +602,8 @@ export default {
     }
     const share = url.pathname.match(/^\/t\/(movie|series)\/([A-Za-z0-9:._-]{1,100})$/);
     if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "", Number(url.searchParams.get("at")) || 0);
+    // which Google sign-in the iPhone app uses (public: the app asks before it opens Google)
+    if (url.pathname === "/v1/google-client") return json({ id: (env.GOOGLE_IOS_CLIENT_ID ?? "").split(",")[0].trim() || null });
     // (these two live outside /v1/, so they come before the /v1/ gate)
     // a scene clip as video (the <video> can't send headers: session in the URL)
     const clipFile = url.pathname.match(/^\/clip\/(tt\d{5,10})$/);
@@ -2495,6 +2504,11 @@ export class Crew {
     // from the worker only (it never forwards /internal/ from outside)
     if (url.pathname === "/internal/account") {
       const b: any = await req.json().catch(() => ({}));
+      if (b.op === "google" && typeof b.sub === "string") {
+        const { account, token } = await this.accounts.googleSignIn(b.sub, typeof b.name === "string" ? b.name : null);
+        const a = await this.accounts.resolve(account);
+        return json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar, token });
+      }
       if (b.op === "apple" && typeof b.sub === "string") {
         const { account, token } = await this.accounts.appleSignIn(b.sub, typeof b.name === "string" ? b.name : null, typeof b.refresh === "string" ? b.refresh : null);
         const a = await this.accounts.resolve(account);
@@ -2560,7 +2574,7 @@ export class Crew {
     if (ownPic) who.avatar = ownPic;
     if (url.pathname === "/v1/me/avatar" && (req.method === "PUT" || req.method === "DELETE")) return this.setPicture(req, who, ownPic, signInPic);
     // the scenes game; people with an account (Discord or couch) go on the leaderboards
-    if (url.pathname.startsWith("/v1/game/")) return this.game.handle(req, url, who, /^\d+$/.test(who.id) || who.id.startsWith("ap-"), who.pro !== false, !!this.env.CLIPS_PAUSED);
+    if (url.pathname.startsWith("/v1/game/")) return this.game.handle(req, url, who, /^\d+$/.test(who.id) || (who.id.startsWith("ap-") || who.id.startsWith("go-")), who.pro !== false, !!this.env.CLIPS_PAUSED);
     // couch accounts and friends (for everyone signed in, couchers or not)
     if (url.pathname.startsWith("/v1/me/")) {
       const r = await this.accounts.handle(req, url.pathname.slice("/v1/me".length), who);

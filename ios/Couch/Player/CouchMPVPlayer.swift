@@ -2792,7 +2792,8 @@ final class SlimSlider: UISlider {
                 c.fill(CGRect(x: 12, y: 8, width: 4.5, height: 24))
                 c.fill(CGRect(x: 23.5, y: 8, width: 4.5, height: 24))
             case .back(let n), .forward(let n):
-                let fwd: Bool = { if case .forward = self { return true }; return false }()
+                // (the ring and arrow turn the other way round from the usual; the number stays as it is)
+                let fwd: Bool = { if case .forward = self { return false }; return true }()
                 let mid = CGPoint(x: side / 2, y: side / 2), rad: CGFloat = 13.5
                 // the ring, open at the top where the arrow sits
                 let gap: CGFloat = .pi / 5

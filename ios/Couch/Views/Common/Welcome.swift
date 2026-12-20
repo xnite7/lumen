@@ -71,6 +71,7 @@ struct SignInPage: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .disabled(busy)
             .overlay { if busy { ProgressView().tint(.black) } }
+            GoogleButton()
             HStack(spacing: 14) {
                 Link("Terms", destination: URL(string: "\(crewURL)/terms")!)
                 Link("Privacy", destination: URL(string: "\(crewURL)/privacy")!)

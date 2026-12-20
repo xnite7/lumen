@@ -239,6 +239,15 @@ final class Account: NSObject {
         if discord != nil, let e = await link() { throw CouchError.message(e) }
     }
 
+    /// Google said who you are (its ID token): trade that for a couch account, like Apple's.
+    func signInGoogle(idToken: String) async throws {
+        let a = try await post(["google": idToken])
+        guard let t = a.account, let id = a.id else { throw CouchError.message("the couch server said no") }
+        Keychain.set("couch.account", t)
+        couch = Couch(id: id, name: a.name ?? "someone", handle: a.handle)
+        if discord != nil, let e = await link() { throw CouchError.message(e) }
+    }
+
     /// both sign-ins are joined on the server (one person, one friends list)
     var linked: Bool { discord != nil && couch != nil && UserDefaults.standard.string(forKey: "couch.linked") == discord?.id }
 
