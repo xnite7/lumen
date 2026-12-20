@@ -2882,5 +2882,10 @@ a.b{display:block;background:#fff;color:#000;font-weight:600;text-decoration:non
 var h=location.hash.slice(1);try{if(/^https?%3A/i.test(h))h=decodeURIComponent(h)}catch(e){}
 var w=document.getElementById("w"),go=document.getElementById("go");
 if(/^https?:\/\//i.test(h)){try{w.textContent="A source from "+new URL(h).host+"."}catch(e){}
-go.href="couch://source?url="+encodeURIComponent(h)}else{w.textContent="This link has no source in it.";go.style.display="none"}
+var deep="couch://source?url="+encodeURIComponent(h);go.href=deep;
+/* (Safari sometimes ignores a tap on an app link: open it from script too, on the tap and once on arrival) */
+go.addEventListener("click",function(e){e.preventDefault();location.href=deep});
+setTimeout(function(){location.href=deep},350);
+var left=false;addEventListener("blur",function(){left=true});document.addEventListener("visibilitychange",function(){if(document.hidden)left=true});
+setTimeout(function(){if(!left){w.innerHTML='If couch didn\u2019t open, <a href="/install#ios" style="color:#fff">get couch here</a>, then tap Open in couch again.'}},2200)}else{w.textContent="This link has no source in it.";go.style.display="none"}
 </script>`;
