@@ -405,15 +405,22 @@ struct RootView: View {
             Task { await Crew.shared.publishProfile() }
         }
         .task {
-            // `-demo` at launch (CI screenshots): with the demo source added
-            if ProcessInfo.processInfo.arguments.contains("-demo") { _ = try? await Sources.shared.add(demoSource) }
+            // (the old demo source is gone: take it off anyone who added it)
+            for s in Sources.shared.list where s.base.hasSuffix("/demo") && s.base.contains("midnite.club") { Sources.shared.remove(s) }
             await Sources.shared.refresh()
         }
         .task(id: Account.shared.discord?.id ?? "") {
-            // in the midnite server with no source yet: midnite's source, offered with one "Add"
-            guard Account.shared.discord != nil, Sources.shared.list.isEmpty, router.offeredSource == nil else { return }
+            // in the midnite server: midnite's source is just there (once: if you take it off, it stays off)
+            guard Account.shared.discord != nil else { return }
             let r = await SourcesView.api("GET", "/v1/me/sources-channel")
-            if let c = r["crew"] as? String, Sources.shared.list.isEmpty { router.offeredSource = c }
+            guard let c = r["crew"] as? String else { return }
+            let k = "crew.source.added." + SourcesView.key(c)
+            let here = Sources.shared.list.contains { SourcesView.key($0.base) == SourcesView.key(c) }
+            if here || UserDefaults.standard.bool(forKey: k) { return }
+            if (try? await Sources.shared.add(c)) != nil {
+                UserDefaults.standard.set(true, forKey: k)
+                HUD.show("star.circle.fill", "Added midnite's source")
+            }
         }
         .task {
             // `-open couch://…` at launch (used by the CI screenshots)

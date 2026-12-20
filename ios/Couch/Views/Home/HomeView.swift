@@ -107,17 +107,6 @@ struct HomeView: View {
             Spacer()
             Button { router.settings = true } label: { Label("Add a source", systemImage: "plus") }
                 .buttonStyle(PillButton())
-            Button {
-                adding = true
-                Task {
-                    _ = try? await sources.add(demoSource)
-                    adding = false
-                }
-            } label: { Label("Try the demo source", systemImage: "play.circle") }
-                .buttonStyle(PillButton(primary: false))
-                .disabled(adding)
-            Text("The demo source has two open movies (Big Buck Bunny and Sintel).")
-                .font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center)
         }
         .padding(Theme.pad)
         .padding(.bottom, 20)

@@ -395,7 +395,6 @@ struct SettingsView: View {
     }
 }
 
-let demoSource = "\(crewURL)/demo"
 
 /// Your sources: add a server by its address, reorder (top = preferred), switch off, remove.
 struct SourcesView: View {
@@ -412,7 +411,6 @@ struct SourcesView: View {
     @State private var posting = false
     /// midnite's source (the owner's), for people in the server
     @State private var crew: String?
-    @State private var addingCrew = false
 
     /// is this link one of the sources already here?
     private func have(_ link: String) -> Bool {
@@ -455,33 +453,6 @@ struct SourcesView: View {
 
     var body: some View {
         List {
-            // in the midnite server: midnite's source, one tap
-            if let crew, !have(crew) {
-                Section {
-                    Button {
-                        addingCrew = true
-                        Task {
-                            do { _ = try await sources.add(crew); HUD.show("checkmark.circle.fill", "Added midnite's source") }
-                            catch { self.error = error.localizedDescription }
-                            addingCrew = false
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "star.circle.fill").font(.title2).foregroundStyle(GameTint.gold)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("midnite's source").font(.headline)
-                                Text("For everyone in the server. One tap and it's here.").font(.caption).foregroundStyle(Theme.dim)
-                            }
-                            Spacer(minLength: 0)
-                            Text(addingCrew ? "Adding…" : "Add").font(.subheadline.weight(.bold))
-                                .padding(.horizontal, 14).padding(.vertical, 7)
-                                .background(Capsule().fill(.white)).foregroundStyle(.black)
-                        }
-                    }
-                    .disabled(addingCrew)
-                    .foregroundStyle(.white)
-                }
-            }
             Section {
                 ForEach(sources.list) { s in
                     Toggle(isOn: Binding(get: { s.on }, set: { _ in sources.toggle(s) })) {
@@ -559,19 +530,6 @@ struct SourcesView: View {
             }
             Section {
                 Button { adding = true } label: { Label("Add a source", systemImage: "plus") }
-                if !sources.list.contains(where: { $0.base == demoSource }) {
-                    Button {
-                        busy = true
-                        Task {
-                            do { _ = try await sources.add(demoSource) } catch { self.error = error.localizedDescription }
-                            busy = false
-                        }
-                    } label: {
-                        Label("Try the demo source", systemImage: "play.circle")
-                    }
-                }
-            } footer: {
-                Text("The demo source has two open movies (Big Buck Bunny and Sintel) so you can see how sources work.")
             }
         }
         .navigationTitle("Sources")
@@ -581,6 +539,7 @@ struct SourcesView: View {
             channel = (r["url"] as? String).flatMap(URL.init(string:))
             owner = r["owner"] as? Bool ?? false
             crew = r["crew"] as? String
+            _ = crew
         }
         .toolbar { if !sources.list.isEmpty { EditButton() } }
         .alert("Add a source", isPresented: $adding) {
