@@ -97,7 +97,6 @@ final class TitleCard: Identifiable {
             withAnimation(.easeOut(duration: 0.15)) { card.behind = ui }
         }
     }
-    }
 
 }
 
