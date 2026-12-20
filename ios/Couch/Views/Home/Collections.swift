@@ -141,7 +141,14 @@ struct PreviewRow: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 4)
-                .task(id: m.id) { await learn(m) }
+                .task(id: m.id) {
+                    // (the next two scenes fetched onto the phone while this one plays)
+                    if let i = items.firstIndex(where: { $0.id == m.id }) {
+                        let ahead = Array(items.dropFirst(i + 1).prefix(2))
+                        Task.detached(priority: .utility) { for n in ahead { await ClipFiles.shared.prefetch(n) } }
+                    }
+                    await learn(m)
+                }
             }
             // the cards slide under a white frame that stays put: whichever is in it is on the screen
             ScrollView(.horizontal, showsIndicators: false) {

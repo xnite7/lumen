@@ -117,14 +117,19 @@ struct ClipBackdrop: View {
             if let f = ClipFiles.shared.ready(meta.id) {
                 // (kept on the phone already: plays straight off the file)
                 try? await Task.sleep(for: .seconds(0.4))
+                // (moved on to another title meanwhile: this one's scene must not land on it)
+                guard !Task.isCancelled else { return }
                 url = f
             } else {
                 async let ask = Clips.shared.url(for: meta)
                 try? await Task.sleep(for: .seconds(0.5))
-                url = await ask
+                let got = await ask
+                guard !Task.isCancelled else { return }
+                url = got
                 // (and kept, so next time it's instant)
                 if let u = url { let id = meta.id; Task.detached(priority: .utility) { _ = await ClipFiles.shared.fetch(id, u) } }
             }
+            guard !Task.isCancelled else { return }
             if subs, url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true { lines = await Clips.shared.subs(for: meta) }
         }
     }
