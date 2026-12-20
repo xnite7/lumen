@@ -276,6 +276,7 @@ export class Social {
     if (!sub && req.method === "GET") {
       const blocked = person ? (await this.edges(who.id)).blocked : [];
       // names as they are now (a review keeps the name it was written under, which may be stale or garbled)
+      const mine = new Set(await this.friendIds(who.id));
       const crew = (await this.storage.get<Record<string, { name?: string; avatar?: string }>>("people")) ?? {};
       for (const r of list) {
         const a = await this.acct(r.who);
@@ -286,6 +287,8 @@ export class Social {
       }
       const out = list
         .filter((r) => !blocked.includes(r.who) && (r.text || r.rating))
+        // (nobody is shown to anyone they haven't added: a stranger's review has no name, no face)
+        .map((r) => (r.who === who.id || mine.has(r.who) ? r : { ...r, who: "", name: "someone on couch", handle: undefined, avatar: undefined }))
         .map((r) => ({ id: r.id, who: r.who, name: r.name, handle: r.handle, avatar: r.avatar, rating: r.rating, text: r.text ? soften(r.text) : undefined, at: r.at, likes: r.likes?.length ?? 0, liked: !!r.likes?.includes(who.id), mine: r.who === who.id }))
         // the most liked first, then the newest
         .sort((x, y) => y.likes - x.likes || y.at - x.at)

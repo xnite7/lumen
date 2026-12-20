@@ -1825,6 +1825,7 @@ export class Crew {
       const p = await clipPick(env, id, title, year);
       return p === undefined ? null : !!p;
     });
+    this.game.friendsOf = (id) => this.accounts.friendIds(id);
     this.game.onFinish = (r) => void this.gameDone(r);
   }
 
@@ -2217,7 +2218,9 @@ export class Crew {
 
     if (p === "/v1/activity") {
       if (req.method === "GET") {
-        const feed = ((await this.storage.get<Act[]>("feed")) ?? []).slice(0, 60);
+        // (only what you and the people you've added did)
+        const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+        const feed = ((await this.storage.get<Act[]>("feed")) ?? []).filter((a) => mine.has(a.who)).slice(0, 60);
         // names as they are now; one that came through garbled ("â¿ mari â¿"
         // for "✿ mari ✿") is asked of Discord again
         const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
@@ -2291,7 +2294,7 @@ export class Crew {
   }
 
   /** watch together: asking, answering, and the host's playback for guests */
-  together(req: Request, url: URL, b: any, who: Who): Response | null {
+  async together(req: Request, url: URL, b: any, who: Who): Promise<Response | null> {
     const okId = (v: unknown) => {
       const id = str(v, 40);
       return id && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
@@ -2304,7 +2307,10 @@ export class Crew {
       // you don't have to be watching anything yourself to ask
       const me = this.members.get(from) ?? { name: who.name, avatar: who.avatar };
       const them = this.members.get(to);
-      if (!them?.watching) return json({ error: "they're not watching anything right now" }, 409);
+      // only someone you've added, and only a couch where you know everyone on it
+      const fr = new Set(await this.accounts.friendIds(from));
+      if (!fr.has(to) || !them?.watching) return json({ error: "they're not watching anything right now" }, 409);
+      if ((this.rooms.get(to)?.guests ?? []).some((g) => g !== from && !fr.has(g))) return json({ error: "that couch is private" }, 403);
       for (const a of this.asks.values()) if (a.from === from && a.to === to && a.status === "pending") return json({ id: a.id });
       const id = crypto.randomUUID();
       // the ask is for what they're on right now: a different title later can't take it
@@ -2339,6 +2345,12 @@ export class Crew {
         a.status = b?.accept ? "accepted" : "declined";
         a.at = Date.now();
         if (a.status === "accepted") {
+          // (someone they don't know got on in the meantime: still private)
+          const fr = new Set(await this.accounts.friendIds(a.from));
+          if ((this.rooms.get(a.to)?.guests ?? []).some((g) => g !== a.from && !fr.has(g))) {
+            a.status = "ended";
+            return json({ error: "someone on that couch hasn't added them", private: true }, 409);
+          }
           const host = this.members.get(a.to);
           const r = this.rooms.get(a.to) ?? { host: a.to, metaId: str(host?.watching?.metaId, 100) ?? "", type: str(host?.watching?.type, 20) ?? "", videoId: "", pos: host?.pos ?? 0, paused: !!host?.paused, at: Date.now(), guests: [] };
           if (!r.guests.includes(a.from)) r.guests.push(a.from);
@@ -2614,7 +2626,9 @@ export class Crew {
     }
 
     if (req.method === "GET" && url.pathname === "/v1/presence") {
-      const members = [...this.members.values()].sort((a, b) => b.at - a.at).map((m) => ({ ...m, frameAt: this.frames.get(m.id)?.at }));
+      // only the people you've added (and you): nobody shows to anyone who hasn't added them
+      const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+      const members = [...this.members.values()].filter((m) => mine.has(m.id)).sort((a, b) => b.at - a.at).map((m) => ({ ...m, frameAt: this.frames.get(m.id)?.at }));
       return json({ members });
     }
     const fm = url.pathname.match(/^\/v1\/frame(?:\/([A-Za-z0-9_-]{1,40}))?$/);
@@ -2944,7 +2958,7 @@ export class Crew {
         return json({ error: "bad json" }, 400);
       }
     }
-    const t = this.together(req, url, body, who);
+    const t = await this.together(req, url, body, who);
     if (t) return t;
     const s2 = await this.social(req, url, body, who);
     if (s2) return s2;

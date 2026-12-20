@@ -105,6 +105,8 @@ export class Game {
     private hasClip: HasClip,
   ) {}
   /** told when a game ends (so friends can be dared to beat it) */
+  /** whose names may be shown to this person (themselves and their friends): nobody else is */
+  friendsOf?: (id: string) => Promise<string[]>;
   onFinish?: (r: { user: string; name: string; avatar?: string; mode: "daily" | "endless"; score: number; best: boolean; rank: number | null }) => void;
 
   // ---- runs: in memory while this object is awake, and in storage so a
@@ -257,7 +259,11 @@ export class Game {
     const mine = await this.storage.get<{ score: number; results: number[] }>(`gd:${day}:${who.id}`);
     // a streak that wasn't kept up yesterday or today is over
     const alive = s.last === day || s.last === dayBefore(day);
-    const [daily, runs] = await Promise.all([this.board(`gl:${day}`), this.board("gl:run")]);
+    const [allDaily, allRuns] = await Promise.all([this.board(`gl:${day}`), this.board("gl:run")]);
+    // (only you and the people you've added: a stranger's name never shows)
+    const known = new Set([who.id, ...((await this.friendsOf?.(who.id)) ?? [])]);
+    const daily = allDaily.filter((x) => known.has(x.id));
+    const runs = allRuns.filter((x) => known.has(x.id));
     const rank = (b: Row[]) => {
       const i = b.findIndex((x) => x.id === who.id);
       return i < 0 ? null : i + 1;
