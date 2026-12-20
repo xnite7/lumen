@@ -950,6 +950,8 @@ async function cachedRange(fileKey: string, req: Request): Promise<Response | nu
   const range = req.headers.get("range");
   const hit = await caches.default.match(new Request(fileKey, range ? { headers: { range } } : undefined));
   if (!hit) return null;
+  // (the cache answered the whole file to a part request: cut it here, since a video player won't take a 200 to a Range)
+  if (range && hit.status !== 206) return ranged(await hit.arrayBuffer(), req, { "x-clip-via": "cache" });
   const h = new Headers(hit.headers);
   h.set("accept-ranges", "bytes");
   h.set("x-clip-via", "cache");
