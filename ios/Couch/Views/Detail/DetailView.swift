@@ -696,7 +696,7 @@ private struct PullDown: UIViewRepresentable {
                 guard engaged else { return }
                 engaged = false
                 let v = g.velocity(in: sv.window)
-                if card.drag.height > 110 || v.y > 700 || hypot(card.drag.width, card.drag.height) > 170 {
+                if g.state == .ended, card.drag.height > 110 || v.y > 700 || hypot(card.drag.width, card.drag.height) > 170 {
                     card.close()
                 } else {
                     withAnimation(.spring(duration: 0.4, bounce: 0.18)) { card.drag = .zero }

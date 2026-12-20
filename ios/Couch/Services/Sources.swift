@@ -180,6 +180,9 @@ final class Sources {
         let wanted = Self.wantedAudio
         let ok = ordered.filter { $0.suits(wanted) > 0 }
         if !ok.isEmpty { ordered = ok }
+        // (and a release that says your language, or says nothing, beats a "multi" one)
+        let plain = ordered.filter { $0.suits(wanted) >= 2 }
+        if !plain.isEmpty { ordered = plain }
         // same release group as the last episode keeps quality/audio steady
         if let g = previous?.behaviorHints?.bingeGroup, let m = ordered.first(where: { $0.behaviorHints?.bingeGroup == g }) { return m }
         // the best picture among those; between equals, the one that says it has your language

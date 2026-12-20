@@ -560,6 +560,7 @@ final class CouchMPVPlayer: UIViewController {
                         self.buffering = false
                         self.updateSpinner()
                         self.rebuildMenus()
+                        self.fixAudioLanguage()
                         // ready to float from the start, so leaving the app just works
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.pipReadyIfWanted() }
                     }
@@ -1025,7 +1026,7 @@ final class CouchMPVPlayer: UIViewController {
         let x = g.location(in: view).x
         if x < view.bounds.width / 3 { skipBack(); seekFlash(forward: false) }
         else if x > view.bounds.width * 2 / 3 { skipForward(); seekFlash(forward: true) }
-        else { togglePause() }
+        // (the middle does nothing: a pause is the button's)
     }
 
     // the double-tap overlay: a soft arc on that side, chevrons that run, and how far ("20 seconds" on a second double tap)
@@ -1104,6 +1105,57 @@ final class CouchMPVPlayer: UIViewController {
         }
         flashWork[forward] = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
+    }
+
+    // seeking with the buttons: a pill at the top like the 2x one, "+20s" when tapped again
+    @objc private func skipBackTapped() { skipBack(); seekToast(-skipBy) }
+    @objc private func skipForwardTapped() { skipForward(); seekToast(skipBy) }
+    private var toastPill: UIView?
+    private var toastTotal = 0
+    private var toastWork: DispatchWorkItem?
+    private func seekToast(_ by: Int) {
+        if toastPill == nil || (toastTotal > 0) != (by > 0) { toastTotal = 0 }
+        toastTotal += by
+        let label: UILabel
+        let icon: UIImageView
+        if let row = toastPill as? UIStackView, let l = row.arrangedSubviews.compactMap({ $0 as? UILabel }).first,
+           let i = row.arrangedSubviews.compactMap({ $0 as? UIImageView }).first {
+            label = l; icon = i
+        } else {
+            icon = UIImageView()
+            icon.tintColor = .white
+            label = UILabel()
+            label.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+            label.textColor = .white
+            let row = UIStackView(arrangedSubviews: [icon, label])
+            row.spacing = 6
+            row.alignment = .center
+            row.isLayoutMarginsRelativeArrangement = true
+            row.layoutMargins = UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+            row.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+            row.layer.cornerRadius = 17
+            row.isUserInteractionEnabled = false
+            row.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(row)
+            NSLayoutConstraint.activate([
+                row.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                row.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
+            ])
+            row.alpha = 0
+            row.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+            UIView.animate(withDuration: 0.2) { row.alpha = 1; row.transform = .identity }
+            toastPill = row
+        }
+        icon.image = UIImage(systemName: by > 0 ? "forward.fill" : "backward.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        label.text = (toastTotal > 0 ? "+" : "−") + "\(abs(toastTotal))s"
+        toastWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let row = self?.toastPill else { return }
+            self?.toastPill = nil
+            UIView.animate(withDuration: 0.25, animations: { row.alpha = 0 }) { _ in row.removeFromSuperview() }
+        }
+        toastWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: w)
     }
 
     // MARK: hold for 2x
@@ -1244,6 +1296,7 @@ final class CouchMPVPlayer: UIViewController {
             }
         case "session":
             couchStack.isHidden = !(u["value"] as? Bool ?? false)
+            setBrightness(open: couchStack.isHidden)
         case "note":
             if let t = u["value"] as? String { note(t) }
         case "until":
@@ -1690,7 +1743,12 @@ final class CouchMPVPlayer: UIViewController {
     private lazy var brightnessHeight = brightnessBox.heightAnchor.constraint(equalToConstant: 46)
     private var brightnessOpen = false
     private var brightnessTimer: Timer?
-    @objc private func brightnessTapped() { setBrightness(open: !brightnessOpen) }
+    /// alone (no watch together under it) the slider just stays open with the controls
+    private var brightnessStaysOpen: Bool { couchStack.isHidden }
+    @objc private func brightnessTapped() {
+        if brightnessStaysOpen && brightnessOpen { return }
+        setBrightness(open: !brightnessOpen)
+    }
     private func setBrightness(open: Bool) {
         guard open != brightnessOpen else { if open { collapseBrightnessLater() }; return }
         brightnessOpen = open
@@ -1705,6 +1763,7 @@ final class CouchMPVPlayer: UIViewController {
     }
     private func collapseBrightnessLater() {
         brightnessTimer?.invalidate()
+        if brightnessStaysOpen { return }
         brightnessTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.setBrightness(open: false) }
         }
@@ -1795,6 +1854,27 @@ final class CouchMPVPlayer: UIViewController {
             out.append(Track(id: id, type: type, title: name.isEmpty ? (codec.isEmpty ? "Track \(id)" : codec.uppercased()) : name, selected: sel))
         }
         return out
+    }
+
+    /// a release with several sound tracks that starts on a dub (Russian, say) when there's one in a
+    /// language you want: switch to that (by the track's language, or its name when it has none)
+    private func fixAudioLanguage() {
+        let wanted = (config["audioLangs"] as? [String]) ?? ["eng"]
+        let names = ["eng": ["english", "eng"], "ara": ["arabic"], "fre": ["french"], "spa": ["spanish"], "ger": ["german"], "ita": ["italian"], "jpn": ["japanese"], "kor": ["korean"]]
+        let n = getInt("track-list/count")
+        var audio: [(id: Int, lang: String, title: String, sel: Bool)] = []
+        for i in 0..<n where getString("track-list/\(i)/type") == "audio" {
+            audio.append((getInt("track-list/\(i)/id"), (getString("track-list/\(i)/lang") ?? "").lowercased(),
+                          (getString("track-list/\(i)/title") ?? "").lowercased(), getString("track-list/\(i)/selected") == "yes"))
+        }
+        guard audio.count > 1 else { return }
+        func speaks(_ t: (id: Int, lang: String, title: String, sel: Bool), _ w: String) -> Bool {
+            t.lang.hasPrefix(String(w.prefix(2))) || (names[w] ?? []).contains { t.title.contains($0) }
+        }
+        guard let cur = audio.first(where: { $0.sel }), !wanted.contains(where: { speaks(cur, $0) }) else { return }
+        for w in wanted {
+            if let good = audio.first(where: { speaks($0, w) }) { command(["set", "aid", String(good.id)]); return }
+        }
     }
 
     private func rebuildMenus() {
@@ -2101,11 +2181,12 @@ final class CouchMPVPlayer: UIViewController {
         brightnessBox.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(brightnessTapped)))
 
         // centre: back 10 · play/pause · forward 10 (plain glyphs, no discs)
-        iconButton(backButton, "gobackward.\(skipBy)", point: 30, action: #selector(skipBack))
-        iconButton(playButton, "pause.fill", point: 40, action: #selector(togglePause))
-        iconButton(fwdButton, "goforward.\(skipBy)", point: 30, action: #selector(skipForward))
-        for b in [backButton, fwdButton, playButton] {
-            b.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: b === playButton ? 40 : 30, weight: .light), forImageIn: .normal)
+        // (couch's own glyphs: thin, with sharp ends and corners)
+        for (b, g, a) in [(backButton, Glyph.back(skipBy), #selector(skipBackTapped)), (playButton, Glyph.pause, #selector(togglePause)), (fwdButton, Glyph.forward(skipBy), #selector(skipForwardTapped))] {
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.setImage(g.image, for: .normal)
+            b.tintColor = .warmWhite
+            b.addTarget(self, action: a, for: .touchUpInside)
         }
         for b in [backButton, fwdButton] {
             b.widthAnchor.constraint(equalToConstant: 72).isActive = true
@@ -2266,7 +2347,7 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private func updatePlayButton() {
-        playButton.setImage(UIImage(systemName: paused ? "play.fill" : "pause.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .light)), for: .normal)
+        playButton.setImage((paused ? Glyph.play : Glyph.pause).image, for: .normal)
     }
 
     private func updateSpinner() {
@@ -2284,6 +2365,7 @@ final class CouchMPVPlayer: UIViewController {
         chromeVisible = true
         set("sub-pos", "74") // clear of the scrubber and the buttons
         cornerBottoms.forEach { $0.constant = -92 }
+        if brightnessStaysOpen && !brightnessOpen { setBrightness(open: true) }
         UIView.animate(withDuration: 0.25) { self.chrome.alpha = 1; self.view.layoutIfNeeded() }
         setNeedsStatusBarAppearanceUpdate()
         scheduleHide()
@@ -2668,5 +2750,54 @@ final class SlimSlider: UISlider {
     }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         bounds.insetBy(dx: -6, dy: -14).contains(point)
+    }
+}
+
+/// The middle controls, drawn by couch: thin strokes with square ends and mitred corners
+/// (SF Symbols only come rounded).
+@MainActor enum Glyph {
+    case play, pause, back(Int), forward(Int)
+
+    var image: UIImage {
+        let side: CGFloat = { if case .pause = self { return 40 }; if case .play = self { return 40 }; return 34 }()
+        let r = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+        let img = r.image { ctx in
+            let c = ctx.cgContext
+            UIColor.black.setFill(); UIColor.black.setStroke()
+            switch self {
+            case .play:
+                let p = UIBezierPath()
+                p.move(to: CGPoint(x: 11, y: 7)); p.addLine(to: CGPoint(x: 33, y: 20)); p.addLine(to: CGPoint(x: 11, y: 33)); p.close()
+                p.fill()
+            case .pause:
+                c.fill(CGRect(x: 12, y: 8, width: 4.5, height: 24))
+                c.fill(CGRect(x: 23.5, y: 8, width: 4.5, height: 24))
+            case .back(let n), .forward(let n):
+                let fwd: Bool = { if case .forward = self { return true }; return false }()
+                let mid = CGPoint(x: side / 2, y: side / 2), rad: CGFloat = 13.5
+                // the ring, open at the top where the arrow sits
+                let gap: CGFloat = .pi / 5
+                let top = -CGFloat.pi / 2
+                let arc = UIBezierPath(arcCenter: mid, radius: rad,
+                                       startAngle: fwd ? top + gap : top - gap, endAngle: fwd ? top - gap + 2 * .pi : top + gap - 2 * .pi, clockwise: fwd)
+                arc.lineWidth = 1.6
+                arc.lineCapStyle = .butt
+                arc.stroke()
+                // a sharp arrowhead on the open end
+                let tip = CGPoint(x: mid.x + (fwd ? 1 : -1) * rad * sin(gap), y: mid.y - rad * cos(gap))
+                let d: CGFloat = fwd ? 1 : -1
+                let head = UIBezierPath()
+                head.move(to: CGPoint(x: tip.x + d * 5.5, y: tip.y))
+                head.addLine(to: CGPoint(x: tip.x - d * 1.5, y: tip.y - 4.5))
+                head.addLine(to: CGPoint(x: tip.x - d * 1.5, y: tip.y + 4.5))
+                head.close()
+                head.fill()
+                let s = "\(n)" as NSString
+                let a: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11, weight: .regular), .foregroundColor: UIColor.black]
+                let z = s.size(withAttributes: a)
+                s.draw(at: CGPoint(x: mid.x - z.width / 2, y: mid.y - z.height / 2 + 0.5), withAttributes: a)
+            }
+        }
+        return img.withRenderingMode(.alwaysTemplate)
     }
 }

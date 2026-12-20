@@ -126,6 +126,10 @@ private struct CardView: View {
     let full: CGRect
     let isTop: Bool
     @State private var engaged: Bool?
+    /// true while a finger is on it; iOS resets it when the touch is cut off (leaving the app),
+    /// so the card never stays stuck halfway
+    @GestureState private var touching = false
+    @Environment(\.scenePhase) private var phase
 
     /// 0 below a, 1 above b, smooth in between
     private func step(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat {
@@ -179,6 +183,8 @@ private struct CardView: View {
         .shadow(color: .black.opacity(card.lift > 0 ? 0.45 : 0), radius: 28)
         .allowsHitTesting(isTop && !card.leaving)
         .simultaneousGesture(lift, including: card.shown && card.path.isEmpty ? .all : .subviews)
+        .onChange(of: touching) { _, now in if !now { settle() } }
+        .onChange(of: phase) { _, p in if p != .active { settle() } }
         .onAppear {
             guard card.grown == 0 else { return }
             if UIAccessibility.isReduceMotionEnabled {
@@ -193,9 +199,17 @@ private struct CardView: View {
         }
     }
 
+    /// a drag that was cut off (app switch, a call): back in place
+    private func settle() {
+        engaged = nil
+        guard !card.leaving, card.drag != .zero else { return }
+        withAnimation(.spring(duration: 0.38, bounce: 0.2)) { card.drag = .zero }
+    }
+
     /// grab the card: sideways from anywhere, or down from the top of the page; then it follows the finger
     private var lift: some Gesture {
         DragGesture(minimumDistance: 14, coordinateSpace: .global)
+            .updating($touching) { _, s, _ in s = true }
             .onChanged { v in
                 guard !card.leaving else { return }
                 let w = v.translation.width, h = v.translation.height

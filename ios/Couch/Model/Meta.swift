@@ -213,10 +213,13 @@ struct Stream: Codable, Hashable, Identifiable {
     /// How well its sound suits you: 2 it says it has your language (or
     /// several), 1 it doesn't say (the original), 0 it's only in other
     /// languages (a dub you didn't ask for).
+    /// 3 it says it has your language, 2 it doesn't say (the original, mostly), 1 "multi" with no
+    /// word of yours (usually a dub with the original tucked in), 0 only other languages
     func suits(_ wanted: [String]) -> Int {
         let l = spoken
-        if l.isEmpty { return 1 }
-        if l.contains("multi") || wanted.contains(where: { l.contains($0) }) { return 2 }
+        if wanted.contains(where: { l.contains($0) }) { return 3 }
+        if l.isEmpty { return 2 }
+        if l.contains("multi") && !l.contains("rus") { return 1 }
         return 0
     }
 }
