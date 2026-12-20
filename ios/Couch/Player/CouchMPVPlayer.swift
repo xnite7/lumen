@@ -518,7 +518,17 @@ final class CouchMPVPlayer: UIViewController {
         return Int(v)
     }
 
+    /// The title's picture shown while the stream was being found: gone for good once there's a stream
+    /// (and it can't come back if its download lands late).
+    private var pendingDone = false
+    private func dropPendingArt() {
+        pendingDone = true
+        guard pendingArt.superview != nil else { return }
+        UIView.animate(withDuration: 0.4, animations: { self.pendingArt.alpha = 0 }) { _ in self.pendingArt.removeFromSuperview() }
+    }
+
     private func load(_ url: String) {
+        if !url.isEmpty { dropPendingArt() }
         var opts: [String] = []
         if let s = config["startAt"] as? Double, s > 1 {
             opts.append("start=\(Int(s))")
@@ -556,6 +566,7 @@ final class CouchMPVPlayer: UIViewController {
                     }
                 case MPV_EVENT_FILE_LOADED:
                     DispatchQueue.main.async {
+                        self.dropPendingArt()
                         self.hadVideo = true
                         self.buffering = false
                         self.updateSpinner()
@@ -1234,9 +1245,7 @@ final class CouchMPVPlayer: UIViewController {
         fallbackWait?.cancel()
         let wasPending = config["pending"] as? Bool == true
         config = cfg
-        if pendingArt.superview != nil {
-            UIView.animate(withDuration: 0.4, animations: { self.pendingArt.alpha = 0 }) { _ in self.pendingArt.removeFromSuperview() }
-        }
+        dropPendingArt()
         if wasPending { loadArtwork() }
         titleLabel.text = Self.title(cfg)
         rating = cfg["rating"] as? Int ?? 0
@@ -1979,7 +1988,7 @@ final class CouchMPVPlayer: UIViewController {
                 self?.artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
                 self?.updateNowPlaying()
                 if let tint { self?.paintBar(tint) }
-                if self?.pendingArt.superview != nil, self?.pendingArt.image == nil {
+                if self?.pendingDone == false, self?.pendingArt.superview != nil, self?.pendingArt.image == nil {
                     self?.pendingArt.image = img
                     self?.pendingArt.alpha = 0
                     UIView.animate(withDuration: 0.3) { self?.pendingArt.alpha = 0.45 }
