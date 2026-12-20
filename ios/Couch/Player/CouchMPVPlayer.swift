@@ -1106,6 +1106,62 @@ final class CouchMPVPlayer: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
     }
 
+    // MARK: hold for 2x
+
+    private var heldFrom: Double?
+    private var fastPill: UIView?
+    @objc private func held(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            guard !paused, heldFrom == nil else { return }
+            heldFrom = speed
+            command(["set", "speed", "2"])
+            haptic(.medium)
+            showFastPill(true)
+        case .ended, .cancelled, .failed:
+            guard let was = heldFrom else { return }
+            heldFrom = nil
+            command(["set", "speed", String(format: "%.3f", was)])
+            showFastPill(false)
+        default: break
+        }
+    }
+    /// "2x ▶▶" at the top while it's held, so it's plain why it's fast
+    private func showFastPill(_ on: Bool) {
+        if on {
+            fastPill?.removeFromSuperview()
+            let icon = UIImageView(image: UIImage(systemName: "forward.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
+            icon.tintColor = .white
+            let label = UILabel()
+            label.text = "2x"
+            label.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+            label.textColor = .white
+            let row = UIStackView(arrangedSubviews: [label, icon])
+            row.spacing = 6
+            row.alignment = .center
+            row.isLayoutMarginsRelativeArrangement = true
+            row.layoutMargins = UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+            row.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+            row.layer.cornerRadius = 17
+            row.isUserInteractionEnabled = false
+            row.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(row)
+            NSLayoutConstraint.activate([
+                row.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                row.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
+            ])
+            row.alpha = 0
+            row.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+            UIView.animate(withDuration: 0.22) { row.alpha = 1; row.transform = .identity }
+            // (the arrow breathes while it's held)
+            UIView.animate(withDuration: 0.6, delay: 0, options: [.repeat, .autoreverse, .allowUserInteraction]) { icon.alpha = 0.35 }
+            fastPill = row
+        } else if let row = fastPill {
+            fastPill = nil
+            UIView.animate(withDuration: 0.2, animations: { row.alpha = 0 }) { _ in row.removeFromSuperview() }
+        }
+    }
+
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
         guard g.state == .ended else { return }
         if (g.scale > 1.1 && !fill) || (g.scale < 0.9 && fill) { toggleFill() }
@@ -2188,8 +2244,13 @@ final class CouchMPVPlayer: UIViewController {
         tap.require(toFail: dbl)
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         // (no swipe down: it used to float the picture, too easy to set off by accident; the PiP button does that)
-        [tap, dbl, pinch].forEach { view.addGestureRecognizer($0) }
-        for g in [tap, dbl] { g.cancelsTouchesInView = false; g.delegate = self }
+        // hold anywhere clear of a button: 2x while held
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+        hold.minimumPressDuration = 0.4
+        tap.require(toFail: hold)
+        dbl.require(toFail: hold)
+        [tap, dbl, pinch, hold].forEach { view.addGestureRecognizer($0) }
+        for g in [tap, dbl, hold] { g.cancelsTouchesInView = false; g.delegate = self }
         rebuildMenus()
     }
 
@@ -2340,7 +2401,7 @@ extension CouchMPVPlayer: UIGestureRecognizerDelegate {
         lastTouch = Date() // any touch = still on the couch
         var v = touch.view
         while let cur = v {
-            if cur is UIControl || cur === episodesPanel || cur is ClipPanel { return false }
+            if cur is UIControl || cur === episodesPanel || cur is ClipPanel || cur === brightnessBox || cur === finalePanel || cur === nextUpStack { return false }
             v = cur.superview
         }
         return true

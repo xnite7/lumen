@@ -320,7 +320,8 @@ struct RootView: View {
     @State private var face: UIImage?
     @Environment(\.scenePhase) private var phase
 
-    var body: some View {
+    // (in two halves: as one expression it's too much for the compiler)
+    private var tabs: some View {
         TabView(selection: $router.tab) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
                 NavigationStack(path: $router.home) { HomeView().withDestinations() }.modifier(TabArrive(tab: .home))
@@ -360,6 +361,10 @@ struct RootView: View {
             }
             face = round.withRenderingMode(.alwaysOriginal)
         }
+    }
+
+    var body: some View {
+        tabs
         // the widgets read what the app last wrote: write it again once Pro is
         // known and whenever the app comes forward (else they stay "locked" or stale)
         .onChange(of: Account.shared.pro, initial: true) { _, _ in Library.shared.refreshWidgets() }
