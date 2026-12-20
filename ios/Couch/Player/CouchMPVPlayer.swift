@@ -1573,11 +1573,21 @@ final class CouchMPVPlayer: UIViewController {
         for side in ["left", "top", "right", "bottom"] { set("video-margin-ratio-\(side)", "0") }
         set("sub-visibility", "yes")
         closePanel()
-        command(["seek", String(format: "%.2f", clipFrom), "absolute"])
         if what == "save" || what == "share" {
-            NotificationCenter.default.post(name: Note.clip, object: nil, userInfo: ["start": a, "end": b])
+            // its first frame for the thumbnail: to the start, a moment to land, the picture, then back where you were
+            let id = UUID().uuidString
+            let shot = Clipbook.thumbs.appendingPathComponent("\(id).jpg").path
+            let back = clipFrom
+            command(["seek", String(format: "%.2f", a), "absolute+exact"])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.command(["screenshot-to-file", shot, "video"])
+                self?.command(["seek", String(format: "%.2f", back), "absolute"])
+            }
+            NotificationCenter.default.post(name: Note.clip, object: nil, userInfo: ["start": a, "end": b, "id": id])
             haptic(.rigid)
             if what == "save" { note("Saved to your clips") }
+        } else {
+            command(["seek", String(format: "%.2f", clipFrom), "absolute"])
         }
         if what == "share" {
             if !paused { togglePause() }

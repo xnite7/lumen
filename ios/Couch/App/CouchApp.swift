@@ -216,11 +216,13 @@ final class Router {
 
     /// the title pages open, as cards over everything (see TitleCards)
     var titles: [TitleCard] = []
-    func present(_ m: MetaPreview, from: CGRect? = nil) {
+    /// slide: up from the bottom over a blur (from Clips), instead of growing out of a poster
+    func present(_ m: MetaPreview, from: CGRect? = nil, slide: Bool = false) {
         // (the keyboard goes: a title opened from search shouldn't open with it still up over the page)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         titleOpened()
-        let card = TitleCard(meta: m, from: from)
+        let card = TitleCard(meta: m, from: slide ? nil : from)
+        card.slide = slide
         TitleCard.snapshotBehind(into: card)
         titles.append(card)
     }
@@ -568,6 +570,9 @@ struct CouchTabBar: View {
     @State private var began: AppTab?
     @State private var slid = false
     @Namespace private var pill
+    /// a tap's bounce: the tab's icon, and the bar itself like a bubble
+    @State private var bump: [AppTab: Int] = [:]
+    @State private var wobble = 0
 
     private var tabs: [AppTab] { router.scenes ? [.home, .play, .library, .me] : [.home, .library, .me] }
 
@@ -606,6 +611,12 @@ struct CouchTabBar: View {
         let on = router.tab == t
         return VStack(spacing: 3) {
             icon(t, on: on).frame(height: 26)
+                .keyframeAnimator(initialValue: 1.0, trigger: bump[t] ?? 0) { v, s in v.scaleEffect(s) } keyframes: { _ in
+                    CubicKeyframe(0.8, duration: 0.08)
+                    SpringKeyframe(1.22, duration: 0.16, spring: .init(duration: 0.2, bounce: 0.5))
+                    SpringKeyframe(0.94, duration: 0.12)
+                    SpringKeyframe(1.0, duration: 0.24, spring: .init(duration: 0.3, bounce: 0.6))
+                }
             Text(name(t)).font(.system(size: 10.5, weight: .medium))
         }
         .foregroundStyle(on ? .white : .white.opacity(0.5))
@@ -650,9 +661,18 @@ struct CouchTabBar: View {
                 .onEnded { v in
                     // (a plain tap on the tab you were already in: back to its first page)
                     if !slid, let b = began, tab(at: v.location.x) == b { home(b) }
+                    bump[tab(at: v.location.x), default: 0] += 1
+                    wobble += 1
                     began = nil; pressing = false
                 }
         )
+        // (boing: squashed a touch, then springing past its size and settling)
+        .keyframeAnimator(initialValue: CGSize(width: 1, height: 1), trigger: wobble) { v, s in v.scaleEffect(s) } keyframes: { _ in
+            CubicKeyframe(CGSize(width: 1.03, height: 0.93), duration: 0.08)
+            SpringKeyframe(CGSize(width: 0.985, height: 1.04), duration: 0.14, spring: .init(duration: 0.18, bounce: 0.5))
+            SpringKeyframe(CGSize(width: 1.006, height: 0.99), duration: 0.12)
+            SpringKeyframe(CGSize(width: 1, height: 1), duration: 0.22, spring: .init(duration: 0.3, bounce: 0.55))
+        }
         .frame(maxWidth: 420)
         .padding(.horizontal, 36)
         .padding(.bottom, 2)

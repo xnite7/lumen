@@ -73,8 +73,18 @@ struct ClipsFeedView: View {
             if router.wantsPlay, router.clips.isEmpty { router.clips.append(Page.game) }
         }
         .onChange(of: router.wantsPlay) { _, w in if w, router.clips.isEmpty { router.clips.append(Page.game) } }
+        // the first three scenes fetched onto the phone as soon as the list is in
+        .onChange(of: items.first?.id) { _, _ in
+            let first = Array(items.prefix(3))
+            Task { for m in first { await ClipFiles.shared.prefetch(m) } }
+        }
         .onChange(of: current) { _, id in
             if let id, !Kept.shown.contains(id) { Kept.shown.append(id) }
+            // and always the next two after the one you're on
+            if let id, let i = items.firstIndex(where: { $0.id == id }) {
+                let ahead = Array(items.dropFirst(i + 1).prefix(2))
+                Task { for m in ahead { await ClipFiles.shared.prefetch(m) } }
+            }
             // near the end: more
             if let id, let i = items.firstIndex(where: { $0.id == id }), i >= items.count - 3 { Task { await load(more: true) } }
         }
@@ -113,13 +123,15 @@ struct ClipsFeedView: View {
             let first = Array(order().prefix(5))
             guard !first.isEmpty else { return }
             next = first.map(\.id)
-            for m in first.prefix(2) {
+            for m in first.prefix(3) {
                 async let x: Void = { _ = await TitleExtras.shared.get(m) }()
                 async let p: Void = { if let u = m.posterURL { _ = await Pictures.shared.image(u, px: 300) } }()
-                async let c: Void = { _ = await Clips.shared.url(for: m) }()
+                // (the scene itself, kept on the phone: the tab opens on it playing)
+                async let c: Void = { await ClipFiles.shared.prefetch(m) }()
                 _ = await (x, p, c)
-                let wide = TitleExtras.shared.peek(m.id)?.backdrop.flatMap(URL.init(string:)) ?? m.backdropURL
-                if let wide { _ = await Pictures.shared.image(wide, px: 1400) }
+                let k = TitleExtras.shared.peek(m.id)
+                if let tall = k?.tall.flatMap(URL.init(string:)) { _ = await Pictures.shared.image(tall, px: 1400) }
+                else if let wide = k?.backdrop.flatMap(URL.init(string:)) ?? m.backdropURL { _ = await Pictures.shared.image(wide, px: 1400) }
             }
         }
         static var shown: [String] {
@@ -258,6 +270,15 @@ struct ReelPage: View {
 
     @State private var choosing = false
     @State private var lines: [ClipLine] = []
+
+    /// the kept file when there is one (plays at once), else the link (and it's kept for next time)
+    private func sceneURL() async -> URL? {
+        if let f = ClipFiles.shared.ready(meta.id) { return f }
+        guard let u = await Clips.shared.url(for: meta) else { return nil }
+        let id = meta.id
+        Task.detached(priority: .utility) { _ = await ClipFiles.shared.fetch(id, u) }
+        return u
+    }
     var body: some View {
         ZStack {
             // the scene fills the whole screen (cropped at the sides), its art until it starts
@@ -265,7 +286,7 @@ struct ReelPage: View {
                 ZStack {
                     // (held to the screen's size and centred, so a wide picture is cut evenly from both sides)
                     GeometryReader { g in
-                        CleanArt(meta: meta, px: 1400, under: true)
+                        ReelArt(meta: meta)
                             .frame(width: g.size.width, height: g.size.height)
                             .position(x: g.size.width / 2, y: g.size.height / 2)
                     }
@@ -278,6 +299,9 @@ struct ReelPage: View {
                         .opacity(playing || paused ? 1 : 0)
                         .animation(.easeInOut(duration: 0.4), value: playing)
                     }
+                    // held still: a little darker
+                    Color.black.opacity(paused ? 0.28 : 0)
+                        .animation(.easeOut(duration: 0.2), value: paused)
                 }
             }
             .clipped()
@@ -298,8 +322,8 @@ struct ReelPage: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
             // paused: says so in the middle
-            Image(systemName: paused ? "pause.fill" : "play.fill").font(.system(size: 30, weight: .bold))
-                .frame(width: 78, height: 78).background(.ultraThinMaterial, in: Circle()).environment(\.colorScheme, .dark)
+            Image(systemName: "play.fill").font(.system(size: 46, weight: .regular))
+                .shadow(color: .black.opacity(0.35), radius: 10)
                 .opacity(paused ? 1 : 0).scaleEffect(paused ? 1 : 0.7)
                 .animation(.spring(duration: 0.3, bounce: 0.3), value: paused)
                 .allowsHitTesting(false)
@@ -312,7 +336,7 @@ struct ReelPage: View {
                     VStack(alignment: .leading, spacing: 9) {
                     // what it is, in words
                     VStack(alignment: .leading, spacing: 6) {
-                        TitleLink(meta) {
+                        Button { Router.shared.present(meta, slide: true) } label: {
                             Text(meta.name).font(.system(size: 21, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
                         }
                         .buttonStyle(.plain)
@@ -376,11 +400,12 @@ struct ReelPage: View {
                             }
                             .accessibilityLabel("Share")
                         }
-                    TitleLink(meta) {
+                    Button { Router.shared.present(meta, slide: true) } label: {
                         VStack(spacing: -8) {
                             Art(url: meta.posterURL, px: 300).frame(width: 64, height: 64).clipShape(Circle())
                                 .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                            SmallLogo(meta: meta, maxWidth: 76, maxHeight: 24).frame(height: 26)
+                            // (the logo centred under the ring, whatever its shape)
+                            SmallLogo(meta: meta, maxWidth: 76, maxHeight: 24).frame(width: 78, height: 26, alignment: .center)
                         }
                         .frame(width: 78)
                         .padding(.bottom, 12)
@@ -420,14 +445,14 @@ struct ReelPage: View {
         // the next two get their scene ready while you watch this one, so a swipe starts it straight away
         .task(id: near) {
             guard near, url == nil, !none else { return }
-            url = await Clips.shared.url(for: meta)
+            url = await sceneURL()
             none = url == nil
         }
         .task(id: active) {
             // fetched when it's the one on screen (or about to be)
             guard active else { return }
             if url == nil, !none {
-                url = await Clips.shared.url(for: meta)
+                url = await sceneURL()
                 if url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true { lines = await Clips.shared.subs(for: meta) }
                 none = url == nil
             }
@@ -440,7 +465,28 @@ struct ReelPage: View {
                 moods = (x?.mood ?? []).isEmpty ? Array((d?.genres ?? meta.genres ?? []).prefix(3)) : Array((x?.mood ?? []).prefix(3))
             }
         }
-        .contextMenu { TitleMenu(meta: meta) }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// A clip page's picture behind the scene: the title's art standing up (a textless poster) when there is one,
+/// so a tall screen isn't a wide picture cut down the middle; else its wide art, centred.
+struct ReelArt: View {
+    let meta: MetaPreview
+    @State private var tall: URL?
+    var body: some View {
+        ZStack {
+            if let tall {
+                Art(url: tall, fallback: meta.posterURL, px: 1400).transition(.opacity)
+            } else {
+                CleanArt(meta: meta, px: 1400, under: true)
+            }
+        }
+        .clipped()
+        .animation(.easeOut(duration: 0.25), value: tall)
+        .task(id: meta.id) {
+            if let t = TitleExtras.shared.peek(meta.id)?.tall { tall = URL(string: t); return }
+            tall = (await TitleExtras.shared.get(meta))?.tall.flatMap(URL.init(string:))
+        }
     }
 }

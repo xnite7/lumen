@@ -114,9 +114,17 @@ struct ClipBackdrop: View {
             // Settings → Accessibility → Motion → Auto-Play Video Previews off: artwork only
             guard UIAccessibility.isVideoAutoplayEnabled else { return }
             // (asking for the clip runs during the beat on the artwork, not after it)
-            async let ask = Clips.shared.url(for: meta)
-            try? await Task.sleep(for: .seconds(0.5))
-            url = await ask
+            if let f = ClipFiles.shared.ready(meta.id) {
+                // (kept on the phone already: plays straight off the file)
+                try? await Task.sleep(for: .seconds(0.4))
+                url = f
+            } else {
+                async let ask = Clips.shared.url(for: meta)
+                try? await Task.sleep(for: .seconds(0.5))
+                url = await ask
+                // (and kept, so next time it's instant)
+                if let u = url { let id = meta.id; Task.detached(priority: .utility) { _ = await ClipFiles.shared.fetch(id, u) } }
+            }
             if subs, url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true { lines = await Clips.shared.subs(for: meta) }
         }
     }

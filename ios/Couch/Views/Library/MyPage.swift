@@ -303,7 +303,14 @@ struct ClipCard: View {
         VStack(alignment: .leading, spacing: 5) {
             ZStack(alignment: .bottomLeading) {
                 Color.clear.frame(width: 210, height: 118)
-                    .overlay { Art(url: clip.meta.backdropURL, fallback: clip.meta.posterURL) }
+                    .overlay {
+                        // its own first frame, when the player took one; else the title's art
+                        if let t = clip.thumb, let img = UIImage(contentsOfFile: t.path) {
+                            Image(uiImage: img).resizable().scaledToFill()
+                        } else {
+                            Art(url: clip.meta.backdropURL, fallback: clip.meta.posterURL)
+                        }
+                    }
                     .clipped()
                     .footBlur(0.3, darken: 0.2)
                 SmallLogo(meta: clip.meta, maxWidth: 92, maxHeight: 32, onArt: true).padding(9)
@@ -342,6 +349,39 @@ struct RecentCard: View {
         return (p.fraction, spot, left)
     }
 
+    @State private var rating: Reviews?
+
+    /// what's next with it, in a glass button on its corner: carry on, the next episode, or rate it
+    @ViewBuilder private var action: some View {
+        let p = Library.shared.resume(watched.id)
+        if unfinished != nil {
+            glassButton("play.fill", "Continue") { play(next: false) }
+        } else if watched.type == .series, p != nil {
+            glassButton("forward.end.fill", "Play next") { play(next: true) }
+        } else {
+            glassButton("star", "Rate") {
+                if Account.shared.isPerson { rating = Reviews(meta) } else { Router.shared.settings = true }
+            }
+        }
+    }
+    private func glassButton(_ symbol: String, _ title: String, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).frame(height: 28)
+                .glass(Capsule())
+                .environment(\.colorScheme, .dark)
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(.white)
+    }
+    private func play(next: Bool) {
+        Task {
+            guard let m = try? await Cinemeta.shared.meta(watched.type, watched.id) else { return }
+            if next { await Playback.shared.play(m, episode: Playback.shared.upNext(m)) } else { await Playback.shared.play(m) }
+        }
+    }
+
     var body: some View {
         TitleLink(meta) {
             VStack(alignment: .leading, spacing: 0) {
@@ -349,7 +389,7 @@ struct RecentCard: View {
                     Color.clear.frame(width: 224, height: 124)
                         .overlay { CleanArt(meta: meta) }
                         .clipped()
-                        .footBlur(0.3, darken: 0.2)
+                        .footBlur(0.18, darken: 0.14)
                     SmallLogo(meta: meta, maxWidth: 104, maxHeight: 34, onArt: true).padding(9)
                 }
                 // (not finished: how far in, and how much is left)
@@ -368,9 +408,14 @@ struct RecentCard: View {
                     .background(Color(white: 0.1))
             }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            // (the whole card opens the page, not just the pictures in it)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
+        .overlay(alignment: .topTrailing) { action.padding(7) }
         .contextMenu { TitleMenu(meta: meta) }
+        .sheet(item: $rating) { r in WriteReview(reviews: r).task { await r.load() } }
         .accessibilityLabel("\(watched.name), watched \(watched.at.formatted(.relative(presentation: .named)))")
     }
 }
+extension Reviews: Identifiable {}

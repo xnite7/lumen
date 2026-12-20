@@ -18,6 +18,11 @@ struct SavedClip: Codable, Hashable, Identifiable {
     var made: Date
 
     var length: Int { max(1, Int((end - start).rounded())) }
+    /// the clip's first frame, taken by the player when it was saved (none for one kept on another device)
+    var thumb: URL? {
+        let f = Clipbook.thumbs.appendingPathComponent("\(id).jpg")
+        return FileManager.default.fileExists(atPath: f.path) ? f : nil
+    }
     var clock: String {
         let t = Int(start)
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
@@ -33,6 +38,11 @@ struct SavedClip: Codable, Hashable, Identifiable {
 @MainActor @Observable
 final class Clipbook {
     static let shared = Clipbook()
+    nonisolated static let thumbs: URL = {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("clipthumbs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
     private(set) var clips: [SavedClip] = []
     private let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("clips.json")
 
@@ -68,6 +78,7 @@ final class Clipbook {
 
     func remove(_ c: SavedClip) {
         clips.removeAll { $0.id == c.id }
+        if let t = c.thumb { try? FileManager.default.removeItem(at: t) }
         save()
         SyncExtras.shared.touch("clip:\(c.id)", gone: true)
     }

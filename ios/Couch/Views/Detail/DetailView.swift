@@ -36,6 +36,8 @@ struct DetailView: View {
         var reasons: [String]?
         /// its wide artwork with no title painted on it
         var backdrop: String?
+        /// its art standing up, with no words on it (a textless poster), for a full phone screen
+        var tall: String?
         /// the one service it belongs to
         struct Service: Decodable { let name: String; let logo: String?; var wordmark: String? }
         var service: Service?

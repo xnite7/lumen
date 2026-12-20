@@ -268,7 +268,7 @@ final class Playback {
         }
         on("couch.player.clip") { [weak self] u in
             guard let self, let m = self.meta, let a = u["start"] as? Double, let b = u["end"] as? Double else { return }
-            Clipbook.shared.keep(SavedClip(id: UUID().uuidString, meta: m.preview, videoId: self.episode?.id ?? m.id, code: self.episode?.code,
+            Clipbook.shared.keep(SavedClip(id: (u["id"] as? String) ?? UUID().uuidString, meta: m.preview, videoId: self.episode?.id ?? m.id, code: self.episode?.code,
                                            episodeTitle: self.episode?.label, start: a, end: b, made: .now))
         }
         // the version playing won't load: the next best one, up to three times, then say so

@@ -37,6 +37,8 @@ final class TitleCard: Identifiable {
     var atTop = true
     /// the screen behind it, as it was when it opened, with a true gaussian blur (made off the main thread)
     var behind: UIImage?
+    /// comes up from the bottom (and goes back down) instead of growing out of a poster
+    var slide = false
 
     init(meta: MetaPreview, from: CGRect?) { self.meta = meta; self.from = from }
 
@@ -47,7 +49,7 @@ final class TitleCard: Identifiable {
     /// out of (the poster comes back as it lands); with no poster to go back to, it sinks and fades.
     func close() {
         guard !leaving else { return }
-        if from != nil {
+        if from != nil || slide {
             leaving = true
             // one smooth (sine) motion: the whole page shrinks, unsquashed, back into the poster,
             // the poster coming up through it as it lands, so the real one takes over without a jump
@@ -172,19 +174,19 @@ private struct CardView: View {
     }
 
     var body: some View {
-        let start = card.from ?? full.insetBy(dx: full.width * 0.18, dy: full.height * 0.18)
+        let start = card.slide ? full : (card.from ?? full.insetBy(dx: full.width * 0.18, dy: full.height * 0.18))
         let g = card.grown
         // The page is never squashed: it's scaled evenly, from the poster's width to the screen's,
         // and cut to a window that goes from the poster's shape to the whole screen.
         let small = start.width / full.width
         let scale = small + (1 - small) * g
         let windowH = (start.height / small) + (full.height - start.height / small) * g
-        let x = start.minX * (1 - g), y = start.minY * (1 - g)
+        let x = start.minX * (1 - g), y = card.slide ? full.height * (1 - g) : start.minY * (1 - g)
         // (corners in the page's own points, so they come out as the poster's once it's scaled down)
-        let corner = (Theme.posterRadius / small) * (1 - g) + (card.lift > 0.001 || card.leaving ? 44 : 0) * g
+        let corner = card.slide ? (card.lift > 0.001 || g < 0.999 ? 44 : 0) : (Theme.posterRadius / small) * (1 - g) + (card.lift > 0.001 || card.leaving ? 44 : 0) * g
         // opening: the poster softens into a dark card, then the page fades up; closing: the page shows until late, then the poster comes up through it
-        let posterUp = card.leaving ? 1 - step(0.02, 0.4, g) : 1 - step(0.15, 0.6, g)
-        let pageUp = card.leaving ? step(0.12, 0.55, g) : step(0.42, 0.9, g)
+        let posterUp = card.slide ? 0 : card.leaving ? 1 - step(0.02, 0.4, g) : 1 - step(0.15, 0.6, g)
+        let pageUp = card.slide ? 1 : card.leaving ? step(0.12, 0.55, g) : step(0.42, 0.9, g)
         let soft = min(1, g * 3.5)
         let dragScale = 1 - min(0.22, card.lift * 0.32)
 
@@ -201,7 +203,10 @@ private struct CardView: View {
             .geometryGroup()
             .opacity(Double(pageUp))
             // the poster: sharp at its own size, softening as it grows
-            Art(url: card.meta.posterURL, px: 400)
+            Group {
+                // (out of a wide card, its wide art: a poster cut to a wide shape looked wrong)
+                if start.width > start.height { CleanArt(meta: card.meta, px: 900) } else { Art(url: card.meta.posterURL, px: 400) }
+            }
                 .frame(width: full.width, height: windowH)
                 .blur(radius: 30 * soft)
                 .overlay(Color.black.opacity(0.4 * Double(soft)))

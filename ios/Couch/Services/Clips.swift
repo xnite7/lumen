@@ -13,7 +13,7 @@ actor Clips {
     /// The words said in this title's scene, with when (empty when there are none).
     func subs(for m: MetaPreview) async -> [ClipLine] {
         if let k = lines[m.id] { return k }
-        guard known[m.id] == true, let tok = await Account.shared.token(),
+        guard known[m.id] == true || ClipFiles.shared.ready(m.id) != nil, let tok = await Account.shared.token(),
               let u = URL(string: "\(crewURL)/v1/clip-subs/\(m.id)") else { return [] }
         var r = URLRequest(url: u)
         r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
@@ -56,6 +56,61 @@ actor Clips {
         }
         known[m.id] = true
         return link()
+    }
+}
+
+/// Scenes kept on the phone: fetched ahead (the next few in Clips, the first ones before the tab opens),
+/// so a swipe or a title page plays at once from the file instead of waiting on the network.
+actor ClipFiles {
+    static let shared = ClipFiles()
+    nonisolated let dir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("clips", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    private var running: [String: Task<URL?, Never>] = [:]
+
+    nonisolated func file(_ id: String) -> URL { dir.appendingPathComponent("\(id).mp4") }
+    /// the kept file, if it's all there
+    nonisolated func ready(_ id: String) -> URL? {
+        let f = file(id)
+        return FileManager.default.fileExists(atPath: f.path) ? f : nil
+    }
+
+    /// The file for this title's scene, fetched now if it isn't kept (one fetch per title however often it's asked).
+    func fetch(_ id: String, _ remote: URL) async -> URL? {
+        if let f = ready(id) { return f }
+        if let t = running[id] { return await t.value }
+        let dest = file(id)
+        let t = Task<URL?, Never> {
+            guard let (tmp, res) = try? await Net.session.download(from: remote),
+                  (res as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            try? FileManager.default.removeItem(at: dest)
+            guard (try? FileManager.default.moveItem(at: tmp, to: dest)) != nil else { return nil }
+            return dest
+        }
+        running[id] = t
+        let out = await t.value
+        running[id] = nil
+        prune()
+        return out
+    }
+
+    /// Look the title's scene up and keep it (nothing if it has none).
+    func prefetch(_ m: MetaPreview) async {
+        guard ready(m.id) == nil, let u = await Clips.shared.url(for: m) else { return }
+        _ = await fetch(m.id, u)
+    }
+
+    /// the newest 80 kept, the rest let go
+    private func prune() {
+        let fm = FileManager.default
+        guard let all = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]), all.count > 80 else { return }
+        let old = all.sorted {
+            ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) >
+            ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+        }.dropFirst(80)
+        for f in old { try? fm.removeItem(at: f) }
     }
 }
 
