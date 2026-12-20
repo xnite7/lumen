@@ -43,14 +43,14 @@ final class TitleCard: Identifiable {
         guard !leaving else { return }
         if from != nil {
             leaving = true
-            withAnimation(.easeOut(duration: 0.16)) { shown = false }
-            // exponential in and out
-            withAnimation(.timingCurve(0.87, 0, 0.13, 1, duration: 0.5)) {
+            // one smooth (sine) motion: the whole page shrinks, unsquashed, back into the poster,
+            // the poster coming up through it as it lands, so the real one takes over without a jump
+            withAnimation(TitleCard.ease(0.46)) {
                 grown = 0
                 drag = .zero
             }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .milliseconds(470))
                 Router.shared.titles.removeAll { $0 === self }
             }
         } else {
@@ -67,6 +67,10 @@ final class TitleCard: Identifiable {
     }
     /// faded right out (only when it has no poster to go back to)
     var gone = false
+
+    /// sine in and out
+    static func ease(_ d: Double) -> Animation { .timingCurve(0.37, 0, 0.63, 1, duration: d) }
+
 }
 
 /// Opens a title as a card, growing out of this poster.
@@ -121,36 +125,32 @@ private struct CardView: View {
     let card: TitleCard
     let full: CGRect
     let isTop: Bool
-    @State private var dragging = false
     @State private var engaged: Bool?
+
+    /// 0 below a, 1 above b, smooth in between
+    private func step(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat {
+        let t = min(1, max(0, (x - a) / (b - a)))
+        return t * t * (3 - 2 * t)
+    }
 
     var body: some View {
         let start = card.from ?? full.insetBy(dx: full.width * 0.18, dy: full.height * 0.18)
         let g = card.grown
-        // the grey card: from the poster's rect to the screen's
-        let rect = CGRect(x: start.minX + (full.minX - start.minX) * g,
-                          y: start.minY + (full.minY - start.minY) * g,
-                          width: start.width + (full.width - start.width) * g,
-                          height: start.height + (full.height - start.height) * g)
-        let s = 1 - card.lift * 0.42
-        let corner = g < 1 ? Theme.posterRadius + (40 - Theme.posterRadius) * g : (card.lift > 0.001 || card.leaving ? 40 : 0)
+        // The page is never squashed: it's scaled evenly, from the poster's width to the screen's,
+        // and cut to a window that goes from the poster's shape to the whole screen.
+        let small = start.width / full.width
+        let scale = small + (1 - small) * g
+        let windowH = (start.height / small) + (full.height - start.height / small) * g
+        let x = start.minX * (1 - g), y = start.minY * (1 - g)
+        // (corners in the page's own points, so they come out as the poster's once it's scaled down)
+        let corner = (Theme.posterRadius / small) * (1 - g) + (card.lift > 0.001 || card.leaving ? 44 : 0) * g
+        // opening: the poster softens into a dark card, then the page fades up; closing: the page shows until late, then the poster comes up through it
+        let posterUp = card.leaving ? 1 - step(0.08, 0.5, g) : 1 - step(0.1, 0.7, g)
+        let pageUp = card.leaving ? step(0.12, 0.55, g) : step(0.5, 0.95, g)
+        let dragScale = 1 - min(0.22, card.lift * 0.32)
 
-        ZStack(alignment: .topLeading) {
-            // (the grey card that grows, with the poster melting into it)
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(Color(white: 0.14))
-                .overlay {
-                    // (it softens as it grows instead of fading to grey: the page opens on the same
-                    // soft poster under its art, so there's no dark beat in between)
-                    Art(url: card.meta.posterURL, px: 300)
-                        .blur(radius: 24 * g)
-                        .overlay(Color.black.opacity(0.28 * Double(g)))
-                        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                }
-                .frame(width: rect.width, height: rect.height)
-                .offset(x: rect.minX, y: rect.minY)
-                .opacity(card.shown ? 0 : 1)
-
+        ZStack(alignment: .top) {
+            Color(white: 0.09)
             // the page
             NavigationStack(path: Binding(get: { card.path }, set: { card.path = $0 })) {
                 DetailView(preview: card.meta)
@@ -158,14 +158,25 @@ private struct CardView: View {
             }
             .environment(card)
             .frame(width: full.width, height: full.height)
-            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .opacity(card.shown ? 1 : 0)
+            .opacity(Double(pageUp))
+            // the poster: sharp at its own size, softening as it grows
+            Art(url: card.meta.posterURL, px: 400)
+                .frame(width: full.width, height: windowH)
+                .blur(radius: 26 * g)
+                .overlay(Color.black.opacity(0.35 * Double(g)))
+                .opacity(Double(posterUp))
+                .allowsHitTesting(false)
         }
+        .frame(width: full.width, height: windowH, alignment: .top)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .scaleEffect(scale, anchor: .topLeading)
+        .offset(x: x, y: y)
         .frame(width: full.width, height: full.height, alignment: .topLeading)
-        .scaleEffect(s)
+        // under the finger: it follows, shrinking evenly the further it goes
+        .scaleEffect(dragScale)
         .offset(card.drag)
         .opacity(card.gone ? 0 : 1)
-        .shadow(color: .black.opacity(card.lift > 0 ? 0.5 : 0), radius: 30)
+        .shadow(color: .black.opacity(card.lift > 0 ? 0.45 : 0), radius: 28)
         .allowsHitTesting(isTop && !card.leaving)
         .simultaneousGesture(lift, including: card.shown && card.path.isEmpty ? .all : .subviews)
         .onAppear {
@@ -174,11 +185,10 @@ private struct CardView: View {
                 card.grown = 1; card.shown = true
                 return
             }
-            // exponential in and out
-            withAnimation(.timingCurve(0.87, 0, 0.13, 1, duration: 0.55)) { card.grown = 1 }
+            withAnimation(TitleCard.ease(0.52)) { card.grown = 1 }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(380))
-                withAnimation(.easeOut(duration: 0.22)) { card.shown = true }
+                try? await Task.sleep(for: .milliseconds(520))
+                card.shown = true
             }
         }
     }

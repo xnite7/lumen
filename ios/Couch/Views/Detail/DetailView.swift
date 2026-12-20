@@ -14,10 +14,6 @@ struct DetailView: View {
     @State private var showStreams: StreamTarget?
     @State private var picked: (StreamTarget, Stream)?
     @State private var sharing = false
-    @State private var pulling = false
-    @State private var overPull: CGFloat = 0
-    /// the furthest past the top this pull went (a quick flick has bounced back by the time the finger lifts)
-    @State private var peakPull: CGFloat = 0
     @State private var held = false   // a long press on Play opened the list: the lift-off isn't a tap
     @State private var trailer: String?
     @State private var moreText = false
@@ -79,33 +75,12 @@ struct DetailView: View {
                     CouchLoader().frame(maxWidth: .infinity).padding(.top, 40).appearsAfter(0.8)
                 }
             }
-            .offset(y: -overPull)
             .padding(.bottom, 40)
+            // pulled down at the top: the card itself comes off under the thumb (the page doesn't bounce)
+            .background { if let card { PullDown(card: card) } }
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, v in scrolled = v }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 2 } action: { _, v in atTop = v; card?.atTop = v }
-        // pulled down past the top: the card comes with it, shrinking; let go far enough and it closes
-        .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, over in
-            // (the page itself stays put at the top; it's the card that moves, under the finger)
-            if card != nil { overPull = over }
-            guard let card, !card.leaving, pulling else { return }
-            peakPull = max(peakPull, over)
-            card.drag = CGSize(width: 0, height: over)
-        }
-        .onScrollPhaseChange { old, new, context in
-            guard let card else { return }
-            if new == .interacting { pulling = true; peakPull = 0 }
-            if old == .interacting, new != .interacting {
-                pulling = false
-                // a slow pull past about 40pt closes it, and so does a quick flick down from the top
-                // (the overscroll is rubber-banded, so a flick only shows a few points of it)
-                // (the velocity's sign isn't to be trusted here: it's a flick if it was fast and went past the top at all)
-                let fast = abs(context.velocity?.dy ?? 0) > 200
-                let flick = fast && peakPull > 4
-                if card.drag.height > 40 || peakPull > 24 || flick { card.close() }
-                else if card.drag != .zero { withAnimation(.spring(duration: 0.35, bounce: 0.2)) { card.drag = .zero } }
-            }
-        }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
             let d = new - old
             let hide = new < 80 ? false : d > 4 ? true : d < -4 ? false : hideTop
@@ -659,5 +634,75 @@ struct ShareOrParty: View {
         .padding(12)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
+    }
+}
+
+
+/// The page's scroll view, watched from the inside: pulling down while it's at the top (or carrying on
+/// down once it gets there) takes the card off the screen under the thumb, in any direction, instead of
+/// scrolling; it doesn't bounce at the top. Let go past ~110pt, or with a flick down, and it closes.
+private struct PullDown: UIViewRepresentable {
+    let card: TitleCard
+    func makeCoordinator() -> Hook { Hook(card: card) }
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.isUserInteractionEnabled = false
+        context.coordinator.probe = v
+        DispatchQueue.main.async { context.coordinator.attach() }
+        return v
+    }
+    func updateUIView(_ v: UIView, context: Context) {
+        context.coordinator.card = card
+        if context.coordinator.scroll == nil { DispatchQueue.main.async { context.coordinator.attach() } }
+    }
+
+    @MainActor final class Hook: NSObject {
+        var card: TitleCard
+        weak var probe: UIView?
+        weak var scroll: UIScrollView?
+        private var engaged = false
+        private var from: CGPoint = .zero
+        init(card: TitleCard) { self.card = card }
+
+        func attach() {
+            guard scroll == nil else { return }
+            var v = probe?.superview
+            while let cur = v, !(cur is UIScrollView) { v = cur.superview }
+            guard let sv = v as? UIScrollView else { return }
+            scroll = sv
+            sv.bounces = false
+            sv.panGestureRecognizer.addTarget(self, action: #selector(pan(_:)))
+        }
+
+        private var top: CGFloat { -(scroll?.adjustedContentInset.top ?? 0) }
+
+        @objc func pan(_ g: UIPanGestureRecognizer) {
+            guard let sv = scroll, !card.leaving else { return }
+            let t = g.translation(in: sv.window)
+            switch g.state {
+            case .began:
+                engaged = false
+            case .changed:
+                let atTop = sv.contentOffset.y <= top + 0.5
+                if !engaged, atTop, g.velocity(in: sv.window).y > 0 {
+                    // (from here on the finger has the card; what it moved before was the page)
+                    engaged = true
+                    from = t
+                }
+                guard engaged else { return }
+                sv.contentOffset.y = top
+                card.drag = CGSize(width: t.x - from.x, height: max(-40, t.y - from.y))
+            case .ended, .cancelled, .failed:
+                guard engaged else { return }
+                engaged = false
+                let v = g.velocity(in: sv.window)
+                if card.drag.height > 110 || v.y > 700 || hypot(card.drag.width, card.drag.height) > 170 {
+                    card.close()
+                } else {
+                    withAnimation(.spring(duration: 0.4, bounce: 0.18)) { card.drag = .zero }
+                }
+            default: break
+            }
+        }
     }
 }
