@@ -25,7 +25,10 @@ struct Progress: Codable, Hashable {
         if let s = season, let e = episode { return "S\(s) · E\(e)" + (episodeTitle.map { "  \($0)" } ?? "") }
         return meta.year
     }
+    /// the next episode, not started yet (put there when you finished the one before)
+    var isUpNext: Bool { duration <= 0 && pct == 0 }
     var left: String {
+        if isUpNext { return "Up next" }
         if duration <= 0, let pct { return "\(Int(pct * 100))% watched" }
         let m = Int(max(0, duration - position) / 60)
         return m >= 60 ? "\(m / 60)h \(m % 60)m left" : "\(max(1, m))m left"

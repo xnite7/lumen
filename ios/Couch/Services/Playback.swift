@@ -366,8 +366,14 @@ final class Playback {
     private func save() {
         guard let m = meta, lastDur > 0 else { return }
         lastSaved = .now
-        Library.shared.record(Progress(meta: m.preview, videoId: episode?.id ?? m.id, season: episode?.season, episode: episode?.episode,
-                                       episodeTitle: episode?.label, position: lastPos, duration: lastDur, updated: .now))
+        let p = Progress(meta: m.preview, videoId: episode?.id ?? m.id, season: episode?.season, episode: episode?.episode,
+                         episodeTitle: episode?.label, position: lastPos, duration: lastDur, updated: .now)
+        Library.shared.record(p)
+        // finished an episode: the next one goes first in Continue Watching, ready to start
+        if p.finished, let ep = episode, let n = m.after(ep.id), n.isOut {
+            Library.shared.record(Progress(meta: m.preview, videoId: n.id, season: n.season, episode: n.episode,
+                                           episodeTitle: n.label, position: 0, duration: 0, updated: .now, pct: 0))
+        }
     }
 
     // MARK: Live Activity
