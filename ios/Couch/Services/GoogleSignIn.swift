@@ -81,12 +81,6 @@ final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
     }
 }
 
-private extension Data {
-    var base64URL: String {
-        base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
-}
-
 /// The "Continue with Google" button that sits under Apple's.
 struct GoogleButton: View {
     var height: CGFloat = 52
