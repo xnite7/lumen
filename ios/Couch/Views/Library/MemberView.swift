@@ -202,13 +202,13 @@ struct MemberView: View {
         .task {
             if Crew.shared.couchers.isEmpty, Account.shared.crew { _ = await Crew.shared.people() }
             page = await Crew.shared.page(person)
-            // (a friend from outside the Discord server: the page is their name and the lists they made public)
+            // (a friend who isn't sharing a page: their name and the lists they made public)
             if page == nil, !person.id.allSatisfy(\.isNumber) { page = MemberPage(name: person.name, avatar: person.avatar) }
             failed = page == nil
-            if person.id != Account.shared.discord?.id, let b = await Crew.shared.buddies().first(where: { $0.id == person.id }), !b.together.isEmpty {
+            if person.id != Account.shared.personId, let b = await Crew.shared.buddies().first(where: { $0.id == person.id }), !b.together.isEmpty {
                 duo = await TogetherTaste.picks(with: b)
             }
-            if person.id != Account.shared.discord?.id, let mine = await Crew.shared.myTaste(), let theirs = page?.taste {
+            if person.id != Account.shared.personId, let mine = await Crew.shared.myTaste(), let theirs = page?.taste {
                 withAnimation(.spring(duration: 0.5)) { match = mine.match(theirs) }
             }
             lists = await ListShare.of(person.id)

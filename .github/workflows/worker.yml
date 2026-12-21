@@ -45,6 +45,7 @@ jobs:
           if [ -n "${{ secrets.ALLOWED_ROLE_IDS }}" ]; then echo "${{ secrets.ALLOWED_ROLE_IDS }}" | npx wrangler secret put ALLOWED_ROLES || true; fi
           if [ -n "${{ secrets.GH_RELEASES_TOKEN }}" ]; then echo "${{ secrets.GH_RELEASES_TOKEN }}" | npx wrangler secret put GH_TOKEN || true; fi
           if [ -n "${{ secrets.DISCORD_CLIENT_SECRET }}" ]; then echo "${{ secrets.DISCORD_CLIENT_SECRET }}" | npx wrangler secret put DISCORD_SECRET || true; fi
+          if [ -n "${{ secrets.REVIEW_CODE }}" ]; then printf '%s' "${{ secrets.REVIEW_CODE }}" | npx wrangler secret put REVIEW_CODE || true; fi
           if [ -n "$SIWA_KEY_ID" ] && [ -n "$SIWA_KEY_P8" ] && [ -n "$APPLE_TEAM_ID" ]; then
             printf '%s' "$APPLE_TEAM_ID" | npx wrangler secret put APPLE_TEAM_ID || true
             printf '%s' "$SIWA_KEY_ID" | npx wrangler secret put APPLE_SIWA_KEY_ID || true

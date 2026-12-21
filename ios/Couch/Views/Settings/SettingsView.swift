@@ -31,7 +31,46 @@ struct SettingsView: View {
     @State private var cleared = false
     @State private var notes = Notes.shared
     @State private var icon: String? = UIApplication.shared.alternateIconName
-    @AppStorage("pref.banner") private var banner = "discord"
+
+    /// Apple's or Google's sign-in on this account: joined (swipe to take it off), or a button to add it
+    @ViewBuilder private func signInRow(apple: Bool) -> some View {
+        let on = apple ? account.ways.apple : account.ways.google
+        let word = apple ? "Apple" : "Google"
+        // (the one you signed up with can't come off: it's the account itself)
+        let own = account.personId?.hasPrefix(apple ? "ap-" : "go-") == true
+        if on {
+            accountRow(apple ? "apple.logo" : "g.circle", "Sign in with \(word)", own ? "How this account was made" : "Also signs you in")
+                .swipeActions(edge: .leading) {
+                    if !own {
+                        Button("Take off", role: .destructive) {
+                            Task { if let e = await account.removeSignIn(apple ? "apple" : "google") { self.error = e } else { HUD.show("checkmark.circle", "\(word) sign-in taken off") } }
+                        }
+                    }
+                }
+        } else if apple {
+            SignInWithAppleButton(.continue) { req in
+                req.requestedScopes = []
+            } onCompletion: { result in
+                guard case .success(let auth) = result, let cred = auth.credential as? ASAuthorizationAppleIDCredential,
+                      let d = cred.identityToken, let tok = String(data: d, encoding: .utf8) else { return }
+                Task { if let e = await account.addSignIn(["apple": tok]) { self.error = e } else { HUD.show("checkmark.circle", "Apple signs you in too now") } }
+            }
+            .signInWithAppleButtonStyle(.white)
+            .frame(height: 46)
+            .listRowInsets(EdgeInsets())
+        } else {
+            Button {
+                Task {
+                    do {
+                        guard let t = try await GoogleSignIn.shared.idToken() else { return }
+                        if let e = await account.addSignIn(["google": t]) { self.error = e } else { HUD.show("checkmark.circle", "Google signs you in too now") }
+                    } catch { self.error = error.localizedDescription }
+                }
+            } label: {
+                accountRow("g.circle", "Add Google sign-in", "Then either one gets you in")
+            }
+        }
+    }
 
     private func accountRow(_ symbol: String, _ title: String, _ sub: String) -> some View {
         HStack(spacing: 12) {
@@ -63,13 +102,13 @@ struct SettingsView: View {
     /// you, at the top: picture, name, couch name, Pro
     private var profileCard: some View {
         HStack(spacing: 14) {
-            AsyncImage(url: (crew.ownPicture ?? account.discord?.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
+            AsyncImage(url: (crew.ownPicture ?? account.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
                 Circle().fill(Color(white: 0.2)).overlay(Image(systemName: "person.fill").foregroundStyle(Theme.dim))
             }
             .frame(width: 56, height: 56).clipShape(Circle())
             VStack(alignment: .leading, spacing: 3) {
-                Text(account.isPerson ? (account.discord?.name ?? account.couch?.name ?? "You") : "Sign in").font(.title3.weight(.semibold)).lineLimit(1)
-                Text(account.isPerson ? (Friends.shared.handle.map { "@\($0)" } ?? "Accounts and your page") : "Apple, Google or Discord")
+                Text(account.isPerson ? (account.displayName ?? "You") : "Sign in").font(.title3.weight(.semibold)).lineLimit(1)
+                Text(account.isPerson ? (Friends.shared.handle.map { "@\($0)" } ?? "Accounts and your page") : "Apple or Google")
                     .font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -175,7 +214,7 @@ struct SettingsView: View {
             }
     }
     @ViewBuilder private var accountsPage: some View {
-            if account.couch != nil || account.discord != nil || simkl.connected {
+            if account.couch != nil || simkl.connected {
                 TipView(SwipeToUnlinkTip()).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             }
             // one line per account: tap it to link (or, once linked, to refresh it);
@@ -214,51 +253,16 @@ struct SettingsView: View {
                         .listRowInsets(EdgeInsets())
                 }
 
-                // Discord
-                if let d = account.discord {
-                    Button { Task { await account.refresh(); HUD.show("checkmark.circle", "Checked your role") } } label: {
-                        HStack(spacing: 12) {
-                            AsyncImage(url: d.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Color(white: 0.2) }
-                                .frame(width: 30, height: 30).clipShape(Circle())
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(d.name).font(.body).foregroundStyle(.white)
-                                Text("Discord · " + (d.coucher ? "coucher" : "not a coucher yet")).font(.caption).foregroundStyle(Theme.dim)
-                            }
-                            Spacer()
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(GameTint.green)
-                        }
+                // the other way in: Apple and Google on the same account (either one signs you in)
+                if account.couch != nil {
+                    signInRow(apple: true)
+                    signInRow(apple: false)
+                }
+                // couch's owner: who's in, Pro, the source
+                if account.owner {
+                    Link(destination: URL(string: "\(crewURL)/admin")!) {
+                        accountRow("person.badge.key", "Dashboard", "Who asked to come in, who's in, Pro")
                     }
-                    .swipeActions(edge: .leading) {
-                        Button("Unlink", role: .destructive) { account.signOut() }
-                    }
-                } else {
-                    Button {
-                        signingIn = true
-                        Task {
-                            do { try await account.signIn() } catch {
-                                // (closing the sheet isn't an error worth a pop-up)
-                                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-                            }
-                            signingIn = false
-                        }
-                    } label: {
-                        HStack {
-                            accountRow("person.crop.circle", "Link Discord", "Couchers in the midnite server get Pro")
-                            if signingIn { ProgressView() }
-                        }
-                    }
-                    .disabled(signingIn)
-                    // (the sign-in sheet can come up blank for some people: the same thing, in Safari)
-                    Button {
-                        signingIn = true
-                        Task {
-                            do { try await account.signIn(inSafari: true) } catch { self.error = error.localizedDescription }
-                            signingIn = false
-                        }
-                    } label: {
-                        Text("Blank page? Link through Safari instead").font(.footnote).foregroundStyle(Color(uiColor: .systemBlue))
-                    }
-                    .disabled(signingIn)
                 }
 
                 // Simkl
@@ -322,7 +326,7 @@ struct SettingsView: View {
                 Section("Your page") {
                     // your profile picture: your own, or the one from signing in
                     HStack(spacing: 12) {
-                        AsyncImage(url: (crew.ownPicture ?? account.discord?.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: { Color(white: 0.2) }
+                        AsyncImage(url: (crew.ownPicture ?? account.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: { Color(white: 0.2) }
                             .frame(width: 44, height: 44).clipShape(Circle())
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Profile picture").foregroundStyle(.white)
@@ -362,15 +366,6 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Friends see")
                             Text("only people you've added").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if account.discord?.coucher == true {
-                        Picker("Banner", selection: $banner) {
-                            Text("Discord banner").tag("discord")
-                            Text("My top-rated title").tag("top")
-                        }
-                        .onChange(of: banner) { _, v in
-                            Task { if await Crew.shared.setBanner(v) { HUD.show("photo.fill", v == "top" ? "Your top-rated title is your banner" : "Your Discord banner is your banner") } else { HUD.show("wifi.slash", "couldn't save that") } }
                         }
                     }
                 }
@@ -531,20 +526,16 @@ struct SourcesView: View {
     @State private var link = ""
     @State private var busy = false
     @State private var error: String?
-    /// the sources channel on the midnite Discord (only for people who are in the server)
-    @State private var channel: URL?
-    @State private var owner = false
-    @State private var postChannel = ""
-    @State private var postLink = ""
-    @State private var posting = false
-    /// midnite's source (the owner's), for people in the server
-    @State private var crew: String?
+    /// couch's owner: can make a source the one everyone who's let in gets
+    private var owner: Bool { Account.shared.owner }
 
     /// is this link one of the sources already here?
     private func have(_ link: String) -> Bool {
         let k = Self.key(link)
         return sources.list.contains { Self.key($0.base) == k }
     }
+    /// couch's own source (with this person's key): not shown, not shared
+    static func ours(_ s: Source) -> Bool { s.base.contains("midnite.club/s/") || (s.base.contains("midnite.club") && s.base.hasSuffix("/demo")) }
     static func key(_ link: String) -> String {
         link.lowercased().replacingOccurrences(of: "stremio://", with: "https://").replacingOccurrences(of: "/manifest.json", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
@@ -554,7 +545,7 @@ struct SourcesView: View {
         Task {
             let r = await Self.api("POST", "/v1/me/share-source", ["link": s.base + "/manifest.json"])
             guard let u = (r["url"] as? String).flatMap(URL.init(string:)) else {
-                HUD.show("exclamationmark.triangle.fill", (r["error"] as? String) ?? "Sign in with Discord to share")
+                HUD.show("exclamationmark.triangle.fill", (r["error"] as? String) ?? "Sign in to share")
                 return
             }
             let sheet = UIActivityViewController(activityItems: ["Add my source to couch: tap this on your iPhone", u], applicationActivities: nil)
@@ -566,7 +557,7 @@ struct SourcesView: View {
     }
 
     static func api(_ method: String, _ path: String, _ body: [String: Any]? = nil) async -> [String: Any] {
-        guard Account.shared.discord != nil, let tok = await Account.shared.token() else { return [:] }
+        guard Account.shared.isPerson, let tok = await Account.shared.token() else { return [:] }
         var r = URLRequest(url: URL(string: crewURL + path)!)
         r.httpMethod = method
         r.cachePolicy = .reloadIgnoringLocalCacheData
@@ -586,23 +577,23 @@ struct SourcesView: View {
                     Toggle(isOn: Binding(get: { s.on }, set: { _ in sources.toggle(s) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(s.name).font(.headline)
-                            Text(s.host).font(.caption).foregroundStyle(Theme.dim)
+                            Text(Self.ours(s) ? "couch's source, yours alone" : s.host).font(.caption).foregroundStyle(Theme.dim)
                         }
                     }
                     .contextMenu {
-                        Button { share(s) } label: { Label("Share with a friend", systemImage: "square.and.arrow.up") }
-                        if owner {
+                        if !Self.ours(s) { Button { share(s) } label: { Label("Share with a friend", systemImage: "square.and.arrow.up") } }
+                        if owner, !Self.ours(s) {
                             Button {
                                 Task {
-                                    let r = await Self.api("POST", "/v1/me/crew-source", ["link": s.base + "/manifest.json"])
+                                    let r = await Self.api("POST", "/v1/admin/source", ["link": s.base + "/manifest.json"])
                                     HUD.show(r["ok"] as? Bool == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                                             r["ok"] as? Bool == true ? "That's midnite's source now" : (r["error"] as? String ?? "couldn't set that"))
+                                             r["ok"] as? Bool == true ? "Everyone you let in gets this one now" : (r["error"] as? String ?? "couldn't set that"))
                                 }
-                            } label: { Label("Make it midnite's source", systemImage: "star") }
+                            } label: { Label("Give it to everyone you let in", systemImage: "star") }
                         }
                     }
                     .swipeActions(edge: .leading) {
-                        Button { share(s) } label: { Label("Share", systemImage: "square.and.arrow.up") }.tint(.blue)
+                        if !Self.ours(s) { Button { share(s) } label: { Label("Share", systemImage: "square.and.arrow.up") }.tint(.blue) }
                     }
                 }
                 .onDelete { idx in idx.map { sources.list[$0] }.forEach(sources.remove) }
@@ -612,48 +603,14 @@ struct SourcesView: View {
                      ? "Add the address of your own media server or addon. couch asks it for streams when you press Play."
                      : "Play uses the first source that has the title. Drag to reorder. Swipe right on one to send it to a friend.")
             }
-            // in the midnite Discord server: where sources are handed out
-            if let channel {
-                Section {
-                    Link(destination: channel) {
-                        HStack(spacing: 12) {
-                            Image("DiscordMark").resizable().scaledToFit().frame(width: 22, height: 22)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Sources on the midnite Discord").font(.headline)
-                                Text("Opens the sources channel. Tap the button there and it comes back here to add it.").font(.caption).foregroundStyle(Theme.dim)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "arrow.up.right").font(.footnote.weight(.bold)).foregroundStyle(Theme.faint)
-                        }
-                    }
-                    .foregroundStyle(.white)
-                }
-            }
-            // the server's owner: put the "Add to couch" button in a channel
             if owner {
                 Section {
-                    TextField("Channel link or id", text: $postChannel).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Source link (https://…/manifest.json)", text: $postLink).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button(posting ? "Posting…" : "Post the button there") {
-                        posting = true
-                        Task {
-                            let r = await Self.api("POST", "/v1/me/sources-post", ["channel": postChannel, "link": postLink])
-                            posting = false
-                            if let u = (r["url"] as? String).flatMap(URL.init(string:)) {
-                                channel = u
-                                postLink = ""
-                                HUD.show("checkmark.circle.fill", "Posted. That's the sources channel now")
-                            } else {
-                                error = r["error"] as? String ?? "couldn't post that"
-                            }
-                        }
-                    }
-                    .disabled(posting || postChannel.isEmpty || postLink.isEmpty)
+                    Link(destination: URL(string: "\(crewURL)/admin")!) { Label("Dashboard", systemImage: "person.badge.key") }
                     NavigationLink { TestFlightRequests() } label: { Label("iPhone requests", systemImage: "envelope") }
                 } header: {
                     Text("Owner")
                 } footer: {
-                    Text("The bot posts a card with an \"Add to couch\" button in that channel, and that channel becomes the one the button above opens for members. The link isn't shown in the card.")
+                    Text("Hold a source and pick \"Give it to everyone you let in\". They get it through couch with their own key, so taking someone's access away cuts them off.")
                 }
             }
             Section {
@@ -662,13 +619,6 @@ struct SourcesView: View {
         }
         .navigationTitle("Sources")
         .toggleStyle(SwitchToggleStyle(tint: GameTint.green))
-        .task(id: Account.shared.discord?.id ?? "") {
-            let r = await Self.api("GET", "/v1/me/sources-channel")
-            channel = (r["url"] as? String).flatMap(URL.init(string:))
-            owner = r["owner"] as? Bool ?? false
-            crew = r["crew"] as? String
-            _ = crew
-        }
         .toolbar { if !sources.list.isEmpty { EditButton() } }
         .alert("Add a source", isPresented: $adding) {
             TextField("https://…", text: $link)

@@ -1,6 +1,6 @@
 // "scenes": couch's guess-the-movie game. The couch server runs it (which
 // scene, what you've revealed, the score, the leaderboards); this is the
-// line to it. Anyone can play (guests too); Discord sign-ins are ranked.
+// line to it. Anyone can play (guests too); signed-in people are ranked.
 
 import Foundation
 

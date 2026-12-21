@@ -126,7 +126,26 @@ export class Social {
     private tell: (to: string, kind: "friends", title: string, body: string, more?: Record<string, unknown>) => void = () => {},
     /** someone (not in the crew) sat down to watch something new */
     private started: (id: string, name: string, w: Record<string, unknown>) => void = () => {},
+    /** one account joined into another: what else moves with it (access, the library) */
+    private joinedInto: (from: string, into: string) => Promise<void> = async () => {},
   ) {}
+
+  /** the sign-ins joined to this account (Apple, Google); the old single link counts too */
+  async joined(id: string): Promise<string[]> {
+    const l = (await this.storage.get<string[]>(`links:${id}`)) ?? [];
+    const old = await this.storage.get<string>(`link:${id}`);
+    return [...new Set(old ? [old, ...l] : l)];
+  }
+  private async setJoined(id: string, l: string[]) {
+    if (l.length) await this.storage.put(`links:${id}`, l);
+    else await this.storage.delete(`links:${id}`);
+    await this.storage.delete(`link:${id}`);
+  }
+  /** which sign-ins an account can be reached with: {apple, google} */
+  async ways(id: string): Promise<{ apple: boolean; google: boolean }> {
+    const all = [id, ...(await this.joined(id))];
+    return { apple: all.some((x) => x.startsWith("ap-")), google: all.some((x) => x.startsWith("go-")) };
+  }
 
   /** everyone this person is friends with */
   async friendIds(id: string): Promise<string[]> {
@@ -366,10 +385,11 @@ export class Social {
     return id ? ((await this.acct(id)) ?? null) : null;
   }
 
-  /** who an account really is: the Discord one it's joined to, if any */
+  /** who an account really is: the one it's joined to, if any */
   async resolve(a: Account): Promise<Account> {
-    if (!a.linked) return a;
-    return (await this.acct(a.linked)) ?? { id: a.linked, name: a.name, created: a.created };
+    let x = a;
+    for (let i = 0; i < 3 && x.linked; i++) x = (await this.acct(x.linked)) ?? { id: x.linked, name: x.name, created: x.created };
+    return x;
   }
 
   /** a couch token → whose it is */
@@ -378,16 +398,25 @@ export class Social {
     return a ? this.resolve(a) : null;
   }
 
-  /** Join an Apple account (by its token) to the Discord person asking: one
-   *  person from then on, with the friends and the couch name of both. */
+  /** Join an Apple or Google sign-in (by its token) to the account asking: one
+   *  person from then on (either sign-in gets you in), with the friends, the
+   *  couch name, the library and the access of both. */
   private async link(who: { id: string; name: string; avatar?: string }, token: string): Promise<Response> {
-    if (!/^\d+$/.test(who.id)) return j({ error: "sign in with Discord to link" }, 400);
     const a = await this.rawByToken(token);
     if (!a || !(a.id.startsWith("ap-") || a.id.startsWith("go-"))) return j({ error: "sign in again" }, 401);
-    if (a.linked === who.id) return j({ ok: true });
-    if (a.linked) return j({ error: "that Apple sign-in is linked to another Discord" }, 409);
-    const other = await this.storage.get<string>(`link:${who.id}`);
-    if (other && other !== a.id) return j({ error: "this Discord is linked to another Apple sign-in" }, 409);
+    if (a.id === who.id || a.linked === who.id) return j({ ok: true });
+    const kind = a.id.slice(0, 3);
+    const word = kind === "ap-" ? "Apple" : "Google";
+    if (a.linked) return j({ error: `that ${word} account already belongs to another couch account` }, 409);
+    const mine = await this.joined(who.id);
+    if (who.id.startsWith(kind) || mine.some((x) => x.startsWith(kind))) return j({ error: `this account already has a ${word} sign-in` }, 409);
+    // (anything already joined to the one coming in comes along)
+    const theirs = await this.joined(a.id);
+    for (const t of theirs) {
+      const x = await this.acct(t);
+      if (x) await this.storage.put(`acct:${t}`, { ...x, linked: who.id });
+    }
+    if (theirs.length) await this.setJoined(a.id, []);
     const d: Account = (await this.acct(who.id)) ?? { id: who.id, name: who.name, avatar: who.avatar, created: Date.now() };
     const puts: Record<string, unknown> = {};
     const gone: string[] = [`fr:${a.id}`];
@@ -418,12 +447,13 @@ export class Social {
     puts[`acct:${a.id}`] = a;
     puts[`acct:${d.id}`] = d;
     puts[`fr:${d.id}`] = ed;
-    puts[`link:${d.id}`] = a.id;
     await this.storage.delete(gone);
     await this.storage.put(puts);
+    await this.setJoined(d.id, [...new Set([...mine, a.id, ...theirs])]);
+    await this.joinedInto(a.id, d.id);
     const was = this.on.get(a.id);
     if (was) this.on.delete(a.id);
-    return j({ ok: true, account: this.card(d) });
+    return j({ ok: true, account: this.card(d), ways: await this.ways(d.id) });
   }
 
   // ---- /v1/me/account, /v1/me/friends…, /v1/me/presence, /v1/me/report
@@ -463,22 +493,28 @@ export class Social {
       return j({ feed: out.sort((x, y) => y.at - x.at).slice(0, 40) });
     }
 
-    if (path === "/account" && req.method === "GET") return j({ account: this.card(await me()), linked: !!(await this.storage.get<string>(`link:${who.id}`)) });
+    if (path === "/account" && req.method === "GET") {
+      const ways = await this.ways(who.id);
+      return j({ account: this.card(await me()), linked: (await this.joined(who.id)).length > 0, ways });
+    }
 
     if (path === "/account/link" && req.method === "POST") return this.link(who, typeof b.account === "string" ? b.account : "");
 
-    // apart again: the Apple sign-in becomes its own (empty) account; friends stay with Discord
+    // apart again: that sign-in becomes its own (empty) account; everything else stays here
+    // (b.kind "apple" | "google"; the one you can't take off is the last way in)
     if (path === "/account/unlink" && req.method === "POST") {
-      const ap = await this.storage.get<string>(`link:${who.id}`);
-      if (ap) {
-        const a = await this.acct(ap);
-        if (a) {
-          a.linked = undefined;
-          await this.storage.put(`acct:${ap}`, a);
-        }
-        await this.storage.delete(`link:${who.id}`);
+      const all = await this.joined(who.id);
+      const kind = b.kind === "google" ? "go-" : b.kind === "apple" ? "ap-" : null;
+      const off = all.filter((x) => !kind || x.startsWith(kind));
+      if (!/^\d+$/.test(who.id) && !who.id.startsWith("ap-") && !who.id.startsWith("go-")) return j({ error: "sign in again" }, 401);
+      // (an account that's only reached through its joined sign-ins keeps at least one)
+      if (/^\d+$/.test(who.id) && off.length === all.length) return j({ error: "that's your only way in" }, 409);
+      for (const x of off) {
+        const a = await this.acct(x);
+        if (a) await this.storage.put(`acct:${x}`, { ...a, linked: undefined });
       }
-      return j({ ok: true });
+      await this.setJoined(who.id, all.filter((x) => !off.includes(x)));
+      return j({ ok: true, ways: await this.ways(who.id) });
     }
 
     // the reports, for whoever runs the place
@@ -524,12 +560,13 @@ export class Social {
 
     // sign out everywhere (Apple accounts): the couch token stops working
     if (path === "/account/signout" && req.method === "POST") {
-      const ap = await this.storage.get<string>(`link:${who.id}`);
-      const a = await this.acct(ap ?? who.id);
-      if (a?.tok) {
-        await this.storage.delete(`tok:${a.tok}`);
-        a.tok = undefined;
-        await this.storage.put(`acct:${a.id}`, a);
+      for (const id of [who.id, ...(await this.joined(who.id))]) {
+        const a = await this.acct(id);
+        if (a?.tok) {
+          await this.storage.delete(`tok:${a.tok}`);
+          a.tok = undefined;
+          await this.storage.put(`acct:${a.id}`, a);
+        }
       }
       return j({ ok: true });
     }
@@ -544,14 +581,14 @@ export class Social {
         await this.storage.put(`fr:${other}`, { friends: drop(o.friends), in: drop(o.in), out: drop(o.out), blocked: o.blocked });
       }
       const gone = [`acct:${who.id}`, `fr:${who.id}`, `gs:${who.id}`];
-      // (a joined Apple sign-in goes with it)
-      const ap = await this.storage.get<string>(`link:${who.id}`);
-      if (ap) {
+      // (the joined sign-ins go with it)
+      for (const ap of await this.joined(who.id)) {
         const x = await this.acct(ap);
-        gone.push(`acct:${ap}`, `link:${who.id}`);
+        gone.push(`acct:${ap}`);
         if (x?.tok) gone.push(`tok:${x.tok}`);
         if (x?.apple) await this.revokeApple(x.apple).catch(() => false);
       }
+      gone.push(`link:${who.id}`, `links:${who.id}`);
       if (a?.apple) await this.revokeApple(a.apple).catch(() => false);
       // their reviews go too (the titles they reviewed are remembered on the account)
       for (const t of a?.reviewed ?? []) {

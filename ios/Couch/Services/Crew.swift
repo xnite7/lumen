@@ -121,8 +121,8 @@ final class Crew {
     /// Your page for friends: what you watch here (the PC app sends its own). Only when it changed,
     /// or every few hours. Not while "show the crew what you're watching" is off.
     func publishProfile(force: Bool = false) async {
-        // (everyone signed in, Discord or Apple: friends see it too)
-        guard share, Account.shared.discord != nil || Account.shared.couch != nil else { return }
+        // (everyone signed in: friends see it too)
+        guard share, Account.shared.isPerson else { return }
         let snap = Library.shared.profileSnapshot()
         guard let data = try? JSONSerialization.data(withJSONObject: snap, options: [.sortedKeys]) else { return }
         let hash = data.hashValue
@@ -143,7 +143,7 @@ final class Crew {
         }
         if !force, Date().timeIntervalSince(loaded) < 20 { return }
         loaded = .now
-        let me = Account.shared.discord?.id
+        let me = Account.shared.personId
         if let v = await request("GET", "/v1/presence"), let rows = v["members"] as? [[String: Any]] {
             watching = rows.compactMap { m in
                 guard let id = m["id"] as? String, id != me, let w = m["watching"] as? [String: Any], let t = w["title"] as? String, !t.isEmpty else { return nil }
@@ -207,7 +207,7 @@ final class Crew {
     }
 
     func rsvp(_ party: WatchParty, _ yes: Bool) async {
-        let me = Account.shared.discord?.id
+        let me = Account.shared.personId
         if let v = await request("POST", "/v1/party/\(party.id)/rsvp", ["yes": yes]), let p = v["party"] as? [String: Any],
            let new = Self.party(p, me: me), let i = parties.firstIndex(where: { $0.id == party.id }) {
             parties[i] = new
@@ -312,15 +312,8 @@ struct MemberPage {
     /// what they said lately: (title, score out of ten, words)
     var said: [(MetaPreview, Int?, String?)] = []
     var stats: [(String, Int)] = []
-    /// their Discord banner, and which they chose to top their page ("discord" or "top")
-    var banner: String?
-    var bannerPick: String?
-    /// What tops the page: the one they picked if they have it, else the other.
-    var bannerURL: URL? {
-        let discord = banner.flatMap(URL.init(string:))
-        let top = taste.top?.backdropURL
-        return bannerPick == "top" ? (top ?? discord) : (discord ?? top)
-    }
+    /// What tops the page: their top-rated title's art.
+    var bannerURL: URL? { taste.top?.backdropURL }
     var taste = Taste()
     /// how far they are in a series they're on: title id → (episodes watched, episodes in all)
     var reach: [String: (Int, Int)] = [:]
@@ -421,7 +414,7 @@ extension Crew {
     /// (nil: couldn't ask; an empty list is a real answer: nobody you've added)
     func people() async -> [CrewPerson]? {
         guard let v = await requestPublic("GET", "/v1/people"), let rows = v["people"] as? [[String: Any]] else { return nil }
-        let me = Account.shared.discord?.id
+        let me = Account.shared.personId
         couchers = Set(rows.compactMap { $0["id"] as? String })
         champion = v["champion"] as? String
         let all: [CrewPerson] = rows.compactMap { p in
@@ -445,13 +438,8 @@ extension Crew {
 
     /// My own taste, as my page has it (the desktop app keeps it current).
     func myTaste() async -> Taste? {
-        guard let d = Account.shared.discord else { return nil }
-        return await page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar))?.taste
-    }
-
-    /// What tops my page: my Discord banner, or my top-rated title's art.
-    func setBanner(_ pick: String) async -> Bool {
-        await request("PUT", "/v1/profile/style", ["banner": pick]) != nil
+        guard let id = Account.shared.personId else { return nil }
+        return await page(CrewPerson(id: id, name: Account.shared.displayName ?? "", avatar: Account.shared.avatar))?.taste
     }
 
     func page(_ person: CrewPerson) async -> MemberPage? {
@@ -483,8 +471,6 @@ extension Crew {
             let rating = (a["rating"] as? NSNumber)?.intValue
             return text == nil && rating == nil ? nil : (t, rating, text)
         }
-        m.banner = ((v["look"] as? [String: Any])?["banner"] as? String).flatMap { $0.hasPrefix("https://") ? $0 : nil }
-        m.bannerPick = (v["style"] as? [String: Any])?["banner"] as? String
         if let t = prof["taste"] as? [String: Any] {
             let short = { (id: String) in id.components(separatedBy: ":")[0] }
             m.taste.ids = Set(((t["ids"] as? [String]) ?? []).map(short))
@@ -618,7 +604,7 @@ extension Crew {
         if Account.shared.crew, let v = await request("GET", "/v1/activity"), let rows = v["feed"] as? [[String: Any]] {
             all += rows.compactMap(Said.from)
         }
-        let me = [Account.shared.discord?.id, Account.shared.personId].compactMap { $0 }
+        let me = [Account.shared.personId].compactMap { $0 }
         var seen = Set<String>()
         return all.filter { !me.contains($0.who) && seen.insert($0.id).inserted }.sorted { $0.at > $1.at }
     }

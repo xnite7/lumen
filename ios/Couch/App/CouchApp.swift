@@ -22,23 +22,27 @@ struct CouchApp: App {
         seg.setTitleTextAttributes([.foregroundColor: UIColor.white.withAlphaComponent(0.8), .font: UIFont.systemFont(ofSize: 13, weight: .medium)], for: .normal)
     }
 
-    /// in the midnite server: midnite's source is just there (once: if you take it off, it stays off)
-    @MainActor static func addCrewSource() async {
-        guard Account.shared.discord != nil else { return }
-        let r = await SourcesView.api("GET", "/v1/me/sources-channel")
-        guard let c = r["crew"] as? String else { return }
-        let k = "crew.source.added." + SourcesView.key(c)
-        let here = Sources.shared.list.contains { SourcesView.key($0.base) == SourcesView.key(c) }
-        if here || UserDefaults.standard.bool(forKey: k) { return }
-        if (try? await Sources.shared.add(c)) != nil {
-            UserDefaults.standard.set(true, forKey: k)
-            HUD.show("star.circle.fill", "Added midnite's source")
+    /// let in: couch's source is just there (through couch, with your own key; taking access
+    /// away cuts it off). The old copies (the real link pasted in, the demo) come off.
+    @MainActor static func addOurSource() async {
+        let mine = { (s: Source) in s.base.contains("midnite.club/s/") || (s.base.contains("midnite.club") && s.base.hasSuffix("/demo")) }
+        // (the links people were handed before, kept by their key)
+        let old = Set(UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("crew.source.added.") }.map { String($0.dropFirst("crew.source.added.".count)) })
+        guard Account.shared.crew else {
+            // (not in, or not any more: nothing of ours stays)
+            if ["denied", "revoked"].contains(Account.shared.access) {
+                for s in Sources.shared.list where mine(s) || old.contains(SourcesView.key(s.base)) { Sources.shared.remove(s) }
+            }
+            return
         }
-    }
-
-    /// the old demo source is gone: take it off anyone who added it
-    @MainActor static func dropDemoSource() {
-        for s in Sources.shared.list where s.base.hasSuffix("/demo") && s.base.contains("midnite.club") { Sources.shared.remove(s) }
+        let r = await SourcesView.api("GET", "/v1/me/source")
+        guard let u = r["url"] as? String else { return }
+        let want = SourcesView.key(u)
+        for s in Sources.shared.list where (mine(s) || old.contains(SourcesView.key(s.base))) && SourcesView.key(s.base) != want { Sources.shared.remove(s) }
+        for k in old { UserDefaults.standard.removeObject(forKey: "crew.source.added." + k) }
+        if !Sources.shared.list.contains(where: { SourcesView.key($0.base) == want }), (try? await Sources.shared.add(u)) != nil {
+            HUD.show("star.circle.fill", "couch's source is ready")
+        }
     }
 
     var body: some Scene {
@@ -297,9 +301,6 @@ final class Router {
                     sharedList = SharedListRef(id: id)
                 }
             }
-        case "auth":
-            // the Discord app answering a sign-in itself
-            Account.shared.authReturned(url)
         case "source":
             // a link to add a source (a friend sends it; nothing is added without asking)
             if let u = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value,
@@ -360,8 +361,8 @@ struct RootView: View {
         .modifier(WithCouchBar(face: face))
         // (a tick under the thumb as you change tabs)
         .sensoryFeedback(.selection, trigger: router.tab)
-        .task(id: Account.shared.discord?.avatar ?? "") {
-            guard let a = Account.shared.discord?.avatar, let u = URL(string: a), let img = await Pictures.shared.image(u, px: 128) else {
+        .task(id: Account.shared.avatar ?? "") {
+            guard let a = Account.shared.avatar, let u = URL(string: a), let img = await Pictures.shared.image(u, px: 128) else {
                 face = nil
                 return
             }
@@ -390,7 +391,6 @@ struct RootView: View {
                 Task { await LibrarySync.shared.run() }
                 Task { await Crew.shared.refresh() }
             }
-            if p == .background { Account.shared.wentAway() }
         }
         .overlay(alignment: .bottom) {
             // above the tab bar: what your other device is playing
@@ -443,10 +443,9 @@ struct RootView: View {
             Task { await Crew.shared.publishProfile() }
         }
         .task {
-            CouchApp.dropDemoSource()
             await Sources.shared.refresh()
         }
-        .task(id: Account.shared.discord?.id ?? "") { await CouchApp.addCrewSource() }
+        .task(id: "\(Account.shared.personId ?? "")|\(Account.shared.access)") { await CouchApp.addOurSource() }
         .task {
             // `-open couch://…` at launch (used by the CI screenshots)
             let a = ProcessInfo.processInfo.arguments

@@ -27,6 +27,8 @@ import { TERMS_HTML } from "./terms";
 import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
 import { Social, appleSubject, googleSubject, cleanName } from "./social";
+import { Access } from "./access";
+import { LOGIN_PAGE, ADMIN_PAGE } from "./admin";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
 import { extras } from "./extras";
@@ -81,6 +83,12 @@ export interface Env {
   GH_REPO?: string;
   /** Discord client secret: only for sign-ins through the Discord app */
   DISCORD_SECRET?: string;
+  /** couch's owner (the dashboard): account ids, comma-separated (else the one remembered from before) */
+  OWNER_IDS?: string;
+  /** Google's web client id: the sign-in page for the PC and Mac apps and the dashboard */
+  GOOGLE_WEB_CLIENT_ID?: string;
+  /** Sign in with Apple on the web: the Services ID */
+  APPLE_SERVICES_ID?: string;
 }
 
 const DISCORD_APP = "1568062298721886290";
@@ -246,7 +254,7 @@ async function gpui(url: URL, env: Env): Promise<Response> {
 /** pro: clip previews etc. crew: the midnite social side. Missing = true
  *  (sessions from the old gate: everyone there had the role). */
 type LibIndex = { seq: number; ids: Record<string, number> };
-type NoteKind = "friends" | "parties" | "watching" | "game";
+type NoteKind = "friends" | "parties" | "watching" | "game" | "access";
 const NOTE_KINDS: NoteKind[] = ["friends", "parties", "watching", "game"];
 type Pushes = { tokens: string[]; off?: NoteKind[]; crew?: boolean };
 type Who = { id: string; name: string; avatar?: string; pro?: boolean; crew?: boolean };
@@ -321,6 +329,43 @@ async function verify(env: Env, header: string | null): Promise<Who | null> {
   }
 }
 
+/** couch's source through couch: the key says whose, the server holds the real
+ *  link, so a copied address dies the moment its key is revoked. */
+const srcKeys = new Map<string, { base: string | null; at: number }>();
+async function sourceProxy(env: Env, key: string, rest: string, search: string, method: string, range?: string | null): Promise<Response> {
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  if (method === "OPTIONS") return new Response(null, { headers: cors });
+  if (method !== "GET" && method !== "HEAD") return json({ error: "not here" }, 405, cors);
+  if (rest.length > 4000 || rest.includes("..")) return json({ error: "not here" }, 404, cors);
+  let k = srcKeys.get(key);
+  if (!k || Date.now() - k.at > 60_000) {
+    const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/source?k=${key}`));
+    k = { base: r.ok ? (((await r.json()) as any).base as string) : null, at: Date.now() };
+    srcKeys.set(key, k);
+    if (srcKeys.size > 2000) srcKeys.delete(srcKeys.keys().next().value!);
+  }
+  if (!k.base) return json({ error: "no access" }, 403, cors);
+  const h: Record<string, string> = { "user-agent": "couch" };
+  if (range) h.range = range;
+  // (a playback link usually sends the player on to the file: passed along, with couch's address in place of the real one)
+  const up = await fetch(`${k.base}${rest}${search}`, { method, headers: h, redirect: "manual" }).catch(() => null);
+  if (!up) return json({ error: "the source didn't answer" }, 502, cors);
+  const loc = up.headers.get("location");
+  if (up.status >= 300 && up.status < 400 && loc) return new Response(null, { status: up.status, headers: { ...cors, location: loc.split(k.base).join(`https://midnite.club/s/${key}`), "cache-control": "no-store" } });
+  const type = up.headers.get("content-type") ?? "application/json";
+  // (JSON answers: the real address never shows in them)
+  if (type.includes("json")) {
+    const t = (await up.text()).split(k.base).join(`https://midnite.club/s/${key}`);
+    return new Response(t, { status: up.status, headers: { ...cors, "content-type": type, "cache-control": "no-store" } });
+  }
+  const out = new Headers({ ...cors, "content-type": type, "cache-control": "no-store" });
+  for (const x of ["content-length", "content-range", "accept-ranges", "content-disposition"]) {
+    const v = up.headers.get(x);
+    if (v) out.set(x, v);
+  }
+  return new Response(up.body, { status: up.status, headers: out });
+}
+
 /** Discord says who you are and which servers you're in. */
 async function auth(req: Request, env: Env): Promise<Response> {
   let b: any;
@@ -335,7 +380,7 @@ async function auth(req: Request, env: Env): Promise<Response> {
     const stub = env.CREW.get(env.CREW.idFromName("midnite"));
     let body: any;
     if (typeof b.apple === "string") {
-      const sub = await appleSubject(b.apple, ["com.midnite.couch"]);
+      const sub = await appleSubject(b.apple, ["com.midnite.couch", ...(env.APPLE_SERVICES_ID ? [env.APPLE_SERVICES_ID] : [])]);
       if (!sub) return json({ error: "Apple didn't recognise that sign-in" }, 401);
       // (kept so the sign-in can be revoked if the account is deleted)
       // (Apple's one-time code; older builds send it as "code")
@@ -343,7 +388,7 @@ async function auth(req: Request, env: Env): Promise<Response> {
       const refresh = once && once.length < 2000 ? await appleExchange(env, once) : null;
       body = { op: "apple", sub, name: cleanName(b.name), refresh };
     } else if (typeof b.google === "string") {
-      const ids = (env.GOOGLE_IOS_CLIENT_ID ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const ids = [env.GOOGLE_IOS_CLIENT_ID ?? "", env.GOOGLE_WEB_CLIENT_ID ?? ""].join(",").split(",").map((s) => s.trim()).filter(Boolean);
       const g = await googleSubject(b.google, ids);
       if (!g) return json({ error: "Google didn't recognise that sign-in" }, 401);
       body = { op: "google", sub: g.sub, name: cleanName(g.name) };
@@ -353,10 +398,12 @@ async function auth(req: Request, env: Env): Promise<Response> {
     const r = await stub.fetch(new Request("https://couch.internal/internal/account", { method: "POST", body: JSON.stringify(body) }));
     if (!r.ok) return json({ error: "sign in again", gone: true }, 401);
     const a: any = await r.json();
-    const coucher = a.coucher === true;
-    const pro = coucher || (typeof b.appstore === "string" ? !!(await appStorePro(b.appstore)) : false);
-    const who: Who = { id: a.id, name: a.name, avatar: a.avatar, pro, crew: coucher };
-    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, handle: a.handle, pro, crew: coucher, account: a.token });
+    // (in or not is the owner's say on the dashboard; Pro is theirs to give, or bought)
+    const access: string = a.access ?? "none";
+    const inn = access === "ok";
+    const pro = inn && (a.pro === true || (typeof b.appstore === "string" ? !!(await appStorePro(b.appstore)) : false));
+    const who: Who = { id: a.id, name: a.name, avatar: a.avatar, pro, crew: inn };
+    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, handle: a.handle, avatar: a.avatar, pro, crew: inn, access, owner: a.owner === true, account: a.token });
   }
   // App Review's demo login: an access code instead of Discord
   if (typeof b?.code === "string") {
@@ -366,8 +413,8 @@ async function auth(req: Request, env: Env): Promise<Response> {
     const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(got)), crypto.subtle.digest("SHA-256", enc.encode(want))]);
     const same = new Uint8Array(x).every((v, i) => v === new Uint8Array(y)[i]);
     if (!want || !same) return json({ error: "that code didn't work" }, 403);
-    const who: Who = { id: "app-review", name: "App Review" };
-    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name });
+    const who: Who = { id: "app-review", name: "App Review", pro: true, crew: true };
+    return json({ access: "ok", pro: true, crew: true, session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name });
   }
   // no account: a guest session for this device (plays the scenes game;
   // not on the leaderboards, no Pro, no crew)
@@ -392,52 +439,23 @@ async function auth(req: Request, env: Env): Promise<Response> {
   if (me.status === 429 || me.status >= 500) return json({ error: "discord is busy, try again" }, 503);
   if (!me.ok) return json({ error: "discord didn't recognise that sign-in" }, 401);
   const u: any = await me.json();
-  if (env.GUILD_ID) {
-    const roles = (env.ALLOWED_ROLES ?? "").split(/[\s,]+/).filter(Boolean);
-    if (roles.length && env.DISCORD_BOT_TOKEN) {
-      // the bot sees membership AND roles in one call; the user's own server
-      // list isn't needed (and is heavily rate-limited by Discord)
-      const br = await fetch(`https://discord.com/api/guilds/${env.GUILD_ID}/members/${u.id}`, { headers: { authorization: `Bot ${env.DISCORD_BOT_TOKEN}` } });
-      if (br.status === 404) return deny(open, "not in the server");
-      if (!br.ok) return json({ error: "couldn't check your roles" }, 503);
-      const mem: any = await br.json();
-      if (!(mem?.roles ?? []).some((r: string) => roles.includes(r))) return deny(open, "no subscription");
-    } else {
-      const g = await fetch("https://discord.com/api/users/@me/guilds", { headers: h });
-      if (!g.ok) return json({ error: "couldn't check your servers" }, 503);
-      const list: any = await g.json();
-      if (!Array.isArray(list)) return json({ error: "couldn't check your servers" }, 503);
-      if (!list.some((x: any) => x?.id === env.GUILD_ID)) return deny(open, "not in the server");
-    }
-    if (roles.length && !env.DISCORD_BOT_TOKEN) {
-      const mr = await fetch(`https://discord.com/api/users/@me/guilds/${env.GUILD_ID}/member`, { headers: h });
-      // no permission to see roles = an old sign-in (or an old app): no way in
-      // until they sign in again; new apps show "one more knock", old ones lock
-      if (mr.status === 401 || mr.status === 403) return open ? welcome(false) : json({ error: "sign in again (couch needs to see your server roles)", reauth: true, notMember: true }, 403);
-      if (!mr.ok) return json({ error: "couldn't check your roles" }, 503);
-      const mem: any = await mr.json();
-      const has = (mem?.roles ?? []).some((r: string) => roles.includes(r));
-      if (!has) return deny(open, "no subscription");
-    }
-  }
+  // (no server or role checks any more: who's in is the dashboard's say)
   return welcome(true);
 
   // signed in, with or without the role (open mode only for the latter)
-  async function welcome(coucher: boolean) {
+  async function welcome(_role: boolean) {
     const who: Who = {
       id: String(u.id),
       name: String(u.global_name || u.username || "someone").slice(0, 40),
       avatar: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=128` : undefined,
     };
-    if (open) {
-      who.pro = coucher;
-      who.crew = coucher;
-    }
-    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, avatar: who.avatar, pro: coucher, crew: coucher, coucher });
-  }
-  async function deny(open: boolean, why: string) {
-    if (open) return welcome(false);
-    return json({ error: why, notMember: true }, 403);
+    // (older apps still sign in with Discord: who's in is the dashboard's say, as for everyone)
+    const ar = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request("https://couch.internal/internal/access", { method: "POST", body: JSON.stringify({ id: who.id, name: who.name, avatar: who.avatar }) }));
+    const g: any = ar.ok ? await ar.json() : { status: "none", pro: false };
+    const inn = g.status === "ok";
+    who.pro = inn && g.pro === true;
+    who.crew = inn;
+    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, avatar: who.avatar, pro: who.pro, crew: inn, coucher: inn, access: g.status });
   }
 }
 
@@ -604,6 +622,24 @@ export default {
     const share = url.pathname.match(/^\/t\/(movie|series)\/([A-Za-z0-9:._-]{1,100})$/);
     if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "", Number(url.searchParams.get("at")) || 0);
     // which Google sign-in the iPhone app uses (public: the app asks before it opens Google)
+    // the sign-in page for the PC and Mac apps (and the dashboard's)
+    if (url.pathname === "/login" || url.pathname === "/admin") {
+      const page = (url.pathname === "/admin" ? ADMIN_PAGE : LOGIN_PAGE).replace("%GOOGLE%", env.GOOGLE_WEB_CLIENT_ID ?? "").replace("%APPLE%", env.APPLE_SERVICES_ID ?? "");
+      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY" } });
+    }
+    // Apple's web sign-in posts its answer back here (form_post): handed to the page, which finishes the sign-in
+    if (url.pathname === "/login/apple" && req.method === "POST") {
+      const f = await req.formData().catch(() => null);
+      const tok = String(f?.get("id_token") ?? "");
+      const st = String(f?.get("state") ?? "");
+      const name = (() => { try { const u = JSON.parse(String(f?.get("user") ?? "{}")); return [u?.name?.firstName, u?.name?.lastName].filter(Boolean).join(" "); } catch { return ""; } })();
+      const back = st.startsWith("admin") ? "/admin" : "/login";
+      const q = new URLSearchParams({ n: st.replace(/^admin:?/, "") });
+      return new Response(null, { status: 303, headers: { location: `${back}?${q}#apple=${encodeURIComponent(tok)}&name=${encodeURIComponent(name)}`, "cache-control": "no-store" } });
+    }
+    // couch's source, through couch: each person's own key; a revoked key gets nothing
+    const sp = url.pathname.match(/^\/s\/([0-9a-f]{32})(\/.*)$/);
+    if (sp) return sourceProxy(env, sp[1], sp[2], url.search, req.method, req.headers.get("range"));
     if (url.pathname === "/v1/google-client") return json({ id: (env.GOOGLE_IOS_CLIENT_ID ?? "").split(",")[0].trim() || null });
     // (these two live outside /v1/, so they come before the /v1/ gate)
     // a scene clip as video (the <video> can't send headers: session in the URL)
@@ -691,6 +727,23 @@ export default {
     if (wPage) return new Response(WATCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);
     if (req.method === "POST" && url.pathname === "/v1/auth") return auth(req, env);
+    // the web sign-in (PC, Mac, the dashboard): Apple's or Google's answer → a couch account.
+    // With "n" (the app's waiting code), the app picks the account up from /v1/weblogin/poll.
+    if (req.method === "POST" && url.pathname === "/v1/weblogin") {
+      const b: any = await req.json().catch(() => ({}));
+      const n = typeof b.n === "string" && /^[0-9a-f]{32}$/.test(b.n) ? b.n : "";
+      const r = await auth(new Request(req.url, { method: "POST", body: JSON.stringify({ apple: b.apple, google: b.google, name: b.name }) }), env);
+      if (!r.ok) return r;
+      const a: any = await r.json();
+      if (n) await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request("https://couch.internal/internal/weblogin", { method: "PUT", body: JSON.stringify({ n, account: a.account }) }));
+      return json(n ? { ok: true, name: a.name } : a);
+    }
+    if (req.method === "GET" && url.pathname === "/v1/weblogin/poll") {
+      const n = url.searchParams.get("n") ?? "";
+      if (!/^[0-9a-f]{32}$/.test(n)) return json({ error: "bad code" }, 400);
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/weblogin?n=${n}`));
+      return json(await r.json().catch(() => ({})), r.status, { "cache-control": "no-store" });
+    }
     if (req.method === "POST" && url.pathname === "/v1/discord/exchange") return discordToken(req, env, "exchange");
     if (req.method === "POST" && url.pathname === "/v1/discord/refresh") return discordToken(req, env, "refresh");
     // a friend's browser link: the page, what it plays, and its live line (no account needed)
@@ -763,7 +816,7 @@ export default {
     // reviews…) is for the server's couchers
     // (anyone signed in can fill in their own page for friends to see; reading others' stays the crew's)
     const ownPage = req.method === "PUT" && /^\/v1\/profile(\/(list|style))?$/.test(url.pathname);
-    if (who.crew === false && !ownPage && !url.pathname.startsWith("/v1/me/") && !url.pathname.startsWith("/v1/game/")) return json({ error: "for couchers", crew: false }, 403);
+    if (who.crew === false && !ownPage && !url.pathname.startsWith("/v1/me/") && !url.pathname.startsWith("/v1/game/") && !url.pathname.startsWith("/v1/admin/")) return json({ error: "waiting for access", crew: false, access: false }, 403);
     // the Durable Object trusts this header; set it here, never from the client
     const fwd = new Request(req);
     // (a header can only carry Latin-1: escaped, or "✿" arrives as "â¿")
@@ -1818,6 +1871,7 @@ export class Crew {
   env: Env;
   game: Game;
   accounts: Social;
+  access: Access;
   constructor(state: DurableObjectState, env: Env) {
     this.storage = state.storage;
     this.env = env;
@@ -1828,6 +1882,13 @@ export class Crew {
       (t) => appleRevoke(env, t),
       (to, kind, title, body, more) => void this.notify(to, kind, title, body, undefined, more).catch(() => {}),
       (id, name, w) => void this.sat(id, name, w).catch(() => {}),
+      (from, into) => this.joinedInto(from, into),
+    );
+    // (who was a coucher before: in, with Pro)
+    this.access = new Access(
+      state.storage,
+      async (id) => /^\d+$/.test(id) && !!((await this.storage.get<Record<string, Person>>("people")) ?? {})[id],
+      (id) => this.isOwner(id),
     );
     this.game = new Game(state.storage, async (id, title, year) => {
       const p = await clipPick(env, id, title, year);
@@ -1868,14 +1929,71 @@ export class Crew {
   }
   /** the Discord server's owner runs the place (reads reports); asked of Discord, kept an hour */
   owner: { id: string; at: number } | null = null;
+  /** couch's owner: OWNER_IDS if set, else the one remembered (learned once from the old server, then kept) */
   async isOwner(id: string): Promise<boolean> {
-    if (!/^\d+$/.test(id) || !this.env.GUILD_ID || !this.env.DISCORD_BOT_TOKEN) return false;
-    if (!this.owner || Date.now() - this.owner.at > 3600_000) {
-      const r = await fetch(`https://discord.com/api/guilds/${this.env.GUILD_ID}`, { headers: { authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}` } });
-      if (r.ok) this.owner = { id: String(((await r.json()) as any)?.owner_id ?? ""), at: Date.now() };
-      else return false;
+    const set = (this.env.OWNER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (set.length) return set.includes(id);
+    if (!this.owner) {
+      const kept = await this.storage.get<string>("owner:id");
+      if (kept) this.owner = { id: kept, at: Date.now() };
     }
-    return this.owner.id === id;
+    if (!this.owner && this.env.GUILD_ID && this.env.DISCORD_BOT_TOKEN) {
+      const r = await fetch(`https://discord.com/api/guilds/${this.env.GUILD_ID}`, { headers: { authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}` } }).catch(() => null);
+      const o = r?.ok ? String(((await r.json()) as any)?.owner_id ?? "") : "";
+      if (o) {
+        this.owner = { id: o, at: Date.now() };
+        await this.storage.put("owner:id", o);
+      }
+    }
+    return !!this.owner && this.owner.id === id;
+  }
+
+  /** one account joined into another: its access, and its library (the newer copy of each title wins) */
+  async joinedInto(from: string, into: string) {
+    await this.access.merge(from, into);
+    const a = await this.libIndex(from);
+    const ids = Object.keys(a.ids);
+    if (!ids.length) return;
+    const x = await this.libIndex(into);
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const [mine, theirs] = await Promise.all([
+        this.storage.get<{ m: number; d: unknown }>(chunk.map((id) => `lib:${into}:${id}`)),
+        this.storage.get<{ m: number; d: unknown }>(chunk.map((id) => `lib:${from}:${id}`)),
+      ]);
+      const puts: Record<string, unknown> = {};
+      for (const id of chunk) {
+        const t = theirs.get(`lib:${from}:${id}`);
+        const m = mine.get(`lib:${into}:${id}`);
+        if (!t || (m && m.m >= t.m)) continue;
+        x.seq += 1;
+        x.ids[id] = x.seq;
+        puts[`lib:${into}:${id}`] = t;
+      }
+      if (Object.keys(puts).length) await this.storage.put(puts);
+    }
+    await this.storage.put(`libx:${into}`, x);
+  }
+
+  /** the real source (no /manifest.json): set on the dashboard; before that, the one the owner made midnite's */
+  srcBase: { v: string | null; at: number } | null = null;
+  async sourceBase(): Promise<string | null> {
+    if (this.srcBase && Date.now() - this.srcBase.at < 60_000) return this.srcBase.v;
+    let v = (await this.storage.get<string>("source:main")) ?? null;
+    if (!v) {
+      const id = await this.storage.get<string>("sources:crew");
+      const l = id ? await this.storage.get<string>(`src:${id}`) : undefined;
+      v = l ? l.replace(/\/manifest\.json$/, "") : null;
+    }
+    this.srcBase = { v, at: Date.now() };
+    return v;
+  }
+
+  /** the owner hears someone asked to come in */
+  async askedIn(id: string, name: string, note?: string) {
+    const set = (this.env.OWNER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const owners = set.length ? set : [this.owner?.id ?? (await this.storage.get<string>("owner:id")) ?? ""].filter(Boolean);
+    for (const o of owners) await this.notify(o, "access", `${name} wants in`, note ? `\u201c${note.slice(0, 120)}\u201d` : "Open the dashboard to let them in", "https://midnite.club/admin").catch(() => {});
   }
   /** is this person in the Discord server? (asked of Discord, kept ten minutes) */
   members2 = new Map<string, { in: boolean; at: number }>();
@@ -2541,20 +2659,48 @@ export class Crew {
     // from the worker only (it never forwards /internal/ from outside)
     if (url.pathname === "/internal/account") {
       const b: any = await req.json().catch(() => ({}));
+      // (who's in, and with Pro, is the dashboard's say; the picture they chose wins)
+      const out = async (a: { id: string; name: string; handle?: string; avatar?: string }, token: string | undefined, via?: string) => {
+        const avatar = (await this.storage.get<string>(`pfp:${a.id}`)) ?? a.avatar;
+        const g = await this.access.check(a.id, a.name, avatar, via);
+        return json({ id: a.id, name: a.name, handle: a.handle, avatar, token, access: g.status, pro: g.pro, owner: await this.isOwner(a.id) });
+      };
       if (b.op === "google" && typeof b.sub === "string") {
         const { account, token } = await this.accounts.googleSignIn(b.sub, typeof b.name === "string" ? b.name : null);
-        const a = await this.accounts.resolve(account);
-        return json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar, token });
+        return out(await this.accounts.resolve(account), token, "google");
       }
       if (b.op === "apple" && typeof b.sub === "string") {
         const { account, token } = await this.accounts.appleSignIn(b.sub, typeof b.name === "string" ? b.name : null, typeof b.refresh === "string" ? b.refresh : null);
-        const a = await this.accounts.resolve(account);
-        return json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar, token });
+        return out(await this.accounts.resolve(account), token, "apple");
       }
       const a = b.op === "token" && typeof b.token === "string" ? await this.accounts.byToken(b.token) : null;
-      // (an Apple or Google sign-in joined to a Discord coucher is that coucher: Pro and the crew come with it)
-      const coucher = !!a && /^\d+$/.test(a.id) && !!((await this.storage.get<Record<string, Person>>("people")) ?? {})[a.id];
-      return a ? json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar, coucher }) : json({ error: "gone" }, 404);
+      return a ? out(a, undefined) : json({ error: "gone" }, 404);
+    }
+    // the old Discord sign-in (older apps): in or not, from the dashboard
+    if (url.pathname === "/internal/access") {
+      const b: any = await req.json().catch(() => ({}));
+      const id = String(b.id ?? "");
+      if (!id) return json({ status: "none", pro: false });
+      return json(await this.access.check(id, typeof b.name === "string" ? b.name : undefined, typeof b.avatar === "string" ? b.avatar : undefined, "discord"));
+    }
+    // the web sign-in's hand-off to a waiting app: kept 5 minutes, read once
+    if (url.pathname === "/internal/weblogin") {
+      if (req.method === "PUT") {
+        const b: any = await req.json().catch(() => ({}));
+        if (typeof b.n === "string" && typeof b.account === "string") await this.storage.put(`wl:${b.n}`, { account: b.account, at: Date.now() });
+        return json({ ok: true });
+      }
+      const n = url.searchParams.get("n") ?? "";
+      const v = await this.storage.get<{ account: string; at: number }>(`wl:${n}`);
+      if (!v || Date.now() - v.at > 300_000) return json({ waiting: true });
+      await this.storage.delete(`wl:${n}`);
+      return json({ account: v.account });
+    }
+    // couch's source for one person's key: the real link never leaves the server
+    if (url.pathname === "/internal/source") {
+      const g = await this.access.byKey(url.searchParams.get("k") ?? "");
+      const base = g ? await this.sourceBase() : null;
+      return base ? json({ base }) : json({ error: "no access" }, 403);
     }
     if (url.pathname === "/internal/ios-access" && req.method === "POST") {
       const b: any = await req.json().catch(() => ({}));
@@ -2614,6 +2760,67 @@ export class Crew {
     if (url.pathname === "/v1/me/avatar" && (req.method === "PUT" || req.method === "DELETE")) return this.setPicture(req, who, ownPic, signInPic);
     // the scenes game; people with an account (Discord or couch) go on the leaderboards
     if (url.pathname.startsWith("/v1/game/")) return this.game.handle(req, url, who, /^\d+$/.test(who.id) || (who.id.startsWith("ap-") || who.id.startsWith("go-")), who.pro !== false, !!this.env.CLIPS_PAUSED);
+    // ---- access: asking to come in, couch's source, and the owner's dashboard
+    if (url.pathname === "/v1/me/access") {
+      if (who.id === "app-review") return json({ status: "ok", pro: true });
+      if (!/^\d+$/.test(who.id) && !who.id.startsWith("ap-") && !who.id.startsWith("go-")) return json({ error: "sign in first" }, 401);
+      if (req.method === "POST") {
+        const b: any = await req.json().catch(() => ({}));
+        const note = typeof b.note === "string" ? b.note.trim().replace(/[<>]/g, "").slice(0, 300) : "";
+        // App Review's code (in their notes): in at once, on the demo source only
+        if (typeof b.code === "string" && b.code.trim()) {
+          const want = this.env.REVIEW_CODE ?? "";
+          const enc = new TextEncoder();
+          const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(b.code.trim())), crypto.subtle.digest("SHA-256", enc.encode(want))]);
+          if (!want || !new Uint8Array(x).every((v, i) => v === new Uint8Array(y)[i])) return json({ error: "that code didn't work" }, 403);
+          await this.access.review(who.id, who.name);
+          return json({ status: "ok", pro: true });
+        }
+        const via = who.id.startsWith("ap-") ? "apple" : who.id.startsWith("go-") ? "google" : "discord";
+        const r = await this.access.ask(who.id, who.name, who.avatar, note, via);
+        if (r.fresh) await this.askedIn(who.id, who.name, note);
+        return json({ status: r.status, pro: false });
+      }
+      const g = await this.access.get(who.id);
+      return json({ status: g?.status ?? "none", pro: g?.status === "ok" && g.pro });
+    }
+    // your source: couch's own address with your key (App Review gets the demo)
+    if (url.pathname === "/v1/me/source" && req.method === "GET") {
+      if (who.id === "app-review") return json({ url: "https://midnite.club/demo/manifest.json", name: "couch demo" });
+      const g = await this.access.get(who.id);
+      if (g?.status === "ok" && g.review) return json({ url: "https://midnite.club/demo/manifest.json", name: "couch demo" });
+      if (g?.status !== "ok" || !g.tok) return json({ error: "no access yet", status: g?.status ?? "none" }, 403);
+      if (!(await this.sourceBase())) return json({ error: "no source set yet" }, 503);
+      return json({ url: `https://midnite.club/s/${g.tok}/manifest.json`, name: "midnite" });
+    }
+    if (url.pathname.startsWith("/v1/admin/")) {
+      if (!(await this.isOwner(who.id))) return json({ error: "not yours" }, 403);
+      if (req.method === "GET" && url.pathname === "/v1/admin/people") {
+        const all = await this.access.all();
+        return json({ people: all.map(({ tok, ...g }) => ({ ...g, owner: false })), source: !!(await this.sourceBase()) });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/admin/decide") {
+        const b: any = await req.json().catch(() => ({}));
+        const id = typeof b.id === "string" ? b.id : "";
+        if (!id || id === who.id) return json({ error: id ? "that's you" : "who?" }, 400);
+        const status = ["ok", "denied", "revoked"].includes(b.status) ? b.status : undefined;
+        const g = await this.access.decide(id, { status, pro: typeof b.pro === "boolean" ? b.pro : undefined });
+        if (!g) return json({ error: "they haven't asked" }, 404);
+        if (status === "ok") await this.notify(id, "access", "You're in", "couch is ready. Open it to start watching", "couch://").catch(() => {});
+        const { tok, ...out } = g;
+        return json({ person: out });
+      }
+      // the source everyone with access gets (never shown back, only whether it's set)
+      if (req.method === "POST" && url.pathname === "/v1/admin/source") {
+        const b: any = await req.json().catch(() => ({}));
+        const link = typeof b.link === "string" ? b.link.trim().replace(/^stremio:\/\//i, "https://").replace(/\/manifest\.json$/, "") : "";
+        if (!/^https:\/\/[^\s]{8,3000}$/.test(link)) return json({ error: "that isn't a source link (it starts with https://)" }, 400);
+        await this.storage.put("source:main", link);
+        this.srcBase = { v: link, at: Date.now() };
+        return json({ ok: true });
+      }
+      return json({ error: "not here" }, 404);
+    }
     // couch accounts and friends (for everyone signed in, couchers or not)
     if (url.pathname.startsWith("/v1/me/")) {
       const r = await this.accounts.handle(req, url.pathname.slice("/v1/me".length), who);

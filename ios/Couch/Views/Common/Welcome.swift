@@ -1,36 +1,142 @@
-// The way in. couch opens on Sign in with Apple (your couch account: your
-// library on every device, friends, notifications); nothing else is
-// reachable until then. Straight after, one page offers the two optional
-// links, Discord and Simkl, with a way past both.
+// The way in. couch opens on Sign in with Apple or Google; then, since couch
+// is invite-only, the ask-to-come-in page until the owner lets you in (from
+// midnite.club/admin). Nothing else is reachable until then.
 
 import AuthenticationServices
 import SwiftUI
 
-/// Wraps the app: signed out, only the sign-in page; just signed in, the links page once.
+/// Wraps the app: signed out, the sign-in page; not let in yet, the access page; then the tour once.
 struct Gate<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var account = Account.shared
-    @AppStorage("welcome.linked") private var linked = false
     @AppStorage("welcome.toured") private var toured = false
     /// (the screenshot runs open straight onto a page)
     private let open = !Intro.wanted
 
     var body: some View {
         ZStack {
-            if open || (account.couch != nil && linked && toured) {
+            if open || (account.couch != nil && account.crew && toured) {
                 content
-            } else if account.couch != nil && linked {
+            } else if account.couch == nil {
+                SignInPage().transition(.opacity)
+            } else if !account.crew {
+                AccessPage().transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
                 // the quick tour, once
                 TourPage { withAnimation(.easeInOut(duration: 0.35)) { toured = true } }
                     .transition(.opacity)
-            } else if account.couch == nil {
-                SignInPage().transition(.opacity)
-            } else {
-                LinkPage { withAnimation(.easeInOut(duration: 0.35)) { linked = true } }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.35), value: account.couch?.id)
+        .animation(.easeInOut(duration: 0.35), value: account.access)
+    }
+}
+
+/// couch is invite-only: ask to come in, then wait for the owner's yes.
+struct AccessPage: View {
+    @State private var account = Account.shared
+    @State private var note = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var coding = false
+    @State private var code = ""
+    @Environment(\.scenePhase) private var phase
+
+    private var state: String { account.access }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image("Mark").resizable().scaledToFit().frame(width: 96).foregroundStyle(.white)
+            Text(title).font(.system(size: 30, weight: .heavy)).multilineTextAlignment(.center)
+            Text(words).font(.subheadline).foregroundStyle(Theme.dim).multilineTextAlignment(.center).frame(maxWidth: 330)
+            Spacer()
+            if state == "none" || state == "revoked" {
+                TextField("Who are you? (optional)", text: $note, axis: .vertical)
+                    .lineLimit(1...3)
+                    .padding(.horizontal, 14).padding(.vertical, 13)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                Button { ask() } label: {
+                    Text(state == "revoked" ? "Ask again" : "Ask to come in")
+                        .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(.black)
+                        .overlay { if busy { ProgressView().tint(.black) } }
+                }
+                .buttonStyle(PressScale())
+                .disabled(busy)
+            } else if state == "pending" {
+                Button { Task { busy = true; await account.checkAccess(); busy = false } } label: {
+                    Text("Check again")
+                        .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay { if busy { ProgressView().tint(.white) } }
+                }
+                .buttonStyle(PressScale())
+                .disabled(busy)
+            }
+            HStack(spacing: 14) {
+                if state == "none" { Button("I have a code") { coding = true } }
+                Button("Use another account") { Task { await account.signOutCouch() } }
+            }
+            .font(.footnote.weight(.medium)).foregroundStyle(Theme.faint)
+        }
+        .padding(Theme.pad)
+        .padding(.bottom, 12)
+        .frame(maxWidth: 460)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bg.ignoresSafeArea())
+        .foregroundStyle(.white)
+        // (the owner may say yes any time: look again now and then, and when couch comes back)
+        .task(id: state) {
+            guard state == "pending" else { return }
+            await Notes.shared.ask()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                await account.checkAccess()
+            }
+        }
+        .task { await account.checkAccess() }
+        .onChange(of: phase) { _, p in if p == .active { Task { await account.checkAccess() } } }
+        .alert("Access code", isPresented: $coding) {
+            TextField("Code", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Cancel", role: .cancel) { code = "" }
+            Button("Continue") {
+                let c = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                code = ""
+                guard !c.isEmpty else { return }
+                Task { busy = true; error = await account.askIn(code: c); busy = false }
+            }
+        }
+        .alert("Couldn't do that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(error ?? "") }
+    }
+
+    private var title: String {
+        switch state {
+        case "pending": "You've asked"
+        case "denied": "Not this time"
+        case "revoked": "Your access ended"
+        default: "couch is invite-only"
+        }
+    }
+    private var words: String {
+        let you = account.displayName.map { "Signed in as \($0). " } ?? ""
+        switch state {
+        case "pending": return you + "You'll get a notification the moment you're let in, and couch opens up by itself."
+        case "denied": return you + "Your ask wasn't accepted."
+        case "revoked": return you + "You can ask to come back in."
+        default: return you + "Ask to come in. Saying who you are, or who sent you, helps you get in faster."
+        }
+    }
+
+    private func ask() {
+        busy = true
+        Task {
+            error = await account.askIn(note: note.trimmingCharacters(in: .whitespacesAndNewlines))
+            busy = false
+        }
     }
 }
 
@@ -44,7 +150,9 @@ struct SignInPage: View {
             Spacer()
             Image("Mark").resizable().scaledToFit().frame(width: 112).foregroundStyle(.white)
             Text("couch").font(.system(size: 40, weight: .heavy))
-            Text("Sign in to pull up a seat. Your list and where you stopped follow you to every device, and your friends can find you.")
+            Text(account.discord != nil
+                 ? "couch signs in with Apple or Google now. Do it once and your friends, lists and Pro come with you."
+                 : "Sign in to pull up a seat. Your list and where you stopped follow you to every device, and your friends can find you.")
                 .font(.subheadline).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
             Spacer()
@@ -87,115 +195,5 @@ struct SignInPage: View {
         .alert("Sign-in", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
-    }
-}
-
-struct LinkPage: View {
-    let done: () -> Void
-    @State private var account = Account.shared
-    @State private var simkl = Simkl.shared
-    @State private var busy = ""
-    @State private var error: String?
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("You're in\(account.couch.map { ", \($0.name)" } ?? "").").font(.title.weight(.heavy))
-                    Text("Two things you can link now. Both are optional, and both are in Settings later.")
-                        .font(.subheadline).foregroundStyle(Theme.dim)
-                }
-                .padding(.top, 34)
-
-                card(mark: { Image("DiscordMark").resizable().scaledToFit().padding(11) }, tint: Color(red: 0.35, green: 0.40, blue: 0.95),
-                     title: "Discord", linked: account.discord.map { "Linked as \($0.name)" },
-                     points: ["See what the midnite crew is watching, and join them", "Couchers on the midnite server get couch Pro", "Your Discord picture and banner on your page"],
-                     button: "Link Discord", key: "discord") {
-                    try await account.signIn()
-                }
-                if account.discord == nil {
-                    // (the sign-in sheet can come up blank for some people: the same thing, in Safari)
-                    Button {
-                        busy = "discord"
-                        Task {
-                            do { try await account.signIn(inSafari: true) } catch { self.error = error.localizedDescription }
-                            busy = ""
-                        }
-                    } label: {
-                        Text("Blank page? Link Discord through Safari").font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.7)).underline()
-                    }
-                    .disabled(!busy.isEmpty)
-                    .padding(.top, -8)
-                }
-                card(mark: { Image(systemName: "list.star").font(.system(size: 22, weight: .bold)) }, tint: Color(white: 0.22),
-                     title: "Simkl", linked: simkl.connected ? (simkl.name.map { "Linked as \($0)" } ?? "Linked") : nil,
-                     points: ["Brings in your watchlist and everything you've watched", "Keeps them in step with your other apps", "Your year in numbers, from your real history"],
-                     button: "Link Simkl", key: "simkl") {
-                    try await simkl.connect()
-                }
-
-                Button(action: done) {
-                    Text(account.discord != nil || simkl.connected ? "Continue" : "Skip for now")
-                        .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
-                        .background(account.discord != nil || simkl.connected ? Color.white : Color(white: 0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .foregroundStyle(account.discord != nil || simkl.connected ? .black : .white)
-                }
-                .buttonStyle(PressScale())
-                .padding(.top, 4)
-            }
-            .padding(Theme.pad)
-            .padding(.bottom, 24)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
-        }
-        .background(Theme.bg.ignoresSafeArea())
-        .foregroundStyle(.white)
-        .alert("Linking", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(error ?? "") }
-    }
-
-    private func card<M: View>(@ViewBuilder mark: () -> M, tint: Color, title: String, linked: String?, points: [String], button: String, key: String,
-                               go: @escaping () async throws -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                mark().foregroundStyle(.white).frame(width: 50, height: 50).background(tint, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.title3.weight(.bold))
-                    Text(linked ?? "Optional").font(.footnote).foregroundStyle(linked == nil ? Theme.dim : GameTint.green)
-                }
-                Spacer()
-                if linked != nil { Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(GameTint.green) }
-            }
-            VStack(alignment: .leading, spacing: 7) {
-                ForEach(points, id: \.self) { p in
-                    Label(p, systemImage: "checkmark").font(.footnote).foregroundStyle(.white.opacity(0.85)).labelStyle(.titleAndIcon)
-                }
-            }
-            if linked == nil {
-                Button {
-                    busy = key
-                    Task {
-                        do { try await go() } catch {
-                            if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-                        }
-                        busy = ""
-                    }
-                } label: {
-                    HStack {
-                        if busy == key { ProgressView().tint(.black) }
-                        Text(button).font(.subheadline.weight(.bold))
-                    }
-                    .frame(maxWidth: .infinity).frame(height: 44)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(.black)
-                }
-                .buttonStyle(PressScale())
-                .disabled(!busy.isEmpty)
-            }
-        }
-        .padding(16)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .animation(.snappy, value: linked)
     }
 }

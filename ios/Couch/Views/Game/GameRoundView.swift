@@ -374,7 +374,7 @@ struct GameRoundView: View {
             }
             Spacer()
             ShareCardButton(d: GameCardData(daily: d.mode == "daily", score: d.score, right: d.right, rounds: d.rounds, results: d.results,
-                                            streak: d.streak, rank: d.rank, name: Account.shared.discord?.name ?? "", day: GameCardData.day()))
+                                            streak: d.streak, rank: d.rank, name: Account.shared.displayName ?? "", day: GameCardData.day()))
             if d.mode != "daily" {
                 Button {
                     Task {

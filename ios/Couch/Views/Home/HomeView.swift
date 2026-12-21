@@ -345,7 +345,7 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(filter.rawValue)|\(sources.stamp)") { await load() }
         .task(id: Account.shared.personId ?? "") { said = await Crew.shared.said() }
-        .task(id: Account.shared.discord?.id ?? Account.shared.personId ?? "") {
+        .task(id: Account.shared.personId ?? "") {
             guard let b = await Crew.shared.buddies().first, !b.together.isEmpty else { buddy = nil; duo = []; return }
             let picks = await TogetherTaste.picks(with: b)
             buddy = b; duo = picks

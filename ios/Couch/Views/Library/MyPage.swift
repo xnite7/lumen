@@ -21,7 +21,7 @@ struct MyPage: View {
     }
 
     private var year: Int { Calendar.current.component(.year, from: .now) }
-    private var name: String { account.discord?.name ?? account.couch?.name ?? (friends.name.isEmpty ? "You" : friends.name) }
+    private var name: String { account.displayName ?? (friends.name.isEmpty ? "You" : friends.name) }
 
     /// My List is on your page for others (kept on the phone so the switch doesn't wait on the network)
     @AppStorage("profile.listOpen") private var listOpen = false
@@ -35,7 +35,7 @@ struct MyPage: View {
     /// my picture (with the crown, for the endless champion)
     private var face: some View {
         PhotosPicker(selection: $picItem, matching: .images) {
-            AsyncImage(url: (crew.ownPicture ?? account.discord?.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
+            AsyncImage(url: (crew.ownPicture ?? account.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
                 Circle().fill(LinearGradient(colors: [GameTint.violet.opacity(0.7), GameTint.gold.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .overlay(Text(String(name.prefix(1)).uppercased()).font(.title.weight(.heavy)))
             }
@@ -264,15 +264,19 @@ struct MyPage: View {
         .topFade()
         .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { bellButton; gearButton } }
         .task { await friends.refresh() }
-        .task(id: account.discord?.id ?? "") {
-            guard let d = account.discord else { mine = nil; return }
-            mine = await Crew.shared.page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar))
+        .task(id: account.personId ?? "") {
+            guard let id = account.personId else { mine = nil; banner = nil; return }
+            mine = await Crew.shared.page(CrewPerson(id: id, name: name, avatar: account.avatar))
+            // (the banner: your top-rated title's art)
+            let url = mine?.bannerURL
+            if url != banner { withAnimation(.easeInOut(duration: 0.3)) { banner = url } }
+            UserDefaults.standard.set(url, forKey: "me.banner")
         }
         // (shown to others: kept up to date as the list changes)
         .task(id: lib.myList.count) { if listOpen { await Crew.shared.publishList() } }
         // the genre you watch most (it's a badge on your page): worked out from the last things you watched
         .task(id: history.recent(1).first?.id ?? "") {
-            guard account.isPerson || account.discord != nil else { return }
+            guard account.isPerson else { return }
             var n: [String: Int] = [:]
             for w in history.recent(24) where w.id.hasPrefix("tt") {
                 guard let d = try? await Cinemeta.shared.meta(w.type, w.id) else { continue }
@@ -282,13 +286,6 @@ struct MyPage: View {
             guard let top = n.max(by: { $0.value < $1.value }), top.value >= 5, top.key != UserDefaults.standard.string(forKey: "profile.fan") else { return }
             UserDefaults.standard.set(top.key, forKey: "profile.fan")
             await Crew.shared.publishList(fan: top.key)
-        }
-        .task(id: account.discord?.id ?? "") {
-            guard let d = account.discord else { banner = nil; UserDefaults.standard.removeObject(forKey: "me.banner"); return }
-            guard let page = await Crew.shared.page(CrewPerson(id: d.id, name: d.name, avatar: d.avatar)) else { return }
-            let url = page.bannerURL
-            if url != banner { withAnimation(.easeInOut(duration: 0.3)) { banner = url } }
-            UserDefaults.standard.set(url, forKey: "me.banner")
         }
         .sheet(isPresented: $naming) { NameSheet().task { await friends.refresh(force: true) } }
         .fullScreenCover(isPresented: $wrapped) { WrappedView() }

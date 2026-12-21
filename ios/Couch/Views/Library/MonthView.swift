@@ -142,7 +142,7 @@ struct MonthView: View {
             posters.append(img)
         }
         let r = ImageRenderer(content: MonthCard(title: title, titles: items.count, films: films, shows: shows, hours: hours,
-                                                 posters: posters, name: Account.shared.discord?.name ?? Account.shared.couch?.name ?? ""))
+                                                 posters: posters, name: Account.shared.displayName ?? ""))
         r.scale = 1
         card = r.uiImage.map { Image(uiImage: $0) }
     }
