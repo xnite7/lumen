@@ -2001,7 +2001,8 @@ export class Crew {
       // (an open party is only for the host's friends; and of who's coming, only people you've added are named)
       const fr = new Set(await this.accounts.friendIds(who.id));
       const mine = all
-        .filter((x) => x.host === who.id || (x.invited === "all" ? fr.has(x.host) : x.invited.includes(who.id)))
+        // (only a host you've added: an invite from someone you haven't is never shown)
+        .filter((x) => x.host === who.id || (fr.has(x.host) && (x.invited === "all" || x.invited.includes(who.id))))
         .map((x) => ({ ...x, rsvp: Object.fromEntries(Object.entries(x.rsvp).filter(([id]) => id === who.id || id === x.host || fr.has(id))) }));
       return json({ parties: mine.sort((a, b) => a.at - b.at) });
     }
@@ -2056,7 +2057,8 @@ export class Crew {
       await this.storage.put("parties", list);
       // within eight hours (as long as a countdown may run): it starts ticking on their Lock Screen and in the Island
       if (at > Date.now() && at - Date.now() < 8 * 3600_000) {
-        const to = invited === "all" ? await this.accounts.friendIds(who.id) : invited; // (open to all = open to the host's friends)
+        const hostFriends = await this.accounts.friendIds(who.id);
+        const to = invited === "all" ? hostFriends : invited.filter((x: string) => hostFriends.includes(x)); // (only the host's friends hear of it)
         for (const x of [who.id, ...to.filter((y: string) => y !== who.id)].slice(0, 300)) {
           const l = await this.liveOf(x);
           if (!l.party) continue;
@@ -2076,7 +2078,8 @@ export class Crew {
       }
       // the people asked along hear about it (everyone in the crew with a phone, when it's open to all)
       {
-        const to = invited === "all" ? await this.accounts.friendIds(who.id) : invited; // (open to all = open to the host's friends)
+        const hostFriends = await this.accounts.friendIds(who.id);
+        const to = invited === "all" ? hostFriends : invited.filter((x: string) => hostFriends.includes(x)); // (only the host's friends hear of it)
         for (const x of to.slice(0, 300)) if (x !== who.id) void this.notify(x, "parties", `${who.name} is hosting a watch party`, `${t.name ?? "a film"}: are you in?`, "couch://tab/home", { cat: "PARTY", party: party.id, img: t.poster ?? (/^tt\d+/.test(t.id) ? `https://images.metahub.space/poster/medium/${t.id.match(/^tt\d+/)![0]}/img` : undefined) }).catch(() => {});
       }
       return json({ party });
@@ -2908,8 +2911,7 @@ export class Crew {
       if (!id) return json({ error: "who?" }, 400);
       const on = b.on === true;
       if (on) {
-        const crew = !!who.crew && !!((await this.storage.get<Record<string, Person>>("people")) ?? {})[id];
-        if (!crew && !(await this.accounts.friends(who.id, id))) return json({ error: "only for your friends" }, 403);
+        if (!(await this.accounts.friends(who.id, id))) return json({ error: "only for your friends" }, 403);
       }
       const mine = ((await this.storage.get<string[]>(`bells:${who.id}`)) ?? []).filter((x) => x !== id);
       const theirs = ((await this.storage.get<string[]>(`bell:${id}`)) ?? []).filter((x) => x !== who.id);
