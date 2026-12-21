@@ -46,11 +46,13 @@ final class Playback {
         if !asked, !isOpen, let d = Devices.shared.busyElsewhere {
             guard await Self.confirmHere(over: d) else { return }
         }
-        guard Sources.shared.any else {
+        let ep = m.type == .series ? (e ?? upNext(m)) : nil
+        // downloaded: the file on the phone, no source or internet needed
+        let local = Downloads.shared.file(for: ep?.id ?? m.id)
+        guard Sources.shared.any || local != nil else {
             problem = "Add a source first. Settings → Sources lets you add your own server."
             return
         }
-        let ep = m.type == .series ? (e ?? upNext(m)) : nil
         if m.type == .series && ep == nil {
             problem = "No episodes are out yet."
             return
@@ -66,6 +68,10 @@ final class Playback {
             openedEarly = true
         }
         var found = picked
+        if found == nil, let local, var d = Downloads.shared.item(vid)?.stream {
+            d.url = local.absoluteString
+            found = d
+        }
         if found == nil { found = await Sources.shared.best(m.type, vid, like: like) }
         // (closed while it looked: nothing more to do)
         if openedEarly && !isOpen { return }

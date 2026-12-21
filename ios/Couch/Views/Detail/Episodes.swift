@@ -10,6 +10,8 @@ struct EpisodesSection: View {
     var pickStream: (Episode) -> Void
     /// the episode just watched: ringed for a moment as the page comes to it
     var lit: String? = nil
+    /// holding an episode's download button: choose the version
+    var chooseDownload: (Episode) -> Void = { _ in }
     @State private var lib = Library.shared
     @Environment(\.horizontalSizeClass) private var size
 
@@ -104,6 +106,7 @@ struct EpisodesSection: View {
                         Text(when(e)).font(.caption).foregroundStyle(Theme.faint)
                     }
                     Spacer(minLength: 0)
+                    if e.isOut { DownloadButton(meta: meta, episode: e, stacked: false) { chooseDownload(e) } }
                     if lib.isWatched(e.id) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.dim)
                     } else if let p = lib.resume(meta.id), p.videoId == e.id, p.fraction > 0.01 {
@@ -149,6 +152,12 @@ struct EpisodesSection: View {
     @ViewBuilder
     private func menu(_ e: Episode) -> some View {
         Button { pickStream(e) } label: { Label("Choose how to watch", systemImage: "slider.horizontal.3") }
+        if Downloads.shared.item(e.id)?.done == true {
+            Button(role: .destructive) { Downloads.shared.remove(e.id) } label: { Label("Delete download", systemImage: "trash") }
+        } else {
+            Button { Task { await Downloads.shared.start(meta, episode: e) } } label: { Label("Download", systemImage: "arrow.down.circle") }
+            Button { chooseDownload(e) } label: { Label("Choose what to download", systemImage: "arrow.down.circle.dotted") }
+        }
         if let p = lib.resume(meta.id), p.videoId == e.id, !lib.isWatched(e.id) {
             Button { lib.finish(meta.id) } label: { Label("Mark as finished", systemImage: "checkmark.circle") }
         } else if lib.isWatched(e.id) {

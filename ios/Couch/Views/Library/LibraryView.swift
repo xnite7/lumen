@@ -87,6 +87,8 @@ struct LibraryView: View {
                         .foregroundStyle(.white)
                         // the scenes game, under your friends (when it's on)
                         if Router.shared.scenes { ScenesCard() }
+                        // what's on the phone (once there's something)
+                        if !Downloads.shared.items.isEmpty { DownloadsCard() }
                     } else {
                         ContentUnavailableView {
                             Label("Your couch is empty", systemImage: "sofa")

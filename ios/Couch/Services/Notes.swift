@@ -241,6 +241,10 @@ final class CouchDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in Notes.shared.got(token: deviceToken) }
     }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    /// iOS woke couch for downloads that finished while it was away
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        Downloads.shared.wake = completionHandler
+    }
 
     /// iPhone: upright everywhere; sideways only while the player is up
     /// (iPad and iPhone Duo's inner display turn freely)

@@ -448,6 +448,8 @@ struct RootView: View {
             Task { await Crew.shared.publishProfile() }
         }
         .task {
+            // (downloads still going from last time pick up again)
+            _ = Downloads.shared
             await Sources.shared.refresh()
         }
         .task(id: "\(Account.shared.personId ?? "")|\(Account.shared.access)") { await CouchApp.addOurSource() }
@@ -792,6 +794,7 @@ extension View {
                 case .myLists: MyListsView()
                 case .notifications: NotificationsView()
                 case .game: GameHomeView()
+                case .downloads: DownloadsView()
                 case .person(let n): PersonView(name: n)
                 case .upNext: UpNextView()
                 }
@@ -825,6 +828,8 @@ enum Page: Hashable {
     case person(String)
     /// new episodes of your shows, by day
     case upNext
+    /// what's on the phone
+    case downloads
 }
 
 /// A spot in a film or an episode that someone shared from the player.

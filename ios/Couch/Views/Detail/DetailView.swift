@@ -12,6 +12,8 @@ struct DetailView: View {
     @State private var season = 1
     @State private var similar: [MetaPreview] = []
     @State private var showStreams: StreamTarget?
+    /// holding Download: choose the version
+    @State private var pickDownload: StreamTarget?
     @State private var picked: (StreamTarget, Stream)?
     @State private var sharing = false
     @State private var held = false   // a long press on Play opened the list: the lift-off isn't a tap
@@ -164,6 +166,9 @@ struct DetailView: View {
                 Task { await playback.play(t.meta, episode: t.episode, stream: st) }
             }
         }) { t in StreamPicker(target: t) { st in picked = (t, st) } }
+        .sheet(item: $pickDownload) { t in
+            StreamPicker(target: t) { st in Task { await Downloads.shared.start(t.meta, episode: t.episode, stream: st) } }
+        }
         .sheet(item: Binding(get: { trailer.map { YT(id: $0) } }, set: { trailer = $0?.id })) { t in
             TrailerSheet(id: t.id)
         }
@@ -280,7 +285,9 @@ struct DetailView: View {
             case .episodes:
                 EpisodesSection(meta: m, season: $season, pickStream: { e in
                     showStreams = StreamTarget(meta: m, episode: e)
-                }, lit: lit)
+                }, lit: lit, chooseDownload: { e in
+                    pickDownload = StreamTarget(meta: m, episode: e)
+                })
                 .padding(.top, 16)
             case .collection:
                 grid(col).padding(.top, 16)
@@ -405,6 +412,10 @@ struct DetailView: View {
                             }
                     }
                     .sensoryFeedback(.success, trigger: seen)
+                }
+                // download it to watch with no internet (a series: the next episode); hold to choose the version
+                if m.type == .movie || next != nil {
+                    DownloadButton(meta: m, episode: next) { pickDownload = StreamTarget(meta: m, episode: next) }
                 }
                 // Share and Party in one: a small sheet with both (like Play's long press)
                 Button { sharing = true } label: {
