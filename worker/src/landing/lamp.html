@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>lamp · coming soon</title>
+<meta name="description" content="lamp by midnite: a music player for your PC. coming soon.">
+<meta name="theme-color" content="#08080c">
+<meta property="og:title" content="lamp by midnite">
+<meta property="og:description" content="a music player for your PC. coming soon.">
+<meta property="og:url" content="https://midnite.club/lamp">
+<link rel="icon" href="/l/lamp-icon.png">
+<link rel="apple-touch-icon" href="/l/lamp-icon.png">
+<link rel="preload" href="/l/satoshi.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gochi+Hand&display=swap" rel="stylesheet">
+<style>
+@font-face{font-family:Satoshi;src:url(/l/satoshi.woff2) format("woff2");font-weight:300 900;font-display:swap}
+:root{--bg:#08080c;--paper:#f6f3ea;--muted:#a29faf;--accent:#ff5fb8;--line:rgba(246,243,234,.12);--hand:"Gochi Hand","Comic Sans MS","Segoe Print",cursive}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;background:var(--bg);color:var(--paper);font-family:Satoshi,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{min-height:100svh;display:flex;flex-direction:column;background:radial-gradient(70% 55% at 50% 38%,#1a1016 0%,var(--bg) 70%)}
+header{display:flex;justify-content:space-between;align-items:center;padding:28px clamp(22px,4vw,48px);font-size:14px;font-weight:700}
+header a{color:var(--muted);text-decoration:none;transition:color .2s}
+header a:hover{color:var(--paper)}
+main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 24px 12vh}
+.mark{width:clamp(120px,22vw,170px);aspect-ratio:1;color:var(--paper);cursor:pointer;transition:filter .8s,transform .5s cubic-bezier(.2,.8,.2,1);-webkit-tap-highlight-color:transparent}
+.mark svg{width:100%;height:100%;display:block}
+.mark.lit{filter:drop-shadow(0 0 10px var(--accent)) drop-shadow(0 0 26px rgba(255,95,184,.45))}
+.mark:active{transform:scale(.96)}
+/* the warm pool of light under the lamp, only when it's on */
+.pool{width:min(340px,70vw);height:60px;margin-top:-18px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,95,184,.22),transparent);opacity:0;transition:opacity .8s}
+.lit+.pool{opacity:1}
+h1{margin-top:6px;display:flex;align-items:baseline;gap:10px;justify-content:center}
+h1 b{font-family:var(--hand);font-weight:400;font-size:clamp(54px,9vw,78px);line-height:1}
+h1 small{font-family:var(--hand);font-size:20px;color:var(--muted)}
+.soon{margin-top:18px;display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;font-size:13px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--paper);box-shadow:inset 0 0 0 1px var(--line);background:rgba(246,243,234,.06)}
+.soon i{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:p 2.4s ease-in-out infinite}
+@keyframes p{0%,100%{opacity:.35}50%{opacity:1}}
+p.what{margin-top:22px;max-width:440px;font-size:17px;line-height:1.55;color:var(--muted);font-weight:500}
+p.what em{font-style:normal;color:var(--paper)}
+ul{list-style:none;margin-top:26px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:520px}
+li{font-size:13.5px;font-weight:700;padding:8px 14px;border-radius:999px;background:rgba(246,243,234,.05);box-shadow:inset 0 0 0 1px var(--line)}
+footer{padding:22px;text-align:center;font-size:12px;color:rgba(162,159,175,.6)}
+@media (prefers-reduced-motion:reduce){.soon i{animation:none}.mark{transition:none}}
+</style>
+</head>
+<body>
+<header>
+<a href="/">← midnite™</a>
+<a href="/couch">couch</a>
+</header>
+<main>
+<div class="mark" id="mark" role="button" tabindex="0" aria-label="turn the lamp on">
+<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 9Q32 7 42 9L53 33Q32 37 11 33Z"/><path d="M21 27L26 17L30 25L35 16L38 25Q42 23 45 19" stroke-width="3.4"/><path d="M32 36V52"/><path d="M20 56Q32 50 44 56Q32 59 20 56Z"/><path d="M42 36V43" stroke-width="3"/></svg>
+</div>
+<div class="pool" aria-hidden="true"></div>
+<h1><b>lamp</b><small>by midnite</small></h1>
+<span class="soon"><i aria-hidden="true"></i>coming soon</span>
+<p class="what">a music player for your PC. play <em>your own songs</em>, or follow <em>Spotify</em> and <em>YouTube Music</em>, with the words and the music video in step with the song.</p>
+<ul aria-label="what it does">
+<li>lyrics as it plays</li>
+<li>music videos in sync</li>
+<li>listen with friends</li>
+<li>endless mix from any song</li>
+</ul>
+</main>
+<footer>lamp · by midnite™</footer>
+<script>
+// pull the cord: the lamp lights (and stays lit for this visit)
+const m = document.getElementById('mark');
+const flip = () => { const on = m.classList.toggle('lit'); m.setAttribute('aria-label', on ? 'turn the lamp off' : 'turn the lamp on'); };
+m.addEventListener('click', flip);
+m.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+setTimeout(() => m.classList.add('lit'), 700);
+</script>
+</body>
+</html>
