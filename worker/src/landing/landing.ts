@@ -2,6 +2,9 @@
 import landing from "./index.html";
 import install from "./install.html";
 import midnite from "./midnite.html";
+import lamp from "./lamp.html";
+import l0 from "./mask-lamp.png";
+import l1 from "./lamp-icon.png";
 import m0 from "./mask-m.png";
 import m1 from "./mask-couch.png";
 import m2 from "./mask-moon.png";
@@ -39,8 +42,11 @@ export const LANDING_HTML: string = landing;
 export const INSTALL_PAGE: string = install;
 /** midnite.club itself: the club (couch has its own page at /couch) */
 export const MIDNITE_PAGE: string = midnite;
+export const LAMP_PAGE: string = lamp;
 export const LANDING_FILES: Record<string, [ArrayBuffer, string]> = {
   "mask-m.png": [m0, "image/png"],
+  "mask-lamp.png": [l0, "image/png"],
+  "lamp-icon.png": [l1, "image/png"],
   "mask-couch.png": [m1, "image/png"],
   "mask-moon.png": [m2, "image/png"],
   "og-midnite.png": [m3, "image/png"],

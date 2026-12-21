@@ -37,7 +37,7 @@ import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
 import { INSTALL_HTML } from "./install";
-import { LANDING_HTML, INSTALL_PAGE, LANDING_FILES, MIDNITE_PAGE } from "./landing/landing";
+import { LANDING_HTML, INSTALL_PAGE, LANDING_FILES, MIDNITE_PAGE, LAMP_PAGE } from "./landing/landing";
 
 export interface Env {
   CREW: DurableObjectNamespace;
@@ -570,6 +570,10 @@ export default {
     }
     if (url.pathname === "/" || url.pathname === "/club") {
       return new Response(MIDNITE_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
+    }
+    // lamp, the music app: not out yet
+    if (url.pathname === "/lamp") {
+      return new Response(LAMP_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
     if (url.pathname === "/download" || url.pathname === "/couch") {
       return new Response(LANDING_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
