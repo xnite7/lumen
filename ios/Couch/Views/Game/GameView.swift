@@ -155,7 +155,8 @@ struct GameHomeView: View {
 
     /// Endless: one plain row
     private func endless(_ h: GameHome) -> some View {
-        let open = h.pro ?? account.pro
+        // (Pro from either side: the game's own answer or your account)
+        let open = h.pro == true || account.pro
         return Button {
             if open { start(daily: false) } else { router.paywall = true }
         } label: {
