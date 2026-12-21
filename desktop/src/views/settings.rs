@@ -99,7 +99,7 @@ fn keywords(tab: Tab) -> &'static str {
         Tab::Simkl => "simkl connect account watch history watchlist sync ratings",
         Tab::Lights => "philips hue lights bridge room ambilight dim couch mode",
         Tab::Storage => "storage cache clear space",
-        Tab::About => "about version update text smooth sharp sign out discord account remove uninstall intro sound profile picture avatar pfp photo",
+        Tab::About => "about version update text smooth sharp sign out account remove uninstall intro sound profile picture avatar pfp photo",
         _ => "",
     }
 }
@@ -801,10 +801,10 @@ impl Settings {
         .into_any_element()]
     }
 
-    /// your profile picture: one of your own (friends and the crew see it), or Discord's
+    /// your profile picture: one of your own (friends and the crew see it), or the one you had
     fn picture_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let own = couch::state::get().core.db.get::<String>("own_pic").filter(|u| !u.is_empty());
-        let shown = own.clone().or_else(|| self.secrets["discordUser"]["avatar"].as_str().map(String::from));
+        let shown = own.clone().or_else(|| self.secrets["couchUser"]["avatar"].as_str().map(String::from));
         let busy = self.pic_busy;
         line(0)
             .child(
@@ -813,14 +813,14 @@ impl Settings {
                     .items_center()
                     .gap(px(14.))
                     .child(div().size(px(44.)).flex_none().rounded_full().overflow_hidden().bg(theme::white(0.1)).children(shown.map(|u| gpui::img(crate::net::face(&u, 44.)).size_full())))
-                    .child(label("profile picture", if own.is_some() { "your own. friends and the crew see it" } else { "your Discord one. pick your own any time" })),
+                    .child(label("profile picture", if own.is_some() { "your own. friends and the crew see it" } else { "the one you had. pick your own any time" })),
             )
             .child(
                 div()
                     .flex()
                     .gap(px(8.))
                     .children(own.is_some().then(|| {
-                        small_btn("pic-reset".into(), "use Discord's", false).on_click(cx.listener(|s, _, _, cx| {
+                        small_btn("pic-reset".into(), "use the old one", false).on_click(cx.listener(|s, _, _, cx| {
                             s.pic_busy = true;
                             cx.notify();
                             cx.spawn(async move |s, cx| {
@@ -880,8 +880,9 @@ impl Settings {
     }
 
     fn about(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let me = self.secrets["discordUser"].clone();
-        let name = me["global_name"].as_str().or(me["username"].as_str()).or(me["name"].as_str()).unwrap_or("").to_string();
+        let me = self.secrets["couchUser"].clone();
+        let name = me["name"].as_str().unwrap_or("").to_string();
+        let pro = me["pro"].as_bool() == Some(true);
         let (sure_out, sure_rm) = (self.confirm_out, self.confirm_remove);
         let mode = crate::theme::text_mode();
         let text = line(0)
@@ -931,7 +932,7 @@ impl Settings {
             .into_any_element(),
             caption("account").into_any_element(),
             group(vec![self.picture_row(cx), line(0)
-                .child(label(if name.is_empty() { "Discord" } else { &name }, "signed in with Discord"))
+                .child(label(if name.is_empty() { "you" } else { &name }, if pro { "signed in · couch Pro" } else { "signed in with Apple or Google" }))
                 .child(small_btn("sign-out".into(), if sure_out { "sure? sign out" } else { "sign out" }, false).on_click(cx.listener(|s, _, _, cx| {
                     if !s.confirm_out {
                         s.confirm_out = true;
@@ -940,7 +941,7 @@ impl Settings {
                     }
                     s.confirm_out = false;
                     cx.spawn(async move |_, cx| {
-                        let _ = api::call::<Value>("discord_logout", json!({})).await;
+                        let _ = api::call::<Value>("sign_out", json!({})).await;
                         let _ = cx.update(|cx| Nav::go(crate::Route::SignIn, cx));
                     })
                     .detach();

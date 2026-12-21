@@ -260,7 +260,7 @@ struct SettingsView: View {
                 }
                 // couch's owner: who's in, Pro, the source
                 if account.owner {
-                    Link(destination: URL(string: "\(crewURL)/admin")!) {
+                    Link(destination: Account.shared.dashboardURL) {
                         accountRow("person.badge.key", "Dashboard", "Who asked to come in, who's in, Pro")
                     }
                 }
@@ -605,7 +605,7 @@ struct SourcesView: View {
             }
             if owner {
                 Section {
-                    Link(destination: URL(string: "\(crewURL)/admin")!) { Label("Dashboard", systemImage: "person.badge.key") }
+                    Link(destination: Account.shared.dashboardURL) { Label("Dashboard", systemImage: "person.badge.key") }
                     NavigationLink { TestFlightRequests() } label: { Label("iPhone requests", systemImage: "envelope") }
                 } header: {
                     Text("Owner")

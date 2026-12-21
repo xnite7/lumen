@@ -193,7 +193,7 @@ impl Render for Invite {
         let number = format!("{:06}", hash(&format!("{pid}n")) % 1_000_000);
         let host = p["hostName"].as_str().unwrap_or("someone").to_string();
         let going = p["rsvp"].as_object().map_or(0, |o| o.values().filter(|r| r["yes"].as_bool() == Some(true)).count());
-        let me_name = couch::state::get().core.db.get::<Value>("discord_user").and_then(|u| u["name"].as_str().map(|s| s.to_string())).unwrap_or("you".into());
+        let me_name = couch::state::get().core.db.get::<Value>("couch_user").and_then(|u| u["name"].as_str().map(|s| s.to_string())).unwrap_or("you".into());
         let meta = [t["year"].as_str().unwrap_or(""), if t["type"] == "series" { "SERIES" } else { "FEATURE" }, t["runtime"].as_str().unwrap_or("")]
             .into_iter()
             .filter(|x| !x.is_empty())

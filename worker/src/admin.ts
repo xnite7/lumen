@@ -97,6 +97,8 @@ ${SIGNIN}
 </div>
 <script>
 let session=null,acct=localStorage.getItem("couch.admin")||"";
+// (opened from the app: your account comes along in the part of the address that never leaves this browser)
+{const h=new URLSearchParams(location.hash.slice(1));const a=h.get("account");if(a&&/^[0-9a-f]{64}$/.test(a)){acct=a;localStorage.setItem("couch.admin",a);history.replaceState(null,"",location.pathname)}}
 async function auth(){
   if(!acct)return false;
   const r=await fetch("/v1/auth",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({account:acct})});

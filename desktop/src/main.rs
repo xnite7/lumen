@@ -211,7 +211,7 @@ impl Nav {
         cx.defer(move |cx| {
             let Some(r) = Self::root(cx) else { return };
             r.update(cx, |r, cx| {
-                let discord: serde_json::Value = couch::state::get().core.db.get("discord_user").unwrap_or_default();
+                let discord: serde_json::Value = couch::state::get().core.db.get("couch_user").unwrap_or_default();
                 r.me["avatar"] = match &url { Some(u) => serde_json::json!(u), None => discord["avatar"].clone() };
                 cx.notify();
             });
@@ -1464,6 +1464,16 @@ impl Root {
 
     /// Not on the couch (no couch role in the midnite server): nothing else works.
     fn lock_screen(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        // couch is invite-only: where this account is with the owner
+        let me: serde_json::Value = couch::state::get().core.db.get("couch_user").unwrap_or_default();
+        let st = me["access"].as_str().unwrap_or("none").to_string();
+        let can_ask = st == "none" || st == "revoked";
+        let (title, words) = match st.as_str() {
+            "pending" => ("you've asked", "you'll be let in soon. couch opens up by itself."),
+            "denied" => ("not this time", "your ask wasn't accepted."),
+            "revoked" => ("your access ended", "you can ask to come back in."),
+            _ => ("couch is invite-only", "ask to come in. you'll get in once you're let in."),
+        };
         let btn = |id: &'static str, label: &'static str, strong: bool| {
             div()
                 .id(id)
@@ -1494,22 +1504,37 @@ impl Root {
             .child(div().absolute().top_0().left_0().w_full().h(px(40.)).window_control_area(WindowControlArea::Drag))
             .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
             .child(img("brand/nav-mark.png").w(px(120.)).h(px(68.)).object_fit(gpui::ObjectFit::Contain).opacity(0.6))
-            .child(div().text_size(px(30.)).font_weight(FontWeight::BLACK).child("you're off the couch"))
-            .child(div().max_w(px(460.)).text_center().text_size(px(15.)).line_height(px(22.)).text_color(theme::label2()).child("couch is for the midnite crew. join the server (or get the couch role back), then check again."))
-            .child(ui::join_discord("lock-join", "join the Discord"))
+            .child(div().text_size(px(30.)).font_weight(FontWeight::BLACK).child(title))
+            .child(div().max_w(px(460.)).text_center().text_size(px(15.)).line_height(px(22.)).text_color(theme::label2()).child(words))
             .child(
                 div()
                     .mt(px(10.))
                     .flex()
                     .gap(px(10.))
-                    .child(btn("lock-again", "check again", true).on_click(cx.listener(|_, _, _, cx| {
+                    .when(can_ask, |d| {
+                        d.child(btn("lock-ask", if st == "revoked" { "ask again" } else { "ask to come in" }, true).on_click(cx.listener(|_, _, _, cx| {
+                            cx.spawn(async move |this, cx| {
+                                let r = api::call::<String>("access_ask", json!({ "note": "" })).await;
+                                let _ = this.update(cx, |_, cx| {
+                                    match r {
+                                        Ok(st) if st == "ok" => {}
+                                        Ok(_) => Nav::toast("asked. you'll be let in soon".into(), cx),
+                                        Err(e) => Nav::toast(e.to_string().into(), cx),
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        })))
+                    })
+                    .child(btn("lock-again", "check again", !can_ask).on_click(cx.listener(|_, _, _, cx| {
                         cx.spawn(async move |this, cx| {
-                            let m = api::call::<String>("discord_membership", json!({})).await.unwrap_or_default();
+                            let m = api::call::<String>("access_state", json!({})).await.unwrap_or_default();
                             let _ = this.update(cx, |r, cx| {
                                 if m == "member" {
                                     r.locked = false;
                                 } else {
-                                    Nav::toast("still no couch role".into(), cx);
+                                    Nav::toast("not yet".into(), cx);
                                 }
                                 cx.notify();
                             });
@@ -1519,7 +1544,7 @@ impl Root {
                     .child(btn("lock-other", "use another account", false).on_click(cx.listener(|r, _, _, cx| {
                         r.locked = false;
                         cx.spawn(async move |_, cx| {
-                            let _ = api::call::<serde_json::Value>("discord_logout", json!({})).await;
+                            let _ = api::call::<serde_json::Value>("sign_out", json!({})).await;
                             let _ = cx.update(|cx| Nav::go(Route::SignIn, cx));
                         })
                         .detach();
@@ -2280,9 +2305,9 @@ fn main() {
                         // still allowed in? (the role can be taken away any time): checked
                         // soon after launch, then every minute
                         cx.spawn(async move |this, cx| {
-                            crate::timer::after(std::time::Duration::from_secs(6)).await;
+                            crate::timer::after(std::time::Duration::from_secs(2)).await;
                             loop {
-                                let m = api::call::<String>("discord_membership", json!({})).await.unwrap_or_else(|_| "unknown".into());
+                                let m = api::call::<String>("access_state", json!({})).await.unwrap_or_else(|_| "unknown".into());
                                 let go_on = this
                                     .update(cx, |r: &mut Root, cx| {
                                         let was = r.locked;
@@ -2305,7 +2330,9 @@ fn main() {
                                 if !go_on {
                                     break;
                                 }
-                                crate::timer::after(std::time::Duration::from_secs(60)).await;
+                                // (waiting to be let in: look more often)
+                                let waiting = m == "outsider";
+                                crate::timer::after(std::time::Duration::from_secs(if waiting { 15 } else { 60 })).await;
                             }
                         })
                         .detach();
@@ -2398,7 +2425,7 @@ fn main() {
                         })
                         .detach();
                         // not signed in yet: Discord first
-                        let mut me: serde_json::Value = couch::state::get().core.db.get("discord_user").unwrap_or_default();
+                        let mut me: serde_json::Value = couch::state::get().core.db.get("couch_user").unwrap_or_default();
                         // (a picture of your own wins over Discord's)
                         if let Some(u) = couch::state::get().core.db.get::<String>("own_pic").filter(|u| !u.is_empty()) {
                             if !me.is_null() {

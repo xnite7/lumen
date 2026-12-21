@@ -296,7 +296,7 @@ impl Detail {
 
     /// my Discord id (who "you" is in the reviews)
     fn me_id(&self) -> String {
-        couch::state::get().core.db.get::<Value>("discord_user").and_then(|u| u["id"].as_str().map(String::from)).unwrap_or_default()
+        couch::state::get().core.db.get::<Value>("couch_user").and_then(|u| u["id"].as_str().map(String::from)).unwrap_or_default()
     }
 
     fn refresh_item(&mut self, cx: &mut Context<Self>) {

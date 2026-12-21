@@ -565,6 +565,19 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
             let code: String = arg(&a, "code")?;
             out(commands::access_code(st, code).await.map_err(|e| e.to_string())?)
         }
+        "couch_sign_in" => {
+            out(commands::couch_sign_in(st).await.map_err(|e| e.to_string())?)
+        }
+        "access_state" => {
+            out(commands::access_state(st).await.map_err(|e| e.to_string())?)
+        }
+        "access_ask" => {
+            let note: String = arg(&a, "note")?;
+            out(commands::access_ask(st, note).await.map_err(|e| e.to_string())?)
+        }
+        "sign_out" => {
+            out(commands::sign_out(st).await.map_err(|e| e.to_string())?)
+        }
         "discord_logout" => {
             out(commands::discord_logout(st).map_err(|e| e.to_string())?)
         }

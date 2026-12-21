@@ -412,7 +412,7 @@ impl Render for Couch {
         );
         match self.setup {
             None => return page.child(div().text_color(theme::label2()).child("finding the remote…")),
-            Some(false) => return page.child(div().text_color(theme::label2()).child("sign in with Discord first, then the couch shows up here.")),
+            Some(false) => return page.child(div().text_color(theme::label2()).child("sign in first, then the couch shows up here.")),
             _ => {}
         }
 

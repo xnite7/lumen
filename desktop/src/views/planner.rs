@@ -54,7 +54,7 @@ impl Planner {
         self.note.update(cx, |n, cx| n.set_text("", cx));
         cx.spawn(async move |this, cx| {
             let r = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/people", "body": Value::Null })).await.unwrap_or_default();
-            let me = couch::state::get().core.db.get::<Value>("discord_user").and_then(|u| u["id"].as_str().map(|s| s.to_string())).unwrap_or_default();
+            let me = couch::state::get().core.db.get::<Value>("couch_user").and_then(|u| u["id"].as_str().map(|s| s.to_string())).unwrap_or_default();
             let _ = this.update(cx, |p, cx| {
                 p.people = r["people"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x["id"].as_str() != Some(me.as_str())).collect();
                 cx.notify();

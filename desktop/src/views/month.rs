@@ -132,7 +132,7 @@ async fn card(year: i32, month: u32) -> Option<Vec<u8>> {
             }
         }
     }
-    let me: Value = core.db.get("discord_user").unwrap_or_default();
+    let me: Value = core.db.get("couch_user").unwrap_or_default();
     let who = me["global_name"].as_str().or(me["name"].as_str()).or(me["username"].as_str()).unwrap_or("you").to_string();
     let svg = svg(year, month, rows.len(), films, shows, eps, mins / 60, top_genre, &posters, &who);
     couch::rt::spawn_blocking(move || render(&svg)).await.ok().flatten()
@@ -282,11 +282,11 @@ impl Render for Month {
                     })))
                     .child(div().w(px(16.)))
                     .when(self.png.is_some(), |d| {
-                        d.child(btn("month-copy", "copy for Discord".into(), true).on_click(cx.listener(|m, _, _, cx| {
+                        d.child(btn("month-copy", "copy".into(), true).on_click(cx.listener(|m, _, _, cx| {
                             cx.stop_propagation();
                             if let Some(c) = &m.card {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_image(c));
-                                crate::Nav::toast("copied. paste it in Discord".into(), cx);
+                                crate::Nav::toast("copied. paste it anywhere".into(), cx);
                             }
                         })))
                         .child(btn("month-save", "save".into(), false).on_click(cx.listener(|m, _, _, cx| {

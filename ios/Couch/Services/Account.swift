@@ -361,6 +361,12 @@ final class Account: NSObject {
         return nil
     }
 
+    /// the owner's dashboard, signed in already (the account goes after the #, which never leaves the browser)
+    var dashboardURL: URL {
+        let t = Keychain.get("couch.account") ?? ""
+        return URL(string: "\(crewURL)/admin" + (t.isEmpty ? "" : "#account=\(t)"))!
+    }
+
     // MARK: access (couch is invite-only)
 
     /// "let me in" (a note for the owner), or App Review's code. Returns what went wrong, or nil.

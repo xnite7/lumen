@@ -433,7 +433,7 @@ impl Scenes {
         self.stop(cx);
         self.round = None;
         self.card = None;
-        let name = couch::state::get().core.db.get::<Value>("discord_user").and_then(|u| u["name"].as_str().map(String::from)).unwrap_or_default();
+        let name = couch::state::get().core.db.get::<Value>("couch_user").and_then(|u| u["name"].as_str().map(String::from)).unwrap_or_default();
         let day = nice_day(&chrono::Utc::now().format("%Y-%m-%d").to_string());
         let svg = card_svg(&done, &name, &day);
         self.done = Some(done);
@@ -843,7 +843,7 @@ impl Scenes {
                 .child(div().flex_1().child(pill("sc-copy", "copy card", false).on_click(cx.listener(|s, _, _, cx| {
                     if let Some((i, _)) = &s.card {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_image(i));
-                        crate::Nav::toast("copied. paste it in Discord".into(), cx);
+                        crate::Nav::toast("copied. paste it anywhere".into(), cx);
                     }
                 }))))
                 .child(div().flex_1().child(pill("sc-save", "save", false).on_click(cx.listener(|s, _, _, cx| {

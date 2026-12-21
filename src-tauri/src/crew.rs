@@ -27,11 +27,11 @@ pub const CREW_URL: &str = match option_env!("COUCH_CREW_URL") {
     None => "https://midnite.club",
 };
 
-/// You on the couch: your Discord id (the server vouches for it).
+/// You on the couch: your couch account's id (the server vouches for it).
 pub fn member_id(core: &Core) -> String {
-    core.db
-        .get::<Value>("discord_user")
-        .and_then(|u| u.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()))
+    ["couch_user", "discord_user"]
+        .iter()
+        .find_map(|k| core.db.get::<Value>(k).and_then(|u| u.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())))
         .unwrap_or_default()
 }
 
@@ -50,10 +50,13 @@ pub async fn login(core: &Core) -> AppResult<()> {
     if server(core).is_some() {
         return Ok(());
     }
+    if core.db.secret("couch_account").is_some() {
+        return crate::integrations::couch_auth::refresh(core).await.map(|_| ());
+    }
     if let Some(code) = core.db.secret("access_code") {
         return code_login(core, &code).await.map(|_| ());
     }
-    let tok = crate::integrations::discord_auth::access_token(core).await.ok_or_else(|| AppError::msg("sign in with Discord first"))?;
+    let tok = crate::integrations::discord_auth::access_token(core).await.ok_or_else(|| AppError::msg("sign in first"))?;
     let r = core
         .http
         .client()
@@ -71,7 +74,7 @@ pub async fn login(core: &Core) -> AppResult<()> {
         if v.get("reauth").and_then(|r| r.as_bool()) == Some(true) {
             let _ = core.db.set("discord_scopes", &json!(""));
             core.emit("discord-gate", "signin");
-            return Err(AppError::msg("sign in with Discord again"));
+            return Err(AppError::msg("sign in again"));
         }
         let _ = core.db.set("discord_member", &json!(false));
         core.emit("discord-gate", "outsider"); // kicked / no access role: lock the app now
@@ -131,9 +134,9 @@ pub async fn access(core: &Core, tok: &str) -> Option<bool> {
     }
 }
 
-/// Your Discord name and avatar are who you are on the couch.
+/// Your couch name and picture (kept from before, if you came over from Discord).
 fn who(core: &Core) -> (String, Option<String>) {
-    let d = core.db.get::<Value>("discord_user");
+    let d = core.db.get::<Value>("couch_user").or_else(|| core.db.get::<Value>("discord_user"));
     let name = d
         .as_ref()
         .and_then(|u| u.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
