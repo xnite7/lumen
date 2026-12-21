@@ -123,6 +123,8 @@ struct TitleLink<Label: View>: View {
     }
 
     private var out: Bool { Router.shared.titles.contains { $0.grew(from: box) } }
+    /// counts the times its card came home (for the little squash as it lands)
+    @State private var landed = 0
 
     var body: some View {
         Button { Router.shared.present(meta, from: box.rect == .zero ? nil : box.rect, source: box, wide: wide) } label: { label }
@@ -130,6 +132,12 @@ struct TitleLink<Label: View>: View {
             // (while its card is out, the poster it grew from is the card: it isn't also left behind here)
             .opacity(out ? 0 : 1)
             .animation(nil, value: out)
+            // landing back in its place: a small squash and a springy settle (a back ease)
+            .keyframeAnimator(initialValue: 1.0, trigger: landed) { v, s in v.scaleEffect(s) } keyframes: { _ in
+                CubicKeyframe(0.955, duration: 0.09)
+                SpringKeyframe(1.0, duration: 0.42, spring: .init(duration: 0.42, bounce: 0.45))
+            }
+            .onChange(of: out) { was, now in if was && !now { landed += 1 } }
     }
 }
 

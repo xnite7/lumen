@@ -57,15 +57,8 @@ struct PosterCard: View {
 
     var body: some View {
         TitleLink(meta) {
-            // parallax: the picture is a touch bigger than its frame and drifts the other way as the row scrolls
+            // the whole poster, not zoomed in (the same picture the title card shrinks back into)
             Art(url: meta.posterURL)
-                .frame(width: w * 1.16, height: w * 1.5 * 1.16)
-                .visualEffect { c, g in
-                    let f = g.frame(in: .scrollView(axis: .horizontal))
-                    let span = g.bounds(of: .scrollView(axis: .horizontal))?.width ?? 390
-                    let t = max(-1, min(1, (f.midX - span / 2) / span))   // -1 left … 1 right
-                    return c.offset(x: -t * w * 0.09)
-                }
                 .frame(width: w, height: w * 1.5)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: Theme.posterRadius, style: .continuous))
