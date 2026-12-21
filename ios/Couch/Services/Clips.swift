@@ -96,6 +96,25 @@ actor ClipFiles {
         return out
     }
 
+    /// What to play for a title's scene, as soon as possible and without fetching it twice: the kept file;
+    /// else the fetch (already running, or started now) given up to `wait` seconds to finish; only past that,
+    /// the link itself (the fetch carries on, for next time).
+    func best(_ m: MetaPreview, wait: Double = 2.5) async -> URL? {
+        if let f = ready(m.id) { return f }
+        guard let remote = await Clips.shared.url(for: m) else { return nil }
+        let id = m.id
+        let fetch = Task { await self.fetch(id, remote) }
+        let first = await withTaskGroup(of: URL??.self) { g -> URL?? in
+            g.addTask { .some(await fetch.value) }
+            g.addTask { try? await Task.sleep(for: .seconds(wait)); return .none }
+            let r = await g.next() ?? .none
+            g.cancelAll()
+            return r
+        }
+        if case .some(let f?) = first { return f }
+        return remote
+    }
+
     /// Look the title's scene up and keep it (nothing if it has none).
     func prefetch(_ m: MetaPreview) async {
         guard ready(m.id) == nil, let u = await Clips.shared.url(for: m) else { return }

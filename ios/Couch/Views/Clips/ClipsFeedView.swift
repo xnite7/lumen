@@ -272,13 +272,7 @@ struct ReelPage: View {
     @State private var lines: [ClipLine] = []
 
     /// the kept file when there is one (plays at once), else the link (and it's kept for next time)
-    private func sceneURL() async -> URL? {
-        if let f = ClipFiles.shared.ready(meta.id) { return f }
-        guard let u = await Clips.shared.url(for: meta) else { return nil }
-        let id = meta.id
-        Task.detached(priority: .utility) { _ = await ClipFiles.shared.fetch(id, u) }
-        return u
-    }
+    private func sceneURL() async -> URL? { await ClipFiles.shared.best(meta) }
     var body: some View {
         ZStack {
             // the scene fills the whole screen (cropped at the sides), its art until it starts
