@@ -84,8 +84,8 @@ final class Router {
         let c = searching ? search.count : count(tab)
         titleLevels.insert("\(searching ? "s" : "\(tab)"):\(c)")
         titleOpenedAt = .now
-        guard !searching, c > 0 else { return }
-        detailAt[tab] = min(detailAt[tab] ?? c, c)
+        // (titles open as cards over everything now: the bar isn't hidden for them. Hiding it here kept it
+        // hidden on that page after the card closed, e.g. back from a film that never finished loading)
     }
     /// which stack levels are a title's page (those zoom in and out; other pages just slide, with no blur)
     var titleLevels: Set<String> = []
@@ -124,7 +124,12 @@ final class Router {
     /// the player closed: back on the title's page (opened if it isn't the one on top), a series at the episode
     func backFromPlayer(_ m: MetaPreview, season: Int?, episode: String?) {
         if let s = season, let e = episode { episodeFocus = .init(title: m.id, season: s, episode: e, at: .now) }
-        if titles.last?.meta.id != m.id { present(m) }
+        // (once the player has finished going away: a card opened under it while it slid down never grew in)
+        guard titles.last?.meta.id != m.id else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            if self.titles.last?.meta.id != m.id { self.present(m) }
+        }
     }
     var clips = NavigationPath()
     /// a moment someone shared (couch://title/…?at=…), waiting on that title's page
@@ -371,6 +376,9 @@ struct RootView: View {
 
     var body: some View {
         tabs
+        // (text grows with your iPhone's setting up to XXL; past that rows and cards were drawn for the
+        // biggest accessibility sizes, which spilled out of them)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         // the widgets read what the app last wrote: write it again once Pro is
         // known and whenever the app comes forward (else they stay "locked" or stale)
         .onChange(of: Account.shared.pro, initial: true) { _, _ in Library.shared.refreshWidgets() }

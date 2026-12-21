@@ -194,7 +194,7 @@ struct MyPage: View {
         let watched: [WatchedTitle] = history.year(year)
         let mins: Int = watched.reduce(0) { (n: Int, w: WatchedTitle) -> Int in n + Self.minutes(w) }
         let seen: String = String(watched.count)
-        let seenWord: String = "titles in " + String(year)
+        let seenWord: String = "watched in " + String(year)
         let hours: String = "~" + String(Int((Double(mins) / 60).rounded()))
         let pals: String = String(friends.friends.count)
         let palsWord: String = friends.friends.count == 1 ? "friend" : "friends"
