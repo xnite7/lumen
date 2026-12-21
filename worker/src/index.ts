@@ -2434,7 +2434,13 @@ export class Crew {
     const now = Date.now();
     for (const [k, m] of this.members) if (now - m.at > STALE_MS) { this.members.delete(k); this.endAsks(k); }
     for (const [k, a] of this.asks) if (now - a.at > ASK_TTL) this.asks.delete(k);
-    for (const [k, r] of this.rooms) if (now - r.at > ROOM_TTL) this.rooms.delete(k);
+    // (a couch with guests on it waits much longer for a host who went quiet, a locked
+    // phone or a lost connection, so the guests aren't thrown off; it still ends at once
+    // when the host closes the player)
+    for (const [k, r] of this.rooms) {
+      const quiet = now - Math.max(r.at, r.wsAt ?? 0);
+      if (quiet > (r.guests.length ? 15 * 60_000 : ROOM_TTL)) this.rooms.delete(k);
+    }
     for (const k of this.frames.keys()) if (!this.members.get(k)?.watching) this.frames.delete(k);
   }
 
