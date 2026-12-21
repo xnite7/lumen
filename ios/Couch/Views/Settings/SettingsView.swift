@@ -710,6 +710,7 @@ enum AppIcons {
         ("Paper", "IconPaper", "IconPreviewPaper"),
         ("Chrome", "IconChrome", "IconPreviewChrome"),
         ("Popcorn", "IconPopcorn", "IconPreviewPopcorn"),
+        ("Meadow", "IconMeadow", "IconPreviewMeadow"),
     ]
 }
 
