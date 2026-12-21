@@ -2438,6 +2438,14 @@ export class Crew {
     for (const k of this.frames.keys()) if (!this.members.get(k)?.watching) this.frames.delete(k);
   }
 
+  /** everyone on the couch someone is on (host and guests), or just them */
+  partyOf(id: string): string[] {
+    for (const r of this.rooms.values()) {
+      if (r.host === id || r.guests.includes(id)) return [r.host, ...r.guests];
+    }
+    return [id];
+  }
+
   /** watch together: asking, answering, and the host's playback for guests */
   async together(req: Request, url: URL, b: any, who: Who): Promise<Response | null> {
     const okId = (v: unknown) => {
@@ -2455,7 +2463,8 @@ export class Crew {
       // only someone you've added, and only a couch where you know everyone on it
       const fr = new Set(await this.accounts.friendIds(from));
       if (!fr.has(to) || !them?.watching) return json({ error: "they're not watching anything right now" }, 409);
-      if ((this.rooms.get(to)?.guests ?? []).some((g) => g !== from && !fr.has(g))) return json({ error: "that couch is private" }, 403);
+      // (host or guest: everyone on that couch, not just whose card it is)
+      if (this.partyOf(to).some((g) => g !== from && g !== to && !fr.has(g))) return json({ error: "that couch is private" }, 403);
       for (const a of this.asks.values()) if (a.from === from && a.to === to && a.status === "pending") return json({ id: a.id });
       // (one ask at a time: an older one to someone else is withdrawn)
       for (const a of this.asks.values()) if (a.from === from && a.status === "pending") a.status = "ended";
@@ -2866,11 +2875,18 @@ export class Crew {
     if (req.method === "GET" && url.pathname === "/v1/presence") {
       // only the people you've added (and you): nobody shows to anyone who hasn't added them
       const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
-      const members = [...this.members.values()].filter((m) => mine.has(m.id)).sort((a, b) => b.at - a.at).map((m) => ({ ...m, frameAt: this.frames.get(m.id)?.at }));
+      // watching with someone you haven't added: you don't see what they're on (nor can you join)
+      const members = [...this.members.values()]
+        .filter((m) => mine.has(m.id))
+        .sort((a, b) => b.at - a.at)
+        .map((m) => (m.id !== who.id && this.partyOf(m.id).some((x) => !mine.has(x)) ? { ...m, watching: undefined } : { ...m, frameAt: this.frames.get(m.id)?.at }));
       return json({ members });
     }
     const fm = url.pathname.match(/^\/v1\/frame(?:\/([A-Za-z0-9_-]{1,40}))?$/);
     if (fm && req.method === "GET" && fm[1]) {
+      // (the same rule as the list: only a friend, and only a couch with nobody you haven't added)
+      const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+      if (fm[1] !== who.id && (!mine.has(fm[1]) || this.partyOf(fm[1]).some((x) => !mine.has(x)))) return json({ img: null });
       return json({ img: this.frames.get(fm[1])?.img ?? null });
     }
     if (fm && req.method === "PUT" && !fm[1]) {
