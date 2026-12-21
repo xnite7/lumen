@@ -188,6 +188,7 @@ final class Together {
                 guard let self, self.following == with else { return }
                 n += 1
                 if n <= 10 || n % 6 == 0 { self.send(["k": "ping", "c": Date().timeIntervalSince1970 * 1000]) }
+                self.checkLine()
                 self.apply()
             }
         }
@@ -268,6 +269,7 @@ final class Together {
                 guard let self, self.hosting else { return }
                 n += 1
                 if n <= 10 || n % 10 == 0 { self.send(["k": "ping", "c": Date().timeIntervalSince1970 * 1000]) }
+                self.checkLine()
                 // where this player is, twice a second (the server passes it to everyone)
                 self.report()
             }
@@ -490,9 +492,11 @@ final class Together {
             socket = ws
             ws.resume()
             send(["k": "ping", "c": Date().timeIntervalSince1970 * 1000])
+            heard = .now
             while true {
                 guard let msg = try? await ws.receive() else { break }
                 drops = 0
+                heard = .now
                 if case .string(let t) = msg, let data = t.data(using: .utf8), let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { got(d) }
             }
             guard socket === ws, room == host else { return }
@@ -519,6 +523,16 @@ final class Together {
             try? await Task.sleep(for: .seconds(2))
             if following == with { connect(host) }
         }
+    }
+
+    /// when the live line last said anything (it answers every ping, so a silent one is dead)
+    private var heard = Date()
+    /// A line can die without closing (a lost connection, the other side gone): nothing for 15 s, it's
+    /// dropped, which picks it up again (or finds the couch is over).
+    private func checkLine() {
+        guard let ws = socket, Date().timeIntervalSince(heard) > 15 else { return }
+        heard = .now
+        ws.cancel(with: .goingAway, reason: nil)
     }
 
     private func send(_ v: [String: Any]) {
