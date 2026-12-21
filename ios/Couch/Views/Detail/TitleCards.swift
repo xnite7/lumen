@@ -26,6 +26,8 @@ final class TitleCard: Identifiable {
     var from: CGRect?
     /// the poster it grew from, wherever it is now (so the way back lands exactly on it)
     weak var source: FrameBox?
+    /// what it grows out of shows the wide art (a billboard, a backdrop card): the way in and out uses that, never the poster
+    var wideArt: Bool?
     var path = NavigationPath()
     /// 0: the poster's size and place; 1: the whole screen
     var grown: CGFloat = 0
@@ -111,16 +113,19 @@ struct TitleLink<Label: View>: View {
     @ViewBuilder var label: Label
     /// (where it is on screen, kept without redrawing anything as rows scroll)
     @State private var box = FrameBox()
+    /// the tapped thing shows the wide art, whatever its shape (nil: judged by its shape)
+    var wide: Bool?
 
-    init(_ meta: MetaPreview, @ViewBuilder label: () -> Label) {
+    init(_ meta: MetaPreview, wide: Bool? = nil, @ViewBuilder label: () -> Label) {
         self.meta = meta
+        self.wide = wide
         self.label = label()
     }
 
     private var out: Bool { Router.shared.titles.contains { $0.grew(from: box) } }
 
     var body: some View {
-        Button { Router.shared.present(meta, from: box.rect == .zero ? nil : box.rect, source: box) } label: { label }
+        Button { Router.shared.present(meta, from: box.rect == .zero ? nil : box.rect, source: box, wide: wide) } label: { label }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.rect = $0 }
             // (while its card is out, the poster it grew from is the card: it isn't also left behind here)
             .opacity(out ? 0 : 1)
@@ -218,7 +223,7 @@ private struct CardView: View {
             // the poster: sharp at its own size, softening as it grows
             Group {
                 // (out of a wide card, its wide art: a poster cut to a wide shape looked wrong)
-                if start.width > start.height { CleanArt(meta: card.meta, px: 900) } else { Art(url: card.meta.posterURL, px: 400) }
+                if card.wideArt ?? (start.width > start.height) { CleanArt(meta: card.meta, px: 900) } else { Art(url: card.meta.posterURL, px: 400) }
             }
                 .frame(width: full.width, height: windowH)
                 .blur(radius: 30 * soft)

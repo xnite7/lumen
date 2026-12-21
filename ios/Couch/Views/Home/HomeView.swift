@@ -692,7 +692,7 @@ struct Billboard: View {
         ZStack(alignment: .bottom) {
             // the artwork fills the space without widening the page; a tap anywhere on it opens the title,
             // and the card grows out of (and closes back into) the whole billboard
-            TitleLink(meta) {
+            TitleLink(meta, wide: true) {
             Color.clear
                 .frame(maxWidth: .infinity)
                 .frame(height: h)

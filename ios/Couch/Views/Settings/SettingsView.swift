@@ -411,31 +411,29 @@ struct SettingsView: View {
     }
     @ViewBuilder private var iconPage: some View {
             Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
-                        ForEach(AppIcons.all, id: \.name) { i in
-                            Button {
-                                let want = i.asset
-                                guard want != icon else { return }
-                                UIApplication.shared.setAlternateIconName(want) { err in
-                                    Task { @MainActor in if err == nil { icon = want } else { HUD.show("exclamationmark.triangle", "couldn't change the icon") } }
-                                }
-                            } label: {
-                                VStack(spacing: 6) {
-                                    Image(i.preview).resizable().frame(width: 64, height: 64)
-                                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(.white.opacity(i.asset == icon ? 0.95 : 0.12), lineWidth: i.asset == icon ? 2.5 : 1))
-                                    Text(i.name).font(.caption2).foregroundStyle(i.asset == icon ? .primary : .secondary)
-                                }
+                // a grid, all of them at once
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 18) {
+                    ForEach(AppIcons.all, id: \.name) { i in
+                        Button {
+                            let want = i.asset
+                            guard want != icon else { return }
+                            UIApplication.shared.setAlternateIconName(want) { err in
+                                Task { @MainActor in if err == nil { icon = want } else { HUD.show("exclamationmark.triangle", "couldn't change the icon") } }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(i.name) icon")
-                            .accessibilityAddTraits(i.asset == icon ? .isSelected : [])
+                        } label: {
+                            VStack(spacing: 7) {
+                                Image(i.preview).resizable().aspectRatio(1, contentMode: .fit)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(i.asset == icon ? 0.95 : 0.12), lineWidth: i.asset == icon ? 2.5 : 1))
+                                Text(i.name).font(.caption).foregroundStyle(i.asset == icon ? .primary : .secondary)
+                            }
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(i.name) icon")
+                        .accessibilityAddTraits(i.asset == icon ? .isSelected : [])
                     }
-                    .padding(.vertical, 6)
                 }
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 0))
+                .padding(.vertical, 8)
             }
 
     }

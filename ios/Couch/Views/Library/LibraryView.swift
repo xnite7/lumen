@@ -16,9 +16,6 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                // the scenes game, one tap away (when it's on)
-                if Router.shared.scenes { ScenesCard().padding(.horizontal, Theme.pad) }
-                UpNextCard().padding(.horizontal, Theme.pad)
                 // friends who aren't already in the crew row
                 let fw = friends.watching.filter { f in !crew.watching.contains { $0.id == f.id } }
                 if !fw.isEmpty { WatchingNowRow(members: fw, title: "Friends watching now") }
@@ -87,6 +84,8 @@ struct LibraryView: View {
                         }
                         .buttonStyle(PressScale())
                         .foregroundStyle(.white)
+                        // the scenes game, under your friends (when it's on)
+                        if Router.shared.scenes { ScenesCard() }
                     } else {
                         ContentUnavailableView {
                             Label("Your couch is empty", systemImage: "sofa")

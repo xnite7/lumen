@@ -277,14 +277,16 @@ extension View {
 }
 
 /// couch Pro, by someone's name or picture: a gold seal.
+/// couch Pro: a small gold four-point star with a soft glow behind it.
 struct ProBadge: View {
     var size: CGFloat = 16
     var body: some View {
-        Image(systemName: "checkmark.seal.fill")
+        Text("\u{2726}")
             .font(.system(size: size, weight: .bold))
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(.black, GameTint.gold)
-            .background(Circle().fill(Theme.bg).padding(1))
+            .foregroundStyle(LinearGradient(colors: [Color(red: 1, green: 0.93, blue: 0.7), GameTint.gold], startPoint: .top, endPoint: .bottom))
+            .shadow(color: GameTint.gold.opacity(0.9), radius: size * 0.35)
+            .shadow(color: GameTint.gold.opacity(0.5), radius: size * 0.8)
+            .frame(width: size * 1.1, height: size * 1.1)
             .accessibilityLabel("couch Pro")
     }
 }

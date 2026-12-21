@@ -124,7 +124,7 @@ struct PreviewRow: View {
                     .animation(.easeOut(duration: 0.25), value: sound.live > 0)
                 }
                 .onScrollVisibilityChange(threshold: 0.7) { inView = $0 }
-                TitleLink(m) {
+                TitleLink(m, wide: true) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 7.2) {
                             Text(m.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)

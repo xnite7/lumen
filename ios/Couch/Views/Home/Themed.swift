@@ -83,7 +83,7 @@ struct TallCard: View {
 
     var body: some View {
         let w: CGFloat = size == .regular ? 210 : 162
-        TitleLink(meta) {
+        TitleLink(meta, wide: true) {
             ZStack(alignment: .bottom) {
                 // parallax: the (wide) picture sits wider than the card and pans the other way as the row scrolls,
                 // like looking through a window that moves past it

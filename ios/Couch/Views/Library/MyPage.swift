@@ -1,6 +1,7 @@
 // Your own page: who you are on the couch, your year in numbers, your
 // friends, your month and your wrapped, and the lists you've made.
 
+import PhotosUI
 import SwiftUI
 
 struct MyPage: View {
@@ -26,21 +27,60 @@ struct MyPage: View {
     @AppStorage("profile.listOpen") private var listOpen = false
     /// my own page as others see it (for what I've earned)
     @State private var mine: MemberPage?
+    /// a new picture picked by tapping yours
+    @State private var picItem: PhotosPickerItem?
+    @State private var picBusy = false
+    @State private var crew = Crew.shared
 
     /// my picture (with the crown, for the endless champion)
     private var face: some View {
-        AsyncImage(url: account.discord?.avatar.flatMap(URL.init(string:))) { $0.resizable() } placeholder: {
-            Circle().fill(LinearGradient(colors: [GameTint.violet.opacity(0.7), GameTint.gold.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Text(String(name.prefix(1)).uppercased()).font(.title.weight(.heavy)))
+        let champ = mine?.crowned == true
+        return PhotosPicker(selection: $picItem, matching: .images) {
+            AsyncImage(url: (crew.ownPicture ?? account.discord?.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
+                Circle().fill(LinearGradient(colors: [GameTint.violet.opacity(0.7), GameTint.gold.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(Text(String(name.prefix(1)).uppercased()).font(.title.weight(.heavy)))
+            }
+            .frame(width: 76, height: 76).clipShape(Circle())
+            .overlay { if picBusy { Circle().fill(.black.opacity(0.45)); ProgressView().tint(.white) } }
+            // the endless champion: a turning gold ring and a small laurel on it
+            .padding(champ ? 4 : 0)
+            .overlay {
+                if champ {
+                    Circle().strokeBorder(AngularGradient(colors: [GameTint.gold, Color(red: 1, green: 0.95, blue: 0.75), GameTint.gold.opacity(0.6), GameTint.gold], center: .center), lineWidth: 3)
+                        .shadow(color: GameTint.gold.opacity(0.6), radius: 6)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if champ {
+                    Image(systemName: "laurel.leading")
+                        .font(.system(size: 11, weight: .bold))
+                        .overlay(alignment: .trailing) { Image(systemName: "laurel.trailing").font(.system(size: 11, weight: .bold)).offset(x: 11) }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 9).padding(.vertical, 3)
+                        .background(GameTint.gold, in: Capsule())
+                        .offset(x: -5, y: 8)
+                        .accessibilityLabel("Endless champion")
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !champ {
+                    Image(systemName: "camera.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 26, height: 26).background(Color(white: 0.22), in: Circle())
+                        .overlay(Circle().stroke(Theme.bg, lineWidth: 2.5))
+                }
+            }
         }
-        .frame(width: 76, height: 76).clipShape(Circle())
-        .overlay(Circle().stroke(mine?.crowned == true ? GameTint.gold : .clear, lineWidth: 3))
-        // (the endless champion wears the crown)
-        .overlay(alignment: .top) {
-            if mine?.crowned == true {
-                Image(systemName: "crown.fill").font(.system(size: 22)).foregroundStyle(GameTint.gold)
-                    .shadow(color: .black.opacity(0.5), radius: 3).offset(y: -17)
-                    .accessibilityLabel("Endless champion")
+        .buttonStyle(PressScale())
+        .disabled(!account.isPerson || picBusy)
+        .accessibilityLabel("Change profile picture")
+        .onChange(of: picItem) { _, item in
+            guard let item else { return }
+            Task {
+                picBusy = true
+                defer { picBusy = false; picItem = nil }
+                guard let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) else { HUD.show("exclamationmark.triangle", "couldn't read that picture"); return }
+                let ok = await crew.setPicture(img)
+                HUD.show(ok ? "checkmark.circle" : "wifi.slash", ok ? "Picture changed" : "couldn't upload it")
             }
         }
     }
@@ -170,11 +210,11 @@ struct MyPage: View {
         let pals: String = String(friends.friends.count)
         let palsWord: String = friends.friends.count == 1 ? "friend" : "friends"
         return HStack(spacing: 10) {
-            tile(seen, seenWord, GameTint.gold)
-            tile(hours, "hours", GameTint.flame)
-            tile(listed, "on My List", GameTint.green)
+            tile(seen, seenWord, GameTint.gold, "film.stack.fill")
+            tile(hours, "hours", GameTint.flame, "clock.fill")
+            tile(listed, "on My List", GameTint.green, "bookmark.fill")
             // (friends themselves are on My couch: this takes you to them)
-            NavigationLink(value: Page.friends) { tile(pals, palsWord, GameTint.violet) }.buttonStyle(PressScale())
+            NavigationLink(value: Page.friends) { tile(pals, palsWord, GameTint.violet, "person.2.fill") }.buttonStyle(PressScale())
         }
     }
 
@@ -207,6 +247,7 @@ struct MyPage: View {
             yearTiles
             recentRow
             if !clipbook.clips.isEmpty { clipsRow }
+            UpNextCard()
             links
         }
         .padding(Theme.pad)
@@ -228,7 +269,19 @@ struct MyPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .topFade()
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { Router.shared.me.append(Page.notifications) } label: {
+                    Image(systemName: "bell.fill")
+                        .overlay(alignment: .topTrailing) {
+                            let n = Friends.shared.incoming.count + Crew.shared.parties.filter { $0.mine == nil }.count
+                            if n > 0 {
+                                Text("\(n)").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                                    .background(GameTint.red, in: Capsule()).offset(x: 8, y: -7)
+                            }
+                        }
+                }
+                .accessibilityLabel("Notifications")
                 Button { Router.shared.settings = true } label: { Image(systemName: "gearshape.fill") }.accessibilityLabel("Settings")
             }
         }
@@ -263,14 +316,17 @@ struct MyPage: View {
         .fullScreenCover(isPresented: $wrapped) { WrappedView() }
     }
 
-    private func tile(_ n: String, _ label: String, _ tint: Color) -> some View {
-        VStack(spacing: 2) {
-            Text(n).font(.title3.weight(.heavy)).monospacedDigit().foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.6)
-            Text(label).font(.caption2).foregroundStyle(Theme.dim).lineLimit(1).minimumScaleFactor(0.7)
+    /// one number on your page: its icon, the number, what it counts
+    private func tile(_ n: String, _ label: String, _ tint: Color, _ symbol: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(tint)
+                .frame(width: 32, height: 32).background(tint.opacity(0.16), in: Circle())
+            Text(n).font(.system(size: 19, weight: .bold)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
+            Text(label).font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func row(_ title: String, _ symbol: String, badge: String? = nil, locked: Bool = false, glow: Bool = false) -> some View {
