@@ -231,15 +231,17 @@ struct ReviewsSection: View {
                         if let s = r.rating, s > 0 { Stars(score: s, size: 9) }
                     }
                     Text(t).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(3).multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Spacer(minLength: 0)
+                        .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Text(r.at, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(Theme.faint)
-                        Spacer()
+                        Spacer(minLength: 10)
                         like(r)
                     }
                 }
-                .frame(width: 226, height: 104, alignment: .topLeading)
+                // (as big as what's in it: a short review is a small card, a long one stops at 240 wide, three lines)
+                .frame(minWidth: 170, maxWidth: 240, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .dynamicTypeSize(...DynamicTypeSize.large)
                 .contentShape(Rectangle())
                 .onTapGesture { reading = r }
             } else {
@@ -249,7 +251,6 @@ struct ReviewsSection: View {
                         Text(r.name).font(.caption.weight(.semibold)).lineLimit(1)
                     }
                     if let s = r.rating, s > 0 { Stars(score: s, size: 11) }
-                    Spacer(minLength: 0)
                     HStack {
                         Text(r.at, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(Theme.faint)
                         Spacer(minLength: 10)
@@ -257,8 +258,8 @@ struct ReviewsSection: View {
                     }
                 }
                 .frame(minWidth: 110, alignment: .topLeading)
-                .frame(height: 104, alignment: .topLeading)
-                .fixedSize(horizontal: true, vertical: false)
+                .fixedSize()
+                .dynamicTypeSize(...DynamicTypeSize.large)
             }
         }
         .padding(11)

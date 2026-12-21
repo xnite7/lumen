@@ -111,7 +111,7 @@ struct LibraryView: View {
             if people.isEmpty { people = crew.peopleBefore() }
             await crew.refresh()
             await friends.refresh()
-            if account.crew { let p = await crew.people(); if !p.isEmpty || people.isEmpty { withAnimation(.snappy) { people = p } } }
+            if account.crew, let p = await crew.people() { withAnimation(.snappy) { people = p } }
             // (what showed last time is on screen already: this only changes what's changed, in place)
             let s = await crew.said(), pp = await crew.past()
             withAnimation(.snappy) { said = s; past = pp }
@@ -131,7 +131,7 @@ struct LibraryView: View {
         .refreshable {
             await crew.refresh(force: true)
             await friends.refresh(force: true)
-            if account.crew { let p = await crew.people(); if !p.isEmpty { people = p } }
+            if account.crew, let p = await crew.people() { people = p }
             said = await crew.said()
             past = await crew.past()
         }

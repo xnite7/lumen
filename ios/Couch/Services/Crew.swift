@@ -416,8 +416,9 @@ struct Taste {
 
 extension Crew {
     /// Everyone who's been on the couch (couchers only).
-    func people() async -> [CrewPerson] {
-        guard let v = await requestPublic("GET", "/v1/people"), let rows = v["people"] as? [[String: Any]] else { return [] }
+    /// (nil: couldn't ask; an empty list is a real answer: nobody you've added)
+    func people() async -> [CrewPerson]? {
+        guard let v = await requestPublic("GET", "/v1/people"), let rows = v["people"] as? [[String: Any]] else { return nil }
         let me = Account.shared.discord?.id
         couchers = Set(rows.compactMap { $0["id"] as? String })
         let all: [CrewPerson] = rows.compactMap { p in
