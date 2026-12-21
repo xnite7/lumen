@@ -88,18 +88,8 @@ struct MyPage: View {
     @ViewBuilder private var earned: some View {
         // what you've earned
         if let b = mine?.badges, !b.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(b) { x in
-                        Label(x.label, systemImage: x.symbol).font(.caption.weight(.bold))
-                            .padding(.horizontal, 10).frame(height: 28)
-                            .foregroundStyle(x.tint)
-                            .background(x.tint.opacity(0.14), in: Capsule())
-                    }
-                }
-            }
-            .scrollClipDisabled()
-            .padding(.top, -8)
+            BadgeStamps(badges: b)
+                .padding(.top, -6)
         }
 
     }
@@ -206,15 +196,13 @@ struct MyPage: View {
         let seen: String = String(watched.count)
         let seenWord: String = "titles in " + String(year)
         let hours: String = "~" + String(Int((Double(mins) / 60).rounded()))
-        let listed: String = String(lib.myList.count)
         let pals: String = String(friends.friends.count)
         let palsWord: String = friends.friends.count == 1 ? "friend" : "friends"
         return HStack(spacing: 10) {
-            tile(seen, seenWord, GameTint.gold, "film.stack.fill")
-            tile(hours, "hours", GameTint.flame, "clock.fill")
-            tile(listed, "on My List", GameTint.green, "bookmark.fill")
+            tile(seen, seenWord, "film.stack.fill")
+            tile(hours, "hours", "clock.fill")
             // (friends themselves are on My couch: this takes you to them)
-            NavigationLink(value: Page.friends) { tile(pals, palsWord, GameTint.violet, "person.2.fill") }.buttonStyle(PressScale())
+            NavigationLink(value: Page.friends) { tile(pals, palsWord, "person.2.fill") }.buttonStyle(PressScale())
         }
     }
 
@@ -317,10 +305,10 @@ struct MyPage: View {
     }
 
     /// one number on your page: its icon, the number, what it counts
-    private func tile(_ n: String, _ label: String, _ tint: Color, _ symbol: String) -> some View {
+    private func tile(_ n: String, _ label: String, _ symbol: String) -> some View {
         VStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(tint)
-                .frame(width: 32, height: 32).background(tint.opacity(0.16), in: Circle())
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 32, height: 32).background(.white.opacity(0.1), in: Circle())
             Text(n).font(.system(size: 19, weight: .bold)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
             Text(label).font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).minimumScaleFactor(0.7)
         }
@@ -475,3 +463,46 @@ struct RecentCard: View {
     }
 }
 extension Reviews: Identifiable {}
+
+/// What someone has earned, as stamps: square tiles, the first one bigger with its number large.
+struct BadgeStamps: View {
+    let badges: [Badge]
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(Array(badges.enumerated()), id: \.element.id) { i, x in
+                    stamp(x, main: i == 0)
+                }
+            }
+        }
+        .scrollClipDisabled()
+    }
+
+    /// "12-day streak" → ("12 days", "streak"); anything else stays one line
+    private func split(_ s: String) -> (String, String?) {
+        let parts = s.split(separator: "-", maxSplits: 1)
+        if parts.count == 2, let n = Int(parts[0]) {
+            let rest = parts[1].split(separator: " ", maxSplits: 1)
+            if rest.count == 2 { return ("\(n) \(rest[0])s", String(rest[1])) }
+        }
+        return (s, nil)
+    }
+
+    private func stamp(_ x: Badge, main: Bool) -> some View {
+        let (top, under) = split(x.label)
+        return VStack(alignment: .leading, spacing: main ? 4 : 6) {
+            Image(systemName: x.symbol).font(.system(size: main ? 20 : 17, weight: .semibold)).foregroundStyle(x.tint)
+            if main, let under {
+                Text(top).font(.system(size: 18, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Text(under).font(.caption).foregroundStyle(x.tint.opacity(0.8)).lineLimit(1)
+            } else {
+                Text(x.label).font(.footnote.weight(.medium)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(width: main ? 128 : 100, height: 86, alignment: .topLeading)
+        .background(main ? x.tint.opacity(0.14) : Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(main ? x.tint.opacity(0.35) : .white.opacity(0.06), lineWidth: 0.5))
+        .accessibilityElement(children: .combine)
+    }
+}

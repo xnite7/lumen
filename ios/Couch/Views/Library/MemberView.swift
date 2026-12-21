@@ -62,18 +62,9 @@ struct MemberView: View {
             .padding(.top, -40)
             // what they've earned
             if let b = page?.badges, !b.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(b) { x in
-                            Label(x.label, systemImage: x.symbol).font(.caption.weight(.bold))
-                                .padding(.horizontal, 10).frame(height: 28)
-                                .foregroundStyle(x.tint)
-                                .background(x.tint.opacity(0.14), in: Capsule())
-                        }
-                    }
+                BadgeStamps(badges: b)
                     .padding(.horizontal, Theme.pad)
-                }
-                .padding(.top, 12)
+                    .padding(.top, 12)
             }
         }
         .animation(.easeInOut(duration: 0.3), value: bannerURL)
