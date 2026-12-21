@@ -275,11 +275,18 @@ struct SettingsView: View {
                             HUD.show(ok ? "checkmark.circle" : "wifi.slash", ok ? "Picture changed" : "couldn't upload it")
                         }
                     }
-                    Toggle("Show what I'm watching", isOn: Binding(get: { Crew.shared.share }, set: { Crew.shared.share = $0 }))
-                    Toggle(isOn: Binding(get: { Crew.shared.gatekeeper }, set: { Crew.shared.gatekeeper = $0 })) {
+                    // one choice instead of two switches that read the same
+                    Picker(selection: Binding(
+                        get: { !Crew.shared.share ? 2 : Crew.shared.gatekeeper ? 1 : 0 },
+                        set: { v in Crew.shared.share = v != 2; Crew.shared.gatekeeper = v == 1 }
+                    )) {
+                        Text("What I'm watching").tag(0)
+                        Text("Just that I'm on").tag(1)
+                        Text("Nothing").tag(2)
+                    } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Gatekeeper")
-                            Text("Friends see you're on the couch, not what's on").font(.caption).foregroundStyle(.secondary)
+                            Text("Friends see")
+                            Text("only people you've added").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     if account.discord?.coucher == true {
