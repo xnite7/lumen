@@ -75,6 +75,41 @@ export async function appleSubject(token: string, audiences: string[]): Promise<
   }
 }
 
+// ---- Sign in with Google: an ID token signed by Google (RS256)
+let googleKeys: { at: number; keys: any[] } | null = null;
+async function gkeys(force = false): Promise<any[]> {
+  if (!force && googleKeys && Date.now() - googleKeys.at < 3600_000) return googleKeys.keys;
+  const r = await fetch("https://www.googleapis.com/oauth2/v3/certs");
+  if (!r.ok) return googleKeys?.keys ?? [];
+  const v: any = await r.json();
+  googleKeys = { at: Date.now(), keys: Array.isArray(v?.keys) ? v.keys : [] };
+  return googleKeys.keys;
+}
+
+/** Google's stable id for this person (and their name), or null if the token isn't good. */
+export async function googleSubject(token: string, audiences: string[]): Promise<{ sub: string; name: string | null } | null> {
+  try {
+    const [h, p, s] = token.split(".");
+    if (!h || !p || !s || !audiences.length) return null;
+    const head = JSON.parse(new TextDecoder().decode(b64(h)));
+    if (head.alg !== "RS256" || typeof head.kid !== "string") return null;
+    let jwk = (await gkeys()).find((k) => k.kid === head.kid);
+    if (!jwk) jwk = (await gkeys(true)).find((k) => k.kid === head.kid);
+    if (!jwk) return null;
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64(s), new TextEncoder().encode(`${h}.${p}`)))) return null;
+    const c = JSON.parse(new TextDecoder().decode(b64(p)));
+    const now = Date.now() / 1000;
+    if (c.iss !== "https://accounts.google.com" && c.iss !== "accounts.google.com") return null;
+    if (!audiences.includes(c.aud)) return null;
+    if (typeof c.exp !== "number" || c.exp < now - 30 || (typeof c.iat === "number" && c.iat > now + 300)) return null;
+    if (typeof c.sub !== "string" || c.sub.length < 5) return null;
+    return { sub: c.sub, name: typeof c.given_name === "string" ? c.given_name : typeof c.name === "string" ? c.name : null };
+  } catch {
+    return null;
+  }
+}
+
 export class Social {
   /** what non-crew people are watching (the crew's own presence lives with the crew) */
   on = new Map<string, Watching>();
@@ -241,6 +276,7 @@ export class Social {
     if (!sub && req.method === "GET") {
       const blocked = person ? (await this.edges(who.id)).blocked : [];
       // names as they are now (a review keeps the name it was written under, which may be stale or garbled)
+      const mine = new Set(await this.friendIds(who.id));
       const crew = (await this.storage.get<Record<string, { name?: string; avatar?: string }>>("people")) ?? {};
       for (const r of list) {
         const a = await this.acct(r.who);
@@ -251,6 +287,8 @@ export class Social {
       }
       const out = list
         .filter((r) => !blocked.includes(r.who) && (r.text || r.rating))
+        // (nobody is shown to anyone they haven't added: a stranger's review has no name, no face)
+        .map((r) => (r.who === who.id || mine.has(r.who) ? r : { ...r, who: "", name: "someone on couch", handle: undefined, avatar: undefined }))
         .map((r) => ({ id: r.id, who: r.who, name: r.name, handle: r.handle, avatar: r.avatar, rating: r.rating, text: r.text ? soften(r.text) : undefined, at: r.at, likes: r.likes?.length ?? 0, liked: !!r.likes?.includes(who.id), mine: r.who === who.id }))
         // the most liked first, then the newest
         .sort((x, y) => y.likes - x.likes || y.at - x.at)
@@ -302,8 +340,13 @@ export class Social {
   // ---- from the worker's sign-in (never reachable from outside)
 
   /** Sign in with Apple: find or make the account, hand back a fresh couch token. */
-  async appleSignIn(sub: string, name: string | null, refresh: string | null = null): Promise<{ account: Account; token: string }> {
-    const id = `ap-${(await sha(`couch-apple:${sub}`)).slice(0, 24)}`;
+  /** the same as Apple's, for a Google account (its own couch account, "go-") */
+  async googleSignIn(sub: string, name: string | null): Promise<{ account: Account; token: string }> {
+    return this.appleSignIn(sub, name, null, "go", "couch-google");
+  }
+
+  async appleSignIn(sub: string, name: string | null, refresh: string | null = null, kind = "ap", salt = "couch-apple"): Promise<{ account: Account; token: string }> {
+    const id = `${kind}-${(await sha(`${salt}:${sub}`)).slice(0, 24)}`;
     let a = await this.acct(id);
     if (!a) a = { id, name: name ?? "someone", created: Date.now() };
     else if (name && a.name === "someone") a.name = name;
@@ -340,7 +383,7 @@ export class Social {
   private async link(who: { id: string; name: string; avatar?: string }, token: string): Promise<Response> {
     if (!/^\d+$/.test(who.id)) return j({ error: "sign in with Discord to link" }, 400);
     const a = await this.rawByToken(token);
-    if (!a || !a.id.startsWith("ap-")) return j({ error: "sign in with Apple again" }, 401);
+    if (!a || !(a.id.startsWith("ap-") || a.id.startsWith("go-"))) return j({ error: "sign in again" }, 401);
     if (a.linked === who.id) return j({ ok: true });
     if (a.linked) return j({ error: "that Apple sign-in is linked to another Discord" }, 409);
     const other = await this.storage.get<string>(`link:${who.id}`);
@@ -387,7 +430,7 @@ export class Social {
 
   async handle(req: Request, path: string, who: { id: string; name: string; avatar?: string }): Promise<Response | null> {
     // guests and bare purchases aren't people here
-    const person = /^\d+$/.test(who.id) || who.id.startsWith("ap-");
+    const person = /^\d+$/.test(who.id) || who.id.startsWith("ap-") || who.id.startsWith("go-");
     if (path.startsWith("/lists")) return this.lists(req, path.slice("/lists".length), who, person);
     const rv = path.match(/^\/reviews\/([A-Za-z0-9:._-]{1,100})(\/like|\/remove)?$/);
     if (rv) return this.reviews(req, rv[1], rv[2] ?? "", who, person);

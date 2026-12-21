@@ -26,7 +26,7 @@ import logo from "./logo.png";
 import { TERMS_HTML } from "./terms";
 import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
-import { Social, appleSubject, cleanName } from "./social";
+import { Social, appleSubject, googleSubject, cleanName } from "./social";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
 import { extras } from "./extras";
@@ -41,6 +41,8 @@ export interface Env {
   CREW: DurableObjectNamespace;
   /** Sign in with Apple, for revoking on account deletion (see applesiwa.ts) */
   APPLE_TEAM_ID?: string;
+  /** Sign in with Google: the iOS app's OAuth client id(s), comma-separated (public, not a secret) */
+  GOOGLE_IOS_CLIENT_ID?: string;
   APPLE_SIWA_KEY_ID?: string;
   APPLE_SIWA_P8?: string;
   /** a key with Apple Push Notifications on: keeps the "playing on your PC" Live Activity current */
@@ -329,7 +331,7 @@ async function auth(req: Request, env: Env): Promise<Response> {
   }
   // a couch account: Sign in with Apple the first time (Apple's identity
   // token), couch's own token after that. Pro comes from a purchase sent along.
-  if (typeof b?.apple === "string" || typeof b?.account === "string") {
+  if (typeof b?.apple === "string" || typeof b?.google === "string" || typeof b?.account === "string") {
     const stub = env.CREW.get(env.CREW.idFromName("midnite"));
     let body: any;
     if (typeof b.apple === "string") {
@@ -340,6 +342,11 @@ async function auth(req: Request, env: Env): Promise<Response> {
       const once = typeof b.apple_code === "string" ? b.apple_code : typeof b.code === "string" ? b.code : "";
       const refresh = once && once.length < 2000 ? await appleExchange(env, once) : null;
       body = { op: "apple", sub, name: cleanName(b.name), refresh };
+    } else if (typeof b.google === "string") {
+      const ids = (env.GOOGLE_IOS_CLIENT_ID ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const g = await googleSubject(b.google, ids);
+      if (!g) return json({ error: "Google didn't recognise that sign-in" }, 401);
+      body = { op: "google", sub: g.sub, name: cleanName(g.name) };
     } else {
       body = { op: "token", token: b.account };
     }
@@ -595,6 +602,8 @@ export default {
     }
     const share = url.pathname.match(/^\/t\/(movie|series)\/([A-Za-z0-9:._-]{1,100})$/);
     if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "", Number(url.searchParams.get("at")) || 0);
+    // which Google sign-in the iPhone app uses (public: the app asks before it opens Google)
+    if (url.pathname === "/v1/google-client") return json({ id: (env.GOOGLE_IOS_CLIENT_ID ?? "").split(",")[0].trim() || null });
     // (these two live outside /v1/, so they come before the /v1/ gate)
     // a scene clip as video (the <video> can't send headers: session in the URL)
     const clipFile = url.pathname.match(/^\/clip\/(tt\d{5,10})$/);
@@ -1596,6 +1605,13 @@ export class Crew {
     if (!kicked) this.toHost(hostId, { k: "left", g, name });
     this.roster(hostId);
   }
+  /** a person's waiting asks are over: the ones they sent, the ones sent to them, or both */
+  endAsks(id: string, which: "to" | "from" | "both" = "both") {
+    for (const a of this.asks.values()) {
+      if (a.status !== "pending") continue;
+      if ((which !== "from" && a.to === id) || (which !== "to" && a.from === id)) a.status = "ended";
+    }
+  }
   /** the host is done: guests hold where they are and choose */
   endRoom(hostId: string) {
     const name = this.face(hostId)?.name ?? "the host";
@@ -1816,6 +1832,7 @@ export class Crew {
       const p = await clipPick(env, id, title, year);
       return p === undefined ? null : !!p;
     });
+    this.game.friendsOf = (id) => this.accounts.friendIds(id);
     this.game.onFinish = (r) => void this.gameDone(r);
   }
 
@@ -2208,7 +2225,9 @@ export class Crew {
 
     if (p === "/v1/activity") {
       if (req.method === "GET") {
-        const feed = ((await this.storage.get<Act[]>("feed")) ?? []).slice(0, 60);
+        // (only what you and the people you've added did)
+        const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+        const feed = ((await this.storage.get<Act[]>("feed")) ?? []).filter((a) => mine.has(a.who)).slice(0, 60);
         // names as they are now; one that came through garbled ("â¿ mari â¿"
         // for "✿ mari ✿") is asked of Discord again
         const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
@@ -2275,14 +2294,14 @@ export class Crew {
 
   sweep() {
     const now = Date.now();
-    for (const [k, m] of this.members) if (now - m.at > STALE_MS) this.members.delete(k);
+    for (const [k, m] of this.members) if (now - m.at > STALE_MS) { this.members.delete(k); this.endAsks(k); }
     for (const [k, a] of this.asks) if (now - a.at > ASK_TTL) this.asks.delete(k);
     for (const [k, r] of this.rooms) if (now - r.at > ROOM_TTL) this.rooms.delete(k);
     for (const k of this.frames.keys()) if (!this.members.get(k)?.watching) this.frames.delete(k);
   }
 
   /** watch together: asking, answering, and the host's playback for guests */
-  together(req: Request, url: URL, b: any, who: Who): Response | null {
+  async together(req: Request, url: URL, b: any, who: Who): Promise<Response | null> {
     const okId = (v: unknown) => {
       const id = str(v, 40);
       return id && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
@@ -2295,8 +2314,13 @@ export class Crew {
       // you don't have to be watching anything yourself to ask
       const me = this.members.get(from) ?? { name: who.name, avatar: who.avatar };
       const them = this.members.get(to);
-      if (!them?.watching) return json({ error: "they're not watching anything right now" }, 409);
+      // only someone you've added, and only a couch where you know everyone on it
+      const fr = new Set(await this.accounts.friendIds(from));
+      if (!fr.has(to) || !them?.watching) return json({ error: "they're not watching anything right now" }, 409);
+      if ((this.rooms.get(to)?.guests ?? []).some((g) => g !== from && !fr.has(g))) return json({ error: "that couch is private" }, 403);
       for (const a of this.asks.values()) if (a.from === from && a.to === to && a.status === "pending") return json({ id: a.id });
+      // (one ask at a time: an older one to someone else is withdrawn)
+      for (const a of this.asks.values()) if (a.from === from && a.status === "pending") a.status = "ended";
       const id = crypto.randomUUID();
       // the ask is for what they're on right now: a different title later can't take it
       this.asks.set(id, { id, from, fromName: me.name, fromAvatar: me.avatar, to, at: Date.now(), status: "pending", metaId: str(them.watching.metaId, 100), title: str(them.watching.name, 200) ?? str(them.watching.title, 200) });
@@ -2330,6 +2354,12 @@ export class Crew {
         a.status = b?.accept ? "accepted" : "declined";
         a.at = Date.now();
         if (a.status === "accepted") {
+          // (someone they don't know got on in the meantime: still private)
+          const fr = new Set(await this.accounts.friendIds(a.from));
+          if ((this.rooms.get(a.to)?.guests ?? []).some((g) => g !== a.from && !fr.has(g))) {
+            a.status = "ended";
+            return json({ error: "someone on that couch hasn't added them", private: true }, 409);
+          }
           const host = this.members.get(a.to);
           const r = this.rooms.get(a.to) ?? { host: a.to, metaId: str(host?.watching?.metaId, 100) ?? "", type: str(host?.watching?.type, 20) ?? "", videoId: "", pos: host?.pos ?? 0, paused: !!host?.paused, at: Date.now(), guests: [] };
           if (!r.guests.includes(a.from)) r.guests.push(a.from);
@@ -2495,6 +2525,11 @@ export class Crew {
     // from the worker only (it never forwards /internal/ from outside)
     if (url.pathname === "/internal/account") {
       const b: any = await req.json().catch(() => ({}));
+      if (b.op === "google" && typeof b.sub === "string") {
+        const { account, token } = await this.accounts.googleSignIn(b.sub, typeof b.name === "string" ? b.name : null);
+        const a = await this.accounts.resolve(account);
+        return json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar, token });
+      }
       if (b.op === "apple" && typeof b.sub === "string") {
         const { account, token } = await this.accounts.appleSignIn(b.sub, typeof b.name === "string" ? b.name : null, typeof b.refresh === "string" ? b.refresh : null);
         const a = await this.accounts.resolve(account);
@@ -2560,7 +2595,7 @@ export class Crew {
     if (ownPic) who.avatar = ownPic;
     if (url.pathname === "/v1/me/avatar" && (req.method === "PUT" || req.method === "DELETE")) return this.setPicture(req, who, ownPic, signInPic);
     // the scenes game; people with an account (Discord or couch) go on the leaderboards
-    if (url.pathname.startsWith("/v1/game/")) return this.game.handle(req, url, who, /^\d+$/.test(who.id) || who.id.startsWith("ap-"), who.pro !== false, !!this.env.CLIPS_PAUSED);
+    if (url.pathname.startsWith("/v1/game/")) return this.game.handle(req, url, who, /^\d+$/.test(who.id) || (who.id.startsWith("ap-") || who.id.startsWith("go-")), who.pro !== false, !!this.env.CLIPS_PAUSED);
     // couch accounts and friends (for everyone signed in, couchers or not)
     if (url.pathname.startsWith("/v1/me/")) {
       const r = await this.accounts.handle(req, url.pathname.slice("/v1/me".length), who);
@@ -2600,7 +2635,9 @@ export class Crew {
     }
 
     if (req.method === "GET" && url.pathname === "/v1/presence") {
-      const members = [...this.members.values()].sort((a, b) => b.at - a.at).map((m) => ({ ...m, frameAt: this.frames.get(m.id)?.at }));
+      // only the people you've added (and you): nobody shows to anyone who hasn't added them
+      const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+      const members = [...this.members.values()].filter((m) => mine.has(m.id)).sort((a, b) => b.at - a.at).map((m) => ({ ...m, frameAt: this.frames.get(m.id)?.at }));
       return json({ members });
     }
     const fm = url.pathname.match(/^\/v1\/frame(?:\/([A-Za-z0-9_-]{1,40}))?$/);
@@ -2636,7 +2673,12 @@ export class Crew {
         await this.touchPerson(who);
       }
       const w = b.watching && typeof b.watching === "object" ? b.watching : null;
-      if (w && this.members.get(id)?.watching?.metaId !== str(w.metaId, 100)) void this.sat(id, who.name, w).catch(() => {});
+      const was = this.members.get(id);
+      if (w && was?.watching?.metaId !== str(w.metaId, 100)) void this.sat(id, who.name, w).catch(() => {});
+      // back after being away (a crash, a restart, a lost connection): their old asks, either way, are over
+      if (!was) this.endAsks(id);
+      // stopped, or onto another title: asks to join what they were on are over
+      else if (was.watching && (!w || was.watching.metaId !== str(w.metaId, 100))) this.endAsks(id, "to");
       this.members.set(id, {
         id,
         name: who.name,
@@ -2930,7 +2972,7 @@ export class Crew {
         return json({ error: "bad json" }, 400);
       }
     }
-    const t = this.together(req, url, body, who);
+    const t = await this.together(req, url, body, who);
     if (t) return t;
     const s2 = await this.social(req, url, body, who);
     if (s2) return s2;
