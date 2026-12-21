@@ -94,6 +94,25 @@ struct MyPage: View {
 
     }
 
+    /// your notifications, with how many are waiting (its own view: inline, Xcode 27 gives up type-checking the page)
+    private var waiting: Int { Friends.shared.incoming.count + Crew.shared.parties.filter { $0.mine == nil }.count }
+    private var bellButton: some View {
+        Button { Router.shared.me.append(Page.notifications) } label: {
+            Image(systemName: "bell.fill").overlay(alignment: .topTrailing) { countDot }
+        }
+        .accessibilityLabel("Notifications")
+    }
+    @ViewBuilder private var countDot: some View {
+        if waiting > 0 {
+            Text(String(waiting)).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                .background(GameTint.red, in: Capsule()).offset(x: 8, y: -7)
+        }
+    }
+    private var gearButton: some View {
+        Button { Router.shared.settings = true } label: { Image(systemName: "gearshape.fill") }.accessibilityLabel("Settings")
+    }
+
     /// where to go from here
     private var links: some View {
         VStack(spacing: 10) {
@@ -256,23 +275,7 @@ struct MyPage: View {
         .navigationTitle(banner != nil ? "" : "Me")
         .navigationBarTitleDisplayMode(.inline)
         .topFade()
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { Router.shared.me.append(Page.notifications) } label: {
-                    Image(systemName: "bell.fill")
-                        .overlay(alignment: .topTrailing) {
-                            let n = Friends.shared.incoming.count + Crew.shared.parties.filter { $0.mine == nil }.count
-                            if n > 0 {
-                                Text("\(n)").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                                    .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
-                                    .background(GameTint.red, in: Capsule()).offset(x: 8, y: -7)
-                            }
-                        }
-                }
-                .accessibilityLabel("Notifications")
-                Button { Router.shared.settings = true } label: { Image(systemName: "gearshape.fill") }.accessibilityLabel("Settings")
-            }
-        }
+        .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { bellButton; gearButton } }
         .task { await friends.refresh() }
         .task(id: account.discord?.id ?? "") {
             guard let d = account.discord else { mine = nil; return }
