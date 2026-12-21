@@ -23,7 +23,9 @@ final class TitleCard: Identifiable {
     let id = UUID()
     let meta: MetaPreview
     /// the poster it grew out of (screen coordinates), if we know it
-    let from: CGRect?
+    var from: CGRect?
+    /// the poster it grew from, wherever it is now (so the way back lands exactly on it)
+    weak var source: FrameBox?
     var path = NavigationPath()
     /// 0: the poster's size and place; 1: the whole screen
     var grown: CGFloat = 0
@@ -51,14 +53,15 @@ final class TitleCard: Identifiable {
         guard !leaving else { return }
         if from != nil || slide {
             leaving = true
-            // one smooth (sine) motion: the whole page shrinks, unsquashed, back into the poster,
-            // the poster coming up through it as it lands, so the real one takes over without a jump
-            withAnimation(TitleCard.ease(0.36)) {
+            // back to where the poster is right now (it may have moved since)
+            if let r = source?.rect, r != .zero, !slide { from = r }
+            // the whole page shrinks, unsquashed, into the poster with a soft back-ease (a touch past it and
+            // settling), the poster coming up through it; the card goes only once it has fully settled,
+            // so the real poster takes over on the same frame, same size
+            withAnimation(.spring(duration: 0.46, bounce: 0.16)) {
                 grown = 0
                 drag = .zero
-            }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(370))
+            } completion: {
                 Router.shared.titles.removeAll { $0 === self }
             }
         } else {
@@ -114,15 +117,23 @@ struct TitleLink<Label: View>: View {
         self.label = label()
     }
 
+    private var out: Bool { Router.shared.titles.contains { $0.grew(from: box) } }
+
     var body: some View {
-        Button { Router.shared.present(meta, from: box.rect == .zero ? nil : box.rect) } label: { label }
+        Button { Router.shared.present(meta, from: box.rect == .zero ? nil : box.rect, source: box) } label: { label }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.rect = $0 }
             // (while its card is out, the poster it grew from is the card: it isn't also left behind here)
-            .opacity(Router.shared.titles.contains { $0.meta.id == meta.id && $0.from.map { abs($0.minX - box.rect.minX) < 2 && abs($0.minY - box.rect.minY) < 2 } == true } ? 0 : 1)
+            .opacity(out ? 0 : 1)
+            .animation(nil, value: out)
     }
 }
 
 final class FrameBox { var rect: CGRect = .zero }
+
+extension TitleCard {
+    /// is this card out of that very poster?
+    func grew(from box: FrameBox) -> Bool { source === box }
+}
 
 /// All the open cards, over everything.
 struct TitleCardsLayer: View {
@@ -175,7 +186,9 @@ private struct CardView: View {
 
     var body: some View {
         let start = card.slide ? full : (card.from ?? full.insetBy(dx: full.width * 0.18, dy: full.height * 0.18))
+        // (g can dip just under 0 as the way back overshoots the poster: shapes follow it, fades don't)
         let g = card.grown
+        let gc = max(0, min(1, g))
         // The page is never squashed: it's scaled evenly, from the poster's width to the screen's,
         // and cut to a window that goes from the poster's shape to the whole screen.
         let small = start.width / full.width
@@ -183,11 +196,11 @@ private struct CardView: View {
         let windowH = (start.height / small) + (full.height - start.height / small) * g
         let x = start.minX * (1 - g), y = card.slide ? full.height * (1 - g) : start.minY * (1 - g)
         // (corners in the page's own points, so they come out as the poster's once it's scaled down)
-        let corner = card.slide ? (card.lift > 0.001 || g < 0.999 ? 44 : 0) : (Theme.posterRadius / small) * (1 - g) + (card.lift > 0.001 || card.leaving ? 44 : 0) * g
+        let corner = card.slide ? (card.lift > 0.001 || g < 0.999 ? 44 : 0) : (Theme.posterRadius / small) * (1 - gc) + (card.lift > 0.001 || card.leaving ? 44 : 0) * gc
         // opening: the poster softens into a dark card, then the page fades up; closing: the page shows until late, then the poster comes up through it
-        let posterUp = card.slide ? 0 : card.leaving ? 1 - step(0.02, 0.4, g) : 1 - step(0.15, 0.6, g)
-        let pageUp = card.slide ? 1 : card.leaving ? step(0.12, 0.55, g) : step(0.42, 0.9, g)
-        let soft = min(1, g * 3.5)
+        let posterUp = card.slide ? 0 : card.leaving ? 1 - step(0.02, 0.4, gc) : 1 - step(0.15, 0.6, gc)
+        let pageUp = card.slide ? 1 : card.leaving ? step(0.12, 0.55, gc) : step(0.42, 0.9, gc)
+        let soft = min(1, gc * 3.5)
         let dragScale = 1 - min(0.22, card.lift * 0.32)
 
         ZStack(alignment: .top) {

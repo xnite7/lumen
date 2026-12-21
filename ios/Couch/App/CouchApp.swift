@@ -217,12 +217,13 @@ final class Router {
     /// the title pages open, as cards over everything (see TitleCards)
     var titles: [TitleCard] = []
     /// slide: up from the bottom over a blur (from Clips), instead of growing out of a poster
-    func present(_ m: MetaPreview, from: CGRect? = nil, slide: Bool = false) {
+    func present(_ m: MetaPreview, from: CGRect? = nil, slide: Bool = false, source: FrameBox? = nil) {
         // (the keyboard goes: a title opened from search shouldn't open with it still up over the page)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         titleOpened()
         let card = TitleCard(meta: m, from: slide ? nil : from)
         card.slide = slide
+        card.source = slide ? nil : source
         TitleCard.snapshotBehind(into: card)
         titles.append(card)
     }
