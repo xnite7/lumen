@@ -317,6 +317,12 @@ export class Game {
     return { mode: run.mode, score: run.score, right: run.right, rounds: run.rounds.length, results: run.results, streak: s.streak, bestRun: s.run, rank: i < 0 ? null : i + 1 };
   }
 
+  /** who holds the endless crown (the top of the runs board), if anyone */
+  async champion(): Promise<string | null> {
+    const runs = await this.board("gl:run");
+    return runs.length && runs[0].score > 0 ? runs[0].id : null;
+  }
+
   /** someone's game, for their page: their bests, and whether the endless crown is theirs */
   async card(user: string): Promise<{ bestRun: number; streak: number; today: number | null; crown: boolean; played: number }> {
     const day = new Date().toISOString().slice(0, 10);
