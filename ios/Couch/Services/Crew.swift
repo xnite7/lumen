@@ -45,6 +45,8 @@ final class Crew {
     private(set) var parties: [WatchParty] = []
     /// everyone with the couchers' role (they have couch Pro): for the badge by their name
     private(set) var couchers: Set<String> = []
+    /// the endless champion, when they're someone you've added: the purple crown on their picture
+    private(set) var champion: String?
     private var loaded = Date.distantPast
     private var sent = Date.distantPast
 
@@ -421,6 +423,7 @@ extension Crew {
         guard let v = await requestPublic("GET", "/v1/people"), let rows = v["people"] as? [[String: Any]] else { return nil }
         let me = Account.shared.discord?.id
         couchers = Set(rows.compactMap { $0["id"] as? String })
+        champion = v["champion"] as? String
         let all: [CrewPerson] = rows.compactMap { p in
             guard let id = p["id"] as? String, id != me else { return nil }
             return CrewPerson(id: id, name: p["name"] as? String ?? "someone", avatar: p["avatar"] as? String)

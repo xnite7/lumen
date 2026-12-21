@@ -34,21 +34,17 @@ struct MyPage: View {
 
     /// my picture (with the crown, for the endless champion)
     private var face: some View {
-        let champ = mine?.crowned == true
-        return PhotosPicker(selection: $picItem, matching: .images) {
+        PhotosPicker(selection: $picItem, matching: .images) {
             AsyncImage(url: (crew.ownPicture ?? account.discord?.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
                 Circle().fill(LinearGradient(colors: [GameTint.violet.opacity(0.7), GameTint.gold.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .overlay(Text(String(name.prefix(1)).uppercased()).font(.title.weight(.heavy)))
             }
-            .frame(width: 76, height: 76).clipShape(Circle())
+            .frame(width: 88, height: 88).clipShape(Circle())
             .overlay { if picBusy { Circle().fill(.black.opacity(0.45)); ProgressView().tint(.white) } }
-            // the endless champion: a small purple crown on the picture, like the Pro star
             .overlay(alignment: .bottomTrailing) {
-                if champ { ChampBadge(size: 20).offset(x: 2, y: 2) } else {
-                    Image(systemName: "camera.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 26, height: 26).background(Color(white: 0.22), in: Circle())
-                        .overlay(Circle().stroke(Theme.bg, lineWidth: 2.5))
-                }
+                Image(systemName: "camera.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 26, height: 26).background(Color(white: 0.22), in: Circle())
+                    .overlay(Circle().stroke(Theme.bg, lineWidth: 2.5))
             }
         }
         .buttonStyle(PressScale())
@@ -118,6 +114,8 @@ struct MyPage: View {
             HStack(spacing: 7) {
                 Text(name).font(.title2.weight(.heavy)).lineLimit(1)
                 if account.pro { proTag }
+                // the endless champion: the purple crown, beside the Pro tag
+                if mine?.crowned == true { ChampBadge(size: 15) }
             }
             if account.isPerson {
                 Button { naming = true } label: {
@@ -130,12 +128,11 @@ struct MyPage: View {
             }
         }
     }
-    /// "✦ Pro", in gold
+    /// "✦ Pro", in violet with a soft glow, no pill behind it
     private var proTag: some View {
-        Text("\u{2726} Pro").font(.caption.weight(.semibold)).foregroundStyle(GameTint.gold)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(GameTint.gold.opacity(0.14), in: Capsule())
-            .overlay(Capsule().strokeBorder(GameTint.gold.opacity(0.35), lineWidth: 0.5))
+        Text("\u{2726} Pro").font(.subheadline.weight(.bold))
+            .foregroundStyle(LinearGradient(colors: [Color(red: 0.85, green: 0.78, blue: 1), GameTint.violet], startPoint: .top, endPoint: .bottom))
+            .shadow(color: GameTint.violet.opacity(0.7), radius: 5)
     }
 
     /// what you watched last
@@ -299,11 +296,11 @@ struct MyPage: View {
 
     /// one number on your page: the number and what it counts, its icon a faded watermark cut off at the card's right
     private func tile(_ n: String, _ label: String, _ symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: -2) {
             Text(n).font(.system(size: 15, weight: .bold)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
             Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.dim).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .padding(.leading, 8).padding(.trailing, 20).padding(.vertical, 7)
+        .padding(.leading, 8).padding(.trailing, 20).padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(alignment: .trailing) {
             Image(systemName: symbol).font(.system(size: 30, weight: .semibold))

@@ -36,6 +36,7 @@ struct LibraryView: View {
                                         if crew.watching.contains(where: { $0.id == p.id }) || friends.watching.contains(where: { $0.id == p.id }) { Circle().strokeBorder(GameTint.green, lineWidth: 2.5) }
                                     }
                                     .overlay(alignment: .bottomTrailing) { if crew.couchers.contains(p.id) { ProBadge(size: 18).offset(x: 2, y: 2) } }
+                                    .overlay(alignment: .topTrailing) { if crew.champion == p.id { ChampBadge(size: 17).offset(x: 3, y: -3) } }
                                     Text(p.name).font(.caption.weight(.semibold)).lineLimit(1).frame(width: 76)
                                 }
                             }

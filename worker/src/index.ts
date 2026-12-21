@@ -2179,7 +2179,9 @@ export class Crew {
       // (only you and the people you've added: nobody is listed to anyone who hasn't added them)
       const fr = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
       const people = Object.values((await this.storage.get<Record<string, Person>>("people")) ?? {}).filter((x) => fr.has(x.id)).sort((a, b) => b.at - a.at);
-      return json({ people });
+      // (the endless champion, for the crown by their picture: only when it's someone shown here)
+      const champ = await this.game.champion();
+      return json({ people, champion: champ && fr.has(champ) ? champ : null });
     }
     // display-name styles for a few people at once (names drawn in their font)
     if (p === "/v1/looks" && req.method === "GET") {

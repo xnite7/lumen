@@ -38,14 +38,12 @@ struct MemberView: View {
                 AsyncImage(url: (page?.avatar ?? person.avatar).flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.2)) }
                     .frame(width: 76, height: 76).clipShape(Circle())
                     .overlay(Circle().stroke(Theme.bg, lineWidth: 3))
-                    // the endless champion: a small purple crown, like the Pro star
-                    .overlay(alignment: .bottomTrailing) {
-                        if page?.crowned == true { ChampBadge(size: 20).offset(x: 2, y: 2).transition(.scale.combined(with: .opacity)) }
-                    }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(page?.name ?? person.name).font(.title2.weight(.heavy)).lineLimit(1)
                         if Crew.shared.couchers.contains(person.id) { ProBadge(size: 17) }
+                        // the endless champion: the purple crown, beside the Pro star
+                        if page?.crowned == true { ChampBadge(size: 16) }
                     }
                     if let s = page?.stats.prefix(3), !s.isEmpty {
                         Text(s.map { "\($0.1) \($0.0)" }.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.dim).lineLimit(1)
