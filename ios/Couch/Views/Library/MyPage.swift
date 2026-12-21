@@ -46,19 +46,15 @@ struct MyPage: View {
             .padding(champ ? 4 : 0)
             .overlay {
                 if champ {
-                    Circle().strokeBorder(AngularGradient(colors: [GameTint.gold, Color(red: 1, green: 0.95, blue: 0.75), GameTint.gold.opacity(0.6), GameTint.gold], center: .center), lineWidth: 3)
-                        .shadow(color: GameTint.gold.opacity(0.6), radius: 6)
+                    Circle().strokeBorder(GameTint.gold, lineWidth: 2.5)
                 }
             }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .topTrailing) {
                 if champ {
-                    Image(systemName: "laurel.leading")
-                        .font(.system(size: 11, weight: .bold))
-                        .overlay(alignment: .trailing) { Image(systemName: "laurel.trailing").font(.system(size: 11, weight: .bold)).offset(x: 11) }
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 9).padding(.vertical, 3)
-                        .background(GameTint.gold, in: Capsule())
-                        .offset(x: -5, y: 8)
+                    Image(systemName: "crown.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Color(red: 0.23, green: 0.16, blue: 0.02))
+                        .frame(width: 24, height: 24).background(GameTint.gold, in: Circle())
+                        .overlay(Circle().stroke(Theme.bg, lineWidth: 2.5))
+                        .offset(x: 3, y: -3)
                         .accessibilityLabel("Endless champion")
                 }
             }
@@ -88,7 +84,7 @@ struct MyPage: View {
     @ViewBuilder private var earned: some View {
         // what you've earned
         if let b = mine?.badges, !b.isEmpty {
-            BadgeStamps(badges: b)
+            BadgePills(badges: b)
                 .padding(.top, -6)
         }
 
@@ -133,20 +129,28 @@ struct MyPage: View {
 
     /// my name, my couch name, Pro
     private var who: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.title2.weight(.heavy)).lineLimit(1)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 7) {
+                Text(name).font(.title2.weight(.heavy)).lineLimit(1)
+                if account.pro { proTag }
+            }
             if account.isPerson {
                 Button { naming = true } label: {
-                    Label(friends.handle.map { "@\($0)" } ?? "Pick your couch name", systemImage: friends.handle == nil ? "at" : "pencil")
-                        .font(.subheadline).foregroundStyle(Theme.dim)
+                    Text(friends.handle.map { "@\($0)" } ?? "Pick your couch name").font(.subheadline).foregroundStyle(Theme.dim)
                 }
             } else {
                 Button { Router.shared.settings = true } label: {
                     Label("Sign in to add friends and share lists", systemImage: "person.crop.circle.badge.plus").font(.subheadline)
                 }
             }
-            if account.pro { Label("couch Pro", systemImage: "checkmark.seal.fill").font(.caption.weight(.bold)).foregroundStyle(GameTint.gold) }
         }
+    }
+    /// "✦ Pro", in gold
+    private var proTag: some View {
+        Text("\u{2726} Pro").font(.caption.weight(.semibold)).foregroundStyle(GameTint.gold)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(GameTint.gold.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(GameTint.gold.opacity(0.35), lineWidth: 0.5))
     }
 
     /// what you watched last
@@ -213,12 +217,11 @@ struct MyPage: View {
         let watched: [WatchedTitle] = history.year(year)
         let mins: Int = watched.reduce(0) { (n: Int, w: WatchedTitle) -> Int in n + Self.minutes(w) }
         let seen: String = String(watched.count)
-        let seenWord: String = "watched in " + String(year)
         let hours: String = "~" + String(Int((Double(mins) / 60).rounded()))
         let pals: String = String(friends.friends.count)
         let palsWord: String = friends.friends.count == 1 ? "friend" : "friends"
-        return HStack(spacing: 10) {
-            tile(seen, seenWord, "film.stack.fill")
+        return HStack(spacing: 5) {
+            tile(seen, "watched", "film.stack.fill")
             tile(hours, "hours", "clock.fill")
             // (friends themselves are on My couch: this takes you to them)
             NavigationLink(value: Page.friends) { tile(pals, palsWord, "person.2.fill") }.buttonStyle(PressScale())
@@ -245,13 +248,15 @@ struct MyPage: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 22) {
             // who you are
-            HStack(spacing: 14) {
+            // you: the picture, and beside it your name over your numbers
+            HStack(alignment: .center, spacing: 12) {
                 face
-                who
-                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 8) {
+                    who
+                    yearTiles
+                }
             }
             earned
-            yearTiles
             recentRow
             if !clipbook.clips.isEmpty { clipsRow }
             UpNextCard()
@@ -307,17 +312,21 @@ struct MyPage: View {
         .fullScreenCover(isPresented: $wrapped) { WrappedView() }
     }
 
-    /// one number on your page: its icon, the number, what it counts
+    /// one number on your page: the number and what it counts, its icon a faded watermark cut off at the card's left
     private func tile(_ n: String, _ label: String, _ symbol: String) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 32, height: 32).background(.white.opacity(0.1), in: Circle())
-            Text(n).font(.system(size: 19, weight: .bold)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-            Text(label).font(.caption2.weight(.medium)).foregroundStyle(Theme.dim).lineLimit(1).minimumScaleFactor(0.7)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(n).font(.system(size: 15, weight: .bold)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
+            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.dim).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.leading, 22).padding(.trailing, 6).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .leading) {
+            Image(systemName: symbol).font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.02)], startPoint: .leading, endPoint: .trailing))
+                .offset(x: -9)
+        }
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
     private func row(_ title: String, _ symbol: String, badge: String? = nil, locked: Bool = false, glow: Bool = false) -> some View {
@@ -507,5 +516,26 @@ struct BadgeStamps: View {
         .background(main ? x.tint.opacity(0.14) : Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(main ? x.tint.opacity(0.35) : .white.opacity(0.06), lineWidth: 0.5))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What someone has earned, as pills: the streak and the endless crown in their colour, the rest quiet.
+struct BadgePills: View {
+    let badges: [Badge]
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(badges) { x in
+                    let lit = x.key == "streak" || x.key == "crown"
+                    Label(x.label, systemImage: x.symbol)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .foregroundStyle(lit ? x.tint : .white.opacity(0.9))
+                        .background(lit ? x.tint.opacity(0.16) : Theme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(lit ? x.tint.opacity(0.4) : .white.opacity(0.08), lineWidth: 0.5))
+                }
+            }
+        }
+        .scrollClipDisabled()
     }
 }

@@ -62,7 +62,7 @@ struct MemberView: View {
             .padding(.top, -40)
             // what they've earned
             if let b = page?.badges, !b.isEmpty {
-                BadgeStamps(badges: b)
+                BadgePills(badges: b)
                     .padding(.horizontal, Theme.pad)
                     .padding(.top, 12)
             }

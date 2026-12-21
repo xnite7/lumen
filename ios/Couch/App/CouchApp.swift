@@ -635,7 +635,9 @@ struct CouchTabBar: View {
         .background {
             if on {
                 // (the lit pill: glass, a touch bigger under your thumb)
-                Capsule().fill(.white.opacity(0.08))
+                // (round under your picture, a pill under the others)
+                (t == .me ? AnyShape(Circle()) : AnyShape(Capsule())).fill(.white.opacity(0.08))
+                    .frame(width: t == .me ? 54 : nil, height: t == .me ? 54 : nil)
                     .matchedGeometryEffect(id: "pill", in: pill)
                     .scaleEffect(pressing ? 1.09 : 1)
             }
