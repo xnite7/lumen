@@ -1605,6 +1605,13 @@ export class Crew {
     if (!kicked) this.toHost(hostId, { k: "left", g, name });
     this.roster(hostId);
   }
+  /** a person's waiting asks are over: the ones they sent, the ones sent to them, or both */
+  endAsks(id: string, which: "to" | "from" | "both" = "both") {
+    for (const a of this.asks.values()) {
+      if (a.status !== "pending") continue;
+      if ((which !== "from" && a.to === id) || (which !== "to" && a.from === id)) a.status = "ended";
+    }
+  }
   /** the host is done: guests hold where they are and choose */
   endRoom(hostId: string) {
     const name = this.face(hostId)?.name ?? "the host";
@@ -2287,7 +2294,7 @@ export class Crew {
 
   sweep() {
     const now = Date.now();
-    for (const [k, m] of this.members) if (now - m.at > STALE_MS) this.members.delete(k);
+    for (const [k, m] of this.members) if (now - m.at > STALE_MS) { this.members.delete(k); this.endAsks(k); }
     for (const [k, a] of this.asks) if (now - a.at > ASK_TTL) this.asks.delete(k);
     for (const [k, r] of this.rooms) if (now - r.at > ROOM_TTL) this.rooms.delete(k);
     for (const k of this.frames.keys()) if (!this.members.get(k)?.watching) this.frames.delete(k);
@@ -2312,6 +2319,8 @@ export class Crew {
       if (!fr.has(to) || !them?.watching) return json({ error: "they're not watching anything right now" }, 409);
       if ((this.rooms.get(to)?.guests ?? []).some((g) => g !== from && !fr.has(g))) return json({ error: "that couch is private" }, 403);
       for (const a of this.asks.values()) if (a.from === from && a.to === to && a.status === "pending") return json({ id: a.id });
+      // (one ask at a time: an older one to someone else is withdrawn)
+      for (const a of this.asks.values()) if (a.from === from && a.status === "pending") a.status = "ended";
       const id = crypto.randomUUID();
       // the ask is for what they're on right now: a different title later can't take it
       this.asks.set(id, { id, from, fromName: me.name, fromAvatar: me.avatar, to, at: Date.now(), status: "pending", metaId: str(them.watching.metaId, 100), title: str(them.watching.name, 200) ?? str(them.watching.title, 200) });
@@ -2664,7 +2673,12 @@ export class Crew {
         await this.touchPerson(who);
       }
       const w = b.watching && typeof b.watching === "object" ? b.watching : null;
-      if (w && this.members.get(id)?.watching?.metaId !== str(w.metaId, 100)) void this.sat(id, who.name, w).catch(() => {});
+      const was = this.members.get(id);
+      if (w && was?.watching?.metaId !== str(w.metaId, 100)) void this.sat(id, who.name, w).catch(() => {});
+      // back after being away (a crash, a restart, a lost connection): their old asks, either way, are over
+      if (!was) this.endAsks(id);
+      // stopped, or onto another title: asks to join what they were on are over
+      else if (was.watching && (!w || was.watching.metaId !== str(w.metaId, 100))) this.endAsks(id, "to");
       this.members.set(id, {
         id,
         name: who.name,

@@ -204,8 +204,18 @@ final class Together {
         inbox = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(4))
-                guard let self, Playback.shared.isOpen, self.following == nil, let me = Account.shared.personId, Account.shared.crew else { continue }
-                let asks = await self.call("GET", "/v1/inbox/\(me)").v["asks"] as? [[String: Any]] ?? []
+                guard let self else { return }
+                // (the film closed, or you joined someone: any card still up is over)
+                guard Playback.shared.isOpen, self.following == nil, let me = Account.shared.personId, Account.shared.crew else { self.clearOffers(); continue }
+                let r = await self.call("GET", "/v1/inbox/\(me)")
+                guard r.ok else { continue }
+                let asks = r.v["asks"] as? [[String: Any]] ?? []
+                // an ask that's no longer waiting (withdrawn, ran out, they left, they came back): its card goes
+                let live = Set(asks.compactMap { $0["id"] as? String })
+                for (id, card) in self.offered where !live.contains(id) {
+                    card.dismiss(animated: true)
+                    self.offered[id] = nil
+                }
                 for a in asks {
                     guard let id = a["id"] as? String, self.asksSeen.insert(id).inserted else { continue }
                     self.offer(id, a["fromName"] as? String ?? "someone")
@@ -214,14 +224,22 @@ final class Together {
         }
     }
 
+    /// the "wants to watch with you" cards on screen, by ask
+    private var offered: [String: UIAlertController] = [:]
+    private func clearOffers() {
+        for card in offered.values { card.dismiss(animated: true) }
+        offered = [:]
+    }
+
     private func offer(_ ask: String, _ name: String) {
         guard let top = Playback.top() else { return }
         let a = UIAlertController(title: "\(name) wants to watch with you", message: "They'll see the same thing at the same moment, and follow your pause and skips.", preferredStyle: .alert)
         a.addAction(UIAlertAction(title: "Not now", style: .cancel) { _ in
-            Task { @MainActor in _ = await self.call("POST", "/v1/ask/\(ask)", ["accept": false]) }
+            Task { @MainActor in self.offered[ask] = nil; _ = await self.call("POST", "/v1/ask/\(ask)", ["accept": false]) }
         })
         a.addAction(UIAlertAction(title: "Let them in", style: .default) { _ in
             Task { @MainActor in
+                self.offered[ask] = nil
                 let r = await self.call("POST", "/v1/ask/\(ask)", ["accept": true, "metaId": Playback.shared.meta?.id ?? ""])
                 guard r.ok else {
                     Playback.shared.control("note", value: r.v["error"] as? String ?? "that ask ran out")
@@ -231,6 +249,7 @@ final class Together {
                 Playback.shared.control("note", value: "\(name) is on your couch")
             }
         })
+        offered[ask] = a
         top.present(a, animated: true)
     }
 
