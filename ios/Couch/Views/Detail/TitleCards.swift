@@ -223,9 +223,16 @@ private struct CardView: View {
             // the poster: sharp at its own size, softening as it grows
             Group {
                 // (out of a wide card, its wide art: a poster cut to a wide shape looked wrong)
-                if card.wideArt ?? (start.width > start.height) { CleanArt(meta: card.meta, px: 900) } else { Art(url: card.meta.posterURL, px: 400) }
+                if card.wideArt ?? (start.width > start.height) { CleanArt(meta: card.meta, px: 900) } else {
+                    // (the poster whole, at the card's width and from its top, never cropped: the same picture as the
+                    // poster it lands on, so the hand-over at the end has nothing to jump)
+                    Color.clear.aspectRatio(2 / 3, contentMode: .fit)
+                        .overlay { Art(url: card.meta.posterURL, px: 400) }
+                        .clipped()
+                        .frame(maxHeight: .infinity, alignment: .top)
+                }
             }
-                .frame(width: full.width, height: windowH)
+                .frame(width: full.width, height: windowH, alignment: .top)
                 .blur(radius: 30 * soft)
                 .overlay(Color.black.opacity(0.4 * Double(soft)))
                 .opacity(Double(posterUp))
