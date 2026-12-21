@@ -37,15 +37,10 @@ struct MemberView: View {
             HStack(alignment: .bottom, spacing: 14) {
                 AsyncImage(url: (page?.avatar ?? person.avatar).flatMap(URL.init(string:))) { $0.resizable() } placeholder: { Circle().fill(Color(white: 0.2)) }
                     .frame(width: 76, height: 76).clipShape(Circle())
-                    .overlay(Circle().stroke(page?.crowned == true ? GameTint.gold : Theme.bg, lineWidth: 3))
-                    // the endless champion wears the crown
-                    .overlay(alignment: .top) {
-                        if page?.crowned == true {
-                            Image(systemName: "crown.fill").font(.system(size: 22)).foregroundStyle(GameTint.gold)
-                                .shadow(color: .black.opacity(0.6), radius: 3)
-                                .rotationEffect(.degrees(-14)).offset(x: -16, y: -17)
-                                .transition(.scale.combined(with: .opacity))
-                        }
+                    .overlay(Circle().stroke(Theme.bg, lineWidth: 3))
+                    // the endless champion: a small purple crown, like the Pro star
+                    .overlay(alignment: .bottomTrailing) {
+                        if page?.crowned == true { ChampBadge(size: 20).offset(x: 2, y: 2).transition(.scale.combined(with: .opacity)) }
                     }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {

@@ -291,6 +291,20 @@ struct ProBadge: View {
     }
 }
 
+/// The endless champion: a small purple crown with a soft glow (it sits on a picture like the Pro star).
+struct ChampBadge: View {
+    var size: CGFloat = 16
+    var body: some View {
+        Image(systemName: "crown.fill")
+            .font(.system(size: size * 0.85, weight: .bold))
+            .foregroundStyle(LinearGradient(colors: [Color(red: 0.85, green: 0.78, blue: 1), GameTint.violet], startPoint: .top, endPoint: .bottom))
+            .shadow(color: GameTint.violet.opacity(0.9), radius: size * 0.35)
+            .shadow(color: GameTint.violet.opacity(0.5), radius: size * 0.8)
+            .frame(width: size * 1.2, height: size * 1.2)
+            .accessibilityLabel("Endless champion")
+    }
+}
+
 /// A title's first mood word ("Tense", "Feel-good"), from the couch server; asked once per title.
 @MainActor
 enum Moods {

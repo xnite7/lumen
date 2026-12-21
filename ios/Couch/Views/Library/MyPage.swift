@@ -42,24 +42,9 @@ struct MyPage: View {
             }
             .frame(width: 76, height: 76).clipShape(Circle())
             .overlay { if picBusy { Circle().fill(.black.opacity(0.45)); ProgressView().tint(.white) } }
-            // the endless champion: a turning gold ring and a small laurel on it
-            .padding(champ ? 4 : 0)
-            .overlay {
-                if champ {
-                    Circle().strokeBorder(GameTint.gold, lineWidth: 2.5)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if champ {
-                    Image(systemName: "crown.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Color(red: 0.23, green: 0.16, blue: 0.02))
-                        .frame(width: 24, height: 24).background(GameTint.gold, in: Circle())
-                        .overlay(Circle().stroke(Theme.bg, lineWidth: 2.5))
-                        .offset(x: 3, y: -3)
-                        .accessibilityLabel("Endless champion")
-                }
-            }
+            // the endless champion: a small purple crown on the picture, like the Pro star
             .overlay(alignment: .bottomTrailing) {
-                if !champ {
+                if champ { ChampBadge(size: 20).offset(x: 2, y: 2) } else {
                     Image(systemName: "camera.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 26, height: 26).background(Color(white: 0.22), in: Circle())
                         .overlay(Circle().stroke(Theme.bg, lineWidth: 2.5))
@@ -312,18 +297,18 @@ struct MyPage: View {
         .fullScreenCover(isPresented: $wrapped) { WrappedView() }
     }
 
-    /// one number on your page: the number and what it counts, its icon a faded watermark cut off at the card's left
+    /// one number on your page: the number and what it counts, its icon a faded watermark cut off at the card's right
     private func tile(_ n: String, _ label: String, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(n).font(.system(size: 15, weight: .bold)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
             Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.dim).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .padding(.leading, 22).padding(.trailing, 6).padding(.vertical, 7)
+        .padding(.leading, 8).padding(.trailing, 20).padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .leading) {
+        .background(alignment: .trailing) {
             Image(systemName: symbol).font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.02)], startPoint: .leading, endPoint: .trailing))
-                .offset(x: -9)
+                .foregroundStyle(LinearGradient(colors: [.white.opacity(0.02), .white.opacity(0.22)], startPoint: .leading, endPoint: .trailing))
+                .offset(x: 9)
         }
         .background(Theme.card)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
