@@ -44,69 +44,137 @@ struct SettingsView: View {
         }
     }
 
-    var body: some View {
-        List {
-            Section {
-                NavigationLink {
-                    SourcesView()
-                } label: {
-                    LabeledContent {
-                        Text(sources.list.isEmpty ? "None" : "\(sources.active.count)")
-                    } label: {
-                        Label("Sources", systemImage: "server.rack")
-                    }
-                }
-            } footer: {
-                Text("couch plays from servers you add. It doesn't come with any.")
-            }
+    @AppStorage("pref.speed") private var speed = 1.0
+    @AppStorage("pref.autoIntro") private var autoIntro = false
+    @AppStorage("pref.autoRecap") private var autoRecap = false
+    @AppStorage("pref.subSize") private var subSize = "medium"
+    @AppStorage("pref.subStyle") private var subStyle = "outline"
+    @AppStorage("pref.clipsWifi") private var clipsWifi = false
+    @State private var clipBytes = ""
 
+    /// one settings page: a grouped list with the app's switches
+    private func page<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        List { content() }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toggleStyle(SwitchToggleStyle(tint: GameTint.green))
+    }
+
+    /// you, at the top: picture, name, couch name, Pro
+    private var profileCard: some View {
+        HStack(spacing: 14) {
+            AsyncImage(url: (crew.ownPicture ?? account.discord?.avatar).flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
+                Circle().fill(Color(white: 0.2)).overlay(Image(systemName: "person.fill").foregroundStyle(Theme.dim))
+            }
+            .frame(width: 56, height: 56).clipShape(Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(account.isPerson ? (account.discord?.name ?? account.couch?.name ?? "You") : "Sign in").font(.title3.weight(.semibold)).lineLimit(1)
+                Text(account.isPerson ? (Friends.shared.handle.map { "@\($0)" } ?? "Accounts and your page") : "Apple, Google or Discord")
+                    .font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if account.pro { ProBadge(size: 20) }
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private var playbackPage: some View {
             Section {
-                Toggle("Play the next episode by itself", isOn: $autoplayNext)
-                Toggle("Picture in Picture when you leave", isOn: $autoPip)
-                Picker("Skip buttons jump", selection: $skip) {
+                Toggle("Play the next episode automatically", isOn: $autoplayNext)
+                Toggle("Keep playing in a corner when you leave", isOn: $autoPip)
+                Picker("Speed", selection: $speed) {
+                    Text("0.75×").tag(0.75)
+                    Text("Normal").tag(1.0)
+                    Text("1.25×").tag(1.25)
+                    Text("1.5×").tag(1.5)
+                    Text("2×").tag(2.0)
+                }
+                Picker("Back and forward jump", selection: $skip) {
                     Text("10 seconds").tag(10)
                     Text("15 seconds").tag(15)
                     Text("30 seconds").tag(30)
                 }
-                Picker("Best quality to pick", selection: $maxQuality) {
-                    Text("The best there is").tag("any")
-                    Text("Up to 1080p").tag("1080")
-                    Text("Up to 720p").tag("720")
+            } header: {
+                Text("While watching")
+            }
+            Section {
+                Toggle("Skip intros", isOn: $autoIntro)
+                Toggle("Skip recaps", isOn: $autoRecap)
+            } header: {
+                Text("Skip automatically")
+            } footer: {
+                Text("When a show has them marked. Off: a Skip button shows instead.")
+            }
+            Section {
+                Picker("Highest quality", selection: $maxQuality) {
+                    Text("Best available").tag("any")
+                    Text("1080p").tag("1080")
+                    Text("720p").tag("720")
                 }
             } header: {
-                Text("Playback")
+                Text("Quality")
             } footer: {
-                Text("A lower quality starts faster and uses less data. If nothing fits, couch plays what there is. Picture in Picture when you leave: swipe out of a film and it keeps playing in a corner (the picture tops out at 1080p; HDR films float from the player's button instead).")
+                Text("Lower starts faster and uses less data.")
             }
-
-            Section("Languages") {
-                Picker("Audio", selection: $audio) {
+    }
+    @ViewBuilder private var subsPage: some View {
+            Section("Audio") {
+                Picker("Language", selection: $audio) {
                     ForEach(Prefs.languages, id: \.0) { Text($0.1).tag($0.0) }
                 }
-                Toggle("Subtitles on", isOn: $subsOn)
-                Picker("Subtitles", selection: $subs) {
+            }
+            Section {
+                Toggle("Show subtitles", isOn: $subsOn)
+                Picker("Language", selection: $subs) {
                     ForEach(Prefs.languages, id: \.0) { Text($0.1).tag($0.0) }
                 }
                 .disabled(!subsOn)
+                Picker("Size", selection: $subSize) {
+                    Text("Small").tag("small")
+                    Text("Medium").tag("medium")
+                    Text("Large").tag("large")
+                }
+                .disabled(!subsOn)
+                Picker("Style", selection: $subStyle) {
+                    Text("Outline").tag("outline")
+                    Text("Shadow").tag("shadow")
+                    Text("Dark box").tag("box")
+                }
+                .disabled(!subsOn)
+            } header: {
+                Text("Subtitles")
+            } footer: {
+                Text("Applies from the next thing you play.")
             }
-
+    }
+    @ViewBuilder private var browsePage: some View {
             Section {
                 Toggle("Scene previews", isOn: $previews)
                 Toggle("Subtitles on previews", isOn: $previewSubs)
-            } header: {
-                Text("Browsing")
+                Toggle("Download scenes on Wi‑Fi only", isOn: $clipsWifi)
             } footer: {
-                Text("A famous scene plays behind a title's artwork (couch Pro). Off: artwork only.")
+                Text("Title pages and Clips open on a scene instead of a still (couch Pro). On mobile data with Wi‑Fi only on, scenes stream instead of being saved ahead.")
             }
-
-            Section("couch Pro") {
-                if account.pro {
-                    Label(account.storePro ? "Pro is on" : "Pro is on (coucher)", systemImage: "checkmark.seal.fill")
-                } else {
-                    Button { router.paywall = true } label: { Label("Get couch Pro", systemImage: "sparkles") }
+    }
+    @ViewBuilder private var storagePage: some View {
+            Section {
+                LabeledContent("Scenes saved", value: clipBytes)
+                Button("Delete saved scenes", role: .destructive) {
+                    ClipFiles.shared.clearAll()
+                    clipBytes = ClipFiles.shared.sizeText()
                 }
+                Button(cleared ? "Cleared" : "Clear pictures and cache") {
+                    URLCache.shared.removeAllCachedResponses()
+                    Net.session.configuration.urlCache?.removeAllCachedResponses()
+                    Pictures.clear()
+                    cleared = true
+                }
+                .disabled(cleared)
+            } footer: {
+                Text("Scenes are saved ahead so they play at once. couch keeps the newest 80.")
             }
-
+    }
+    @ViewBuilder private var accountsPage: some View {
             if account.couch != nil || account.discord != nil || simkl.connected {
                 TipView(SwipeToUnlinkTip()).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             }
@@ -242,6 +310,13 @@ struct SettingsView: View {
                 Text("All optional. Swipe a linked account to the right to unlink it.")
             }
 
+            if account.couch != nil {
+                Section {
+                    Button("Delete my couch account", role: .destructive) { deleting = true }
+                }
+            }
+    }
+    @ViewBuilder private var privacyPage: some View {
             // what others see of you
             if account.isPerson {
                 Section("Your page") {
@@ -301,6 +376,13 @@ struct SettingsView: View {
                 }
             }
 
+            if !account.isPerson {
+                Section {
+                    Text("Sign in with Apple or Google to have a page and friends.").foregroundStyle(Theme.dim)
+                }
+            }
+    }
+    @ViewBuilder private var notesPage: some View {
             if account.isPerson {
                 Section {
                     if notes.allowed == false {
@@ -326,7 +408,9 @@ struct SettingsView: View {
                 }
             }
 
-            Section("App icon") {
+    }
+    @ViewBuilder private var iconPage: some View {
+            Section {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
                         ForEach(AppIcons.all, id: \.name) { i in
@@ -354,6 +438,8 @@ struct SettingsView: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 0))
             }
 
+    }
+    @ViewBuilder private var aboutPage: some View {
             Section {
                 Button {
                     router.settings = false
@@ -361,16 +447,6 @@ struct SettingsView: View {
                 } label: { Label("Show the tour again", systemImage: "sparkles") }
                 Link(destination: URL(string: "\(crewURL)/privacy")!) { Label("Privacy Policy", systemImage: "hand.raised") }
                 Link(destination: URL(string: "\(crewURL)/terms")!) { Label("Terms", systemImage: "doc.text") }
-                if account.couch != nil {
-                    Button("Delete my couch account", role: .destructive) { deleting = true }
-                }
-                Button(cleared ? "Cleared" : "Clear cached pictures and data") {
-                    URLCache.shared.removeAllCachedResponses()
-                    Net.session.configuration.urlCache?.removeAllCachedResponses()
-                    Pictures.clear()
-                    cleared = true
-                }
-                .disabled(cleared)
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                 // widgets and the Lock Screen card read what the app saves in a shared folder
                 LabeledContent("Widgets", value: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Shared.group) != nil ? "connected" : "not connected")
@@ -383,8 +459,53 @@ struct SettingsView: View {
                 Text("Debug")
             } footer: {
                 Text("Draws every tap, hold and swipe on screen, so they show up in screen recordings.")
+            }    }
+
+    var body: some View {
+        List {
+            // you
+            Section {
+                NavigationLink { page("Account") { accountsPage } } label: { profileCard }
+            }
+            Section("Watching") {
+                NavigationLink { page("Playback") { playbackPage } } label: {
+                    SettingRow(title: "Playback", symbol: "play.fill", tint: GameTint.flame, value: speed == 1 ? nil : String(format: "%g×", speed))
+                }
+                NavigationLink { page("Subtitles & Audio") { subsPage } } label: {
+                    SettingRow(title: "Subtitles & Audio", symbol: "captions.bubble.fill", tint: GameTint.violet, value: subsOn ? nil : "Subtitles off")
+                }
+                NavigationLink { SourcesView() } label: {
+                    SettingRow(title: "Sources", symbol: "server.rack", tint: GameTint.green, value: sources.list.isEmpty ? "None" : "\(sources.active.count)")
+                }
+            }
+            Section("You and friends") {
+                NavigationLink { page("Privacy") { privacyPage } } label: {
+                    SettingRow(title: "Privacy", symbol: "hand.raised.fill", tint: Color(white: 0.45), value: !Crew.shared.share ? "Hidden" : Crew.shared.gatekeeper ? "Just that I'm on" : nil)
+                }
+                NavigationLink { page("Notifications") { notesPage } } label: {
+                    SettingRow(title: "Notifications", symbol: "bell.badge.fill", tint: Color(red: 0.95, green: 0.32, blue: 0.3), value: nil)
+                }
+                NavigationLink { page("Browsing") { browsePage } } label: {
+                    SettingRow(title: "Browsing", symbol: "sparkles.tv.fill", tint: GameTint.gold, value: previews ? nil : "Previews off")
+                }
+            }
+            Section("App") {
+                NavigationLink { page("App Icon") { iconPage } } label: {
+                    SettingRow(title: "App Icon", symbol: "app.badge.fill", tint: Color(red: 0.25, green: 0.55, blue: 1), value: AppIcons.all.first { $0.asset == icon }?.name)
+                }
+                NavigationLink { page("Storage") { storagePage } } label: {
+                    SettingRow(title: "Storage", symbol: "internaldrive.fill", tint: Color(white: 0.45), value: clipBytes)
+                }
+                Button { router.paywall = true } label: {
+                    SettingRow(title: "couch Pro", symbol: "checkmark.seal.fill", tint: GameTint.gold, value: account.pro ? "On" : "Get it")
+                }
+                .buttonStyle(.plain)
+                NavigationLink { page("About") { aboutPage } } label: {
+                    SettingRow(title: "About", symbol: "info.circle.fill", tint: Color(white: 0.45), value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+                }
             }
         }
+        .onAppear { clipBytes = ClipFiles.shared.sizeText() }
         .navigationTitle("Settings")
         // (the app's tint is white: a white switch on white hides its knob)
         .toggleStyle(SwitchToggleStyle(tint: GameTint.green))
@@ -652,5 +773,26 @@ struct TestFlightRequests: View {
             return Req(email: e, at: at, invited: inv)
         }
         loading = false
+    }
+}
+
+/// A row on the Settings front page: a coloured tile, the name, and what it's set to.
+struct SettingRow: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    var value: String?
+    var body: some View {
+        HStack(spacing: 13) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(title).foregroundStyle(.white)
+            Spacer(minLength: 8)
+            if let value { Text(value).foregroundStyle(Theme.dim).lineLimit(1) }
+        }
+        .contentShape(Rectangle())
     }
 }

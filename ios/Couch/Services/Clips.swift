@@ -2,6 +2,7 @@
 // server picks a ClipCafe scene and caches it. Free users see the artwork.
 
 import Foundation
+import Network
 
 actor Clips {
     static let shared = Clips()
@@ -61,6 +62,18 @@ actor Clips {
 
 /// Scenes kept on the phone: fetched ahead (the next few in Clips, the first ones before the tab opens),
 /// so a swipe or a title page plays at once from the file instead of waiting on the network.
+/// whether the phone is on mobile data (or a hotspot) right now
+enum NetPath {
+    nonisolated(unsafe) private static var exp = false
+    nonisolated(unsafe) private static let monitor: NWPathMonitor = {
+        let m = NWPathMonitor()
+        m.pathUpdateHandler = { p in exp = p.isExpensive }
+        m.start(queue: DispatchQueue(label: "couch.netpath"))
+        return m
+    }()
+    static var expensive: Bool { _ = monitor; return exp }
+}
+
 actor ClipFiles {
     static let shared = ClipFiles()
     nonisolated let dir: URL = {
@@ -102,6 +115,7 @@ actor ClipFiles {
     func best(_ m: MetaPreview, wait: Double = 2.5) async -> URL? {
         if let f = ready(m.id) { return f }
         guard let remote = await Clips.shared.url(for: m) else { return nil }
+        if Prefs.clipsWifi, NetPath.expensive { return remote }
         let id = m.id
         let fetch = Task { await self.fetch(id, remote) }
         let first = await withTaskGroup(of: URL??.self) { g -> URL?? in
@@ -115,8 +129,21 @@ actor ClipFiles {
         return remote
     }
 
+    /// every saved scene gone (Settings → Storage)
+    nonisolated func clearAll() {
+        for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: f) }
+    }
+    /// how much the saved scenes take ("120 MB")
+    nonisolated func sizeText() -> String {
+        let all = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        let n = all.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        return ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file)
+    }
+
     /// Look the title's scene up and keep it (nothing if it has none).
     func prefetch(_ m: MetaPreview) async {
+        // (Wi-Fi only, if asked: nothing saved ahead on mobile data)
+        if Prefs.clipsWifi, NetPath.expensive { return }
         guard ready(m.id) == nil, let u = await Clips.shared.url(for: m) else { return }
         _ = await fetch(m.id, u)
     }

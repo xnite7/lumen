@@ -304,6 +304,13 @@ final class CouchMPVPlayer: UIViewController {
 
     private func showSkipSeg() {
         let on = skips.first { $0.kind != "outro" && pos >= $0.start && pos < $0.end - 1 }
+        // set to skip these by itself: straight over, with a word to say so
+        if let on, config[on.kind == "recap" ? "autoRecap" : "autoIntro"] as? Bool == true {
+            command(["seek", String(format: "%.2f", on.end), "absolute"])
+            skips.removeAll { abs($0.end - on.end) < 0.5 }
+            note(on.kind == "recap" ? "Skipped the recap" : "Skipped the intro")
+            return
+        }
         let want = on != nil
         if want, let on {
             skipSegEnd = on.end
@@ -457,9 +464,23 @@ final class CouchMPVPlayer: UIViewController {
         set("target-colorspace-hint", "yes")
         set("sub-auto", "fuzzy")
         set("subs-fallback", "yes")
-        set("sub-font-size", "44")
-        set("sub-border-size", "2.4")
-        set("sub-shadow-offset", "1")
+        // subtitles as set in Settings (size, and outline / shadow / a dark box)
+        set("sub-font-size", ["small": "36", "large": "54"][config["subSize"] as? String ?? ""] ?? "44")
+        switch config["subStyle"] as? String {
+        case "shadow":
+            set("sub-border-size", "0")
+            set("sub-shadow-offset", "2.5")
+            set("sub-shadow-color", "#C0000000")
+        case "box":
+            set("sub-border-style", "opaque-box")
+            set("sub-border-size", "6")
+            set("sub-back-color", "#A0000000")
+            set("sub-shadow-offset", "0")
+        default:
+            set("sub-border-size", "2.4")
+            set("sub-shadow-offset", "1")
+        }
+        if let sp = config["speed"] as? Double, sp > 0, sp != 1 { set("speed", String(format: "%.2f", sp)) }
         set("sub-margin-y", "40")
         set("user-agent", "couch/1.0")
         set("audio-channels", "7.1,5.1,stereo") // keep surround for Spatial Audio; stereo outputs get a downmix

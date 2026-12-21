@@ -141,6 +141,11 @@ final class Playback {
         if !Prefs.subsOn { c["subsOff"] = true }
         c["skip"] = Prefs.skip
         c["autoPip"] = Prefs.autoPip
+        c["speed"] = Prefs.speed
+        c["autoIntro"] = Prefs.autoIntro
+        c["autoRecap"] = Prefs.autoRecap
+        c["subSize"] = Prefs.subSize
+        c["subStyle"] = Prefs.subStyle
         // nothing follows (a film, or the last episode out): "watch next" at the credits
         if ep.map({ m.after($0.id) == nil }) ?? true, !nextUp.isEmpty {
             c["watchNext"] = nextUp.map { ["id": $0.id, "type": $0.type.rawValue, "title": $0.name, "poster": $0.posterURL?.absoluteString ?? ""] }

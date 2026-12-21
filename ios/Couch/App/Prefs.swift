@@ -18,6 +18,16 @@ enum Prefs {
     static var maxQuality: String { d.string(forKey: "pref.maxQuality") ?? "any" }
     /// the player is ready to float (Picture in Picture) from the first frame, so leaving the app floats it
     static var autoPip: Bool { d.object(forKey: "pref.autoPip") as? Bool ?? true }
+    /// the speed things start at
+    static var speed: Double { let v = d.double(forKey: "pref.speed"); return v > 0 ? v : 1 }
+    /// jump over marked intros / recaps without a button
+    static var autoIntro: Bool { d.bool(forKey: "pref.autoIntro") }
+    static var autoRecap: Bool { d.bool(forKey: "pref.autoRecap") }
+    /// subtitles: "small" / "medium" / "large", and "outline" / "shadow" / "box"
+    static var subSize: String { d.string(forKey: "pref.subSize") ?? "medium" }
+    static var subStyle: String { d.string(forKey: "pref.subStyle") ?? "outline" }
+    /// scenes are saved ahead only on Wi-Fi (on mobile data they stream)
+    static var clipsWifi: Bool { d.bool(forKey: "pref.clipsWifi") }
 
     static let languages: [(String, String)] = [
         ("", "Phone's language"), ("eng", "English"), ("ara", "Arabic"), ("fre", "French"), ("spa", "Spanish"), ("ger", "German"),
