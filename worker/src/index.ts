@@ -1997,21 +1997,27 @@ export class Crew {
         }
         await this.storage.put("parties", all);
       }
-      const mine = all.filter((x) => x.host === who.id || x.invited === "all" || x.invited.includes(who.id));
+      // (an open party is only for the host's friends; and of who's coming, only people you've added are named)
+      const fr = new Set(await this.accounts.friendIds(who.id));
+      const mine = all
+        .filter((x) => x.host === who.id || (x.invited === "all" ? fr.has(x.host) : x.invited.includes(who.id)))
+        .map((x) => ({ ...x, rsvp: Object.fromEntries(Object.entries(x.rsvp).filter(([id]) => id === who.id || id === x.host || fr.has(id))) }));
       return json({ parties: mine.sort((a, b) => a.at - b.at) });
     }
     // the get-togethers you were at, newest first
     if (p === "/v1/parties/past" && req.method === "GET") {
       const all = (await this.storage.get<Past[]>("parties:past")) ?? [];
-      return json({ past: all.filter((x) => x.people.some((y) => y.id === who.id)).slice(0, 20) });
+      const fr = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+      return json({ past: all.filter((x) => x.people.some((y) => y.id === who.id)).slice(0, 20).map((x) => ({ ...x, people: x.people.filter((y) => fr.has(y.id)) })) });
     }
     // the people you've watched with: what you watched together, and what each of you has seen and loved
     // (the app mixes the two tastes into "for you and X")
     if (p === "/v1/together" && req.method === "GET") {
       const all = ((await this.storage.get<Past[]>("parties:past")) ?? []).filter((x) => x.people.some((y) => y.id === who.id));
+      const fr = new Set(await this.accounts.friendIds(who.id));
       const by = new Map<string, { id: string; name: string; avatar?: string; titles: Past["title"][]; n: number }>();
       for (const x of all) for (const y of x.people) {
-        if (y.id === who.id) continue;
+        if (y.id === who.id || !fr.has(y.id)) continue;
         const e = by.get(y.id) ?? { id: y.id, name: y.name, avatar: y.avatar, titles: [], n: 0 };
         e.n++;
         if (x.title.id && !e.titles.some((t) => t.id === x.title.id)) e.titles.push(x.title);
@@ -2049,7 +2055,7 @@ export class Crew {
       await this.storage.put("parties", list);
       // within eight hours (as long as a countdown may run): it starts ticking on their Lock Screen and in the Island
       if (at > Date.now() && at - Date.now() < 8 * 3600_000) {
-        const to = invited === "all" ? ((await this.storage.get<string[]>("pushers")) ?? []) : invited;
+        const to = invited === "all" ? await this.accounts.friendIds(who.id) : invited; // (open to all = open to the host's friends)
         for (const x of [who.id, ...to.filter((y: string) => y !== who.id)].slice(0, 300)) {
           const l = await this.liveOf(x);
           if (!l.party) continue;
@@ -2069,7 +2075,7 @@ export class Crew {
       }
       // the people asked along hear about it (everyone in the crew with a phone, when it's open to all)
       {
-        const to = invited === "all" ? ((await this.storage.get<string[]>("pushers")) ?? []) : invited;
+        const to = invited === "all" ? await this.accounts.friendIds(who.id) : invited; // (open to all = open to the host's friends)
         for (const x of to.slice(0, 300)) if (x !== who.id) void this.notify(x, "parties", `${who.name} is hosting a watch party`, `${t.name ?? "a film"}: are you in?`, "couch://tab/home", { cat: "PARTY", party: party.id, img: t.poster ?? (/^tt\d+/.test(t.id) ? `https://images.metahub.space/poster/medium/${t.id.match(/^tt\d+/)![0]}/img` : undefined) }).catch(() => {});
       }
       return json({ party });
@@ -2166,7 +2172,9 @@ export class Crew {
       return json({ ok: true, style });
     }
     if (p === "/v1/people" && req.method === "GET") {
-      const people = Object.values((await this.storage.get<Record<string, Person>>("people")) ?? {}).sort((a, b) => b.at - a.at);
+      // (only you and the people you've added: nobody is listed to anyone who hasn't added them)
+      const fr = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+      const people = Object.values((await this.storage.get<Record<string, Person>>("people")) ?? {}).filter((x) => fr.has(x.id)).sort((a, b) => b.at - a.at);
       return json({ people });
     }
     // display-name styles for a few people at once (names drawn in their font)
@@ -2179,6 +2187,8 @@ export class Crew {
     const pm = p.match(/^\/v1\/profile\/([0-9]{5,25})$/);
     if (pm && req.method === "GET") {
       const id = pm[1];
+      // (someone's page is for them and the people they've added)
+      if (id !== who.id && !(await this.accounts.friendIds(who.id)).includes(id)) return json({ error: "not found" }, 404);
       const [prof, style, favs, people, feed] = await Promise.all([
         this.storage.get<Profile>(`profile:${id}`),
         this.storage.get<Style>(`style:${id}`),
