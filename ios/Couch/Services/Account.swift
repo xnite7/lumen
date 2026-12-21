@@ -49,7 +49,7 @@ final class Account: NSObject {
 
     /// "none" (hasn't asked), "pending", "ok", "denied", "revoked": the owner's say
     private(set) var access: String = UserDefaults.standard.string(forKey: "access.v1") ?? "none" {
-        didSet { if oldValue != access { UserDefaults.standard.set(access, forKey: "access.v1"); if access == "ok" { Task { await CouchApp.addOurSource() } } } }
+        didSet { if oldValue != access { UserDefaults.standard.set(access, forKey: "access.v1") } }
     }
     /// Pro, as the server says (given on the dashboard, or bought here)
     private(set) var serverPro: Bool = UserDefaults.standard.bool(forKey: "pro.v1") {

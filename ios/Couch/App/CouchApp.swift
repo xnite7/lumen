@@ -24,7 +24,12 @@ struct CouchApp: App {
 
     /// let in: couch's source is just there (through couch, with your own key; taking access
     /// away cuts it off). The old copies (the real link pasted in, the demo) come off.
+    @MainActor private static var adding = false
     @MainActor static func addOurSource() async {
+        // (one at a time: two at once would add it twice)
+        guard !adding else { return }
+        adding = true
+        defer { adding = false }
         let mine = { (s: Source) in s.base.contains("midnite.club/s/") || (s.base.contains("midnite.club") && s.base.hasSuffix("/demo")) }
         // (the links people were handed before, kept by their key)
         let old = Set(UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("crew.source.added.") }.map { String($0.dropFirst("crew.source.added.".count)) })
