@@ -34,6 +34,7 @@ struct EpisodesSection: View {
             // the whole season, watched (or not) in one go
             let seen = lib.seasonWatched(meta, season)
             Spacer(minLength: 8)
+            seasonDownload
             Button {
                 withAnimation(.snappy) { lib.setSeasonWatched(meta, season, !seen) }
                 HUD.show(seen ? "eye.slash" : "checkmark.circle.fill", seen ? "Season marked unwatched" : "Season marked watched")
@@ -63,6 +64,27 @@ struct EpisodesSection: View {
             }
         }
         .animation(.snappy, value: season)
+    }
+
+    /// the rest of the season, onto the phone (gone once there's nothing left to get)
+    @ViewBuilder private var seasonDownload: some View {
+        let dl = Downloads.shared
+        let left = dl.missing(meta, season: season).count
+        let busy = dl.seasons.contains("\(meta.id):\(season)")
+        if left > 0 || busy {
+            Button { Task { await dl.start(meta, season: season) } } label: {
+                Group {
+                    if busy { ProgressView().controlSize(.small).tint(.white) } else { Image(systemName: "arrow.down.to.line").font(.footnote.weight(.semibold)) }
+                }
+                .frame(width: 32, height: 32)
+                .glass(Circle())
+            }
+            .buttonStyle(PressScale())
+            .foregroundStyle(.white)
+            .disabled(busy)
+            .padding(.trailing, 8)
+            .accessibilityLabel("Download \(left) episodes of this season")
+        }
     }
 
     private func ring(_ e: Episode) -> some View {

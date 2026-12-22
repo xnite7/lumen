@@ -210,6 +210,7 @@ struct DownloadsView: View {
 
     private func progressWords(_ i: Downloads.Item) -> String {
         let got = ByteCountFormatter.string(fromByteCount: i.got, countStyle: .file)
+        if i.got == 0 { return dl.waitingForWifi ? "Waiting for Wi‑Fi" : "Waiting its turn" }
         guard i.total > 0 else { return got }
         return "\(got) of \(ByteCountFormatter.string(fromByteCount: i.total, countStyle: .file))"
     }

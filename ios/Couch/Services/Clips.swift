@@ -65,13 +65,15 @@ actor Clips {
 /// whether the phone is on mobile data (or a hotspot) right now
 enum NetPath {
     nonisolated(unsafe) private static var exp = false
+    nonisolated(unsafe) private static var off = false
     nonisolated(unsafe) private static let monitor: NWPathMonitor = {
         let m = NWPathMonitor()
-        m.pathUpdateHandler = { p in exp = p.isExpensive }
+        m.pathUpdateHandler = { p in exp = p.isExpensive; off = p.status == .unsatisfied }
         m.start(queue: DispatchQueue(label: "couch.netpath"))
         return m
     }()
     static var expensive: Bool { _ = monitor; return exp }
+    static var offline: Bool { _ = monitor; return off }
 }
 
 actor ClipFiles {

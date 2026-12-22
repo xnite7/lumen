@@ -90,6 +90,8 @@ struct SettingsView: View {
     @AppStorage("pref.subStyle") private var subStyle = "outline"
     @AppStorage("pref.clipsWifi") private var clipsWifi = false
     @State private var clipBytes = ""
+    @AppStorage("pref.downloadsWifi") private var downloadsWifi = true
+    @AppStorage("pref.smartDownloads") private var smartDownloads = false
 
     /// one settings page: a grouped list with the app's switches
     private func page<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
@@ -196,6 +198,15 @@ struct SettingsView: View {
             }
     }
     @ViewBuilder private var storagePage: some View {
+            Section {
+                NavigationLink { DownloadsView() } label: {
+                    LabeledContent("Downloads", value: ByteCountFormatter.string(fromByteCount: Downloads.shared.used, countStyle: .file))
+                }
+                Toggle("Download on Wi‑Fi only", isOn: $downloadsWifi)
+                Toggle("Smart downloads", isOn: $smartDownloads)
+            } footer: {
+                Text("Smart downloads deletes an episode once you've watched it and gets the next one.")
+            }
             Section {
                 LabeledContent("Scenes saved", value: clipBytes)
                 Button("Delete saved scenes", role: .destructive) {

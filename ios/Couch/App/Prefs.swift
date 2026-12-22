@@ -28,6 +28,10 @@ enum Prefs {
     static var subStyle: String { d.string(forKey: "pref.subStyle") ?? "outline" }
     /// scenes are saved ahead only on Wi-Fi (on mobile data they stream)
     static var clipsWifi: Bool { d.bool(forKey: "pref.clipsWifi") }
+    /// films and episodes download on Wi-Fi only (on unless you say otherwise: they're big)
+    static var downloadsWifi: Bool { d.object(forKey: "pref.downloadsWifi") as? Bool ?? true }
+    /// finished a downloaded episode: it goes, and the next one comes down
+    static var smartDownloads: Bool { d.bool(forKey: "pref.smartDownloads") }
 
     static let languages: [(String, String)] = [
         ("", "Phone's language"), ("eng", "English"), ("ara", "Arabic"), ("fre", "French"), ("spa", "Spanish"), ("ger", "German"),

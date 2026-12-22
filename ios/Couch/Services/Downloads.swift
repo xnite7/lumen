@@ -3,12 +3,14 @@
 // A tap picks the version itself: your language, Full HD (else HD), plain
 // colour over HDR, and the smallest file of those that isn't suspiciously
 // small. Holding lets you choose from the list. Downloads carry on in the
-// background (a background URLSession), and the player plays the file when
-// it's there.
+// background (a background URLSession, two at a time), a stopped one carries
+// on from where it was even after couch was closed, and the player plays the
+// file when it's there.
 
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 @MainActor @Observable
 final class Downloads: NSObject {
@@ -28,6 +30,8 @@ final class Downloads: NSObject {
         var file: String?
         var failed: String?
         var paused = false
+        /// how big it should be, as its source said (a file far smaller isn't the film)
+        var expected: Int64?
 
         var done: Bool { file != nil }
         var fraction: Double { total > 0 ? min(1, Double(got) / Double(total)) : 0 }
@@ -50,7 +54,6 @@ final class Downloads: NSObject {
     /// handed over by iOS when it woke couch for finished downloads
     @ObservationIgnored var wake: (() -> Void)?
     @ObservationIgnored nonisolated(unsafe) private var session: URLSession!
-    @ObservationIgnored private var resumeData: [String: Data] = [:]
 
     nonisolated static var folder: URL {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)
@@ -79,21 +82,36 @@ final class Downloads: NSObject {
         c.sessionSendsLaunchEvents = true
         c.isDiscretionary = false
         c.allowsCellularAccess = true
+        // (a season is a lot of files: two at a time, the rest wait their turn)
+        c.httpMaximumConnectionsPerHost = 2
         session = URLSession(configuration: c, delegate: self, delegateQueue: nil)
         // (what's still going from last time, kept on)
         session.getAllTasks { tasks in
             let live = Set(tasks.compactMap(\.taskDescription))
             Task { @MainActor in
+                // (couch was closed on them: they pick themselves up again)
                 for i in self.items where !i.done && !i.paused && i.failed == nil && !live.contains(i.id) {
-                    self.set(i.id) { $0.failed = "Stopped" }
+                    self.resume(i.id)
                 }
             }
         }
     }
 
+    /// (a season's worth of episodes is a big list: written in order, off the main thread)
+    private static let writer = DispatchQueue(label: "couch.downloads.save", qos: .utility)
     private func save() {
-        if let d = try? JSONEncoder().encode(items) { try? d.write(to: Self.listFile, options: .atomic) }
+        let now = items
+        Self.writer.async {
+            if let d = try? JSONEncoder().encode(now) { try? d.write(to: Self.listFile, options: .atomic) }
+        }
     }
+    nonisolated private static func safe(_ id: String) -> String { id.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression) }
+
+    /// What a stopped download needs to carry on: kept in a file, so closing couch doesn't lose it.
+    nonisolated private static func resumeFile(_ id: String) -> URL { folder.appendingPathComponent(safe(id) + ".resume") }
+    nonisolated private static func keep(_ d: Data, _ id: String) { try? d.write(to: resumeFile(id), options: .atomic) }
+    nonisolated private static func resumeData(_ id: String) -> Data? { try? Data(contentsOf: resumeFile(id)) }
+    nonisolated private static func dropResume(_ id: String) { try? FileManager.default.removeItem(at: resumeFile(id)) }
     private func set(_ id: String, _ f: (inout Item) -> Void) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         f(&items[i])
@@ -113,9 +131,9 @@ final class Downloads: NSObject {
 
     /// Your language, Full HD (else HD, else whatever there is but 4K), plain colour, the smallest file
     /// (that isn't suspiciously small for its length).
-    static func pick(_ all: [Stream], for id: String, episode: Bool) -> Stream? {
+    static func pick(_ all: [Stream], for id: String, episode: Bool, like: Stream? = nil) -> Stream? {
         let wanted = Sources.wantedAudio
-        var c = all.filter { $0.playable && !$0.wrongEpisode(for: id) }
+        var c = all.filter { $0.isFile && !$0.wrongEpisode(for: id) }
         let mine = c.filter { $0.suits(wanted) >= 2 }
         let ok = c.filter { $0.suits(wanted) > 0 }
         c = !mine.isEmpty ? mine : (!ok.isEmpty ? ok : c)
@@ -130,6 +148,8 @@ final class Downloads: NSObject {
             let sized = here.filter { ($0.bytes ?? 0) > 0 }
             let fair = sized.filter { $0.quality != "1080p" || ($0.bytes ?? 0) >= floor }
             let pool = !fair.isEmpty ? fair : (!sized.isEmpty ? sized : here)
+            // (the rest of a season comes from the same release: same picture and sound all the way through)
+            if let g = like?.behaviorHints?.bingeGroup, let m = pool.first(where: { $0.behaviorHints?.bingeGroup == g }) { return m }
             return pool.min { a, b in
                 // plain colour first (HDR on a phone file isn't worth the size), then the smaller one
                 ((a.hdr == nil ? 0 : 1), a.bytes ?? .max) < ((b.hdr == nil ? 0 : 1), b.bytes ?? .max)
@@ -141,45 +161,102 @@ final class Downloads: NSObject {
     // MARK: starting, stopping
 
     /// Download a film or an episode. With no version given, couch picks (see `pick`).
-    func start(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil) async {
+    /// `quiet`: one of many (a season), so it says nothing itself. Returns what it's getting.
+    @discardableResult
+    func start(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, like: Stream? = nil, quiet: Bool = false) async -> Stream? {
         let id = e?.id ?? m.id
+        // (a second tap while it's still looking)
+        guard !finding.contains(id) else { return nil }
         if let i = item(id), i.done || (!i.paused && i.failed == nil) {
-            HUD.show(i.done ? "checkmark.circle.fill" : "arrow.down.circle", i.done ? "Already downloaded" : "Already downloading")
-            return
+            if !quiet { HUD.show(i.done ? "checkmark.circle.fill" : "arrow.down.circle", i.done ? "Already downloaded" : "Already downloading") }
+            return i.stream
         }
         var s = picked
         if s == nil {
             finding.insert(id)
-            var all: [Stream] = []
-            for await (_, r) in Sources.shared.streams(m.type, id) {
-                if case .success(let l) = r { all += l }
-            }
+            let all = await Self.versions(m.type, id)
             finding.remove(id)
-            s = Self.pick(all, for: id, episode: e != nil)
+            s = Self.pick(all, for: id, episode: e != nil, like: like)
         }
-        guard let s, let url = s.url.flatMap(URL.init(string:)) else {
-            HUD.show("exclamationmark.triangle.fill", "Couldn't find a version to download")
-            return
+        guard let s, s.isFile, let url = s.url.flatMap(URL.init(string:)) else {
+            if !quiet { HUD.show("exclamationmark.triangle.fill", NetPath.offline ? "You're offline" : picked == nil ? "Couldn't find a version to download" : "That version can only be streamed") }
+            return nil
         }
-        // room for it?
-        if let need = s.bytes, let free = Self.free(), free < Int64(Double(need) * 1.1) {
+        // room for it, on top of what's still coming in?
+        if let need = s.bytes, let free = Self.free(), free - coming < Int64(Double(need) * 1.1) {
             HUD.show("externaldrive.badge.exclamationmark", "Not enough space: it needs \(ByteCountFormatter.string(fromByteCount: need, countStyle: .file))")
-            return
+            return nil
         }
-        let it = Item(id: id, meta: m, episode: e, stream: s, added: .now, total: s.bytes ?? 0)
+        let it = Item(id: id, meta: m, episode: e, stream: s, added: .now, total: s.bytes ?? 0, expected: s.bytes)
+        Self.dropResume(id)
         items.removeAll { $0.id == id }
         items.insert(it, at: 0)
         save()
         begin(id, url: url, headers: s.behaviorHints?.proxyHeaders?.request)
-        HUD.show("arrow.down.circle.fill", "Downloading \(e.map { "\(m.name) \($0.code)" } ?? m.name)")
+        if !quiet {
+            let what = e.map { "\(m.name) \($0.code)" } ?? m.name
+            HUD.show("arrow.down.circle.fill", waitingForWifi ? "\(what) downloads on Wi‑Fi" : "Downloading \(what)")
+        }
+        return s
+    }
+
+    /// Every version your sources have.
+    private static func versions(_ type: Kind, _ id: String) async -> [Stream] {
+        var all: [Stream] = []
+        for await (_, r) in Sources.shared.streams(type, id) {
+            if case .success(let l) = r { all += l }
+        }
+        return all
+    }
+
+    /// what's still to arrive, in bytes
+    private var coming: Int64 { items.filter { !$0.done && $0.failed == nil }.reduce(0) { $0 + max(0, $1.total - $1.got) } }
+    /// on mobile data, with downloads set to Wi-Fi only
+    var waitingForWifi: Bool { Prefs.downloadsWifi && NetPath.expensive }
+
+    /// The episodes of a season a "download season" would get: out, not watched, not here yet.
+    func missing(_ m: MetaDetail, season: Int) -> [Episode] {
+        m.episodes(season).filter { $0.isOut && !Library.shared.isWatched($0.id) && item($0.id) == nil }
+    }
+
+    /// The rest of a season, one release all the way through where it can.
+    func start(_ m: MetaDetail, season: Int) async {
+        let list = missing(m, season: season)
+        guard !list.isEmpty, !seasons.contains("\(m.id):\(season)") else { return }
+        seasons.insert("\(m.id):\(season)")
+        defer { seasons.remove("\(m.id):\(season)") }
+        HUD.show("arrow.down.circle.fill", "Getting \(list.count) episode\(list.count == 1 ? "" : "s")\(waitingForWifi ? " on Wi‑Fi" : "")")
+        var like: Stream? = items.first { $0.meta.id == m.id }?.stream
+        var got = 0
+        for e in list {
+            guard let s = await start(m, episode: e, like: like, quiet: true) else {
+                // (out of room, or gone offline: the rest wouldn't go either)
+                if NetPath.offline || (Self.free() ?? .max) - coming < 500_000_000 { break }
+                continue
+            }
+            like = like ?? s
+            got += 1
+        }
+        if got < list.count { HUD.show("exclamationmark.triangle.fill", got == 0 ? "Couldn't find them to download" : "Got \(got) of \(list.count), the rest aren't available") }
+    }
+    /// seasons being gathered ("tt…:2")
+    private(set) var seasons: Set<String> = []
+
+    /// Smart downloads: done with a downloaded episode, it makes room for the next one.
+    func finished(_ m: MetaDetail, _ e: Episode) {
+        guard Prefs.smartDownloads, let i = item(e.id), i.done else { return }
+        remove(e.id)
+        if let n = m.after(e.id), n.isOut, item(n.id) == nil { Task { await start(m, episode: n, like: i.stream, quiet: true) } }
     }
 
     private func begin(_ id: String, url: URL, headers: [String: String]?) {
         let t: URLSessionDownloadTask
-        if let d = resumeData.removeValue(forKey: id) {
+        if let d = Self.resumeData(id) {
+            Self.dropResume(id)
             t = session.downloadTask(withResumeData: d)
         } else {
             var r = URLRequest(url: url)
+            r.allowsExpensiveNetworkAccess = !Prefs.downloadsWifi
             for (k, v) in headers ?? [:] { r.setValue(v, forHTTPHeaderField: k) }
             t = session.downloadTask(with: r)
         }
@@ -193,40 +270,42 @@ final class Downloads: NSObject {
     }
 
     func pause(_ id: String) {
+        // (marked first: stopping it also reports it as "stopped", which mustn't look like a failure)
+        set(id) { $0.paused = true }
         Task {
-            guard let t = await task(id) else { set(id) { $0.paused = true }; return }
-            let d = await t.cancelByProducingResumeData()
-            if let d { resumeData[id] = d }
-            set(id) { $0.paused = true }
+            guard let t = await task(id) else { return }
+            if let d = await t.cancelByProducingResumeData() { Self.keep(d, id) }
         }
     }
 
     /// carry on (or try again: a link that ran out gets a fresh one of the same version)
     func resume(_ id: String) {
         guard let i = item(id) else { return }
-        if resumeData[id] != nil, let u = i.stream.url.flatMap(URL.init(string:)) {
+        if Self.resumeData(id) != nil, let u = i.stream.url.flatMap(URL.init(string:)) {
             begin(id, url: u, headers: i.stream.behaviorHints?.proxyHeaders?.request)
             return
         }
         Task {
+            guard !finding.contains(id) else { return }
+            finding.insert(id)
             // (the same release again, else couch's pick)
-            var all: [Stream] = []
-            for await (_, r) in Sources.shared.streams(i.meta.type, id) {
-                if case .success(let l) = r { all += l }
-            }
+            let all = await Self.versions(i.meta.type, id)
+            finding.remove(id)
+            // (deleted, or started, while it looked)
+            guard let now = item(id), !now.done else { return }
             let same = all.first { $0.behaviorHints?.filename != nil && $0.behaviorHints?.filename == i.stream.behaviorHints?.filename }
             guard let s = same ?? Self.pick(all, for: id, episode: i.episode != nil), let u = s.url.flatMap(URL.init(string:)) else {
-                set(id) { $0.failed = "Not available right now" }
+                set(id) { $0.failed = NetPath.offline ? "No internet" : "Not available right now" }
                 return
             }
-            set(id) { $0.stream = s; $0.got = 0; $0.total = s.bytes ?? 0 }
+            set(id) { $0.stream = s; $0.got = 0; $0.total = s.bytes ?? 0; $0.expected = s.bytes }
             begin(id, url: u, headers: s.behaviorHints?.proxyHeaders?.request)
         }
     }
 
     func remove(_ id: String) {
         Task { await task(id)?.cancel() }
-        resumeData[id] = nil
+        Self.dropResume(id)
         if let f = item(id)?.file { try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(f)) }
         items.removeAll { $0.id == id }
         save()
@@ -262,13 +341,19 @@ extension Downloads: URLSessionDownloadDelegate {
             Task { @MainActor in self.set(id) { $0.failed = "The source said no (\(h.statusCode))" } }
             return
         }
+        let kind = (t.response?.mimeType ?? "").lowercased()
+        let came = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? Int64) ?? 0
+        // (a web page, a playlist, or the short "not ready yet" clip some sources send in place of the film)
+        if kind.hasPrefix("text/") || kind.contains("json") || kind.contains("mpegurl") || came < 8_000_000 {
+            Task { @MainActor in self.set(id) { $0.failed = "The source isn't ready with it" } }
+            return
+        }
         let name0 = t.response?.suggestedFilename ?? ""
         let ext = { () -> String in
             let e = (name0 as NSString).pathExtension.lowercased()
             return ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts"].contains(e) ? e : "mkv"
         }()
-        let safe = id.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
-        let name = "\(safe).\(ext)"
+        let name = "\(Self.safe(id)).\(ext)"
         let dest = Downloads.folder.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: dest)
         do {
@@ -276,8 +361,15 @@ extension Downloads: URLSessionDownloadDelegate {
             try FileManager.default.moveItem(at: location, to: dest)
             let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? 0
             Task { @MainActor in
-                self.set(id) { $0.file = name; $0.failed = nil; if size > 0 { $0.total = size; $0.got = size } }
-                if let i = self.item(id) { HUD.show("checkmark.circle.fill", "\(i.code.map { "\(i.title) \($0)" } ?? i.title) is downloaded") }
+                // (deleted just as it finished: the file goes too)
+                guard let i = self.item(id) else { try? FileManager.default.removeItem(at: dest); return }
+                if let e = i.expected, size < e / 4 {
+                    try? FileManager.default.removeItem(at: dest)
+                    self.set(id) { $0.failed = "The source isn't ready with it"; $0.got = 0 }
+                    return
+                }
+                self.set(id) { $0.file = name; $0.failed = nil; $0.paused = false; if size > 0 { $0.total = size; $0.got = size } }
+                self.tell(i.code.map { "\(i.title) \($0)" } ?? i.title, id)
             }
         } catch {
             Task { @MainActor in self.set(id) { $0.failed = "Couldn't save it" } }
@@ -290,11 +382,24 @@ extension Downloads: URLSessionDownloadDelegate {
         let data = e.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
         // (paused on purpose: already handled)
         if e.code == NSURLErrorCancelled && data == nil { return }
+        if let data { Self.keep(data, id) }
         Task { @MainActor in
-            if let data { self.resumeData[id] = data }
+            guard self.item(id) != nil else { Self.dropResume(id); return }
             guard self.item(id)?.paused != true else { return }
             self.set(id) { $0.failed = e.code == NSURLErrorNotConnectedToInternet ? "No internet" : "Stopped" }
         }
+    }
+
+    /// It's here: a word on screen, or a notification when couch isn't open.
+    @MainActor private func tell(_ what: String, _ id: String) {
+        guard UIApplication.shared.applicationState != .active else {
+            HUD.show("checkmark.circle.fill", "\(what) is downloaded")
+            return
+        }
+        let n = UNMutableNotificationContent()
+        n.title = what
+        n.body = "Downloaded. It plays with no internet."
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "download:\(id)", content: n, trigger: nil))
     }
 
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession _: URLSession) {
@@ -306,6 +411,8 @@ extension Downloads: URLSessionDownloadDelegate {
 }
 
 extension Stream {
+    /// one file that can be kept (a playlist of little pieces can't)
+    var isFile: Bool { playable && !(url ?? "").lowercased().contains(".m3u8") }
     /// how big the file is, in bytes (from the source's hint, else its text: "1.4 GB")
     var bytes: Int64? {
         if let b = behaviorHints?.videoSize, b > 0 { return b }
