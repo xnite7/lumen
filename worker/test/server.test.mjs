@@ -1,0 +1,212 @@
+// The real server (bundled, on Cloudflare's own runtime), talked to as the apps do.
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { after, before, test } from "node:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Miniflare, Response } from "miniflare";
+
+const CODE = "test-secret";
+const dir = mkdtempSync(join(tmpdir(), "couch-"));
+let mf;
+const REAL = "https://real.test/stremio/real-secret";
+
+/** the internet, as the server sees it here: only the source answers */
+const outside = (q) => {
+  const u = q.url;
+  if (u === `${REAL}/manifest.json`) return Response.json({ name: "midnite", logo: `${REAL}/logo.png`, conf: `https://x.test/?u=${encodeURIComponent(REAL)}` });
+  if (u === `${REAL}/go`) return new Response(null, { status: 302, headers: { location: "https://files.test/film.mkv" } });
+  if (u === `${REAL}/film`) return new Response("film", { status: 206, headers: { "content-type": "video/mp4", "content-range": `bytes 0-3/10`, "x-asked": q.headers.get("range") ?? "" } });
+  return new Response("no", { status: 404 });
+};
+
+const options = () => ({
+  modules: true,
+  modulesRules: [
+    { type: "Data", include: ["**/*.png", "**/*.jpg", "**/*.webp", "**/*.woff2", "**/*.gif"], fallthrough: true },
+    { type: "Text", include: ["**/*.html"], fallthrough: true },
+  ],
+  scriptPath: ".test/index.js",
+  modulesRoot: ".test",
+  compatibilityDate: "2025-06-01",
+  durableObjects: { CREW: { className: "Crew", useSQLite: true } },
+  durableObjectsPersist: join(dir, "do"),
+  r2Buckets: ["CLIPS"],
+  outboundService: outside,
+  bindings: { CREW_CODE: CODE, OWNER_IDS: "go-owner", REVIEW_CODE: "let-apple-in", CLIPS_PAUSED: "1" },
+});
+
+const b64u = (s) => Buffer.from(s).toString("base64url");
+/** a session as the server signs them */
+const session = (id, o = {}) => {
+  const body = b64u(JSON.stringify({ id, name: id.replace("go-", ""), pro: true, crew: true, ...o, exp: Math.floor(Date.now() / 1000) + 100 }));
+  return `${body}.${createHmac("sha256", CODE).update(body).digest("base64url")}`;
+};
+const call = async (id, method, path, body, o) => {
+  const r = await mf.dispatchFetch(`https://midnite.club${path}`, {
+    method,
+    redirect: "manual",
+    headers: { ...(id ? { authorization: `Bearer ${session(id, o)}` } : {}), "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let v = text;
+  try { v = JSON.parse(text); } catch {}
+  return { status: r.status, v, headers: r.headers };
+};
+const watch = (id, metaId, title = metaId) => call(id, "PUT", "/v1/presence", { watching: metaId ? { metaId, title, type: "movie" } : null, pos: 60, duration: 6000 });
+const seen = async (me, them) => (await call(me, "GET", "/v1/presence")).v.members?.find((m) => m.id === them);
+const befriend = async (a, b) => {
+  const r = await call(a, "POST", "/v1/me/friends/add", { id: b, handle: b.replace("go-", "") + "x" });
+  const q = await call(b, "POST", "/v1/me/friends/add", { id: a, handle: a.replace("go-", "") + "x" });
+  return [r, q];
+};
+/** `from` presses Join on `to`'s card; `host` lets them in */
+const join2 = async (from, to, host = to) => {
+  const a = await call(from, "POST", "/v1/ask", { to });
+  if (a.status !== 200) return a;
+  const inbox = (await call(host, "GET", `/v1/inbox/${host}`)).v.asks;
+  assert.ok(inbox.some((x) => x.id === a.v.id), `${host} should be the one asked`);
+  return call(host, "POST", `/v1/ask/${a.v.id}`, { accept: true });
+};
+const report = (id, metaId, pos = 60) => call(id, "PUT", "/v1/room", { metaId, videoId: metaId, type: "movie", title: metaId, pos, paused: false });
+/** a live line, as the apps open one */
+const line = async (id, room) => {
+  const r = await mf.dispatchFetch(`https://midnite.club/v1/room/${room}/ws?t=${encodeURIComponent(`${session(id)}`)}`, { headers: { upgrade: "websocket" } });
+  if (!r.webSocket) return { status: r.status };
+  const got = [];
+  r.webSocket.accept();
+  r.webSocket.addEventListener("message", (e) => got.push(JSON.parse(e.data)));
+  return { status: r.status, ws: r.webSocket, got, send: (x) => r.webSocket.send(JSON.stringify(x)) };
+};
+const until = async (f, ms = 3000) => {
+  const t = Date.now();
+  while (Date.now() - t < ms) {
+    const v = await f();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return null;
+};
+
+before(async () => {
+  mf = new Miniflare(options());
+  await mf.ready;
+});
+after(async () => { await mf?.dispose(); });
+
+test("no session, no answers", async () => {
+  assert.equal((await call(null, "GET", "/v1/presence")).status, 401);
+});
+
+test("not let in: nothing but asking to come in", async () => {
+  const out = { crew: false, pro: false };
+  assert.equal((await call("go-new", "GET", "/v1/presence", null, out)).status, 403);
+  assert.equal((await call("go-new", "GET", "/v1/me/source", null, out)).status, 403);
+  assert.equal((await call("go-new", "GET", "/v1/admin/people", null, out)).status, 403);
+  assert.equal((await call("go-new", "POST", "/v1/me/access", { note: "hi <b>" }, out)).v.status, "pending");
+  const p = (await call("go-owner", "GET", "/v1/admin/people")).v.people.find((x) => x.id === "go-new");
+  assert.equal(p.status, "pending");
+  assert.ok(!JSON.stringify(p).includes("<"));
+});
+
+test("let in, your own source key; taken away, it's dead; let back in, a new one", async () => {
+  assert.equal((await call("go-owner", "POST", "/v1/admin/source", { link: "http://plain.test/x" })).status, 400);
+  assert.equal((await call("go-owner", "POST", "/v1/admin/source", { link: `${REAL}/manifest.json` })).status, 200);
+  await call("go-owner", "POST", "/v1/admin/decide", { id: "go-new", status: "ok" });
+  const one = (await call("go-new", "GET", "/v1/me/source")).v.url;
+  assert.match(one, /^https:\/\/midnite\.club\/s\/[0-9a-f]{32}\/manifest\.json$/);
+  // through couch: the real link shows nowhere, files and jumps pass through
+  const m = await call(null, "GET", new URL(one).pathname);
+  assert.equal(m.v.name, "midnite");
+  assert.ok(!JSON.stringify(m.v).includes("real-secret"), JSON.stringify(m.v));
+  const at = new URL(one).pathname.replace("/manifest.json", "");
+  assert.equal((await call(null, "GET", `${at}/go`)).headers.get("location"), "https://files.test/film.mkv");
+  assert.equal((await call(null, "GET", `${at}/film`)).status, 206);
+  const people = JSON.stringify((await call("go-owner", "GET", "/v1/admin/people")).v);
+  assert.ok(!people.includes(one.split("/")[4]), "the dashboard never shows anyone's key");
+  await call("go-owner", "POST", "/v1/admin/decide", { id: "go-new", status: "revoked" });
+  assert.equal((await call("go-new", "GET", "/v1/me/source")).status, 403);
+  assert.equal((await call(null, "GET", new URL(one).pathname)).status, 403);
+  await call("go-owner", "POST", "/v1/admin/decide", { id: "go-new", status: "ok" });
+  assert.notEqual((await call("go-new", "GET", "/v1/me/source")).v.url, one);
+});
+
+test("the review code: the demo only, and it can't be guessed at", async () => {
+  const out = { crew: false, pro: false };
+  assert.equal((await call("ap-rev", "POST", "/v1/me/access", { code: "nope" }, out)).status, 403);
+  assert.equal((await call("ap-rev", "POST", "/v1/me/access", { code: "let-apple-in" }, out)).v.status, "ok");
+  assert.match((await call("ap-rev", "GET", "/v1/me/source")).v.url, /\/demo\/manifest\.json$/);
+  let last;
+  for (let i = 0; i < 10; i++) last = await call("ap-bad", "POST", "/v1/me/access", { code: `x${i}` }, out);
+  assert.equal(last.status, 429);
+});
+
+test("friends: only the people you've added show", async () => {
+  for (const id of ["go-alia", "go-sultan", "go-mom", "go-mari"]) {
+    const r = await call(id, "PUT", "/v1/me/account", { handle: id.replace("go-", "") + "x", name: id });
+    assert.equal(r.status, 200, JSON.stringify(r.v));
+  }
+  await watch("go-alia", "tt1");
+  assert.equal(await seen("go-mom", "go-alia"), undefined);
+  for (const [a, b] of [["go-sultan", "go-alia"], ["go-sultan", "go-mom"], ["go-sultan", "go-mari"], ["go-alia", "go-mari"]]) {
+    const r = await befriend(a, b);
+    assert.ok(r.every((x) => x.status === 200), JSON.stringify(r.map((x) => [x.status, x.v])));
+  }
+  assert.equal((await seen("go-sultan", "go-alia")).watching.metaId, "tt1");
+});
+
+test("on a couch with someone mom hasn't added: she doesn't see it and can't join, whoever hosts", async () => {
+  await watch("go-sultan", "tt1");
+  assert.equal((await seen("go-mom", "go-sultan")).watching.metaId, "tt1");
+  assert.equal((await join2("go-sultan", "go-alia")).status, 200);
+  await report("go-alia", "tt1");
+  assert.equal((await seen("go-mom", "go-sultan")).watching, undefined);
+  assert.equal((await call("go-mom", "POST", "/v1/ask", { to: "go-sultan" })).status, 403);
+  // mari knows them both
+  assert.equal((await seen("go-mari", "go-sultan")).watching.metaId, "tt1");
+});
+
+test("nobody off the couch can look it up", async () => {
+  assert.equal((await call("go-mom", "GET", "/v1/room/go-alia")).v.room, null);
+  const r = (await call("go-sultan", "GET", "/v1/room/go-alia")).v.room;
+  assert.equal(r.videoId, "tt1");
+  for (const k of ["subs", "web", "seen", "via"]) assert.ok(!(k in r), k);
+  assert.equal((await line("go-mom", "go-alia")).status, 403);
+});
+
+test("joining a guest asks the host, and lands on the host's couch", async () => {
+  assert.equal((await join2("go-mari", "go-sultan", "go-alia")).status, 200);
+  assert.equal((await call("go-mari", "GET", "/v1/room/go-sultan")).v.room.host, "go-alia");
+  const l = await line("go-mari", "go-sultan");
+  assert.equal(l.status, 101);
+  await report("go-alia", "tt1", 777);
+  assert.ok(await until(() => l.got.some((d) => d.k === "s" && d.p >= 777)));
+  l.ws.close();
+});
+
+test("a deploy in the middle of a film: the couch is still there", async () => {
+  await new Promise((r) => setTimeout(r, 300));
+  await mf.dispose();
+  mf = new Miniflare(options());
+  await mf.ready;
+  const r = (await call("go-sultan", "GET", "/v1/room/go-alia")).v.room;
+  assert.ok(r, "the couch survived");
+  assert.deepEqual(r.guests.sort(), ["go-mari", "go-sultan"]);
+  assert.equal((await line("go-sultan", "go-alia")).status, 101);
+});
+
+test("a guest leaves, the host ends it", async () => {
+  const g = await line("go-sultan", "go-alia");
+  await call("go-mari", "DELETE", "/v1/room/go-sultan/go-mari");
+  assert.deepEqual((await call("go-sultan", "GET", "/v1/room/go-alia")).v.room.guests, ["go-sultan"]);
+  // (a guest can't end it for everyone)
+  await call("go-sultan", "DELETE", "/v1/room/go-alia");
+  assert.ok((await call("go-sultan", "GET", "/v1/room/go-alia")).v.room);
+  const h = await line("go-alia", "go-alia");
+  h.send({ k: "bye" });
+  assert.ok(await until(() => g.got.some((d) => d.k === "hostleft")));
+  assert.equal((await call("go-sultan", "GET", "/v1/room/go-alia")).v.room, null);
+  assert.equal((await seen("go-mom", "go-sultan"))?.watching, undefined, "(presence starts over after a restart)");
+});
