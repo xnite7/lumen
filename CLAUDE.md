@@ -1,0 +1,91 @@
+# midnite™ couch: read this first
+
+A streaming app by midnite (Sultan). iPhone, Windows, Mac, plus the server and
+site at https://midnite.club. More than one AI works in this repo, so keep to
+the branch rules below.
+
+## Where things are
+
+| Folder | What |
+|---|---|
+| `desktop/` | Windows and Mac app: Rust + GPUI (Zed's official release only, the tag in `desktop/Cargo.toml`) |
+| `src-tauri/` | The Rust engine the desktop app uses (playback, sign-in, sources, together). The Tauri/Svelte app around it (`src/`) is the old one |
+| `ios/Couch/` | iPhone app: SwiftUI, project made by XcodeGen (`ios/project.yml`) |
+| `worker/` | Server and website: Cloudflare Worker + one Durable Object (`Crew` in `src/index.ts`) |
+
+`README.md` describes the old app. Trust the code over it.
+
+## Branches: pushing some of these goes LIVE
+
+| Branch | What a push does |
+|---|---|
+| `next` | Nothing. **Work here** (or on your own branch from it) |
+| `main` | Deploys the server and site |
+| `gpui` | Updates everyone's Windows app |
+| `mac` | Updates everyone's Mac app |
+| `testflight` | Sends an iPhone build to TestFlight |
+| `ios-native` | iPhone compile check only (uses paid Mac minutes) |
+
+Never push to `main`, `gpui`, `mac` or `testflight` unless Sultan says so in
+that moment. His words: **"push to main"** = server and site, **"ship"** =
+TestFlight, **"roll out"** = Windows and Mac. One yes covers one push.
+`main` holds different history: copy only the changed `worker/` files onto it,
+never merge `next` into it.
+
+**On hold:** don't roll out Windows or Mac until the server has
+`GOOGLE_WEB_CLIENT_ID` and `APPLE_SERVICES_ID`. Without them nobody can sign in
+on a computer.
+
+## Run and check
+
+**Windows app** (needs Rust, Visual Studio C++ build tools, Git Bash)
+```
+bash scripts/fetch-zed.sh          # once: GPUI's source
+pwsh scripts/fetch-mpv.ps1         # once: libmpv
+cd desktop && cargo build --release
+copy ..\src-tauri\mpv\libmpv-2.dll target\release\
+target\release\couch.exe
+```
+Quick check: `cargo check` in `desktop/`. The full packaging steps are in
+`.github/workflows/gpui.yml`.
+
+**Server**: `cd worker && npm install && npm run check && npm test`. The tests
+run the real server locally, and again before every deploy. Add one for any bug
+you fix there.
+
+**iPhone**: builds only on GitHub's Macs (Xcode 27, slow and strict: split big
+view expressions into smaller properties). A push only builds if something in
+`ios/` changed.
+
+Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
+
+## Rules that don't bend
+
+- **Privacy:** nobody sees anyone, or what they watch, until they've added each
+  other. That covers presence, joining, notifications, game boards, reviews and
+  pages. Watching with someone your friend hasn't added hides it from that friend.
+- **Invite only:** people sign in with Apple or Google, ask to come in, and
+  Sultan approves them at midnite.club/admin. Pro is a separate switch.
+- **The source link** lives only on the server. Each person gets their own key
+  (`/s/<key>/`). Never put a source link in an app, a log or a commit.
+- **Secrets** go in GitHub or Cloudflare secrets, added by Sultan. Never print,
+  commit or ask for them in chat.
+- **App Review** gets in with a code and only ever sees the demo source.
+- **Discord:** only Rich Presence ("Watching X") stays. No sign-in, links or
+  mentions in the apps or on couch's pages.
+
+## How it should look and read
+
+- No generic AI-looking UI. No capsule with a coloured dot, no neon, no wall of
+  pills, no gradient-for-no-reason.
+- **Show a preview and wait for a yes before committing a visual change.**
+- Animations: smooth, eased, no pop or size jump at the end.
+- No Apple emoji artwork, and don't redraw brand logos. Keep `/couch.png`.
+- Words are short, plain and friendly. The desktop app and couch's pages use
+  lowercase; the iPhone app uses normal sentence case.
+- Always prefetch the next thing (clips, art, the next episode).
+
+## Talking to Sultan
+
+Short, quick to scan, plain words. Say what's live and what isn't. If you broke
+something, say so.
