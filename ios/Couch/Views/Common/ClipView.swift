@@ -62,6 +62,7 @@ struct ClipBackdrop: View {
     @State private var shown = false
     @State private var playback = Playback.shared
     /// plays only while it's the page in front, and never under the player
+    @State private var retried = false
     private var on: Bool { active && shown && front && sound.owner == me && !playback.isOpen }
     /// where it was put: which tab, how deep (it's in front only while that's where you are)
     /// (and how many title cards were open over it: a card opened on top means it's no longer in front)
@@ -77,7 +78,17 @@ struct ClipBackdrop: View {
         ZStack {
             CleanArt(meta: meta, px: 1400, under: true)
             if let url {
-                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on, left: { l, _ in if on { sound.left = l } }, lines: lines)
+                LoopingVideo(url: url, active: on, playing: $playing, muted: !sound.on, left: { l, _ in if on { sound.left = l } }, lines: lines, failed: { bad in
+                    guard bad == self.url, !retried else { return }
+                    retried = true
+                    let title = meta
+                    self.url = nil
+                    Task {
+                        await ClipFiles.shared.discard(title.id, ifMatching: bad)
+                        let fresh = await ClipFiles.shared.best(title)
+                        if self.meta.id == title.id && self.url == nil { self.url = fresh }
+                    }
+                })
                     .opacity(playing ? 1 : 0)
                     .animation(.easeInOut(duration: 0.8), value: playing)
             }
@@ -109,24 +120,14 @@ struct ClipBackdrop: View {
             if counted { counted = false; sound.live -= 1; sound.left = nil }
         }
         .task(id: meta.id) {
+            retried = false
             playing = false
             url = nil
             // Settings → Accessibility → Motion → Auto-Play Video Previews off: artwork only
             guard UIAccessibility.isVideoAutoplayEnabled else { return }
-            // (asking for the clip runs during the beat on the artwork, not after it)
-            if let f = ClipFiles.shared.ready(meta.id) {
-                // (kept on the phone already: plays straight off the file)
-                try? await Task.sleep(for: .seconds(0.4))
-                // (moved on to another title meanwhile: this one's scene must not land on it)
-                guard !Task.isCancelled else { return }
-                url = f
-            } else {
-                // (one fetch onto the phone, played as soon as it's in; the stream only if that's slow)
-                let got = await ClipFiles.shared.best(meta)
-                guard !Task.isCancelled else { return }
-                url = got
-            }
+            let got = await ClipFiles.shared.best(meta)
             guard !Task.isCancelled else { return }
+            url = got
             if subs, url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true { lines = await Clips.shared.subs(for: meta) }
         }
     }
@@ -144,6 +145,7 @@ struct LoopingVideo: UIViewRepresentable {
     /// the scene's subtitles (shown over the foot of the picture as they're said), and how far up from the foot
     var lines: [ClipLine] = []
     var lift: CGFloat = 12
+    var failed: ((URL) -> Void)? = nil
 
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
@@ -151,21 +153,25 @@ struct LoopingVideo: UIViewRepresentable {
         v.lines = lines
         v.onPlaying = { playing = $0 }
         v.onLeft = left
+        v.onFailure = failed
         v.load(url)
         return v
     }
 
     func updateUIView(_ v: PlayerView, context: Context) {
+        v.onFailure = failed
         if v.url != url { v.load(url) }
         v.onLeft = left
         if v.lines != lines { v.lines = lines }
         v.caption.alpha = active ? 1 : 0
         v.player.isMuted = muted || !active
         (v.layer as? AVPlayerLayer)?.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        v.wantsPlayback = active
         active ? v.player.play() : v.player.pause()
     }
 
     static func dismantleUIView(_ v: PlayerView, coordinator: ()) {
+        v.onFailure = nil
         v.stopTicker()
         v.player.pause()
         v.player.removeAllItems()
@@ -176,6 +182,9 @@ struct LoopingVideo: UIViewRepresentable {
         let player = AVQueuePlayer()
         var looper: AVPlayerLooper?
         var url: URL?
+        var onFailure: ((URL) -> Void)?
+        private var preparation: Task<Void, Never>?
+        private var loopWatch: NSKeyValueObservation?
         var onPlaying: ((Bool) -> Void)?
         var onLeft: ((Double, Double) -> Void)?
         private var ticker: Any?
@@ -232,6 +241,7 @@ struct LoopingVideo: UIViewRepresentable {
             }
         }
         func stopTicker() {
+            preparation?.cancel()
             if let ticker { player.removeTimeObserver(ticker) }
             if let words { player.removeTimeObserver(words) }
             ticker = nil; words = nil
@@ -239,14 +249,41 @@ struct LoopingVideo: UIViewRepresentable {
         required init?(coder: NSCoder) { fatalError() }
 
         func load(_ u: URL) {
+            preparation?.cancel()
+            loopWatch = nil
+            looper?.disableLooping()
+            player.removeAllItems()
             url = u
-            let item = AVPlayerItem(url: u)
+            // AVPlayerLooper can synchronously load duration on the main
+            // thread. Resolve it first, then recheck the current page.
+            preparation = Task { [weak self] in
+                let asset = AVURLAsset(url: u)
+                let duration = try? await asset.load(.duration)
+                guard !Task.isCancelled, let self, self.url == u else { return }
+                guard let duration, duration.seconds.isFinite, duration.seconds > 0 else {
+                    self.onFailure?(u)
+                    return
+                }
+                self.install(asset, url: u)
+            }
+        }
+
+        var wantsPlayback = false
+        private func install(_ asset: AVURLAsset, url u: URL) {
+            let item = AVPlayerItem(asset: asset)
             // (start as soon as there's anything to show, and fill a few seconds ahead even while it waits off screen,
             // so a swipe to it starts at once)
             item.preferredForwardBufferDuration = 2
             player.automaticallyWaitsToMinimizeStalling = false
             looper = AVPlayerLooper(player: player, templateItem: item)
-            player.play()
+            if wantsPlayback { player.play() }
+            loopWatch = looper?.observe(\.status, options: [.initial, .new]) { [weak self] loop, _ in
+                guard loop.status == .failed else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.looper === loop else { return }
+                    self.onFailure?(u)
+                }
+            }
         }
     }
 }

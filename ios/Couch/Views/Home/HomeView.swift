@@ -301,7 +301,7 @@ struct HomeView: View {
             if Account.shared.pro { await ClipsFeedView.Kept.warm() }
         }
         // (the tab bar steps away while you search)
-        .onChange(of: floating) { _, f in Router.shared.hush = f }
+        .onChange(of: floating) { _, f in Router.shared.homeSearchOpen = f }
         .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)
         // Search afloat: Home blurs behind, results come up under the same bar
         .overlay {
@@ -327,6 +327,8 @@ struct HomeView: View {
                 if !floating {
                     // (they fold up under the bar as it scrolls: sliding up, fading, the bar getting shorter with them)
                     FoldingChips(fold: fold) { chips }
+                        .opacity(landing.markIn ? 1 : 0)
+                        .animation(.easeOut(duration: 0.16), value: landing.markIn)
                 }
             }
             // (one sheet of blur behind the bar and the chips, there once the page has moved under them)

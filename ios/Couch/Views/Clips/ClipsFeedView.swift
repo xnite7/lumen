@@ -73,9 +73,9 @@ struct ClipsFeedView: View {
             if router.wantsPlay, router.clips.isEmpty { router.clips.append(Page.game) }
         }
         .onChange(of: router.wantsPlay) { _, w in if w, router.clips.isEmpty { router.clips.append(Page.game) } }
-        // the first three scenes fetched onto the phone as soon as the list is in
+        // the next two scenes fetched onto the phone as soon as the list is in
         .onChange(of: items.first?.id) { _, _ in
-            let first = Array(items.prefix(3))
+            let first = Array(items.dropFirst().prefix(2))
             Task { for m in first { await ClipFiles.shared.prefetch(m) } }
         }
         .onChange(of: current) { _, id in
@@ -236,7 +236,7 @@ struct ReelPage: View {
     var near = false
     @State private var url: URL?
     @State private var playing = false
-    @State private var none = false
+    @State private var retry = 0
     @State private var lib = Library.shared
     @State private var sound = ClipSound.shared
     /// how far through the scene (0…1) and how long is left of it
@@ -289,7 +289,15 @@ struct ReelPage: View {
                             guard active else { return }
                             left = l
                             withAnimation(.linear(duration: 0.5)) { done = d > 0 ? 1 - l / d : 0 }
-                        }, lines: lines, lift: 290)
+                        }, lines: lines, lift: 290, failed: { bad in
+                            guard bad == self.url, retry == 0 else { return }
+                            Task {
+                                await ClipFiles.shared.discard(meta.id, ifMatching: bad)
+                                guard bad == self.url else { return }
+                                self.url = nil
+                                retry += 1
+                            }
+                        })
                         .opacity(playing || paused ? 1 : 0)
                         .animation(.easeInOut(duration: 0.4), value: playing)
                     }
@@ -396,10 +404,10 @@ struct ReelPage: View {
                         }
                     Button { Router.shared.present(meta, slide: true) } label: {
                         VStack(spacing: -8) {
-                            Art(url: meta.posterURL, px: 300).frame(width: 64, height: 64).clipShape(Circle())
+                            Art(url: meta.posterURL, px: 300).frame(width: 60, height: 60).clipShape(Circle())
                                 .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
                             // (the logo centred under the ring, whatever its shape)
-                            SmallLogo(meta: meta, maxWidth: 76, maxHeight: 24).frame(width: 78, height: 26, alignment: .center)
+                            SmallLogo(meta: meta, maxWidth: 72, maxHeight: 22).frame(width: 78, height: 26, alignment: .center)
                         }
                         .frame(width: 78)
                         .padding(.bottom, 12)
@@ -436,20 +444,29 @@ struct ReelPage: View {
             withAnimation(.easeOut(duration: 0.5)) { ageOn = false }
             if !folded { folded = true; withAnimation(.snappy(duration: 0.3)) { open = false } }
         }
-        // the next two get their scene ready while you watch this one, so a swipe starts it straight away
-        .task(id: near) {
-            guard near, url == nil, !none else { return }
-            url = await sceneURL()
-            none = url == nil
+        // A cancelled prefetch must never overwrite the visible page.
+        .task(id: active ? 2 : (near ? 1 : 0)) {
+            guard active || near, url == nil else { return }
+            let got = await sceneURL()
+            guard !Task.isCancelled else { return }
+            url = got
+            if got == nil && active && retry == 0 {
+                try? await Task.sleep(for: .milliseconds(450))
+                if !Task.isCancelled { retry += 1 }
+            }
+        }
+        .task(id: retry) {
+            guard retry > 0 else { return }
+            let got = await sceneURL()
+            guard !Task.isCancelled else { return }
+            url = got
+        }
+        .task(id: active && url != nil) {
+            guard active, url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true else { return }
+            lines = await Clips.shared.subs(for: meta)
         }
         .task(id: active) {
-            // fetched when it's the one on screen (or about to be)
             guard active else { return }
-            if url == nil, !none {
-                url = await sceneURL()
-                if url != nil, UserDefaults.standard.object(forKey: "pref.previewSubs") as? Bool ?? true { lines = await Clips.shared.subs(for: meta) }
-                none = url == nil
-            }
             let x = await TitleExtras.shared.get(meta)
             if age == nil { age = x?.age }
             if about == nil {
