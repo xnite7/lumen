@@ -57,6 +57,47 @@ actor Pictures {
 enum LogoTone {
     private nonisolated(unsafe) static let known = NSCache<UIImage, NSNumber>()
 
+    private static let lightInk = NSCache<UIImage, NSNumber>()
+
+    /// Estimate legibility against the darkened foot of the Home artwork.
+    /// Weight by coverage so thin lettering counts but faint shadows don't.
+    static func needsLightInk(_ image: UIImage) -> Bool {
+        if let cached = lightInk.object(forKey: image) { return cached.boolValue }
+        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return dark(image) }
+        let width = 160, height = 48
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: 4 * width, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard rendered else { return dark(image) }
+        func linear(_ channel: UInt8, _ alpha: Double) -> Double {
+            let s = min(1, Double(channel) / alpha)
+            return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
+        }
+        var total = 0.0, low = 0.0, bright = 0.0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let alpha = Double(pixels[i + 3])
+            guard alpha >= 64 else { continue }
+            let luminance = 0.2126 * linear(pixels[i], alpha)
+                + 0.7152 * linear(pixels[i + 1], alpha)
+                + 0.0722 * linear(pixels[i + 2], alpha)
+            let contrast = (luminance + 0.05) / (0.03 + 0.05)
+            total += alpha
+            if contrast < 3 { low += alpha }
+            if contrast >= 4.5 { bright += alpha }
+        }
+        // Preserve bright details on outlined or multicolored marks.
+        let tint = total > 0 && low > total * 0.8 && bright < total * 0.08
+        lightInk.setObject(NSNumber(value: tint), forKey: image)
+        return tint
+    }
+
     static func dark(_ img: UIImage) -> Bool {
         if let k = known.object(forKey: img) { return k.boolValue }
         let side = 40

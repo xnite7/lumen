@@ -70,14 +70,15 @@ struct GlassPill: ButtonStyle {
     var primary = true
     func makeBody(configuration c: Configuration) -> some View {
         c.label
-            .font(.system(size: 18, weight: .semibold))
+            .font(.system(size: 17, weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .padding(.horizontal, 8)
-            .frame(height: 46)
+            .frame(height: 40)
             .frame(maxWidth: .infinity)
             .foregroundStyle(primary ? Color.black : Color.white)
             .glass(Capsule(), tint: primary ? .white.opacity(0.92) : nil)
+            .frame(minHeight: 44)
             .contentShape(Capsule())
             .opacity(c.isPressed ? 0.8 : 1)
             .scaleEffect(c.isPressed ? 0.97 : 1)
@@ -159,12 +160,26 @@ struct TitleLogo: View {
     let meta: MetaPreview
     var maxHeight: CGFloat = 90
     var maxWidth: CGFloat = 260
+    var billboard = false
 
     var body: some View {
         Pic(url: meta.logoURL, px: 800) { img, bad in
             if let img {
-                Image.logo(img).scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight)
-                    .shadow(color: .black.opacity(0.5), radius: 12)
+                if billboard {
+                    let mark = LogoTrim.cut(img)
+                    let ratio = mark.size.width / max(mark.size.height, 1)
+                    let tint = LogoTone.needsLightInk(mark)
+                    Image(uiImage: mark)
+                        .renderingMode(tint ? .template : .original)
+                        .resizable()
+                        .aspectRatio(ratio, contentMode: .fit)
+                        .frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .bottom)
+                        .foregroundStyle(Color(red: 0.9, green: 0.94, blue: 1))
+                        .shadow(color: .black.opacity(0.65), radius: 8)
+                } else {
+                    Image.logo(img).scaledToFit().frame(maxWidth: maxWidth, maxHeight: maxHeight)
+                        .shadow(color: .black.opacity(0.5), radius: 12)
+                }
             } else if bad || meta.logoURL == nil {
                 Text(meta.name).font(.billboardTitle).multilineTextAlignment(.center).lineLimit(3)
                     .frame(maxWidth: maxWidth).shadow(color: .black.opacity(0.6), radius: 10)

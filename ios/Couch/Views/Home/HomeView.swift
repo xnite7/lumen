@@ -715,10 +715,10 @@ struct Billboard: View {
             ClipSoundButton()
                 .padding(.trailing, 14).padding(.bottom, 190)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-            VStack(spacing: 12) {
+            VStack(spacing: 18) {
                 VStack(spacing: 6) {
                     // (taps go through to the artwork's link)
-                    TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
+                    TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270, billboard: true)
                         .allowsHitTesting(false)
                     // Movie or Series (bold), its mood, then what kind
                     (Text(meta.type == .movie ? "Movie" : "Series").fontWeight(.bold).foregroundStyle(.white)
@@ -753,7 +753,7 @@ struct Billboard: View {
                 .frame(maxWidth: 420)
                 .padding(.horizontal, Theme.pad)
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, 18)
         }
         .frame(height: h)
     }
