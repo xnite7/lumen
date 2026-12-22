@@ -83,7 +83,9 @@ Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
 - No Apple emoji artwork, and don't redraw brand logos. Keep `/couch.png`.
 - Words are short, plain and friendly. The desktop app and couch's pages use
   lowercase; the iPhone app uses normal sentence case.
-- Clips: ClipCafe has a monthly request limit. Never add a call to it without need; `CLIP_HAND` in
+- Clips: ClipCafe's API key is limited (most likely tier 1: 10 requests a minute, 10,000 requests and
+  1,000 downloads a month), and the Creator plan doesn't change that. Never add a call without need;
+  don't filter clips by views; `CLIP_HAND` in
   `worker/src/index.ts` is for titles whose scenes were picked by hand.
 - Always prefetch the next thing (clips, art, the next episode).
 

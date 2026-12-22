@@ -223,7 +223,7 @@ const clip = async (id, range = "bytes=0-9") => {
 };
 
 test("clips: one pick is one search, and it's remembered", async () => {
-  clipcafe = (q) => Response.json({ hits: { hits: q.get("duration") === "20-" ? [{ _source: { slug: "a-scene", duration: 30, views: 900, download: "" } }] : [] } });
+  clipcafe = (q) => Response.json({ hits: { hits: q.get("duration") === "20-" ? [{ _source: { slug: "a-scene", duration: 30, views: 11, download: "" } }] : [] } });
   assert.equal((await call("go-sultan", "GET", "/v1/clip/tt0133093?title=The%20Matrix&year=1999")).v.clip, true);
   assert.equal(asked.length, 1, asked.join("\n"));
   const kept = await (await mf.getR2Bucket("CLIPS")).get("pick/tt0133093.json");

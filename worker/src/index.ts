@@ -675,7 +675,16 @@ export default {
       return new Response(out.body, { status: out.status, headers: h });
     }
     const clipCheck = url.pathname.match(/^\/clip-status\/(tt\d{5,10})$/);
-    if (clipCheck) return clipStatus(env, clipCheck[1], false, req); // download check verified; off so nobody burns the monthly downloads
+    // (open to anyone and it costs a request: one answer an hour per title)
+    if (clipCheck) {
+      const k = new Request(`https://couch.clips/status/${clipCheck[1]}`);
+      const had = await caches.default.match(k);
+      if (had) return had;
+      const st = await clipStatus(env, clipCheck[1], false, req);
+      const keep = new Response(await st.text(), { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" } });
+      ctx.waitUntil(caches.default.put(k, keep.clone()));
+      return keep;
+    }
     // Discord pictures: a title's animated "on the big screen" card, made by
     // couch and kept here so Discord can show it (public, like the logo)
     const artFile = url.pathname.match(/^\/art\/([A-Za-z0-9_.-]{1,80})\.gif$/);
@@ -856,7 +865,10 @@ async function clipSearch(env: Env, q: string): Promise<{ status: number; error?
   const error = d?.error ? String(d.error).slice(0, 200) : undefined;
   // out of requests for today (the free plan's 100): say so until midnight UTC,
   // so the apps go straight to a trailer instead of waiting on a clip
-  if (r.status === 429 || r.status === 402 || r.status === 403 || /limit|quota|exceed/i.test(error ?? "")) await clipsOutToday();
+  if (r.status === 429 || r.status === 402 || r.status === 403 || /limit|quota|exceed/i.test(error ?? "")) {
+    // (too many in one minute is only a minute's pause; the month's being used up is asked again tomorrow)
+    await clipsOutToday(r.status === 429 && !/month|day|daily/i.test(error ?? "") ? 60 : undefined);
+  }
   return { status: r.status, error, clips };
 }
 
@@ -871,7 +883,7 @@ async function clipSubs(env: Env, imdb: string): Promise<Response> {
   if (hit) return hit;
   const none = () => json({ lines: [] }, 200, { "cache-control": "no-store" });
   // (only for the scene that's already been picked: this never starts a search of its own)
-  const picked = await cache.match(new Request(`https://couch.clips/pick6/${imdb}`));
+  const picked = await cache.match(new Request(`https://couch.clips/pick7/${imdb}`));
   const pick = hand ?? (picked ? ((await picked.json()) as Clip) : null);
   if (!pick || !env.CLIPCAFE_KEY || env.CLIPS_PAUSED || (await clipsOut())) return none();
   const r = await clipSearch(env, `slug=${encodeURIComponent(pick.slug)}&size=1`);
@@ -898,10 +910,11 @@ async function clipSubs(env: Env, imdb: string): Promise<Response> {
 }
 
 const CLIPS_OUT = "https://couch.clips/out";
-async function clipsOutToday() {
+/** `secs`: how long to leave ClipCafe alone (default: until midnight UTC) */
+async function clipsOutToday(pause?: number) {
   const now = new Date();
   const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
-  const secs = Math.max(60, Math.floor((midnight - now.getTime()) / 1000));
+  const secs = pause ?? Math.max(60, Math.floor((midnight - now.getTime()) / 1000));
   await caches.default.put(new Request(CLIPS_OUT), new Response("1", { headers: { "cache-control": `public, max-age=${secs}` } }));
 }
 async function clipsOut(): Promise<boolean> {
@@ -912,8 +925,7 @@ async function clipsOut(): Promise<boolean> {
 /** Titles ClipCafe has only other people's footage for, filed under the real id. */
 const CLIP_NOT = new Set<string>([]);
 /** Scenes picked by hand (looked at, really from the film), the main one first. For titles where the
- *  usual rule can't tell: The Odyssey (2026) had a fan-made film's scenes under its id, and the real
- *  ones are too new to have the views. They come straight from ClipCafe's site, no search needed. */
+ *  usual rule might pick wrong: The Odyssey (2026) had a fan-made film's scenes under its id. They come straight from ClipCafe's site, no search needed. */
 const CLIP_HAND: Record<string, string[]> = {
   tt33764258: ["well-raise-the-sail-follow-the-southerly-winds", "no-one-else-ever-did-it", "a-trick-to-break-the-walls-of-troy"],
 };
@@ -931,7 +943,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
   // not out yet: whatever is filed under it can't be a scene from it
   if (year && /^\d{4}$/.test(year) && Number(year) > new Date().getUTCFullYear()) return null;
   const cache = caches.default;
-  const key = new Request(`https://couch.clips/pick6/${imdb}`);
+  const key = new Request(`https://couch.clips/pick7/${imdb}`);
   const hit = await cache.match(key);
   if (hit) return (await hit.json()) as Clip;
   // (kept in the bucket too: Cloudflare's cache is per city and forgets, and every
@@ -969,10 +981,8 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     // The Matrix, Pulp Fiction, Money Heist) were too heavy to fetch and cache
     const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75);
     fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
-    // hardly watched at all: not the film's scenes but something filed under
-    // its name (a fan-made "The Odyssey" sat under the real one's id)
-    // (a lower bar for new films was tried: it let that fan-made one back in, so the bar is the same for all)
-    if (fit.length && (Number(fit[0].views) || 0) < CLIP_MIN_VIEWS) break;
+    // (the most-watched one first, but no minimum: a new film's real scenes have next to no views yet.
+    // Something wrong filed under a film: CLIP_NOT, or its real scenes in CLIP_HAND)
     if (fit.length) {
       const c = fit[0];
       pick = { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 };
@@ -1098,8 +1108,6 @@ async function warmGameClips(env: Env, ctx: ExecutionContext) {
     }
   }
 }
-/// a title's most-watched scene has at least this many views, or it gets no preview
-const CLIP_MIN_VIEWS = 250;
 
 async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionContext, title?: string | null, year?: string | null, v = 0): Promise<Response> {
   // another of the film's top scenes (the game, so it isn't always the same one); anything off and it's the usual scene
@@ -1173,7 +1181,7 @@ async function clipPickAlt(env: Env, imdb: string, v: number): Promise<Clip | un
   if (!main) return null;
   const r = await clipSearch(env, `imdb=${imdb}&duration=10-&size=25`);
   if (r.status !== 200) return undefined;
-  const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75 && (Number(c.views) || 0) >= CLIP_MIN_VIEWS && String(c.slug) !== main.slug);
+  const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75 && String(c.slug) !== main.slug);
   fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
   const c = fit[v - 1];
   const pick: Clip = c ? { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 } : null;
