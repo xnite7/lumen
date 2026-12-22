@@ -28,6 +28,7 @@ import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
 import { Social, appleSubject, googleSubject, cleanName } from "./social";
 import { Access } from "./access";
+import { couchOf, isOver, party, roomFor, roomNow } from "./rooms";
 import { LOGIN_PAGE, ADMIN_PAGE } from "./admin";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
@@ -338,7 +339,9 @@ async function sourceProxy(env: Env, key: string, rest: string, search: string, 
   if (method !== "GET" && method !== "HEAD") return json({ error: "not here" }, 405, cors);
   if (rest.length > 4000 || rest.includes("..")) return json({ error: "not here" }, 404, cors);
   let k = srcKeys.get(key);
-  if (!k || Date.now() - k.at > 60_000) {
+  // (asked every time, so a key taken away is dead at once; only the pieces of one
+  // file, many a minute, lean on the last answer for a few seconds)
+  if (!k || !range || Date.now() - k.at > 10_000) {
     const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/source?k=${key}`));
     k = { base: r.ok ? (((await r.json()) as any).base as string) : null, at: Date.now() };
     srcKeys.set(key, k);
@@ -355,7 +358,10 @@ async function sourceProxy(env: Env, key: string, rest: string, search: string, 
   const type = up.headers.get("content-type") ?? "application/json";
   // (JSON answers: the real address never shows in them)
   if (type.includes("json")) {
-    const t = (await up.text()).split(k.base).join(`https://midnite.club/s/${key}`);
+    const ours = `https://midnite.club/s/${key}`;
+    let t = await up.text();
+    // (plain, percent-encoded inside another link, or with JSON's escaped slashes)
+    for (const [a, b] of [[k.base, ours], [encodeURIComponent(k.base), encodeURIComponent(ours)], [k.base.replace(/\//g, "\\/"), ours.replace(/\//g, "\\/")]]) t = t.split(a).join(b);
     return new Response(t, { status: up.status, headers: { ...cors, "content-type": type, "cache-control": "no-store" } });
   }
   const out = new Headers({ ...cors, "content-type": type, "cache-control": "no-store" });
@@ -474,9 +480,9 @@ type Member = {
 };
 
 /** "can I join your couch?" */
-type Ask = { id: string; from: string; fromName: string; fromAvatar?: string; to: string; at: number; status: "pending" | "accepted" | "declined" | "ended"; metaId?: string; title?: string };
+type Ask = { id: string; from: string; fromName: string; fromAvatar?: string; /** the host who's asked */ to: string; /** whose card they pressed Join on, when that's a guest on this host's couch */ via?: string; at: number; status: "pending" | "accepted" | "declined" | "ended"; metaId?: string; title?: string };
 /** a host's playback, followed by the guests they let in */
-type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; /** each guest's own report of how far off the host they are (ms, + = behind) */ drift?: Record<string, { ms: number; at: number }>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string }; /** friends watching in a browser: the link's code and the stream they play */ web?: { code: string; hls: string; v: string; title?: string; poster?: string; bg?: string } };
+type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; /** each guest's own report of how far off the host they are (ms, + = behind) */ drift?: Record<string, { ms: number; at: number }>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string }; /** when each guest was last heard from */ seen?: Record<string, number>; /** a guest who came through another guest: whose id their app knows this couch by */ via?: Record<string, string>; /** friends watching in a browser: the link's code and the stream they play */ web?: { code: string; hls: string; v: string; title?: string; poster?: string; bg?: string } };
 /** a guest steering the host's player (only when the host shares control) */
 type Cmd = { from: string; name: string; action: "pause" | "play" | "seek"; pos?: number; at: number };
 type React = { n: number; who: string; name: string; avatar?: string; emoji: string; text?: string; at: number };
@@ -514,7 +520,6 @@ const REACTIONS = ["😂", "😭", "😱", "🔥", "❤️", "👀", "💀", "�
 const isEmoji = (e: unknown): e is string =>
   typeof e === "string" && e.length > 0 && e.length <= 16 && /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\u200D|\uFE0F|\p{Regional_Indicator})+$/u.test(e) && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(e);
 const ASK_TTL = 120_000;
-const ROOM_TTL = 90_000;
 
 const json = (v: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
@@ -1477,7 +1482,15 @@ export class Crew {
     // (the banner shows the title's poster, and offers to join them or open the title)
     const poster = str(w.poster, 500) ?? (metaId && /^tt\d+$/.test(metaId) ? `https://images.metahub.space/poster/medium/${metaId}/img` : undefined);
     const more = { cat: "WATCHING", from: id, fromName: name, img: poster };
-    for (const to of bells.slice(0, 200)) await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url, more);
+    // (the same rule as the list: watching with someone they haven't added, they hear nothing)
+    const on = this.partyOf(id).filter((x) => x !== id);
+    for (const to of bells.slice(0, 200)) {
+      if (on.length) {
+        const fr = new Set([to, ...(await this.accounts.friendIds(to))]);
+        if (on.some((x) => !fr.has(x))) continue;
+      }
+      await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url, more);
+    }
   }
 
   /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
@@ -1538,7 +1551,7 @@ export class Crew {
 
   /** where the host is right now, by the server's clock */
   roomNow(r: Room) {
-    return r.paused || r.stalled ? r.pos : r.pos + (Date.now() - r.at) / 1000;
+    return roomNow(r, Date.now());
   }
   /** tell every guest on this couch where the host is, at once */
   pushRoom(hostId: string, only?: WebSocket) {
@@ -1601,12 +1614,14 @@ export class Crew {
     const hostId = this.webCodes.get(code);
     const r = hostId ? this.rooms.get(hostId) : undefined;
     if (!hostId || !r?.web || r.web.code !== code) return json({ error: "that link has ended" }, 404);
+    if (r.guests.length >= 20) return json({ error: "that couch is full" }, 429);
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     server.accept();
     const gid = `web-${crypto.randomUUID().slice(0, 8)}`;
     this.faces.set(gid, { name: `${name} (browser)` });
-    if (!r.guests.includes(gid)) r.guests.push(gid);
+    r.guests.push(gid);
+    this.sawGuest(r, gid);
     const s = this.socks.get(hostId) ?? { host: null, guests: new Map<WebSocket, string>() };
     this.socks.set(hostId, s);
     s.guests.set(server, gid);
@@ -1615,6 +1630,7 @@ export class Crew {
     this.roster(hostId);
     server.addEventListener("message", (ev: MessageEvent) => {
       this.heard.set(server, Date.now());
+      this.sawGuest(this.rooms.get(hostId), gid);
       let d: any;
       try {
         d = JSON.parse(typeof ev.data === "string" ? ev.data : "");
@@ -1651,6 +1667,9 @@ export class Crew {
     r.guests = r.guests.filter((x) => x !== g);
     r.remote = (r.remote ?? []).filter((x) => x !== g);
     if (r.buf) delete r.buf[g];
+    if (r.seen) delete r.seen[g];
+    if (r.via) delete r.via[g];
+    this.saveRooms();
     if (kicked) this.toGuests(hostId, { k: "kicked" }, g);
     const s = this.socks.get(hostId);
     for (const [ws, id] of s?.guests ?? []) {
@@ -1682,14 +1701,19 @@ export class Crew {
         title: { id: room.metaId, type: room.type, name: String(room.title ?? now.name ?? ""), poster: now.poster, background: now.background, logo: now.logo },
         people: [face(hostId), ...room.guests.slice(0, 12).map(face)] });
     }
+    if (room?.web) this.webCodes.delete(room.web.code);
     this.rooms.delete(hostId);
+    this.saveRooms();
     for (const a of this.asks.values()) if (a.to === hostId && a.status === "pending") a.status = "ended";
   }
   /** a socket for watch together: host sends state, guests get it pushed */
-  openLine(hostId: string, who: Who): Response {
-    const r = this.rooms.get(hostId);
-    const isHost = hostId === who.id;
-    if (!isHost && !(r && r.guests.includes(who.id))) return json({ error: "not in this room" }, 403);
+  openLine(asked: string, who: Who): Response {
+    const isHost = asked === who.id;
+    // (a guest who came through another guest asks for that guest's couch: it's the host's)
+    const r = isHost ? this.rooms.get(asked) : roomFor(this.rooms, asked, who.id);
+    if (!isHost && !r) return json({ error: "not in this room" }, 403);
+    const hostId = isHost ? asked : r!.host;
+    this.sawGuest(r, who.id);
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     server.accept();
@@ -1718,6 +1742,7 @@ export class Crew {
     this.heard.set(server, Date.now());
     server.addEventListener("message", (ev: MessageEvent) => {
       this.heard.set(server, Date.now());
+      if (!isHost) this.sawGuest(this.rooms.get(hostId), who.id);
       let d: any;
       try {
         d = JSON.parse(typeof ev.data === "string" ? ev.data : "");
@@ -1790,6 +1815,7 @@ export class Crew {
           })(),
           wsAt: Date.now(),
         });
+        this.saveRooms(false);
         this.pushRoom(hostId);
         return;
       }
@@ -1879,6 +1905,7 @@ export class Crew {
   constructor(state: DurableObjectState, env: Env) {
     this.storage = state.storage;
     this.env = env;
+    void state.blockConcurrencyWhile(() => this.loadRooms());
     this.accounts = new Social(
       state.storage,
       (id) => this.members.get(id),
@@ -1912,10 +1939,8 @@ export class Crew {
     const id = `game:${r.user}:${r.mode}:${r.mode === "daily" ? day : "best"}`;
     const act: Act = { id, who: r.user, name: r.name, avatar: r.avatar, kind: "game", score: r.score, mode: r.mode, title: { id: "game", type: "game", name: r.mode === "daily" ? "Today's five" : "Endless" }, at: Date.now() };
     await this.storage.put("feed", [act, ...feed.filter((x) => x.id !== id)].slice(0, FEED_MAX));
-    // who hears: their friends, and the crew when they're in it
+    // who hears: the people they've added, nobody else
     const to = new Set<string>(await this.accounts.friendIds(r.user));
-    const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
-    if (people[r.user]) for (const k of Object.keys(people)) to.add(k);
     to.delete(r.user);
     const n = r.score.toLocaleString("en-US");
     const [title, body] = r.mode === "daily"
@@ -2434,22 +2459,49 @@ export class Crew {
     const now = Date.now();
     for (const [k, m] of this.members) if (now - m.at > STALE_MS) { this.members.delete(k); this.endAsks(k); }
     for (const [k, a] of this.asks) if (now - a.at > ASK_TTL) this.asks.delete(k);
-    // (a couch with guests on it waits much longer for a host who went quiet, a locked
-    // phone or a lost connection, so the guests aren't thrown off; it still ends at once
-    // when the host closes the player)
     for (const [k, r] of this.rooms) {
-      const quiet = now - Math.max(r.at, r.wsAt ?? 0);
-      if (quiet > (r.guests.length ? 15 * 60_000 : ROOM_TTL)) this.rooms.delete(k);
+      const h = this.members.get(k);
+      if (isOver(r, h ? { at: h.at, metaId: str(h.watching?.metaId, 100) } : null, now)) this.endRoom(k);
     }
     for (const k of this.frames.keys()) if (!this.members.get(k)?.watching) this.frames.delete(k);
   }
 
   /** everyone on the couch someone is on (host and guests), or just them */
   partyOf(id: string): string[] {
-    for (const r of this.rooms.values()) {
-      if (r.host === id || r.guests.includes(id)) return [r.host, ...r.guests];
+    return party(this.rooms.values(), id, Date.now());
+  }
+
+  /** wrong access codes, per account */
+  private codeTries = new Map<string, { n: number; at: number }>();
+
+  /** couches are kept in storage too: a deploy (or a move to another machine) restarts
+   *  the server, and everyone's app picks its couch up again instead of being thrown off */
+  private savedAt = 0;
+  private saving: Promise<void> | null = null;
+  saveRooms(soon = true) {
+    if (this.saving || (!soon && Date.now() - this.savedAt < 10_000)) return;
+    this.saving = (async () => {
+      await new Promise((f) => setTimeout(f, soon ? 50 : 0));
+      this.saving = null;
+      this.savedAt = Date.now();
+      // (the host's subtitle file stays out: it's big, and they can put it on again)
+      const out = [...this.rooms.values()].filter((r) => r.guests.length || r.web).map((r) => ({ ...r, subs: undefined, reacts: undefined, cmds: undefined }));
+      await this.storage.put("rooms", out);
+    })().catch(() => {});
+  }
+  async loadRooms() {
+    const kept = (await this.storage.get<Room[]>("rooms")) ?? [];
+    for (const r of kept) {
+      // (a browser guest's line can't be picked up again: they open the link anew)
+      r.guests = r.guests.filter((g) => !g.startsWith("web-"));
+      this.rooms.set(r.host, r);
+      if (r.web) this.webCodes.set(r.web.code, r.host);
     }
-    return [id];
+  }
+  /** a guest was heard from: they're still on the couch */
+  sawGuest(r: Room | null | undefined, id: string) {
+    if (!r || !r.guests.includes(id)) return;
+    (r.seen ??= {})[id] = Date.now();
   }
 
   /** watch together: asking, answering, and the host's playback for guests */
@@ -2465,18 +2517,21 @@ export class Crew {
       if (!from || !to || from === to) return json({ error: "bad ask" }, 400);
       // you don't have to be watching anything yourself to ask
       const me = this.members.get(from) ?? { name: who.name, avatar: who.avatar };
+      // (watching on someone else's couch: that couch's host is the one who's asked)
+      const on = couchOf(this.rooms.values(), to, Date.now());
+      const host = on && on.host !== to && on.host !== from ? on.host : to;
       const them = this.members.get(to);
       // only someone you've added, and only a couch where you know everyone on it
       const fr = new Set(await this.accounts.friendIds(from));
       if (!fr.has(to) || !them?.watching) return json({ error: "they're not watching anything right now" }, 409);
       // (host or guest: everyone on that couch, not just whose card it is)
       if (this.partyOf(to).some((g) => g !== from && g !== to && !fr.has(g))) return json({ error: "that couch is private" }, 403);
-      for (const a of this.asks.values()) if (a.from === from && a.to === to && a.status === "pending") return json({ id: a.id });
+      for (const a of this.asks.values()) if (a.from === from && a.to === host && a.status === "pending") return json({ id: a.id });
       // (one ask at a time: an older one to someone else is withdrawn)
       for (const a of this.asks.values()) if (a.from === from && a.status === "pending") a.status = "ended";
       const id = crypto.randomUUID();
       // the ask is for what they're on right now: a different title later can't take it
-      this.asks.set(id, { id, from, fromName: me.name, fromAvatar: me.avatar, to, at: Date.now(), status: "pending", metaId: str(them.watching.metaId, 100), title: str(them.watching.name, 200) ?? str(them.watching.title, 200) });
+      this.asks.set(id, { id, from, fromName: me.name, fromAvatar: me.avatar, to: host, via: host === to ? undefined : to, at: Date.now(), status: "pending", metaId: str(them.watching.metaId, 100), title: str(them.watching.name, 200) ?? str(them.watching.title, 200) });
       return json({ id });
     }
     let m = p.match(/^\/v1\/inbox\/([A-Za-z0-9_-]{1,40})$/);
@@ -2509,7 +2564,7 @@ export class Crew {
         if (a.status === "accepted") {
           // (someone they don't know got on in the meantime: still private)
           const fr = new Set(await this.accounts.friendIds(a.from));
-          if ((this.rooms.get(a.to)?.guests ?? []).some((g) => g !== a.from && !fr.has(g))) {
+          if (this.partyOf(a.to).some((g) => g !== a.from && !fr.has(g))) {
             a.status = "ended";
             return json({ error: "someone on that couch hasn't added them", private: true }, 409);
           }
@@ -2517,6 +2572,10 @@ export class Crew {
           const r = this.rooms.get(a.to) ?? { host: a.to, metaId: str(host?.watching?.metaId, 100) ?? "", type: str(host?.watching?.type, 20) ?? "", videoId: "", pos: host?.pos ?? 0, paused: !!host?.paused, at: Date.now(), guests: [] };
           if (!r.guests.includes(a.from)) r.guests.push(a.from);
           this.rooms.set(a.to, r);
+          this.sawGuest(r, a.from);
+          if (a.via) (r.via ??= {})[a.from] = a.via;
+          else if (r.via) delete r.via[a.from];
+          this.saveRooms();
           this.roster(a.to);
         }
         return json({ ok: true });
@@ -2540,6 +2599,7 @@ export class Crew {
         at: Date.now() - Math.max(0, Math.min(1500, num(b.lag))),
       });
       if (!live) this.pushRoom(who.id);
+      this.saveRooms(false);
       // hand the host whatever the guests asked for since last time
       const cmds = r.cmds ?? [];
       r.cmds = [];
@@ -2588,15 +2648,15 @@ export class Crew {
     }
     m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/subs$/);
     if (m && req.method === "GET") {
-      const r = this.rooms.get(m[1]);
-      if (!r || !(r.host === who.id || r.guests.includes(who.id))) return json({ error: "not in this room" }, 403);
+      const r = roomFor(this.rooms, m[1], who.id);
+      if (!r) return json({ error: "not in this room" }, 403);
       if (!r.subs || r.subs.v !== r.videoId) return json({ error: "no subtitles" }, 404);
       return json({ n: r.subs.n, name: r.subs.name, text: r.subs.text });
     }
     // a guest steering, when the host lets everyone control
     m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/cmd$/);
     if (m && req.method === "POST") {
-      const r = this.rooms.get(m[1]);
+      const r = roomFor(this.rooms, m[1], who.id);
       if (!r || !r.guests.includes(who.id)) return json({ error: "not in this room" }, 403);
       if (!(r.shared || r.remote?.includes(who.id))) return json({ error: "the host has the remote" }, 403);
       const action = b?.action === "pause" || b?.action === "play" || b?.action === "seek" ? b.action : null;
@@ -2607,9 +2667,9 @@ export class Crew {
     // reactions in watch together: anyone in the room sends, everyone polls
     m = p.match(/^\/v1\/react\/([A-Za-z0-9_-]{1,40})$/);
     if (m) {
-      const r = this.rooms.get(m[1]);
-      const inIt = r && (r.host === who.id || r.guests.includes(who.id));
-      if (!r || !inIt) return json({ reactions: [] });
+      const r = roomFor(this.rooms, m[1], who.id);
+      if (!r) return json({ reactions: [] });
+      this.sawGuest(r, who.id);
       const now = Date.now();
       r.reacts = (r.reacts ?? []).filter((x) => now - x.at < 20_000);
       if (req.method === "POST") {
@@ -2625,23 +2685,26 @@ export class Crew {
       const since = Number(url.searchParams.get("since") ?? 0) || 0;
       // who's on this couch (so everyone can see who they're watching with)
       const people = [r.host, ...r.guests].map((id) => {
-        const mm = this.members.get(id);
+        const mm = this.face(id);
         return { id, name: mm?.name ?? "someone", avatar: mm?.avatar, host: id === r.host };
       });
       return json({ reactions: r.reacts.filter((x) => x.n > since), last: this.reactN, people });
     }
     m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})(?:\/([A-Za-z0-9_-]{1,40}))?$/);
     if (m) {
-      const r = this.rooms.get(m[1]);
+      // (only for the people on it: nobody else gets to know who's watching what with whom)
+      const r = roomFor(this.rooms, m[1], who.id);
       if (req.method === "GET") {
         if (!r || !r.videoId) return json({ room: null });
-        // where the host is right now, by the server's clock
-        return json({ room: { ...r, now: this.roomNow(r) } });
+        this.sawGuest(r, who.id);
+        // where the host is right now, by the server's clock (just what a guest's player needs)
+        const { subs, web, reacts, cmds, seen, via, drift, buf, ...out } = r;
+        return json({ room: { ...out, now: this.roomNow(r) } });
       }
       if (req.method === "DELETE") {
         // a guest leaves, or the host ends it
-        if (r && m[2] && m[2] === who.id) this.dropGuest(m[1], who.id, false);
-        else if (m[1] === who.id && r) this.endRoom(m[1]);
+        if (r && m[2] && m[2] === who.id) this.dropGuest(r.host, who.id, false);
+        else if (r && r.host === who.id) this.endRoom(who.id);
         return json({ ok: true });
       }
     }
@@ -2791,6 +2854,11 @@ export class Crew {
           const want = this.env.REVIEW_CODE ?? "";
           const enc = new TextEncoder();
           const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(b.code.trim())), crypto.subtle.digest("SHA-256", enc.encode(want))]);
+          // (a handful of tries an hour each: it can't be guessed)
+          const tries = this.codeTries.get(who.id);
+          const t = tries && Date.now() - tries.at < 3600_000 ? tries : { n: 0, at: Date.now() };
+          this.codeTries.set(who.id, { n: t.n + 1, at: t.at });
+          if (t.n >= 8) return json({ error: "too many tries. try again in an hour" }, 429);
           if (!want || !new Uint8Array(x).every((v, i) => v === new Uint8Array(y)[i])) return json({ error: "that code didn't work" }, 403);
           await this.access.review(who.id, who.name);
           return json({ status: "ok", pro: true });

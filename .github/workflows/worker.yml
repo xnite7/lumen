@@ -38,6 +38,9 @@ jobs:
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::warning::CLOUDFLARE_API_TOKEN not set; skipping"; exit 0; fi
           npm install --no-audit --no-fund
+          # (the real server, tested here first: if anything fails, nothing goes live)
+          npm run check
+          npm test
           echo "${{ secrets.CREW_CODE }}" | npx wrangler secret put CREW_CODE || true
           echo "${{ secrets.DISCORD_GUILD_ID }}" | npx wrangler secret put GUILD_ID || true
           if [ -n "${{ secrets.CLIPCAFE_KEY }}" ]; then echo "${{ secrets.CLIPCAFE_KEY }}" | npx wrangler secret put CLIPCAFE_KEY || true; fi
