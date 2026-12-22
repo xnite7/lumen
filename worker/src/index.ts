@@ -810,6 +810,7 @@ export default {
       if (who.pro === false) return json({ clip: false, pro: true }, 402);
       // already fetched once: it plays from the cache, no request needed
       if (CLIP_NOT.has(clipAsk[1])) return json({ clip: false });
+      if (handPick(clipAsk[1])) return json({ clip: true });
       // kept already (the cache, or the bucket where every fetched clip stays): yes, straight away
       const kept = !!(await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`))) || !!(await env.CLIPS?.head(`${clipAsk[1]}.mp4`));
       if (kept) return json({ clip: true });
@@ -841,7 +842,7 @@ export default {
 // The pick and the video are kept in Cloudflare's cache, so each clip costs
 // one ClipCafe download however many people watch it.
 
-type Clip = { slug: string; download: string; duration: number } | null;
+type Clip = { slug: string; download: string; duration: number; hand?: boolean } | null;
 const CLIP_DAYS = 30;
 
 // ClipCafe: needs the CLIPCAFE_KEY secret. Previews play the most-viewed
@@ -864,13 +865,14 @@ async function clipSearch(env: Env, q: string): Promise<{ status: number; error?
 async function clipSubs(env: Env, imdb: string): Promise<Response> {
   const cache = caches.default;
   if (CLIP_NOT.has(imdb)) return json({ lines: [] }, 200, { "cache-control": "no-store" });
-  const key = new Request(`https://couch.clips/subs2/${imdb}`);
+  const hand = handPick(imdb);
+  const key = new Request(`https://couch.clips/subs2/${imdb}${hand ? `_${hand.slug}` : ""}`);
   const hit = await cache.match(key);
   if (hit) return hit;
   const none = () => json({ lines: [] }, 200, { "cache-control": "no-store" });
   // (only for the scene that's already been picked: this never starts a search of its own)
   const picked = await cache.match(new Request(`https://couch.clips/pick6/${imdb}`));
-  const pick = picked ? ((await picked.json()) as Clip) : null;
+  const pick = hand ?? (picked ? ((await picked.json()) as Clip) : null);
   if (!pick || !env.CLIPCAFE_KEY || env.CLIPS_PAUSED || (await clipsOut())) return none();
   const r = await clipSearch(env, `slug=${encodeURIComponent(pick.slug)}&size=1`);
   if (r.status !== 200) return none();
@@ -908,7 +910,16 @@ async function clipsOut(): Promise<boolean> {
 
 /** null = this film has no fitting clip; undefined = couldn't tell right now */
 /** Titles ClipCafe has only other people's footage for, filed under the real id. */
-const CLIP_NOT = new Set(["tt33764258"]); // The Odyssey (2026): a fan-made film's scenes
+const CLIP_NOT = new Set<string>([]);
+/** Scenes picked by hand (looked at, really from the film), the main one first. For titles where the
+ *  usual rule can't tell: The Odyssey (2026) had a fan-made film's scenes under its id, and the real
+ *  ones are too new to have the views. They come straight from ClipCafe's site, no search needed. */
+const CLIP_HAND: Record<string, string[]> = {
+  tt33764258: ["well-raise-the-sail-follow-the-southerly-winds", "no-one-else-ever-did-it", "a-trick-to-break-the-walls-of-troy"],
+};
+const handPick = (imdb: string, v = 0): Clip => (CLIP_HAND[imdb]?.[v] ? { slug: CLIP_HAND[imdb][v], download: "", duration: 0, hand: true } : null);
+/** What a scene's file is kept as. (A hand-picked one has its own name, so a wrong one kept before is never played.) */
+const clipName = (imdb: string, v = 0) => (handPick(imdb, v) ? `${imdb}_${CLIP_HAND[imdb][v]}.mp4` : v ? `${imdb}~${v}.mp4` : `${imdb}.mp4`);
 
 async function clipPick(env: Env, imdb: string, title?: string | null, year?: string | null): Promise<Clip | undefined> {
   if (!env.CLIPCAFE_KEY || env.CLIPS_PAUSED) return undefined;
@@ -916,19 +927,28 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
   if (env.CLIPS_POOL_ONLY && !POOL_IDS.has(imdb)) return null;
   // (titles whose only clips there aren't the film's own scenes: artwork for these)
   if (CLIP_NOT.has(imdb)) return null;
+  if (handPick(imdb)) return handPick(imdb);
   // not out yet: whatever is filed under it can't be a scene from it
   if (year && /^\d{4}$/.test(year) && Number(year) > new Date().getUTCFullYear()) return null;
   const cache = caches.default;
   const key = new Request(`https://couch.clips/pick6/${imdb}`);
   const hit = await cache.match(key);
   if (hit) return (await hit.json()) as Clip;
+  // (kept in the bucket too: Cloudflare's cache is per city and forgets, and every
+  // forgotten pick was another request out of the month's. "No scene" is asked again after two weeks)
+  const keptPick = (await (await env.CLIPS?.get(`pick/${imdb}.json`))?.json().catch(() => null)) as { pick: Clip; at: number } | null | undefined;
+  if (keptPick && (keptPick.pick || Date.now() - keptPick.at < 14 * 86400_000)) {
+    await cache.put(key, new Response(JSON.stringify(keptPick.pick), { headers: { "content-type": "application/json", "cache-control": "public, max-age=86400" } }));
+    return keptPick.pick;
+  }
   let pick: Clip = null;
   let failed = false;
   // ClipCafe sometimes files a film under a different IMDb id (Zootopia 2):
   // nothing for the id -> the same title (and year), checked word for word
   const norm = (x: unknown) => String(x ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   let by = `imdb=${imdb}`;
-  if (title) {
+  const first = await clipSearch(env, `${by}&duration=20-&size=25`);
+  if (title && first.status === 200 && !first.clips.length) {
     const probe = await clipSearch(env, `imdb=${imdb}&size=1`);
     if (probe.status === 200 && !probe.clips.length) {
       const y = year && /^\d{4}$/.test(year) ? `&movie_year=${year}` : "";
@@ -940,7 +960,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     }
   }
   for (const min of [20, 15, 10]) {
-    const r = await clipSearch(env, `${by}&duration=${min}-&size=25`);
+    const r = min === 20 && by === `imdb=${imdb}` ? first : await clipSearch(env, `${by}&duration=${min}-&size=25`);
     if (r.status !== 200) {
       failed = true; // key/limit trouble: don't remember "no clip"
       break;
@@ -960,6 +980,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     }
   }
   if (failed) return undefined;
+  await env.CLIPS?.put(`pick/${imdb}.json`, JSON.stringify({ pick, at: Date.now() })).catch(() => {});
   await cache.put(key, new Response(JSON.stringify(pick), { headers: { "content-type": "application/json", "cache-control": `public, max-age=${pick ? CLIP_DAYS * 86400 : 86400}` } }));
   return pick;
 }
@@ -969,6 +990,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
  *  xnite7, to fetch what it needs there). Each clip is kept on our side. */
 async function clipDownloadUrls(env: Env, pick: NonNullable<Clip>): Promise<{ url: string; via: string }[]> {
   const out: { url: string; via: string }[] = [];
+  if (pick.hand) return [{ url: `https://clip.cafe/videos/${pick.slug}.mp4`, via: "site" }];
   const r = await clipSearch(env, `slug=${encodeURIComponent(pick.slug)}&size=1`);
   const c = r.clips.find((x: any) => x.slug === pick.slug) ?? r.clips[0];
   const dl = String(c?.download ?? pick.download ?? "");
@@ -1069,7 +1091,7 @@ async function warmGameClips(env: Env, ctx: ExecutionContext) {
   const { ids } = (await r.json()) as { ids: string[] };
   for (const id of ids.slice(0, 10)) {
     for (const v of [0, 1, 2]) {
-      const name = v ? `${id}~${v}.mp4` : `${id}.mp4`;
+      const name = clipName(id, v);
       if (await env.CLIPS.head(name)) continue;
       const res = await clipStream(env, id, new Request(`https://couch.internal/clip/${id}`, { headers: { range: "bytes=0-1" } }), ctx, null, null, v).catch(() => null);
       await res?.body?.cancel().catch(() => {});
@@ -1086,7 +1108,8 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
     if (alt) return alt;
   }
   const cache = caches.default;
-  const fileKey = `https://couch.clips/file3/${imdb}.mp4`;
+  const name = clipName(imdb);
+  const fileKey = `https://couch.clips/file3/${name}`;
   // a title that turned out to have no fitting scene plays nothing, even if a file was kept
   if (CLIP_NOT.has(imdb)) return new Response("no clip", { status: 404 });
   // our own copy first (no asking ClipCafe at all): Cloudflare's cache, then the bucket (kept for good)
@@ -1094,16 +1117,17 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   if (cached) return cached;
   if (env.CLIPS) {
     // a range straight from the bucket (the player asks for the start first: it plays before the rest arrives)
-    const part = await bucketRange(env, `${imdb}.mp4`, req);
+    const part = await bucketRange(env, name, req);
     if (part) {
       ctx.waitUntil((async () => {
-        const all = await env.CLIPS!.get(`${imdb}.mp4`);
+        const all = await env.CLIPS!.get(name);
         if (all) await cache.put(new Request(fileKey), new Response(all.body, { headers: { "content-type": "video/mp4", "content-length": String(all.size), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } }));
       })().catch(() => {}));
       return part;
     }
   }
-  const pick = (await clipsOut()) ? undefined : await clipPick(env, imdb, title, year);
+  // (hand-picked: works even when couch is out of ClipCafe requests)
+  const pick = handPick(imdb) ?? ((await clipsOut()) ? undefined : await clipPick(env, imdb, title, year));
   if (!pick) return new Response("no clip", { status: 404 });
   let r: Response | null = null;
   let type = "";
@@ -1132,13 +1156,14 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   const buf = await r.arrayBuffer();
   if (buf.byteLength < 1000 || buf.byteLength > CLIP_MAX) return new Response("clip unavailable", { status: 502 });
   ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
-  if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(`${imdb}.mp4`, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
+  if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(name, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
   return ranged(buf, req, { "x-clip-via": via, ...(why ? { "x-clip-why": why.replace(/[^\x20-\x7e]/g, " ").slice(0, 300) } : {}) });
 }
 
 /** The film's v-th most-watched scene (v = 1, 2), picked and kept like the main one. null = use the main scene. */
 async function clipPickAlt(env: Env, imdb: string, v: number): Promise<Clip | undefined> {
   if (!env.CLIPCAFE_KEY || env.CLIPS_PAUSED || CLIP_NOT.has(imdb)) return null;
+  if (CLIP_HAND[imdb]) return handPick(imdb, v);
   const cache = caches.default;
   const key = new Request(`https://couch.clips/pickalt/${imdb}/${v}`);
   const hit = await cache.match(key);
@@ -1159,7 +1184,7 @@ async function clipPickAlt(env: Env, imdb: string, v: number): Promise<Clip | un
 /** That other scene's video, from our copy or fetched once. null = fall back to the main scene. */
 async function clipStreamAlt(env: Env, imdb: string, req: Request, ctx: ExecutionContext, v: number): Promise<Response | null> {
   const cache = caches.default;
-  const name = `${imdb}~${v}.mp4`;
+  const name = clipName(imdb, v);
   const fileKey = `https://couch.clips/file3/${name}`;
   const cached = await cachedRange(fileKey, req);
   if (cached) return cached;
