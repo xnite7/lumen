@@ -7,7 +7,10 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
-    "wrangler": "4.20.0",
-    "@cloudflare/workers-types": "4.20250610.0"
+    "@cloudflare/workers-types": "4.20250610.0",
+    "esbuild": "0.25.4",
+    "miniflare": "4.20250604.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.20.0"
   }
 }
