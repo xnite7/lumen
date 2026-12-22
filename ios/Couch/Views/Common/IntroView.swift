@@ -1,6 +1,6 @@
 // The launch intro, the same one as on the PC: the midnite sign holds,
 // redraws itself into the couch, blinks, then rushes at you (a zoom blur)
-// and fades into the app. With its sound (Settings → Intro sound), which
+// and fades into the app. With its sound (Settings → Browsing → Opening sound), which
 // follows the ring switch and plays over your music instead of stopping it.
 
 import AVFoundation
@@ -24,6 +24,8 @@ enum Intro {
 
     @MainActor private static var player: AVAudioPlayer?
     @MainActor static func sound() {
+        // (something's already playing on the phone: the launch stays quiet)
+        guard !AVAudioSession.sharedInstance().isOtherAudioPlaying else { return }
         guard let u = Bundle.main.url(forResource: "intro", withExtension: "m4a") else { return }
         try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
         player = try? AVAudioPlayer(contentsOf: u)
@@ -195,6 +197,8 @@ struct QuickIntro: View {
         .allowsHitTesting(leave < 1)
         .accessibilityHidden(true)
         .task {
+            // (its sound is timed to this: the chord opens as the logos focus, the hit is the mark landing)
+            if Prefs.introSound { Intro.sound() }
             // the projector: one flicker, then the logos pull into focus through the grain
             withAnimation(.easeOut(duration: 0.09)) { flash = 1 }
             try? await Task.sleep(for: .milliseconds(90))

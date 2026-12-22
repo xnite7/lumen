@@ -28,6 +28,8 @@ enum Prefs {
     static var subStyle: String { d.string(forKey: "pref.subStyle") ?? "outline" }
     /// scenes are saved ahead only on Wi-Fi (on mobile data they stream)
     static var clipsWifi: Bool { d.bool(forKey: "pref.clipsWifi") }
+    /// the sound as couch opens (the ring switch silences it too)
+    static var introSound: Bool { d.object(forKey: "pref.introSound") as? Bool ?? true }
     /// films and episodes download on Wi-Fi only (on unless you say otherwise: they're big)
     static var downloadsWifi: Bool { d.object(forKey: "pref.downloadsWifi") as? Bool ?? true }
     /// finished a downloaded episode: it goes, and the next one comes down

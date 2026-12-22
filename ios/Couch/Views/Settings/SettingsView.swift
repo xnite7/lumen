@@ -90,6 +90,7 @@ struct SettingsView: View {
     @AppStorage("pref.subStyle") private var subStyle = "outline"
     @AppStorage("pref.clipsWifi") private var clipsWifi = false
     @State private var clipBytes = ""
+    @AppStorage("pref.introSound") private var introSound = true
     @AppStorage("pref.downloadsWifi") private var downloadsWifi = true
     @AppStorage("pref.smartDownloads") private var smartDownloads = false
 
@@ -195,6 +196,11 @@ struct SettingsView: View {
                 Toggle("Download scenes on Wi‑Fi only", isOn: $clipsWifi)
             } footer: {
                 Text("Title pages and Clips open on a scene instead of a still (couch Pro). On mobile data with Wi‑Fi only on, scenes stream instead of being saved ahead.")
+            }
+            Section {
+                Toggle("Opening sound", isOn: $introSound)
+            } footer: {
+                Text("Plays as couch opens. Silent mode turns it off, and so does music that's already playing.")
             }
     }
     @ViewBuilder private var storagePage: some View {
