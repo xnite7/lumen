@@ -11,6 +11,8 @@ use serde_json::json;
 pub struct SignIn {
     stage: String,
     error: String,
+    /// the four characters the browser page shows too, so you know it's yours
+    code: String,
     /// first time in: one more screen (Simkl, optional), then the couch
     welcome: bool,
     simkl: bool,
@@ -42,6 +44,16 @@ impl SignIn {
             }
         })
         .detach();
+        let mut code = host::listen("couch-auth-code");
+        cx.spawn(async move |this, cx| {
+            while let Some(v) = code.next().await {
+                let _ = this.update(cx, |s, cx| {
+                    s.code = v.as_str().unwrap_or("").to_string();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         let mut simkl = host::listen("simkl-auth");
         cx.spawn(async move |this, cx| {
             while let Some(v) = simkl.next().await {
@@ -57,7 +69,7 @@ impl SignIn {
             }
         })
         .detach();
-        Self { stage: String::new(), error: String::new(), welcome: false, simkl: false, simkl_waiting: false }
+        Self { stage: String::new(), error: String::new(), code: String::new(), welcome: false, simkl: false, simkl_waiting: false }
     }
 }
 
@@ -190,6 +202,7 @@ impl Render for SignIn {
                     }))
                     .child(if busy { "finish in your browser…" } else { "Sign in with Apple or Google" }),
             )
+            .children((busy && !self.code.is_empty()).then(|| div().text_size(px(15.)).text_color(theme::label2()).child(format!("the page should show {}", self.code))))
             .children((!self.error.is_empty()).then(|| div().text_size(px(15.)).text_color(gpui::rgb(0xff8a8a)).child(self.error.clone())))
             .into_any_element()
     }

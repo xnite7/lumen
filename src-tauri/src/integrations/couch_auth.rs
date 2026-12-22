@@ -38,6 +38,8 @@ pub fn user(core: &Core) -> Option<Value> {
 /// Open the sign-in page and wait (up to 10 minutes) for it to finish.
 pub async fn web_login(core: &Core) -> AppResult<()> {
     let n = code();
+    // (shown in couch and on the page: they have to match)
+    core.emit("couch-auth-code", n[..4].to_uppercase());
     core.host.open_url(&format!("{}/login?n={n}", base())).map_err(AppError::msg)?;
     let deadline = now() + 600;
     loop {
