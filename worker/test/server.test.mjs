@@ -18,8 +18,14 @@ const outside = (q) => {
   if (u === `${REAL}/manifest.json`) return Response.json({ name: "midnite", logo: `${REAL}/logo.png`, conf: `https://x.test/?u=${encodeURIComponent(REAL)}` });
   if (u === `${REAL}/go`) return new Response(null, { status: 302, headers: { location: "https://files.test/film.mkv" } });
   if (u === `${REAL}/film`) return new Response("film", { status: 206, headers: { "content-type": "video/mp4", "content-range": `bytes 0-3/10`, "x-asked": q.headers.get("range") ?? "" } });
+  if (u.startsWith("https://api.clip.cafe/")) return asked.push(u), clipcafe(new URL(u).searchParams);
+  if (u.startsWith("https://clip.cafe/videos/")) return new Response(new Uint8Array(4000).fill(u.includes("southerly") ? 7 : 1), { headers: { "content-type": "video/mp4" } });
   return new Response("no", { status: 404 });
 };
+/** ClipCafe's API: what it was asked, and its answer (out of requests, unless a test says otherwise) */
+const asked = [];
+const spent = () => Response.json({ error: "Monthly request limit exceeded for your user tier." }, { status: 429 });
+let clipcafe = spent;
 
 const options = () => ({
   modules: true,
@@ -34,7 +40,7 @@ const options = () => ({
   durableObjectsPersist: join(dir, "do"),
   r2Buckets: ["CLIPS"],
   outboundService: outside,
-  bindings: { CREW_CODE: CODE, OWNER_IDS: "go-owner", REVIEW_CODE: "let-apple-in", CLIPS_PAUSED: "1" },
+  bindings: { CREW_CODE: CODE, OWNER_IDS: "go-owner", REVIEW_CODE: "let-apple-in", CLIPS_PAUSED: "", CLIPCAFE_KEY: "k" },
 });
 
 const b64u = (s) => Buffer.from(s).toString("base64url");
@@ -209,4 +215,28 @@ test("a guest leaves, the host ends it", async () => {
   assert.ok(await until(() => g.got.some((d) => d.k === "hostleft")));
   assert.equal((await call("go-sultan", "GET", "/v1/room/go-alia")).v.room, null);
   assert.equal((await seen("go-mom", "go-sultan"))?.watching, undefined, "(presence starts over after a restart)");
+});
+
+const clip = async (id, range = "bytes=0-9") => {
+  const r = await mf.dispatchFetch(`https://midnite.club/clip/${id}?t=${encodeURIComponent(session("go-sultan"))}`, { headers: { range, authorization: `Bearer ${session("go-sultan")}` } });
+  return { status: r.status, bytes: new Uint8Array(await r.arrayBuffer()) };
+};
+
+test("clips: one pick is one search, and it's remembered", async () => {
+  clipcafe = (q) => Response.json({ hits: { hits: q.get("duration") === "20-" ? [{ _source: { slug: "a-scene", duration: 30, views: 11, download: "" } }] : [] } });
+  assert.equal((await call("go-sultan", "GET", "/v1/clip/tt0133093?title=The%20Matrix&year=1999")).v.clip, true);
+  assert.equal(asked.length, 1, asked.join("\n"));
+  const kept = await (await mf.getR2Bucket("CLIPS")).get("pick/tt0133093.json");
+  assert.equal((await kept.json()).pick.slug, "a-scene");
+  clipcafe = spent;
+});
+
+test("The Odyssey plays its hand-picked scene: out of requests, and never the wrong one kept before", async () => {
+  await (await mf.getR2Bucket("CLIPS")).put("tt33764258.mp4", new Uint8Array(4000).fill(9));
+  asked.length = 0;
+  assert.equal((await call("go-sultan", "GET", "/v1/clip/tt33764258")).v.clip, true);
+  const r = await clip("tt33764258");
+  assert.equal(r.status, 206);
+  assert.deepEqual([...new Set(r.bytes)], [7]);
+  assert.equal(asked.length, 0, "no ClipCafe request spent");
 });
