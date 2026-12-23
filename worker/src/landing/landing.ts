@@ -3,6 +3,8 @@ import landing from "./index.html";
 import install from "./install.html";
 import midnite from "./midnite.html";
 import lamp from "./lamp.html";
+import pdfdll from "./pdfdll.html";
+import pdfzip from "./pdf-preview.zip";
 import l0 from "./mask-lamp.png";
 import l1 from "./lamp-icon.png";
 import m0 from "./mask-m.png";
@@ -43,6 +45,9 @@ export const INSTALL_PAGE: string = install;
 /** midnite.club itself: the club (couch has its own page at /couch) */
 export const MIDNITE_PAGE: string = midnite;
 export const LAMP_PAGE: string = lamp;
+/** /pdfdll: the PDF previewer, up for review (not linked from anywhere) */
+export const PDFDLL_PAGE: string = pdfdll;
+export const PDFDLL_ZIP: ArrayBuffer = pdfzip;
 export const LANDING_FILES: Record<string, [ArrayBuffer, string]> = {
   "mask-m.png": [m0, "image/png"],
   "mask-lamp.png": [l0, "image/png"],

@@ -1,6 +1,6 @@
 // The real server (bundled, on Cloudflare's own runtime), talked to as the apps do.
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +30,7 @@ let clipcafe = spent;
 const options = () => ({
   modules: true,
   modulesRules: [
-    { type: "Data", include: ["**/*.png", "**/*.jpg", "**/*.webp", "**/*.woff2", "**/*.gif"], fallthrough: true },
+    { type: "Data", include: ["**/*.png", "**/*.jpg", "**/*.webp", "**/*.woff2", "**/*.gif", "**/*.zip"], fallthrough: true },
     { type: "Text", include: ["**/*.html"], fallthrough: true },
   ],
   scriptPath: ".test/index.js",
@@ -239,4 +239,13 @@ test("The Odyssey plays its hand-picked scene: out of requests, and never the wr
   assert.equal(r.status, 206);
   assert.deepEqual([...new Set(r.bytes)], [7]);
   assert.equal(asked.length, 0, "no ClipCafe request spent");
+});
+
+test("/pdfdll: the page, and a zip that matches the hash it shows", async () => {
+  const page = await mf.dispatchFetch("https://couch.test/pdfdll");
+  assert.equal(page.status, 200);
+  const zip = await mf.dispatchFetch("https://couch.test/pdfdll/SimplePdfPreview.zip");
+  assert.equal(zip.headers.get("content-type"), "application/zip");
+  const hash = createHash("sha256").update(Buffer.from(await zip.arrayBuffer())).digest("hex");
+  assert.ok((await page.text()).includes(hash));
 });

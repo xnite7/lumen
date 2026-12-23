@@ -20,7 +20,7 @@ GOOGLE_IOS_CLIENT_ID = "114950805136-db5q3kn7u0uho8vt1huvqbav9mfe9svo.apps.googl
 
 [[rules]]
 type = "Data"
-globs = ["**/*.png", "**/*.jpg", "**/*.webp", "**/*.woff2", "**/*.gif"]
+globs = ["**/*.png", "**/*.jpg", "**/*.webp", "**/*.woff2", "**/*.gif", "**/*.zip"]
 fallthrough = true
 
 [[rules]]

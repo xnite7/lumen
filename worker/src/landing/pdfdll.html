@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simple PDF Preview 0.1</title>
+<meta name="robots" content="noindex, nofollow">
+<style>
+@font-face{font-family:Satoshi;src:url(/l/satoshi.woff2) format("woff2");font-weight:300 900;font-display:swap}
+:root{color-scheme:light dark;--bg:#fff;--ink:#1c1c1e;--muted:#5f5f66;--line:#dcdce0;--btn:#1c1c1e;--btnink:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#111113;--ink:#f2f2f4;--muted:#a3a3ab;--line:#2e2e33;--btn:#f2f2f4;--btnink:#111113}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:500 16px/1.55 Satoshi,"Segoe UI",system-ui,sans-serif}
+main{max-width:680px;margin:0 auto;padding:56px 22px 72px}
+h1{font-size:32px;line-height:1.2;font-weight:700}
+h2{font-size:18px;font-weight:700;margin:36px 0 10px}
+p{margin-top:10px}
+.lead,small{color:var(--muted)}
+a.get{display:inline-block;margin-top:22px;padding:12px 20px;border-radius:8px;background:var(--btn);color:var(--btnink);font-weight:700;text-decoration:none}
+a.get:focus-visible{outline:3px solid #3b82f6;outline-offset:3px}
+small{display:block;margin-top:12px;font-size:14px}
+code{font:13px/1.5 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
+ul,ol{padding-left:20px}
+li{margin:6px 0}
+.note{margin-top:28px;padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+</style>
+</head>
+<body>
+<main>
+<h1>Simple PDF Preview</h1>
+<p class="lead">A read-only PDF previewer for File Explorer and classic Outlook. 64-bit Windows 10 and 11.</p>
+<a class="get" href="/pdfdll/SimplePdfPreview.zip" download>Download for review</a>
+<small>Version 0.1, ZIP, 316 KB. SHA-256:<br><code>1f5f5193d904b1aa7862baffad46bf08f50ed451dd4ccf1038c8cd43e774c31d</code></small>
+
+<p class="note"><b>Test version, not ready for everyday use.</b> It is unsigned and was written with AI help. Showing real PDFs, the install scripts and Outlook have not been tested on Windows yet. Review it and try it on a test PC first.</p>
+
+<h2>What's in the ZIP</h2>
+<ul>
+<li>Full source code (Rust), with build steps in the README</li>
+<li><code>simple_pdf_preview.dll</code>, the previewer</li>
+<li><code>try_it.exe</code>, which opens a PDF with the DLL without installing it</li>
+<li><code>install.ps1</code> and <code>uninstall.ps1</code>, which need admin rights</li>
+<li>SHA-256 hashes for the DLL and the EXE</li>
+</ul>
+
+<h2>For reviewers</h2>
+<ul>
+<li>Set up to run in <code>prevhost.exe</code>, Windows' separate preview process, not in <code>outlook.exe</code>.</li>
+<li>PDFs are read by <code>Windows.Data.Pdf</code>, the engine built into Windows.</li>
+<li>The previewer's own code does not use the network, write files or keep logs.</li>
+<li>The installer registers one COM class and sets the PDF preview handler. The uninstaller restores the previous one.</li>
+<li>You can build and sign it yourself from the source.</li>
+</ul>
+</main>
+</body>
+</html>
