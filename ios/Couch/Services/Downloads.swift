@@ -9,6 +9,7 @@
 
 import Foundation
 import Observation
+import os
 import UIKit
 import UserNotifications
 
@@ -50,9 +51,17 @@ final class Downloads: NSObject {
     /// working out which version to get
     private(set) var finding: Set<String> = []
 
+    /// when each download last said how far it is (it says so many times a second; the screen needs two)
+    @ObservationIgnored private let said = OSAllocatedUnfairLock(initialState: [Int: Date]())
+    /// how much of each was in when the list was last written down
+    @ObservationIgnored private var written: [String: Int64] = [:]
+
     private static let sessionId = "com.midnite.couch.downloads"
     /// handed over by iOS when it woke couch for finished downloads
-    @ObservationIgnored var wake: (() -> Void)?
+    @ObservationIgnored var wake: (() -> Void)? {
+        // (woken again before the last lot was finished with: iOS still wants its answer for that one)
+        willSet { if newValue != nil { wake?() } }
+    }
     @ObservationIgnored nonisolated(unsafe) private var session: URLSession!
 
     nonisolated static var folder: URL {
@@ -189,6 +198,7 @@ final class Downloads: NSObject {
         }
         let it = Item(id: id, meta: m, episode: e, stream: s, added: .now, total: s.bytes ?? 0, expected: s.bytes)
         Self.dropResume(id)
+        written[id] = nil
         items.removeAll { $0.id == id }
         items.insert(it, at: 0)
         save()
@@ -250,15 +260,29 @@ final class Downloads: NSObject {
     }
 
     private func begin(_ id: String, url: URL, headers: [String: String]?) {
-        let t: URLSessionDownloadTask
+        // (iOS closes the app, rather than saying no, when it can't use what a stopped download left behind,
+        // or an address it doesn't like: caught here, and it starts again from the beginning)
+        var t: URLSessionDownloadTask?
         if let d = Self.resumeData(id) {
             Self.dropResume(id)
-            t = session.downloadTask(withResumeData: d)
-        } else {
+            if let why = CouchSafely({ t = self.session.downloadTask(withResumeData: d) }) {
+                NSLog("couch: a stopped download couldn't carry on: %@", why)
+                t = nil
+                set(id) { $0.got = 0 }
+            }
+        }
+        if t == nil, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             var r = URLRequest(url: url)
             r.allowsExpensiveNetworkAccess = !Prefs.downloadsWifi
             for (k, v) in headers ?? [:] { r.setValue(v, forHTTPHeaderField: k) }
-            t = session.downloadTask(with: r)
+            if let why = CouchSafely({ t = self.session.downloadTask(with: r) }) {
+                NSLog("couch: a download couldn't start: %@", why)
+                t = nil
+            }
+        }
+        guard let t else {
+            set(id) { $0.failed = "Couldn't start it"; $0.paused = false }
+            return
         }
         t.taskDescription = id
         t.resume()
@@ -324,13 +348,22 @@ final class Downloads: NSObject {
 extension Downloads: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didWriteData _: Int64, totalBytesWritten got: Int64, totalBytesExpectedToWrite total: Int64) {
         guard let id = t.taskDescription else { return }
+        // (every download button on screen follows this: twice a second is plenty)
+        let n = t.taskIdentifier
+        guard said.withLock({ l in
+            if let d = l[n], -d.timeIntervalSinceNow < 0.5 { return false }
+            l[n] = Date()
+            return true
+        }) else { return }
         Task { @MainActor in
-            // (not every byte: the list is saved now and then)
-            guard let i = self.items.firstIndex(where: { $0.id == id }) else { return }
-            let was = self.items[i].got
+            guard let i = self.items.firstIndex(where: { $0.id == id }), !self.items[i].done else { return }
             self.items[i].got = got
             if total > 0 { self.items[i].total = total }
-            if got - was > 20_000_000 || was == 0 { self.save() }
+            // (the list itself is written down now and then)
+            if got - (self.written[id] ?? 0) > 50_000_000 || self.written[id] == nil {
+                self.written[id] = got
+                self.save()
+            }
         }
     }
 
@@ -377,6 +410,8 @@ extension Downloads: URLSessionDownloadDelegate {
     }
 
     nonisolated func urlSession(_ s: URLSession, task t: URLSessionTask, didCompleteWithError error: Error?) {
+        let n = t.taskIdentifier
+        said.withLock { $0[n] = nil }
         guard let id = t.taskDescription, let error else { return }
         let e = error as NSError
         let data = e.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
@@ -423,3 +458,49 @@ extension Stream {
         return num > 0 ? Int64(num * (g ? 1_073_741_824 : 1_048_576)) : nil
     }
 }
+
+#if DEBUG
+extension Downloads {
+    /// `-drill`, for the runs on GitHub's Macs: films coming in, then a show on top, stopped and carried on, once
+    /// with what was left behind spoiled. Each step says itself in the log, so the last one there is where it broke.
+    func drill() async {
+        func say(_ t: String) { NSLog("COUCH-DRILL %@", t) }
+        func rest(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        struct R: Decodable { let streams: [Stream] }
+        removeAll()
+        guard let film = try? await Cinemeta.shared.meta(.movie, "tt1254207"), let show = try? await Cinemeta.shared.meta(.series, "tt0903747"),
+              let r = try? await Net.json(URL(string: "https://midnite.club/demo/stream/movie/tt1254207.json")!, as: R.self, fresh: true), let s = r.streams.first
+        else { say("nothing to try it with"); return }
+        await start(film, stream: s)
+        say("film started")
+        await rest(2)
+        let eps = Array(show.episodes(1).prefix(6))
+        for e in eps { await start(show, episode: e, stream: s, quiet: e.id != eps.first?.id) }
+        say("\(eps.count) episodes started, \(items.count) in the list")
+        await rest(4)
+        // a storm of "this much is in"
+        if let t = await session.allTasks.first as? URLSessionDownloadTask {
+            let me = self, ses = session!
+            await withTaskGroup(of: Void.self) { g in
+                for k in 0..<8 { g.addTask { for n in 0..<2000 { me.urlSession(ses, downloadTask: t, didWriteData: 1, totalBytesWritten: Int64(k * 2000 + n), totalBytesExpectedToWrite: 61_878_609) } } }
+            }
+        }
+        say("storm over")
+        guard let a = eps.first?.id, let b = eps.dropFirst().first?.id else { return }
+        pause(a); pause(b)
+        await rest(3)
+        say("paused, left behind: \(FileManager.default.fileExists(atPath: Self.leftover(a).path)) \(FileManager.default.fileExists(atPath: Self.leftover(b).path))")
+        try? Data("not what it should be".utf8).write(to: Self.leftover(b))
+        resume(a)
+        say("carried on")
+        resume(b)
+        say("carried on from a spoiled one: \(item(b)?.failed ?? "fine")")
+        await rest(8)
+        for i in items { say("\(i.id) \(i.done ? "done" : i.failed ?? "\(Int(i.fraction * 100))%")") }
+        removeAll()
+        await rest(1)
+        say("all good")
+    }
+    static func leftover(_ id: String) -> URL { resumeFile(id) }
+}
+#endif

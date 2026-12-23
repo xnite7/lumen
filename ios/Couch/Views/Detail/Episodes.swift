@@ -34,7 +34,7 @@ struct EpisodesSection: View {
             // the whole season, watched (or not) in one go
             let seen = lib.seasonWatched(meta, season)
             Spacer(minLength: 8)
-            seasonDownload
+            SeasonDownloadButton(meta: meta, season: season)
             Button {
                 withAnimation(.snappy) { lib.setSeasonWatched(meta, season, !seen) }
                 HUD.show(seen ? "eye.slash" : "checkmark.circle.fill", seen ? "Season marked unwatched" : "Season marked watched")
@@ -64,27 +64,6 @@ struct EpisodesSection: View {
             }
         }
         .animation(.snappy, value: season)
-    }
-
-    /// the rest of the season, onto the phone (gone once there's nothing left to get)
-    @ViewBuilder private var seasonDownload: some View {
-        let dl = Downloads.shared
-        let left = dl.missing(meta, season: season).count
-        let busy = dl.seasons.contains("\(meta.id):\(season)")
-        if left > 0 || busy {
-            Button { Task { await dl.start(meta, season: season) } } label: {
-                Group {
-                    if busy { ProgressView().controlSize(.small).tint(.white) } else { Image(systemName: "arrow.down.to.line").font(.footnote.weight(.semibold)) }
-                }
-                .frame(width: 32, height: 32)
-                .glass(Circle())
-            }
-            .buttonStyle(PressScale())
-            .foregroundStyle(.white)
-            .disabled(busy)
-            .padding(.trailing, 8)
-            .accessibilityLabel("Download \(left) episodes of this season")
-        }
     }
 
     private func ring(_ e: Episode) -> some View {
@@ -119,41 +98,52 @@ struct EpisodesSection: View {
     }
 
     private func row(_ e: Episode) -> some View {
-        Button { play(e) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    still(e).frame(width: 140, height: 79)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(e.episode ?? 0). \(e.label)").font(.subheadline.weight(.semibold)).lineLimit(2)
-                        Text(when(e)).font(.caption).foregroundStyle(Theme.faint)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Button { play(e) } label: {
+                    HStack(spacing: 12) {
+                        still(e).frame(width: 140, height: 79)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(e.episode ?? 0). \(e.label)").font(.subheadline.weight(.semibold)).lineLimit(2)
+                            Text(when(e)).font(.caption).foregroundStyle(Theme.faint)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
-                    if e.isOut { DownloadButton(meta: meta, episode: e, stacked: false) { chooseDownload(e) } }
-                    if lib.isWatched(e.id) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.dim)
-                    } else if let p = lib.resume(meta.id), p.videoId == e.id, p.fraction > 0.01 {
-                        // in the middle of it: call it finished
-                        Image(systemName: "checkmark.circle").font(.system(size: 20)).foregroundStyle(.white)
-                            .frame(width: 40, height: 44).contentShape(Rectangle())
-                            .onTapGesture {
-                                withAnimation(.snappy) { lib.finish(meta.id) }
-                                HUD.show("checkmark.circle.fill", "Episode marked finished")
-                            }
-                            .accessibilityLabel("Mark as finished")
-                            .accessibilityAddTraits(.isButton)
-                    }
+                    .multilineTextAlignment(.leading)
+                    .contentShape(Rectangle())
                 }
-                if let a = e.about, !a.isEmpty {
-                    Text(a).font(.footnote).foregroundStyle(Theme.dim).lineLimit(3)
-                }
+                .buttonStyle(PressScale())
+                .contextMenu { menu(e) }
+                // (beside the row, not in it: held, it opens its own list, and with the row's menu
+                // coming up at the same time the two got in each other's way)
+                if e.isOut { DownloadButton(meta: meta, episode: e, stacked: false) { chooseDownload(e) } }
+                mark(e)
             }
-            .multilineTextAlignment(.leading)
-            .contentShape(Rectangle())
+            if let a = e.about, !a.isEmpty {
+                Text(a).font(.footnote).foregroundStyle(Theme.dim).lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { play(e) }
+            }
         }
-        .buttonStyle(PressScale())
         .disabled(!e.isOut)
         .opacity(e.isOut ? 1 : 0.5)
-        .contextMenu { menu(e) }
+    }
+
+    /// watched, or in the middle of it (a tap calls it finished)
+    @ViewBuilder private func mark(_ e: Episode) -> some View {
+        if lib.isWatched(e.id) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.dim)
+        } else if let p = lib.resume(meta.id), p.videoId == e.id, p.fraction > 0.01 {
+            Image(systemName: "checkmark.circle").font(.system(size: 20)).foregroundStyle(.white)
+                .frame(width: 40, height: 44).contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.snappy) { lib.finish(meta.id) }
+                    HUD.show("checkmark.circle.fill", "Episode marked finished")
+                }
+                .accessibilityLabel("Mark as finished")
+                .accessibilityAddTraits(.isButton)
+        }
     }
 
     private func card(_ e: Episode) -> some View {
@@ -174,12 +164,7 @@ struct EpisodesSection: View {
     @ViewBuilder
     private func menu(_ e: Episode) -> some View {
         Button { pickStream(e) } label: { Label("Choose how to watch", systemImage: "slider.horizontal.3") }
-        if Downloads.shared.item(e.id)?.done == true {
-            Button(role: .destructive) { Downloads.shared.remove(e.id) } label: { Label("Delete download", systemImage: "trash") }
-        } else {
-            Button { Task { await Downloads.shared.start(meta, episode: e) } } label: { Label("Download", systemImage: "arrow.down.circle") }
-            Button { chooseDownload(e) } label: { Label("Choose what to download", systemImage: "arrow.down.circle.dotted") }
-        }
+        DownloadMenu(meta: meta, episode: e, choose: { chooseDownload(e) })
         if let p = lib.resume(meta.id), p.videoId == e.id, !lib.isWatched(e.id) {
             Button { lib.finish(meta.id) } label: { Label("Mark as finished", systemImage: "checkmark.circle") }
         } else if lib.isWatched(e.id) {
@@ -198,6 +183,52 @@ struct EpisodesSection: View {
 
     private func play(_ e: Episode) {
         Task { await Playback.shared.play(meta, episode: e) }
+    }
+}
+
+// (these two are views of their own so that a download getting further along redraws only them,
+// not every episode on the page)
+
+/// The rest of the season, onto the phone (gone once there's nothing left to get).
+private struct SeasonDownloadButton: View {
+    let meta: MetaDetail
+    let season: Int
+    @State private var dl = Downloads.shared
+
+    var body: some View {
+        let left = dl.missing(meta, season: season).count
+        let busy = dl.seasons.contains("\(meta.id):\(season)")
+        if left > 0 || busy {
+            Button { Task { await dl.start(meta, season: season) } } label: {
+                Group {
+                    if busy { ProgressView().controlSize(.small).tint(.white) } else { Image(systemName: "arrow.down.to.line").font(.footnote.weight(.semibold)) }
+                }
+                .frame(width: 32, height: 32)
+                .glass(Circle())
+            }
+            .buttonStyle(PressScale())
+            .foregroundStyle(.white)
+            .disabled(busy)
+            .padding(.trailing, 8)
+            .accessibilityLabel("Download \(left) episodes of this season")
+        }
+    }
+}
+
+/// An episode's downloads, in the menu that comes up when it's held.
+private struct DownloadMenu: View {
+    let meta: MetaDetail
+    let episode: Episode
+    let choose: () -> Void
+    @State private var dl = Downloads.shared
+
+    var body: some View {
+        if dl.item(episode.id)?.done == true {
+            Button(role: .destructive) { dl.remove(episode.id) } label: { Label("Delete download", systemImage: "trash") }
+        } else {
+            Button { Task { await dl.start(meta, episode: episode) } } label: { Label("Download", systemImage: "arrow.down.circle") }
+            Button(action: choose) { Label("Choose what to download", systemImage: "arrow.down.circle.dotted") }
+        }
     }
 }
 
