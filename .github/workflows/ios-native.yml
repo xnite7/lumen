@@ -1,7 +1,7 @@
 name: Build couch (iPhone / iPad, native)
 
 # The native SwiftUI app (ios/). Every run builds an unsigned .ipa (kept as an
-# artifact). With the App Store Connect secrets set, runs on gpui also sign it
+# artifact). With the App Store Connect secrets set, runs on gpui and testflight also sign it
 # and send it to App Store Connect (TestFlight / App Store):
 #   APPLE_TEAM_ID   the 10-character team id
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8's text): an App Store
