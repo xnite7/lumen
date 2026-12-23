@@ -212,6 +212,9 @@ final class Downloads: NSObject {
 
     /// Every version your sources have.
     private static func versions(_ type: Kind, _ id: String) async -> [Stream] {
+        #if DEBUG
+        if let drilled { return [drilled] }
+        #endif
         var all: [Stream] = []
         for await (_, r) in Sources.shared.streams(type, id) {
             if case .success(let l) = r { all += l }
@@ -460,6 +463,9 @@ extension Stream {
 }
 
 #if DEBUG
+/// (the drill: what every episode is found as)
+@MainActor private var drilled: Stream?
+
 extension Downloads {
     /// `-drill`, for the runs on GitHub's Macs: films coming in, then a show on top, stopped and carried on, once
     /// with what was left behind spoiled. Each step says itself in the log, so the last one there is where it broke.
@@ -496,6 +502,12 @@ extension Downloads {
         resume(b)
         say("carried on from a spoiled one: \(item(b)?.failed ?? "fine")")
         await rest(8)
+        // the whole of the next season, the way its button does it
+        drilled = s
+        await start(show, season: 2)
+        say("a season: \(items.count) in the list")
+        await rest(5)
+        drilled = nil
         for i in items { say("\(i.id) \(i.done ? "done" : i.failed ?? "\(Int(i.fraction * 100))%")") }
         removeAll()
         await rest(1)
