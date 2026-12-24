@@ -1634,7 +1634,7 @@ impl PlayerView {
                 let meta = p.meta.clone();
                 let bg = meta.as_ref().and_then(|m| m.background.clone()).map(|u| sized(&u, "w300"));
                 let picker = (seasons.len() > 1).then(|| {
-                    div()
+                    let line = div()
                         .id("ep-seasons")
                         .px(px(6.))
                         .pb(px(8.))
@@ -1662,7 +1662,8 @@ impl PlayerView {
                                     cx.notify();
                                 }))
                                 .child(if n == 0 { "specials".to_string() } else { format!("season {n}") })
-                        }))
+                        }));
+                    crate::ui::rows::strip("ep-seasons", line)
                 });
                 // what's been watched, and where you stopped (the one playing: live)
                 let lib = meta.as_ref().and_then(|m| couch::library::get(&couch::state::get().core, &m.id));

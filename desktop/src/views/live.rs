@@ -348,14 +348,14 @@ impl Live {
         }
         all.push(("all".into(), "All channels".into()));
         all.extend(groups.into_iter().map(|g| (g.clone(), short(&g))));
-        div().id("live-pills").flex_1().min_w_0().overflow_x_scroll().flex().gap(px(8.)).py(px(3.)).children(all.into_iter().map(|(k, label)| {
+        crate::ui::rows::strip("live-pills", div().id("live-pills").overflow_x_scroll().flex().gap(px(8.)).py(px(3.)).children(all.into_iter().map(|(k, label)| {
             let on = self.tab == k;
             bits::chip(format!("lp-{k}"), label, on, false).on_click(cx.listener(move |l, _, _, cx| {
                 l.tab = k.clone();
                 l.list.set_offset(gpui::point(px(0.), px(0.)));
                 cx.notify();
             }))
-        }))
+        })))
     }
 
     fn mode_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -667,7 +667,7 @@ impl Render for Live {
                     .child(div().flex().child(bits::pill("live-retry", Some("i-again"), "Try Again", bits::Look::White, 44.).on_click(cx.listener(|l, _, _, cx| l.load(cx))))),
             );
         }
-        page = page.child(div().flex().items_center().gap(px(16.)).child(self.pills(cx)).child(self.mode_switch(cx)));
+        page = page.child(div().flex().items_center().gap(px(16.)).child(div().flex_1().min_w_0().child(self.pills(cx))).child(self.mode_switch(cx)));
         let shown: Vec<Ch> = self.shown().into_iter().cloned().collect();
         let sel = self.sel.as_ref().and_then(|s| self.ch(s)).cloned();
         match self.mode {
