@@ -9,6 +9,7 @@ the branch rules below.
 | Folder | What |
 |---|---|
 | `desktop/` | Windows and Mac app: Rust + GPUI (Zed's official release only, the tag in `desktop/Cargo.toml`) |
+| `desktop/cinema/` | The midnite: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; nothing links to it yet |
 | `src-tauri/` | The Rust engine the desktop app uses (playback, sign-in, sources, together). The Tauri/Svelte app around it (`src/`) is the old one |
 | `ios/Couch/` | iPhone app: SwiftUI, project made by XcodeGen (`ios/project.yml`) |
 | `worker/` | Server and website: Cloudflare Worker + one Durable Object (`Crew` in `src/index.ts`) |
@@ -25,6 +26,8 @@ the branch rules below.
 | `mac` | Updates everyone's Mac app |
 | `testflight` | Sends an iPhone build to TestFlight |
 | `ios-native` | iPhone compile check only (uses paid Mac minutes) |
+| `pc-test` | Makes a test copy for Windows, as a download on the run's page. Sends it to nobody |
+| `cinema-files` | Nothing. Holds `cinema.pack` and the scripts that made it. Never merge it |
 
 Never push to `main`, `gpui`, `mac` or `testflight` unless Sultan says so in
 that moment. His words: **"push to main"** = server and site, **"ship"** =
@@ -48,6 +51,18 @@ target\release\couch.exe
 ```
 Quick check: `cargo check` in `desktop/`. The full packaging steps are in
 `.github/workflows/gpui.yml`.
+
+**The midnite** needs a `cinema` folder beside `couch.exe`: `cinema.pack` (from the `cinema-files`
+branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from). What's in it:
+`scene` the building, `visit` walking about, `show` the programme, `crowd` everyone else, `doll` and
+`sack` the stuffed people and how they move, `dress` the craft table, `run` the thread it lives on.
+`cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
+The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public.
+
+**A test copy** is `--features trial`: own folder (`com.midnite.couch.test`), no updates, no sign-in
+page (it reads the installed couch's sign-in and never writes there), opens into the cinema, and keeps
+`test log.txt` beside itself. `scripts/pc-look.ps1` opens it on GitHub's Windows computer and takes
+pictures; `[look]` in the commit's message does only that, with the last build.
 
 **Server**: `cd worker && npm install && npm run check && npm test`. The tests
 run the real server locally, and again before every deploy. Add one for any bug
