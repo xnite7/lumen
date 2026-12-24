@@ -3,35 +3,14 @@ wait 16
 shot home
 wheel 0.5 0.6 -10
 wait 6
-move 0.19 0.60
-wait 2
-shot pointing
 click 0.19 0.60
 wait 7
-shot title
 click 0.41 0.60
-wait 9
-shot trailer
-key Escape
-wait 3
-shot trailer-closed
-click 0.374 0.60
+wait 2.5
+shot trailer-start
 wait 1.5
-shot saved
-wait 7
-shot saved-after
-wheel 0.5 0.6 -4
-wait 5
-shot episodes
-key Escape
-wait 3
-shot closed
-click 0.468 0.032
-wait 10
-shot clips
-wheel 0.5 0.6 -1
-wait 6
-shot clips-next
-click 0.592 0.032
-wait 4
-shot me
+shot trailer
+wait 1.2
+shot trailer-later
+wait 9
+shot after
