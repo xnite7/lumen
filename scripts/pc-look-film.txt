@@ -1,0 +1,36 @@
+from home
+wait 14
+key Escape
+click 0.03 0.97
+wait 3
+key Oem2
+wait 3
+key S
+key I
+key N
+key T
+key E
+key L
+wait 7
+click 0.07 0.29
+wait 8
+click 0.284 0.622
+wait 16
+key Right
+wait 2
+key Right
+wait 2
+key Right
+wait 14
+shot playing
+wheel 0.5 0.5 0
+wait 1
+shot playing-controls
+wait 8
+shot playing-later
+key Escape
+wait 5
+shot small
+click 0.32 0.622
+wait 6
+shot back-to-it
