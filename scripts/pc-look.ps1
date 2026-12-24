@@ -1,5 +1,5 @@
 # Opens the test copy on this Windows computer, does what scripts/pc-look.txt says and saves pictures to looks/.
-# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | look DX DY (pixels)   (X, Y: 0 to 1 across the window)
+# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | look DX DY (pixels) | wheel X Y NOTCHES (- is down)   (X, Y: 0 to 1 across the window)
 param([string]$dir)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -26,13 +26,6 @@ Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion | Form
 # a stand-in ad (the real ones aren't in the repo)
 if (-not (Test-Path "$dir/cinema/reel-1.mp4")) { Copy-Item scripts/pc-look.mp4 "$dir/cinema/reel-1.mp4" }
 $exe = Join-Path (Resolve-Path $dir) "midnite couch test.exe"
-# (the first line says where to start: "from door" or "from seat")
-$env:COUCH_CINEMA_CRAWL = ((Get-Content scripts/pc-look.txt)[0] -split " ")[1]
-$p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
-for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
-$h = $p.MainWindowHandle
-"window after $i s: $h"
-if ($h) { [U]::ShowWindow($h, 3) | Out-Null; [U]::SetForegroundWindow($h) | Out-Null }
 function Spot([double]$x, [double]$y) {
   $r = New-Object U+R; [U]::GetClientRect($h, [ref]$r) | Out-Null
   $q = New-Object U+P; $q.x = [int]($x * $r.r); $q.y = [int]($y * $r.b); [U]::ClientToScreen($h, [ref]$q) | Out-Null; $q
@@ -44,25 +37,47 @@ function Shot($n) {
   $g = [System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $m.Save((Join-Path $out "$n.png")); $g.Dispose(); $m.Dispose()
 }
-$t0 = Get-Date; $n = 0
+$n = 0; $part = 0
+# each "from" opens it afresh: from door (the way in), from seat (the screening room, ticket in hand), from home (couch itself)
+$parts = [System.Collections.ArrayList]@()
 foreach ($l in Get-Content scripts/pc-look.txt) {
   $a = $l.Trim() -split "\s+"
   if (-not $a[0] -or $a[0].StartsWith("#")) { continue }
-  $p.Refresh(); if ($p.HasExited) { "it closed by itself: exit code $($p.ExitCode)"; break }
-  switch ($a[0]) {
-    "from"  { }
-    "wait"  { Start-Sleep -Milliseconds ([int](1000 * [double]$a[1])) }
-    "shot"  { $n++; Shot ("{0:00} {1}" -f $n, $a[1]) }
-    "key"   { $k = [byte][int][System.Windows.Forms.Keys]($a[1]); $s = [byte][U]::MapVirtualKey($k, 0)
-              [U]::keybd_event($k, $s, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds ([int](1000 * [double]($a[2] ?? 0.15))); [U]::keybd_event($k, $s, 2, [UIntPtr]::Zero) }
-    "move"  { Go $a[1] $a[2] }
-    "look"  { $k = [Math]::Max([Math]::Abs([int]$a[1]), [Math]::Abs([int]$a[2])) / 120; $k = [Math]::Ceiling($k)
-              1..$k | ForEach-Object { $c = New-Object U+P; [U]::GetCursorPos([ref]$c) | Out-Null; [U]::SetCursorPos($c.x + [int]([int]$a[1] / $k), $c.y + [int]([int]$a[2] / $k)) | Out-Null; Start-Sleep -Milliseconds 700 } }
-    "click" { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
-    "drag"  { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); 1..12 | ForEach-Object { Start-Sleep -Milliseconds 250; Go ([double]$a[1] + ([double]$a[3] - [double]$a[1]) * $_ / 12) ([double]$a[2] + ([double]$a[4] - [double]$a[2]) * $_ / 12) }; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+  if ($a[0] -eq "from") { [void]$parts.Add(@{ from = $a[1]; steps = [System.Collections.ArrayList]@() }) } else { [void]$parts[-1].steps.Add($a) }
+}
+foreach ($x in $parts) {
+  $part++; $t0 = Get-Date
+  "==== from $($x.from)"
+  $env:COUCH_CINEMA_CRAWL = $x.from
+  $p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
+  for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
+  $script:h = $p.MainWindowHandle
+  if ($h -ne [IntPtr]::Zero) { [U]::ShowWindow($h, 3) | Out-Null; [U]::SetForegroundWindow($h) | Out-Null }
+  foreach ($a in $x.steps) {
+    $p.Refresh(); if ($p.HasExited) { "it closed by itself: exit code $($p.ExitCode)"; break }
+    switch ($a[0]) {
+      "wait"  { Start-Sleep -Milliseconds ([int](1000 * [double]$a[1])) }
+      "shot"  { $n++; Shot ("{0:00} {1}" -f $n, $a[1]) }
+      "key"   { $k = [byte][int][System.Windows.Forms.Keys]($a[1]); $s = [byte][U]::MapVirtualKey($k, 0)
+                [U]::keybd_event($k, $s, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds ([int](1000 * [double]($a[2] ?? 0.15))); [U]::keybd_event($k, $s, 2, [UIntPtr]::Zero) }
+      "move"  { Go $a[1] $a[2] }
+      "wheel" { Go $a[1] $a[2]; Start-Sleep -Milliseconds 500
+                1..[Math]::Abs([int]$a[3]) | ForEach-Object { [U]::mouse_event(0x0800, 0, 0, $(if ([int]$a[3] -lt 0) { [uint32]4294967176 } else { [uint32]120 }), [UIntPtr]::Zero); Start-Sleep -Milliseconds 250 } }
+      "look"  { $k = [Math]::Max([Math]::Abs([int]$a[1]), [Math]::Abs([int]$a[2])) / 120; $k = [Math]::Ceiling($k)
+                1..$k | ForEach-Object { $c = New-Object U+P; [U]::GetCursorPos([ref]$c) | Out-Null; [U]::SetCursorPos($c.x + [int]([int]$a[1] / $k), $c.y + [int]([int]$a[2] / $k)) | Out-Null; Start-Sleep -Milliseconds 700 } }
+      "click" { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+      "drag"  { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); 1..12 | ForEach-Object { Start-Sleep -Milliseconds 250; Go ([double]$a[1] + ([double]$a[3] - [double]$a[1]) * $_ / 12) ([double]$a[2] + ([double]$a[4] - [double]$a[2]) * $_ / 12) }; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+    }
+  }
+  $p.Refresh()
+  if (-not $p.HasExited) {
+    "$([int]((Get-Date) - $t0).TotalSeconds) s, still open: $([int]($p.WorkingSet64 / 1MB)) MB"
+    $p.CloseMainWindow() | Out-Null; Start-Sleep 6; $p.Refresh(); "closed when asked: $($p.HasExited)"
+    if (-not $p.HasExited) { $p.Kill(); Start-Sleep 1 }
+  }
+  foreach ($f in "test log.txt", "crash.log") {
+    $q = Join-Path $dir $f
+    if (Test-Path $q) { "---- $f"; Get-Content $q -Tail 80; Move-Item $q (Join-Path $out "$part $f") -Force }
   }
 }
-"$([int]((Get-Date) - $t0).TotalSeconds) s"
-$p.Refresh(); if (-not $p.HasExited) { "still open: $([int]($p.WorkingSet64 / 1MB)) MB"; $p.CloseMainWindow() | Out-Null; Start-Sleep 6; $p.Refresh(); "closed when asked: $($p.HasExited)"; if (-not $p.HasExited) { $p.Kill() } }
-foreach ($f in "test log.txt", "crash.log") { $q = Join-Path $dir $f; if (Test-Path $q) { "---- $f"; Get-Content $q -Tail 120; Copy-Item $q $out } }
 Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000 } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object Message

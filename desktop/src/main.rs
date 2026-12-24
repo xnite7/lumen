@@ -2466,7 +2466,7 @@ fn main() {
                         })
                         .detach();
                         // the test copy: straight to what's being tested
-                        if trial::ON {
+                        if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").as_deref() != Ok("home") {
                             cx.spawn(async move |_, cx| {
                                 crate::timer::after(std::time::Duration::from_millis(900)).await;
                                 let _ = cx.update(|cx| Nav::go(Route::Cinema, cx));

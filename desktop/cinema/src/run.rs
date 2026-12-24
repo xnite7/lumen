@@ -445,7 +445,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     if crawl.as_deref() == Some("seat") {
         let n = h.show.screens.iter().flat_map(|s| &s.films).position(|f| f.title.contains("Bunny")).unwrap_or(0);
         h.visit.give(n, (4, 6));
-        h.visit.place(true, glam::vec3(0.3, 2.5, -8.), 0.5, 0.);
+        h.visit.place(true, glam::vec3(0.3, 2.5, -9.), 0.5, 0.);
         say(News::Ticket(n));
     } else if h.wear.is_none() {
         // nobody's dressed him yet: that first

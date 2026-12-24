@@ -1,21 +1,30 @@
+from home
+wait 22
+shot home
+click 0.25 0.85
+wait 9
+shot title
+wheel 0.5 0.6 -6
+wait 4
+shot title-scrolled
+key Escape
+wait 4
+shot back-home
+
 from seat
-wait 14
+wait 13
 shot room
 key E
-wait 14
+wait 10
 shot sat
-wait 10
-shot house
-wait 10
+wait 14
 shot curtain
 wait 8
 shot ads
-wait 8
-shot ads-later
 key Space
-wait 10
+wait 8
 shot dark
-wait 10
+wait 8
 shot film
-wait 10
+wait 8
 shot film-later
