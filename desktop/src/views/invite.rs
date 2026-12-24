@@ -65,6 +65,16 @@ impl Invite {
         Self { parties, showing, leaving: None }
     }
 
+    /// It's up over the page (nothing under it hears the mouse then).
+    pub fn open(&self) -> bool {
+        self.showing.is_some()
+    }
+
+    /// Esc: decide later.
+    pub fn later(&mut self, cx: &mut Context<Self>) {
+        self.leave(Leave::Later, cx);
+    }
+
     fn leave(&mut self, how: Leave, cx: &mut Context<Self>) {
         if self.leaving.is_some() {
             return;
@@ -372,6 +382,9 @@ impl Render for Invite {
                     .size_full()
                     .bg(gpui::rgba(0x000000c0))
                     .opacity(dim_a)
+                    // (the page under it doesn't hear the mouse)
+                    .occlude()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Later, cx))),
             )
             .child(stage)

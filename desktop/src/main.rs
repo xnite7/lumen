@@ -732,6 +732,11 @@ impl Root {
         }
     }
 
+    /// An invitation is up over the page (never over a film, or signing in).
+    fn invited(&self, cx: &App) -> bool {
+        self.invite.read(cx).open() && !matches!(self.route, Route::Player | Route::Cinema | Route::SignIn)
+    }
+
     /// a controller button (see pad.rs), by where you are
     fn pad(&mut self, k: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.finale.read(cx).open {
@@ -840,6 +845,10 @@ impl Root {
         }
         if k == "escape" && self.menu.read(cx).open.is_some() {
             self.menu.update(cx, |m, cx| m.close(cx));
+            return;
+        }
+        if k == "escape" && self.invited(cx) {
+            self.invite.update(cx, |i, cx| i.later(cx));
             return;
         }
         if k == "escape" && self.planner.read(cx).meta.is_some() {
@@ -1749,7 +1758,7 @@ impl Render for Root {
             cx.defer(move |_| mini::fit(s));
         }
         // sheets and menus over the page keep the wheel for themselves
-        ui::smooth::set_overlay(self.finale.read(cx).open || self.menu.read(cx).open.is_some() || self.addto.read(cx).meta.is_some() || self.wrapped.read(cx).open || self.planner.read(cx).meta.is_some());
+        ui::smooth::set_overlay(self.finale.read(cx).open || self.menu.read(cx).open.is_some() || self.addto.read(cx).meta.is_some() || self.wrapped.read(cx).open || self.planner.read(cx).meta.is_some() || self.invited(cx));
         // the film keeps playing in the corner while you browse
         let want_mini = playback::get(cx).read(cx).open && self.route != Route::Player && self.route != Route::Cinema && !pip::is_on();
         if want_mini != mini::is_on() {
