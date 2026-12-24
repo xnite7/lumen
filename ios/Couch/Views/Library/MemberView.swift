@@ -121,9 +121,9 @@ struct MemberView: View {
                         if !m.bothLoved.isEmpty { Shelf(title: "You both loved") { ForEach(m.bothLoved) { PosterCard(meta: $0) } } }
                         if !m.forYou.isEmpty { Shelf(title: "\(p.name) loved, you haven't seen") { ForEach(m.forYou) { PosterCard(meta: $0) } } }
                     }
-                    if !p.watching.isEmpty { Shelf(title: "In the middle of") { ForEach(p.watching) { ReachCard(meta: $0, reach: p.reach[$0.id], given: p.spot[$0.id], pct: p.pct[$0.id]) } } }
+                    if !p.watching.isEmpty { Shelf(title: "Currently watching") { ForEach(p.watching) { ReachCard(meta: $0, reach: p.reach[$0.id], given: p.spot[$0.id], pct: p.pct[$0.id]) } } }
                     if !p.recent.isEmpty {
-                        Shelf(title: "Finished lately") {
+                        Shelf(title: "Recently finished") {
                             ForEach(Array(p.recent.enumerated()), id: \.offset) { _, r in
                                 VStack(spacing: 4) {
                                     PosterCard(meta: r.0)
@@ -137,7 +137,7 @@ struct MemberView: View {
                         // small cards, two lines of them, swiped sideways
                         let said = Array(p.said.prefix(20))
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("What they said").font(.rowTitle).padding(.horizontal, Theme.pad)
+                            Text("Activities").font(.rowTitle).padding(.horizontal, Theme.pad)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(alignment: .top, spacing: 10) {
                                     ForEach(Array(said.enumerated()), id: \.offset) { _, a in
@@ -153,7 +153,7 @@ struct MemberView: View {
                             .scrollClipDisabled()
                         }
                     }
-                    if !p.plan.isEmpty { Shelf(title: "Next on their list") { ForEach(p.plan) { PosterCard(meta: $0) } } }
+                    if !p.plan.isEmpty { Shelf(title: "Up next") { ForEach(p.plan) { PosterCard(meta: $0) } } }
                     if !p.list.isEmpty { Shelf(title: "\(p.name)'s List") { ForEach(p.list) { PosterCard(meta: $0) } } }
                     // only you see this: what the two of you would both like (from what you've watched together, and each of your tastes)
                     if duo.count >= 5 {

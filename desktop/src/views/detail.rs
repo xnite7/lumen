@@ -1240,7 +1240,7 @@ impl Render for Detail {
         let said: Vec<&Value> = self.reviews.iter().filter(|r| r["text"].as_str().map_or(false, |t| !t.is_empty()) || r["rating"].is_number()).collect();
         let me = self.me_id();
         let reviews = (!said.is_empty()).then(|| {
-            div().mt(px(30.)).flex().flex_wrap().items_start().gap(px(12.)).children(said.into_iter().map(|r| {
+            let cards = said.into_iter().map(|r| {
                 let mine = r["who"].as_str() == Some(me.as_str());
                 let who = if mine { "You".to_string() } else { r["name"].as_str().unwrap_or("Someone").to_string() };
                 let wid = r["who"].as_str().unwrap_or("").to_string();
@@ -1250,56 +1250,90 @@ impl Render for Detail {
                 let likes = r["likes"].as_i64().unwrap_or(0);
                 let (rev2, about, about2) = (rev.clone(), wid.clone(), wid.clone());
                 let red: gpui::Hsla = gpui::rgb(0xff5d73).into();
+                let group = SharedString::from(format!("rv-g-{rev}"));
+                let heart = div()
+                    .id(SharedString::from(format!("rv-like-{rev}")))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if liked { red } else { theme::label2().into() })
+                    .when(!mine, |d| {
+                        d.cursor_pointer().hover(|s| s.opacity(0.7)).on_click(cx.listener(move |d, _, _, cx| {
+                            if !crate::ui::rows::dragged() {
+                                d.review_act(rev.clone(), about.clone(), false, !liked, cx)
+                            }
+                        }))
+                    })
+                    .child(icon(if liked { "i-heart-on" } else { "i-heart" }, 15.).text_color(if liked { red } else { theme::label2().into() }))
+                    .children((likes > 0).then(|| likes.to_string()));
+                let long = text.is_some();
+                // who, their stars under the name, and a heart: as narrow as that is
+                let head = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(bits::avatar(r["avatar"].as_str(), &who, 34.))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("rv-{rev2}")))
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| {
+                                if !crate::ui::rows::dragged() {
+                                    Nav::go(crate::Route::Member(wid.clone()), cx)
+                                }
+                            })
+                            .child(div().max_w(px(150.)).truncate().text_size(px(14.)).line_height(px(17.)).font_weight(FontWeight::SEMIBOLD).child(who))
+                            .children(r["rating"].as_i64().filter(|n| *n > 0).map(|n| crate::ui::poster::stars(n, 13.))),
+                    )
+                    // (yours, and nobody has liked it yet: no heart)
+                    .when(!mine || likes > 0, |d| d.child(div().flex_1().min_w(px(4.))).child(heart));
                 div()
-                    .w(px((inner - 24.) / 3.))
-                    .p(px(16.))
-                    .rounded(px(16.))
+                    .group(group.clone())
+                    .relative()
+                    .flex_none()
+                    .when(long, |d| d.min_w(px(210.)).max_w(px(300.)))
+                    .p(px(13.))
+                    .rounded(px(14.))
                     .bg(gpui::rgb(0x161616))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(bits::avatar(r["avatar"].as_str(), &who, 30.))
-                            .child(div().id(SharedString::from(format!("rv-{rev}"))).flex_1().min_w_0().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).cursor_pointer().on_click(move |_, _, cx| Nav::go(crate::Route::Member(wid.clone()), cx)).child(who))
-                            .children(r["rating"].as_i64().map(|n| crate::ui::poster::stars(n, 12.))),
-                    )
-                    .children(text.map(|t| div().font_family(theme::quote()).italic().text_size(px(17.)).line_height(px(23.)).text_color(theme::white(0.92)).child(crate::ui::emoji::text(&t, 17.))))
-                    // a like, and a way to report
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(16.))
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("rv-like-{rev}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .text_color(if liked { red } else { theme::label2().into() })
-                                    .when(!mine, |d| d.cursor_pointer().hover(|s| s.opacity(0.75)).on_click(cx.listener(move |d, _, _, cx| d.review_act(rev.clone(), about.clone(), false, !liked, cx))))
-                                    .child(icon(if liked { "i-heart-on" } else { "i-heart" }, 14.).text_color(if liked { red } else { theme::label2().into() }))
-                                    .child(if likes > 0 { likes.to_string() } else { "Like".to_string() }),
-                            )
-                            .when(!mine, |d| {
-                                d.child(
-                                    div()
-                                        .id(SharedString::from(format!("rv-rep-{rev2}")))
-                                        .text_color(theme::label3())
-                                        .cursor_pointer()
-                                        .hover(|s| s.text_color(theme::text()))
-                                        .on_click(cx.listener(move |d, _, _, cx| d.review_act(rev2.clone(), about2.clone(), true, false, cx)))
-                                        .child("Report"),
-                                )
-                            }),
-                    )
-            }))
+                    .gap(px(9.))
+                    .child(head)
+                    .children(text.map(|t| div().font_family(theme::quote()).italic().text_size(px(16.)).line_height(px(21.)).text_color(theme::white(0.92)).child(crate::ui::emoji::text(&t, 16.))))
+                    // a way to report what somebody wrote (once the pointer's on it)
+                    .when(long && !mine, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("rv-rep-{rev2}")))
+                                .absolute()
+                                .right(px(6.))
+                                .bottom(px(5.))
+                                .px(px(7.))
+                                .py(px(3.))
+                                .bg(gpui::rgb(0x161616))
+                                .rounded(px(7.))
+                                .text_size(px(12.))
+                                .line_height(px(14.))
+                                .text_color(theme::label3())
+                                .opacity(0.)
+                                .group_hover(group, |s| s.opacity(1.))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(theme::text()))
+                                .on_click(cx.listener(move |d, _, _, cx| d.review_act(rev2.clone(), about2.clone(), true, false, cx)))
+                                .child("Report"),
+                        )
+                    })
+                    .into_any_element()
+            });
+            let key = format!("reviews-{id}");
+            div().mt(px(30.)).mx(px(-g)).child(crate::ui::rows::scroller(key.clone(), div().id(SharedString::from(key)).overflow_x_scroll().flex().items_start().gap(px(10.)).px(px(g)).children(cards)))
         });
 
         // ------------------------------------------------- episodes, more like it, who's in it
@@ -1313,16 +1347,17 @@ impl Render for Detail {
         if m.kind == "series" && !eps.is_empty() {
             tabs.push(Part::Episodes);
         }
-        if self.book.is_some() {
-            tabs.push(Part::Novel);
-        }
         if !recs.is_empty() {
             tabs.push(Part::More);
+        }
+        // (not before the rest has come: it's never the one that opens by itself)
+        if self.book.is_some() && (self.full.is_some() || self.extra.is_some()) {
+            tabs.push(Part::Novel);
         }
         if has_cast {
             tabs.push(Part::Cast);
         }
-        let on = self.part.filter(|p| tabs.contains(p)).or(tabs.first().copied());
+        let on = self.part.filter(|p| tabs.contains(p)).or(tabs.iter().copied().find(|t| *t != Part::Novel)).or(tabs.first().copied());
         let key = format!("dt-{id}");
         let bar = (!tabs.is_empty()).then(|| {
             let at = on.and_then(|o| tabs.iter().position(|t| *t == o)).unwrap_or(0);
@@ -1379,9 +1414,9 @@ impl Render for Detail {
                         .child(match t {
                             Part::Episodes => "Episodes",
                             Part::Novel => match self.book.as_ref() {
-                                Some(b) if b["books"].as_array().map_or(0, |x| x.len()) > 1 => "The Books",
-                                Some(b) if b["kind"] == "light novel" => "The Light Novel",
-                                _ => "The Book",
+                                Some(b) if b["books"].as_array().map_or(0, |x| x.len()) > 1 => "Books",
+                                Some(b) if b["kind"] == "light novel" => "Light Novel",
+                                _ => "Book",
                             },
                             Part::More => "More Like This",
                             Part::Cast => "Cast",

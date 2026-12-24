@@ -1,29 +1,41 @@
 from home
-wait 24
-key Escape
+wait 30
+shot ticket
+move 0.25 0.3
 wait 2
-key Escape
-wait 2
+shot ticket-light
+click 0.46 0.715
+wait 0.3
+shot torn
+wait 5
+shot after
 wheel 0.5 0.6 -4
 wait 3
-shot rows
 hold 0.2 0.3 0.45 0.3
-shot held
+wait 1
+shot row-held
 let
+wait 3
+key Oem2
+wait 3
+key W
+key H
+key I
+key P
+key L
+key A
+key S
+key H
+wait 7
+click 0.07 0.29
+wait 8
+wheel 0.5 0.7 -4
+wait 3
+shot reviews
+key Escape
+wait 3
+key Escape
 wait 2
-shot back
-hold 0.8 0.82 0.4 0.82
-let
-wait 3
-shot activities-slid
-click 0.465 0.034
-wait 9
-key Down
-wait 3
-key Down
-wait 3
-key Down
-wait 3
-key Down
-wait 3
-shot fifth-clip
+key D3
+wait 7
+shot my-couch

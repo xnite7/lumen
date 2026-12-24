@@ -167,7 +167,7 @@ impl Render for Following {
                 })
                 .collect();
             page = page
-                .child(div().px(px(g)).child(section("New from them", self.feed.len().min(30))))
+                .child(div().px(px(g)).child(section("New Releases", self.feed.len().min(30))))
                 .child(crate::ui::rows::scroller("row-fol-new", div().id("row-fol-new").flex_none().overflow_x_scroll().flex().gap(px(14.)).px(px(g)).children(items)));
         }
 

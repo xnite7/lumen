@@ -627,7 +627,7 @@ impl Couch {
                 .child(crate::ui::rows::scroller("couch-pals", div().id("couch-pals").overflow_x_scroll().flex().gap(px(6.)).px(px(g - 10.)).children(faces))),
         );
 
-        // ---- what they said
+        // ---- activities: what they said, scored and finished
         if !self.said.is_empty() {
             let cards = self
                 .said
@@ -635,7 +635,7 @@ impl Couch {
                 .enumerate()
                 .filter_map(|(i, a)| poster::told(format!("couch-said-{i}"), a, &meta_of(&a["title"]), ago(a["at"].as_f64().unwrap_or(0.))))
                 .collect();
-            page = page.child(run("What They Said", "couch-said", 14., cards));
+            page = page.child(run("Activities", "couch-said", 14., cards));
         }
 
         // ---- watched together
