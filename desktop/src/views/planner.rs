@@ -138,7 +138,7 @@ impl Render for Planner {
                     .w(px(760.))
                     .p(px(22.))
                     .rounded(px(26.))
-                    .bg(gpui::rgba(0x0c090bf5))
+                    .bg(gpui::rgba(0x1c1c1ff5))
                     .flex()
                     .flex_col()
                     .gap(px(18.))

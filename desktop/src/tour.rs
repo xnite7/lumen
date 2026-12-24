@@ -25,6 +25,10 @@ pub fn spot(name: &'static str) -> impl IntoElement {
 }
 
 pub fn done() -> bool {
+    // (made-up pages, being looked at)
+    if crate::trial::ON && std::env::var("COUCH_TEST_DATA").is_ok_and(|v| !v.is_empty()) {
+        return true;
+    }
     couch::state::try_get().and_then(|s| s.core.db.get::<bool>("gpui_tour_done")).unwrap_or(false)
 }
 
@@ -106,7 +110,7 @@ pub fn view(i: usize, vw: f32, vh: f32, on_step: impl Fn(Option<usize>, &mut gpu
         .w(px(cw))
         .p(px(20.))
         .rounded(px(18.))
-        .bg(gpui::rgba(0x17121af7))
+        .bg(gpui::rgba(0x1c1c1ff7))
         .border_1()
         .border_color(theme::white(0.1))
         .shadow(vec![gpui::BoxShadow { color: theme::black(0.5), offset: gpui::point(px(0.), px(14.)), blur_radius: px(36.), spread_radius: px(0.), inset: false }])
@@ -125,7 +129,7 @@ pub fn view(i: usize, vw: f32, vh: f32, on_step: impl Fn(Option<usize>, &mut gpu
                 .child(div().flex_1().flex().gap(px(5.)).children((0..STEPS.len()).map(|k| div().size(px(6.)).rounded_full().bg(if k == i { theme::text().into() } else { theme::white(0.25) }))))
                 .when(!last, |d| d.child(btn("tour-skip", "Skip", false).on_click(move |_, _, cx| s1(None, cx))))
                 .when(i > 0, |d| d.child(btn("tour-back", "Back", false).on_click(move |_, _, cx| s2(Some(i - 1), cx))))
-                .child(btn("tour-next", if last { "Let's go" } else { "next" }, true).on_click(move |_, _, cx| s3(if last { None } else { Some(i + 1) }, cx))),
+                .child(btn("tour-next", if last { "Let's go" } else { "Next" }, true).on_click(move |_, _, cx| s3(if last { None } else { Some(i + 1) }, cx))),
         );
     root.child(card).into_any_element()
 }

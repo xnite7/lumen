@@ -349,10 +349,10 @@ fn meta_of(t: &Value) -> crate::api::Meta {
 fn faces(people: &[Value], size: f32) -> gpui::Div {
     let mut row = div().flex().items_center();
     for (i, p) in people.iter().take(6).enumerate() {
-        row = row.child(div().when(i > 0, |d| d.ml(px(-size * 0.3))).rounded_full().border_2().border_color(gpui::rgb(0x0d0b0c)).child(avatar(p["avatar"].as_str(), p["name"].as_str().unwrap_or("?"), size)));
+        row = row.child(div().when(i > 0, |d| d.ml(px(-size * 0.3))).rounded_full().border_2().border_color(gpui::rgb(0x000000)).child(avatar(p["avatar"].as_str(), p["name"].as_str().unwrap_or("?"), size)));
     }
     if people.len() > 6 {
-        row = row.child(div().ml(px(-size * 0.3)).size(px(size + 4.)).rounded_full().bg(theme::surface2()).border_2().border_color(gpui::rgb(0x0d0b0c)).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BOLD).child(format!("+{}", people.len() - 6)));
+        row = row.child(div().ml(px(-size * 0.3)).size(px(size + 4.)).rounded_full().bg(theme::surface2()).border_2().border_color(gpui::rgb(0x000000)).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BOLD).child(format!("+{}", people.len() - 6)));
     }
     row
 }

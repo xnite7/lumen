@@ -1,17 +1,16 @@
 from home
-wait 14
-key Escape
-wait 1
-click 0.594 0.80
-wait 8
+wait 16
 shot home
 wheel 0.5 0.6 -4
 wait 5
 shot rows
 wheel 0.5 0.6 -6
-wait 5
+wait 6
 shot more
-wheel 0.5 0.6 9
+wheel 0.5 0.6 -5
+wait 6
+shot further
+wheel 0.5 0.6 15
 wait 2
 wheel 0.5 0.6 -4
 wait 3
@@ -27,8 +26,6 @@ shot episodes
 key Escape
 wait 3
 shot closed
-key Escape
-wait 1
 click 0.62 0.035
 wait 4
 shot me

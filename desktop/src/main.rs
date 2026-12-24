@@ -1254,7 +1254,7 @@ impl Root {
             .left_0()
             .size_full()
             .occlude()
-            .bg(gpui::rgb(0x07050a))
+            .bg(gpui::rgb(0x000000))
             .flex()
             .flex_col()
             .items_center()
@@ -1329,7 +1329,7 @@ impl Root {
                 .p(px(12.))
                 .pl(px(14.))
                 .rounded(px(18.))
-                .bg(gpui::rgba(0x0c090bf2))
+                .bg(gpui::rgba(0x1c1c1ff2))
         };
         let mut col = div().absolute().top(px(70.)).right(px(theme::GUTTER)).flex().flex_col().gap(px(10.)).w(px(420.));
         for (i, a) in asks.iter().enumerate() {

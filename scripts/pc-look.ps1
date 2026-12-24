@@ -20,6 +20,7 @@ public static class U {
 }
 "@
 [U]::SetProcessDPIAware() | Out-Null
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the screen stays the size it is: $_" }
 New-Item -ItemType Directory -Force looks | Out-Null
 $out = (Resolve-Path looks).Path
 Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion | Format-Table | Out-String | Write-Host

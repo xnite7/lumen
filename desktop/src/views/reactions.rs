@@ -360,7 +360,7 @@ impl Render for Reactions {
                         .px(px(14.))
                         .py(px(8.))
                         .rounded(px(16.))
-                        .bg(gpui::rgba(0x0c090be0))
+                        .bg(gpui::rgba(0x1c1c1fe0))
                         .border_1()
                         .border_color(theme::white(0.08))
                         .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(if *mine { gpui::Hsla::from(theme::neon()) } else { gpui::Hsla::from(theme::label2()) }).child(name.clone()))

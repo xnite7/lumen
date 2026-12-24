@@ -542,7 +542,7 @@ impl Element for TextElement {
                         point(bounds.left() + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    gpui::rgb(0xff6ec4),
+                    gpui::rgb(0xffffff),
                 )),
             )
         } else {
@@ -558,7 +558,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    rgba(0xe0309a55),
+                    rgba(0x4aa3ff66),
                 )),
                 None,
             )
@@ -619,22 +619,10 @@ impl Element for TextElement {
             let idle = ((since_typed - 0.7) / 0.5).clamp(0., 1.);
             let breath = 0.5 + 0.5 * (since_typed * std::f32::consts::TAU / 1.6).cos();
             let glow = show * ((1. - idle) + idle * (0.35 + 0.65 * breath));
-            let flare = (-since_typed * 7.).exp();
-            let neon = crate::theme::neon();
-            let layer = |w: f32, grow: f32, a: f32| {
-                let mut c = neon;
-                c.a = (a * glow).clamp(0., 1.);
-                fill(Bounds::new(point(px(x + 1.25 - w / 2.), px(top - grow)), size(px(w), px(h + grow * 2.))), c).corner_radii(px(w / 2.))
-            };
-            // the bloom: wide and faint to narrow and bright
-            window.paint_quad(layer(22. + 14. * flare, 5., 0.05 + 0.05 * flare));
-            window.paint_quad(layer(13. + 8. * flare, 3., 0.09 + 0.07 * flare));
-            window.paint_quad(layer(7. + 3. * flare, 1.5, 0.2 + 0.1 * flare));
-            window.paint_quad(layer(2.5, 0., 1.));
-            // a hot white core
-            let mut core = gpui::rgb(0xffffff);
-            core.a = (0.55 + 0.45 * flare) * glow;
-            window.paint_quad(fill(Bounds::new(point(px(x + 0.75), px(top + 1.)), size(px(1.), px((h - 2.).max(0.)))), core));
+            // a plain bar, breathing slowly while it waits
+            let mut c = crate::theme::text();
+            c.a = glow.clamp(0., 1.);
+            window.paint_quad(fill(Bounds::new(point(px(x + 0.25), px(top)), size(px(2.), px(h))), c).corner_radii(px(1.)));
         }
         if focused || show > 0.01 {
             window.request_animation_frame();

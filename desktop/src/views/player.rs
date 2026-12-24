@@ -967,7 +967,7 @@ pub fn glass_off(cx: &mut gpui::App) {
 
 /// the dark glass the controls sit on
 fn glass(d: gpui::Div) -> gpui::Div {
-    d.bg(gpui::rgba(0x151114cc)).border_1().border_color(theme::white(0.10)).shadow(vec![gpui::BoxShadow {
+    d.bg(gpui::rgba(0x1c1c1fcc)).border_1().border_color(theme::white(0.10)).shadow(vec![gpui::BoxShadow {
         color: theme::black(0.45),
         offset: gpui::point(px(0.), px(10.)),
         blur_radius: px(30.),
@@ -1389,7 +1389,7 @@ impl PlayerView {
                             .px(px(10.))
                             .py(px(5.))
                             .rounded(px(10.))
-                            .bg(gpui::rgba(0x0c090bf2))
+                            .bg(gpui::rgba(0x1c1c1ff2))
                             .border_1()
                             .border_color(theme::white(0.12))
                             .whitespace_nowrap()
@@ -1898,7 +1898,7 @@ impl PlayerView {
             .w(px(width))
             .p(px(8.))
             .rounded(px(22.))
-            .bg(gpui::rgba(0x151114f2))
+            .bg(gpui::rgba(0x1c1c1ff2))
             .border_1()
             .border_color(theme::white(0.10))
             .shadow(vec![gpui::BoxShadow { color: theme::black(0.5), offset: gpui::point(px(0.), px(14.)), blur_radius: px(40.), spread_radius: px(0.), inset: false }])
@@ -2323,7 +2323,7 @@ impl Render for PlayerView {
                         .px(px(18.))
                         .py(px(10.))
                         .rounded_full()
-                        .bg(gpui::rgba(0x151114cc))
+                        .bg(gpui::rgba(0x1c1c1fcc))
                         .border_1()
                         .border_color(theme::white(0.10))
                         .flex()
@@ -2352,7 +2352,7 @@ impl Render for PlayerView {
                         .h(px(40.))
                         .px(px(16.))
                         .rounded_full()
-                        .bg(gpui::rgba(0x151114d9))
+                        .bg(gpui::rgba(0x1c1c1fd9))
                         .border_1()
                         .border_color(theme::white(0.1))
                         .text_size(px(15.))
@@ -2726,7 +2726,7 @@ impl Render for PlayerView {
                 .w(px(340.))
                 .rounded(px(18.))
                 .overflow_hidden()
-                .bg(gpui::rgba(0x151114f2))
+                .bg(gpui::rgba(0x1c1c1ff2))
                 // no outline: a faint shadow lifts it off the picture
                 .shadow(vec![gpui::BoxShadow { color: theme::black(0.45), offset: gpui::point(px(0.), px(14.)), blur_radius: px(36.), spread_radius: px(-6.), inset: false }])
                 .flex()
@@ -2944,7 +2944,7 @@ impl Render for PlayerView {
                             // the film, blurred, behind it (mpv draws that in the bar's place);
                             // when the bar sits in a letterbox's black band (no film behind
                             // it to blur) a dark glass of its own instead
-                            .bg(if bar_on_film { theme::black(0.04) } else { gpui::rgba(0x161216b8).into() })
+                            .bg(if bar_on_film { theme::black(0.04) } else { gpui::rgba(0x1c1c1fb8).into() })
                             .border_1()
                             .border_color(theme::white(if bar_on_film { 0.06 } else { 0.10 }))
                             .absolute()
@@ -3116,7 +3116,7 @@ impl Render for PlayerView {
                                             .items_center()
                                             .gap(px(6.))
                                             .children(still.map(|i| {
-                                                div().p(px(3.)).rounded(px(14.)).bg(gpui::rgba(0x151114e6)).border_1().border_color(theme::white(0.12)).child(img(i).w(px(200.)).h(px(112.)).rounded(px(11.)).object_fit(ObjectFit::Cover))
+                                                div().p(px(3.)).rounded(px(14.)).bg(gpui::rgba(0x1c1c1fe6)).border_1().border_color(theme::white(0.12)).child(img(i).w(px(200.)).h(px(112.)).rounded(px(11.)).object_fit(ObjectFit::Cover))
                                             }))
                                             .child(glass(div()).px(px(12.)).py(px(4.)).rounded_full().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).flex().gap(px(8.)).children(chapter_at(t).map(|c| div().max_w(px(150.)).truncate().text_color(theme::white(0.75)).child(c))).child(clock(t)))
                                     })),
@@ -3391,7 +3391,7 @@ impl Render for PlayerView {
 fn faded(list: impl IntoElement, h: &gpui::ScrollHandle) -> gpui::Div {
     let off = -f32::from(h.offset().y);
     let max = f32::from(h.max_offset().y);
-    let bg = gpui::rgba(0x151114f2);
+    let bg = gpui::rgba(0x1c1c1ff2);
     let clear = gpui::Rgba { a: 0., ..bg };
     div()
         .relative()
@@ -3489,7 +3489,7 @@ fn together_overlay(cx: &mut Context<PlayerView>) -> Option<gpui::AnyElement> {
                         .h(px(44.))
                         .px(px(18.))
                         .rounded_full()
-                        .bg(gpui::rgba(0x151114e6))
+                        .bg(gpui::rgba(0x1c1c1fe6))
                         .border_1()
                         .border_color(theme::white(0.1))
                         .text_size(px(15.))

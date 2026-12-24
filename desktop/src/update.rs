@@ -253,7 +253,7 @@ pub fn card(cx: &mut App) -> Option<impl IntoElement> {
             .pr(px(6.))
             .py(px(6.))
             .rounded_full()
-            .bg(gpui::rgba(0x151114e6))
+            .bg(gpui::rgba(0x1c1c1fe6))
             .border_1()
             .border_color(crate::theme::white(0.1))
             .shadow(vec![gpui::BoxShadow { color: crate::theme::black(0.45), offset: gpui::point(px(0.), px(10.)), blur_radius: px(30.), spread_radius: px(0.), inset: false }])

@@ -255,7 +255,7 @@ fn faces_at(key: &str, people: Vec<(Option<String>, String)>, size: f32, above: 
                     .px(px(10.))
                     .py(px(4.))
                     .rounded_full()
-                    .bg(gpui::rgba(0x151114f0))
+                    .bg(gpui::rgba(0x1c1c1ff0))
                     .border_1()
                     .border_color(theme::white(0.12))
                     .shadow(lift())
