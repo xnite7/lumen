@@ -1127,6 +1127,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "cinema"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "fastrand",
+ "glam",
+ "glow 0.16.0",
+ "image",
+ "khronos-egl",
+ "libloading",
+ "libmpv2-sys",
+ "log",
+ "miniz_oxide 0.8.9",
+ "parking_lot",
+ "serde_json",
+ "tiny-skia",
+ "ttf-parser",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1556,6 +1577,7 @@ dependencies = [
  "ar-reshaper",
  "base64 0.22.1",
  "chrono",
+ "cinema",
  "couch",
  "cpal",
  "dirs",
@@ -2681,6 +2703,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.30.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2696,6 +2724,18 @@ dependencies = [
  "futures-core",
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "glow"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5e5ea60d70410161c8bf5da3fdfeaa1c72ed2c15f8bbb9d19fe3a4fad085f08"
+dependencies = [
+ "js-sys",
+ "slotmap",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -8468,7 +8508,7 @@ dependencies = [
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
- "glow",
+ "glow 0.17.0",
  "glutin_wgl_sys",
  "gpu-allocator",
  "gpu-descriptor",

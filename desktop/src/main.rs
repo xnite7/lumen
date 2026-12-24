@@ -193,6 +193,8 @@ pub enum Route {
     Scenes,
     Live,
     Clips,
+    /// the midnite
+    Cinema,
 }
 
 /// Getting around from anywhere: `Nav::detail(&meta, cx)`.
@@ -238,7 +240,17 @@ impl Nav {
             r.update(cx, |r, cx| {
                 if r.route != route {
                     r.back.push(r.route.clone());
+                    // walking out of the cinema any other way shuts it too
+                    if r.route == Route::Cinema {
+                        if let Some(c) = &r.cinema {
+                            c.update(cx, |c, cx| c.leave(cx));
+                        }
+                    }
                     r.route = route;
+                    if r.route == Route::Cinema {
+                        let c = r.cinema.get_or_insert_with(|| cx.new(views::cinema::CinemaPage::new)).clone();
+                        c.update(cx, |c, cx| c.enter(cx));
+                    }
                     r.turned = Some((std::time::Instant::now(), false));
                     // the billboard / preview clip belongs to the page we left
                     let v = ui::video::get(cx);
@@ -288,6 +300,14 @@ impl Nav {
                 });
                 let route = r.read(cx).route.clone();
                 ui::ambient::follow(&route, cx);
+            }
+        });
+    }
+    /// out of the cinema, back to where you were (if you're still on its page)
+    pub fn leave_cinema(cx: &mut App) {
+        cx.defer(|cx| {
+            if Self::route(cx) == Some(Route::Cinema) {
+                Self::back(cx);
             }
         });
     }
@@ -516,6 +536,7 @@ pub struct Root {
     pub planner: Entity<views::planner::Planner>,
     pub wrapped: Entity<views::wrapped::Wrapped>,
     pub finale: Entity<views::finale::Finale>,
+    pub cinema: Option<Entity<views::cinema::CinemaPage>>,
     pub tv: Entity<views::tv::Tv>,
     pub month: Entity<views::month::Month>,
     pub addto: Entity<views::addto::AddTo>,
@@ -993,6 +1014,13 @@ impl Root {
             });
             return;
         }
+        // the cinema reads the controller itself (both sticks); only its own menu is ours
+        if self.route == Route::Cinema {
+            if let Some(c) = self.cinema.clone() {
+                c.update(cx, |c, cx| c.pad(k, cx));
+            }
+            return;
+        }
         if self.route == Route::Player {
             let pb = playback::get(cx);
             let (paused, pos) = (pb.read(cx).state.paused, pb.read(cx).state.pos);
@@ -1107,6 +1135,21 @@ impl Root {
         if self.tv.read(cx).on && self.route != Route::Player {
             let t = self.tv.clone();
             t.update(cx, |t, cx| t.press(k, cx));
+            return;
+        }
+        if self.route == Route::Cinema {
+            if k == "f11" || (k == "enter" && e.keystroke.modifiers.alt) {
+                window.toggle_fullscreen();
+            } else if let Some(c) = self.cinema.clone() {
+                let (k, held) = (k.to_string(), e.is_held);
+                let typed = e.keystroke.key_char.clone().filter(|_| !e.keystroke.modifiers.control && !e.keystroke.modifiers.alt);
+                c.update(cx, |c, cx| {
+                    if let Some(t) = typed {
+                        c.typed(&t);
+                    }
+                    c.key(&k, held, cx)
+                });
+            }
             return;
         }
         if self.route == Route::Player {
@@ -1692,7 +1735,7 @@ impl Render for Root {
         ON_PLAYER.store(self.route == Route::Player, std::sync::atomic::Ordering::Relaxed);
         // full screen is for the film: leaving the player (back, or to the corner)
         // brings the window back, with its buttons
-        if self.route != Route::Player && window.is_fullscreen() && !pip::is_on() {
+        if self.route != Route::Player && self.route != Route::Cinema && window.is_fullscreen() && !pip::is_on() {
             // (once: Windows takes a moment to report it changed)
             thread_local! {
                 static LEFT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
@@ -1725,7 +1768,7 @@ impl Render for Root {
         // sheets and menus over the page keep the wheel for themselves
         ui::smooth::set_overlay(self.finale.read(cx).open || self.menu.read(cx).open.is_some() || self.addto.read(cx).meta.is_some() || self.wrapped.read(cx).open || self.planner.read(cx).meta.is_some());
         // the film keeps playing in the corner while you browse
-        let want_mini = playback::get(cx).read(cx).open && self.route != Route::Player && !pip::is_on();
+        let want_mini = playback::get(cx).read(cx).open && self.route != Route::Player && self.route != Route::Cinema && !pip::is_on();
         if want_mini != mini::is_on() {
             // Windows calls (they message the window) wait until this update is done
             let s = window.scale_factor();
@@ -1738,7 +1781,8 @@ impl Render for Root {
             let vs = window.viewport_size();
             mini::mac_sync(open && (self.route == Route::Player || want_mini), want_mini, f32::from(vs.width), f32::from(vs.height));
         }
-        let playing = self.route == Route::Player;
+        // (the cinema is seen through this window, like a film)
+        let playing = matches!(self.route, Route::Player | Route::Cinema);
         let tv_on = self.tv.read(cx).on;
         if playing {
             cx.defer(|_| mini::place_clip(None));
@@ -1760,6 +1804,7 @@ impl Render for Root {
             _ if covered => div().into_any_element(),
             Route::Home => self.home.clone().into_any_element(),
             Route::Player => self.player.clone().into_any_element(),
+            Route::Cinema => self.cinema.get_or_insert_with(|| cx.new(views::cinema::CinemaPage::new)).clone().into_any_element(),
             Route::Calendar => self.calendar.get_or_insert_with(|| cx.new(views::calendar::Calendar::new)).clone().into_any_element(),
             Route::Couch => self.couch.get_or_insert_with(|| cx.new(views::couch::Couch::new)).clone().into_any_element(),
             Route::Settings => self.settings.get_or_insert_with(|| cx.new(views::settings::Settings::new)).clone().into_any_element(),
@@ -2464,6 +2509,7 @@ fn main() {
                             planner: cx.new(views::planner::Planner::new),
                             wrapped: cx.new(views::wrapped::Wrapped::new),
                             finale: cx.new(views::finale::Finale::new),
+                            cinema: None,
                             tv: cx.new(views::tv::Tv::new),
                             month: cx.new(views::month::Month::new),
                             addto,

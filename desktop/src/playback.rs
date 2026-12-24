@@ -1128,7 +1128,7 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
         let p = pb.read(cx);
         let same_title = p.meta.as_ref().map_or(false, |m| m.id == base.id);
         let same_video = video_id.as_ref().map_or(true, |v| *v == p.video_id);
-        if p.open && !p.loading && p.error.is_empty() && same_title && same_video && p.state.duration > 0. && !p.state.ended && prefer.is_none() && start_at.is_none() {
+        if !crate::views::cinema::inside() && p.open && !p.loading && p.error.is_empty() && same_title && same_video && p.state.duration > 0. && !p.state.ended && prefer.is_none() && start_at.is_none() {
             crate::Nav::go(crate::Route::Player, cx);
             return;
         }
@@ -1158,7 +1158,10 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
         p.load_gen
     });
     crate::ui::video::stop_all(cx);
-    crate::Nav::go(crate::Route::Player, cx);
+    // (in the cinema it plays on the screen there)
+    if !crate::views::cinema::inside() {
+        crate::Nav::go(crate::Route::Player, cx);
+    }
     let kind = base.kind.clone();
     pb.update(cx, |_, cx| {
         cx.spawn(async move |this, cx| {

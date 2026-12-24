@@ -10,6 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 couch = { package = "couch", path = "../src-tauri", default-features = false }
+# the midnite: the cinema you walk into
+cinema = { path = "cinema" }
 gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.24.2" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.24.2", features = ["font-kit"] }
 serde = { version = "1", features = ["derive"] }

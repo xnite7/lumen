@@ -399,6 +399,16 @@ impl Player {
         }
     }
 
+    /// The cinema shows the film itself (see mpv.rs): couch's own mpv, and whether it's drawing there.
+    #[cfg(desktop)]
+    pub fn cinema_player(&self) -> AppResult<usize> {
+        self.backend.raw()
+    }
+    #[cfg(desktop)]
+    pub fn cinema(&self, on: bool) -> AppResult<()> {
+        self.backend.cinema(on)
+    }
+
     /// Web-mode players report their own position so progress/scrobble work
     /// the same on iOS.
     pub fn report(&self, pos: f64, duration: f64, paused: bool) {

@@ -9,6 +9,8 @@ static VIDEO: AtomicIsize = AtomicIsize::new(0);
 /// the GPU clip player's window (billboard, previews, trailers)
 static CLIP: AtomicIsize = AtomicIsize::new(0);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
+/// the cinema's window: over the film's, under couch's UI
+static HALL: AtomicIsize = AtomicIsize::new(0);
 static ON: AtomicBool = AtomicBool::new(false);
 /// the popup was clicked: back to full size
 pub static CLICKED: AtomicBool = AtomicBool::new(false);
@@ -286,8 +288,44 @@ mod imp {
         }
     }
 
+    /// The cinema's own window, the size of couch's: made when you walk in, hidden when you leave.
+    pub fn cinema_window(on: bool) -> isize {
+        let (h, main) = (HALL.load(Ordering::Relaxed), MAIN.load(Ordering::Relaxed));
+        if main == 0 {
+            return 0;
+        }
+        unsafe {
+            let mut r = RECT::default();
+            let _ = GetClientRect(hw(main), &mut r);
+            if h == 0 && on {
+                let inst = GetModuleHandleW(None).unwrap_or_default();
+                if let Ok(v) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("couch-video"), w!(""), WS_CHILD | WS_VISIBLE | WS_DISABLED | WS_CLIPCHILDREN, 0, 0, r.right.max(1), r.bottom.max(1), Some(hw(main)), None, Some(inst.into()), None) {
+                    HALL.store(v.0 as isize, Ordering::Relaxed);
+                }
+            }
+            let h = HALL.load(Ordering::Relaxed);
+            if h != 0 {
+                if on {
+                    let _ = SetWindowPos(hw(h), Some(HWND_TOP), 0, 0, r.right.max(1), r.bottom.max(1), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                } else {
+                    let _ = ShowWindow(hw(h), SW_HIDE);
+                }
+            }
+            h
+        }
+    }
+
     /// keep the host the size of couch's window (full size), or the popup (mini)
     pub fn fit(scale: f32) {
+        // the cinema's window too
+        let hall = HALL.load(Ordering::Relaxed);
+        if hall != 0 {
+            unsafe {
+                let mut r = RECT::default();
+                let _ = GetClientRect(hw(MAIN.load(Ordering::Relaxed)), &mut r);
+                let _ = SetWindowPos(hw(hall), None, 0, 0, r.right.max(1), r.bottom.max(1), SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+        }
         let (v, main, pop) = (VIDEO.load(Ordering::Relaxed), MAIN.load(Ordering::Relaxed), POPUP.load(Ordering::Relaxed));
         if v == 0 {
             return;
@@ -360,11 +398,15 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{fit, init, place_clip, set};
+pub use imp::{cinema_window, fit, init, place_clip, set};
 
 #[cfg(not(target_os = "windows"))]
 pub fn init(main: isize) -> isize {
     MAIN.store(main, Ordering::Relaxed);
+    0
+}
+#[cfg(not(target_os = "windows"))]
+pub fn cinema_window(_on: bool) -> isize {
     0
 }
 #[cfg(not(target_os = "windows"))]
