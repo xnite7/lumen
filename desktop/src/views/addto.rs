@@ -6,30 +6,45 @@ use crate::Nav;
 use gpui::{div, prelude::*, px, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::{json, Value};
 
-/// couch's own lists, straight from the database
+fn core() -> std::sync::Arc<couch::core::Core> {
+    couch::state::get().core.clone()
+}
+/// couch's own lists, straight from the database (they follow you between devices: couch::extras)
 pub fn load() -> Vec<Value> {
-    couch::state::get().core.db.get::<Vec<Value>>("couch_lists").unwrap_or_default()
+    couch::extras::lists(&core())
 }
-pub fn save(lists: &[Value]) {
-    let _ = couch::state::get().core.db.set("couch_lists", &Value::Array(lists.to_vec()));
+fn json_of(m: &Meta) -> Value {
+    serde_json::to_value(m).unwrap_or_default()
 }
-fn slim(m: &Meta) -> Value {
-    json!({ "id": m.id, "type": m.kind, "name": m.name, "poster": m.poster, "background": m.background, "logo": m.logo, "releaseInfo": m.release_info })
-}
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
-}
-pub fn new_list(name: &str, first: Option<&Meta>) -> Option<Value> {
-    let n: String = name.trim().chars().take(60).collect();
-    if n.is_empty() {
-        return None;
+/// A new list, with something in it already if you like (that goes on My List too, as on the iPhone).
+pub fn new_list(name: &str, first: Option<&Meta>, cx: &mut gpui::App) -> Option<Value> {
+    let l = couch::extras::new_list(&core(), name, first.map(json_of).as_ref())?;
+    if let Some(m) = first {
+        also_mine(m, cx);
     }
-    let id: String = (0..8).map(|_| char::from(b"abcdefghijklmnopqrstuvwxyz0123456789"[rand::random::<u8>() as usize % 36])).collect();
-    let l = json!({ "id": id, "name": n, "items": first.map(|m| vec![slim(m)]).unwrap_or_default(), "at": now() });
-    let mut all = load();
-    all.insert(0, l.clone());
-    save(&all);
+    crate::views::detail::library_changed();
     Some(l)
+}
+/// Whatever is on a list of yours is on My List too.
+fn also_mine(m: &Meta, cx: &mut gpui::App) {
+    let m = json_of(m);
+    cx.spawn(async move |_| {
+        let item = api::call::<Value>("library_item", json!({ "id": m["id"] })).await.unwrap_or_default();
+        if item.is_null() || item["removed"] == true || item["temp"] == true {
+            let _ = api::call::<Value>("library_add", json!({ "meta": m })).await;
+            crate::views::detail::library_changed();
+        }
+    })
+    .detach();
+}
+/// On or off one of your lists. Gives back whether it's on it now.
+pub fn toggle_in(list: &str, m: &Meta, cx: &mut gpui::App) -> bool {
+    let on = couch::extras::toggle(&core(), list, &json_of(m)) == Some(true);
+    if on {
+        also_mine(m, cx);
+    }
+    crate::views::detail::library_changed();
+    on
 }
 
 /// On or off My List, at once.
@@ -42,13 +57,7 @@ pub fn toggle(m: &Meta, cx: &mut gpui::App) {
             api::call::<Value>("library_add", json!({ "meta": meta })).await
         } else {
             // (off every list it's on: that's what the tick stands for)
-            let mut all = load();
-            for l in all.iter_mut() {
-                if let Some(a) = l["items"].as_array_mut() {
-                    a.retain(|x| x["id"].as_str() != Some(m.id.as_str()));
-                }
-            }
-            save(&all);
+            couch::extras::off_all(&core(), &m.id);
             api::call::<Value>("library_remove", json!({ "id": m.id, "kind": m.kind })).await
         };
         crate::views::detail::library_changed();
@@ -76,7 +85,7 @@ impl AddTo {
         cx.subscribe(&name, |a, i, _: &Submitted, cx| {
             let n = i.read(cx).content.clone();
             if let Some(m) = a.meta.clone() {
-                if new_list(&n, Some(&m)).is_some() {
+                if new_list(&n, Some(&m), cx).is_some() {
                     Nav::toast(format!("made {} with {} in it", n.trim(), m.name), cx);
                     a.meta = None;
                 }
@@ -129,14 +138,11 @@ impl AddTo {
 
     fn toggle_list(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(m) = self.meta.clone() else { return };
-        let Some(l) = self.lists.get_mut(i) else { return };
-        let items = l["items"].as_array().cloned().unwrap_or_default();
-        let has = items.iter().any(|x| x["id"].as_str() == Some(m.id.as_str()));
-        let name = l["name"].as_str().unwrap_or("").to_string();
-        l["items"] = if has { Value::Array(items.into_iter().filter(|x| x["id"].as_str() != Some(m.id.as_str())).collect()) } else { Value::Array(std::iter::once(slim(&m)).chain(items).collect()) };
-        l["at"] = json!(now());
-        save(&self.lists);
-        crate::views::detail::library_changed();
+        let Some(l) = self.lists.get(i) else { return };
+        let (id, name) = (l["id"].as_str().unwrap_or("").to_string(), l["name"].as_str().unwrap_or("").to_string());
+        let has = !toggle_in(&id, &m, cx);
+        self.lists = load();
+        self.in_library |= !has;
         Nav::toast(if has { format!("removed from {name}") } else { format!("added to {name}") }, cx);
         cx.notify();
     }

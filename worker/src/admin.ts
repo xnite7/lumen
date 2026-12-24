@@ -28,7 +28,7 @@ input{width:100%;height:42px;border-radius:10px;border:1px solid var(--line);bac
 
 const SIGNIN = `
 <div id=signin>
-  <button class="btn white" id=apple type=button>Continue with Apple</button>
+  <button class="btn white" id=apple type=button hidden style="display:none">Continue with Apple</button>
   <div id=google style="margin:10px 0"></div>
 </div>
 <div id=msg></div>
@@ -37,6 +37,9 @@ const SIGNIN = `
 const G="%GOOGLE%",A="%APPLE%";
 const q=new URLSearchParams(location.search);
 const say=t=>document.getElementById("msg").textContent=t;
+// (only the ways in that are set up)
+if(A){const b=document.getElementById("apple");b.hidden=false;b.style.display=""}
+if(!A&&!G)say("Signing in here isn't switched on yet. couch on your iPhone works as always.");
 function appleGo(state){
   if(!A){say("Apple sign-in isn't set up yet");return}
   const p=new URLSearchParams({client_id:A,redirect_uri:location.origin+"/login/apple",response_type:"code id_token",scope:"name email",response_mode:"form_post",state});

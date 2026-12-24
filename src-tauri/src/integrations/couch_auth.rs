@@ -57,6 +57,13 @@ pub fn user(core: &Core) -> Option<Value> {
     core.db.get::<Value>("couch_user")
 }
 
+/// Which sign-ins couch's page has ready for a computer: (Google, Apple). None: couldn't tell.
+pub async fn ways(core: &Core) -> Option<(bool, bool)> {
+    let v = crate::crew::config(core).await.ok()?;
+    let s = v.get("signin")?;
+    Some((s["google"] == true, s["apple"] == true))
+}
+
 /// Open the sign-in page and wait (up to 10 minutes) for it to finish.
 pub async fn web_login(core: &Core) -> AppResult<()> {
     let n = code();
@@ -74,40 +81,53 @@ pub async fn web_login(core: &Core) -> AppResult<()> {
         if let Some(acct) = v.get("account").and_then(|a| a.as_str()) {
             core.db.set_secret("couch_account", Some(acct))?;
             let _ = core.db.set_secret("crew_session", None);
-            move_discord(core, acct).await;
+            if !cfg!(feature = "trial") {
+                move_discord(core, acct).await;
+            }
             refresh(core).await?;
             return Ok(());
         }
     }
 }
 
-/// The old Discord sign-in joins this account (asked as the Discord person), then goes.
+/// The old Discord sign-in joins this account (asked as the Discord person), then goes. When couch's server
+/// can't be reached it stays, and joins at the next start: friends, lists and Pro hang on it.
 async fn move_discord(core: &Core, acct: &str) {
     if core.db.get::<Value>("discord_user").is_none() {
         return;
     }
-    if let Some(tok) = crate::integrations::discord_auth::access_token(core).await {
-        let s = core.http.client().post(format!("{}/v1/auth", base())).json(&json!({ "token": tok })).timeout(Duration::from_secs(12)).send().await;
-        if let Ok(s) = s {
-            if let Some(session) = s.json::<Value>().await.ok().and_then(|v| v.get("session").and_then(|x| x.as_str()).map(String::from)) {
-                let _ = core
-                    .http
-                    .client()
-                    .post(format!("{}/v1/me/account/link", base()))
-                    .bearer_auth(session)
-                    .json(&json!({ "account": acct }))
-                    .timeout(Duration::from_secs(12))
-                    .send()
-                    .await;
+    let ask = |path: &str| core.http.client().post(format!("{}{path}", base())).timeout(Duration::from_secs(12));
+    let done = match crate::integrations::discord_auth::access_token(core).await {
+        // (nothing to join with any more)
+        None => crate::integrations::discord_auth::over(core),
+        Some(tok) => {
+            let session = match ask("/v1/auth").json(&json!({ "token": tok })).send().await {
+                Ok(r) => r.json::<Value>().await.ok().and_then(|v| v["session"].as_str().map(String::from)),
+                Err(_) => None,
+            };
+            match session {
+                Some(s) => match ask("/v1/me/account/link").bearer_auth(s).json(&json!({ "account": acct })).send().await {
+                    // joined, or a real no (it belongs to someone else already)
+                    Ok(r) => r.status().is_success() || r.status().is_client_error(),
+                    Err(_) => false,
+                },
+                None => false,
             }
         }
+    };
+    if done {
+        let _ = crate::integrations::discord_auth::logout(core);
     }
-    let _ = crate::integrations::discord_auth::logout(core);
 }
 
 /// A fresh session from the account token: who you are, and whether you're in.
 pub async fn refresh(core: &Core) -> AppResult<Value> {
     let earlier = earlier(core);
+    // (an old sign-in that couldn't join the account last time)
+    static LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if let Some(acct) = core.db.secret("couch_account").filter(|_| !cfg!(feature = "trial") && LEFT.swap(false, std::sync::atomic::Ordering::Relaxed)) {
+        move_discord(core, &acct).await;
+    }
     let proof = if earlier {
         match crate::integrations::discord_auth::access_token(core).await {
             Some(t) => json!({ "token": t }),

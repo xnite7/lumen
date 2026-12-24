@@ -93,15 +93,15 @@ impl Render for Menu {
         let (seen, listed) = crate::seen::status(&m.id);
         // playing it right now (maybe in the corner): back to it, and no "watched" yet
         let now_playing = crate::playback::playing_title(&m.id, cx);
-        let mut items: Vec<(&'static str, &'static str, Box<dyn Fn(&Meta, &mut gpui::App)>)> = vec![
-            if now_playing { ("i-play", "Back to It", Box::new(|_m, cx| Nav::go(crate::Route::Player, cx))) } else { ("i-play", "Play", Box::new(|m, cx| Nav::play(m, cx))) },
-            ("eyeOff", "Watch Privately", Box::new(|m, cx| Nav::play_private(m, None, cx))),
-            ("info", "Details", Box::new(|m, cx| Nav::detail(m, cx))),
-            (if listed { "i-check" } else { "i-plus" }, if listed { "In My List" } else { "My List" }, Box::new(|m, cx| crate::views::addto::toggle(m, cx))),
-            ("i-save", "Add to a List", Box::new(|m, cx| Nav::add(m, cx))),
+        let mut items: Vec<(&'static str, SharedString, Box<dyn Fn(&Meta, &mut gpui::App)>)> = vec![
+            if now_playing { ("i-play", "Back to It".into(), Box::new(|_m, cx| Nav::go(crate::Route::Player, cx))) } else { ("i-play", "Play".into(), Box::new(|m, cx| Nav::play(m, cx))) },
+            ("eyeOff", "Watch Privately".into(), Box::new(|m, cx| Nav::play_private(m, None, cx))),
+            ("info", "Details".into(), Box::new(|m, cx| Nav::detail(m, cx))),
+            (if listed { "i-check" } else { "i-plus" }, if listed { "In My List".into() } else { "My List".into() }, Box::new(|m, cx| crate::views::addto::toggle(m, cx))),
+            ("i-save", "Add to a List".into(), Box::new(|m, cx| Nav::add(m, cx))),
             (
                 "i-eye",
-                if seen { "Mark as Not Watched" } else { "Mark as Watched" },
+                if seen { "Mark as Not Watched".into() } else { "Mark as Watched".into() },
                 Box::new(move |m, cx| {
                     let on = !seen;
                     let (kind, id, name) = (m.kind.clone(), m.id.clone(), m.name.clone());
@@ -127,10 +127,10 @@ impl Render for Menu {
                     .detach();
                 }),
             ),
-            ("i-party", "Throw a Watch Party", Box::new(|m, cx| Nav::plan_party(m, cx))),
+            ("i-party", "Throw a Watch Party".into(), Box::new(|m, cx| Nav::plan_party(m, cx))),
             (
                 "i-share",
-                "Copy Link",
+                "Copy Link".into(),
                 Box::new(|m, cx| {
                     let url = couch::commands::share_link(m.kind.clone(), m.id.clone(), m.name.clone());
                     cx.write_to_clipboard(ClipboardItem::new_string(url));
@@ -141,10 +141,20 @@ impl Render for Menu {
         if now_playing {
             items.retain(|x| !x.1.starts_with("Mark as") && x.1 != "Watch Privately");
         }
+        // one of your lists is open: off it
+        if let Some((id, name)) = crate::views::library::open_one().filter(|_| Nav::route(cx) == Some(crate::Route::Lists)) {
+            items.push((
+                "i-x",
+                format!("Remove from {name}").into(),
+                Box::new(move |m, cx| {
+                    crate::views::addto::toggle_in(&id, m, cx);
+                }),
+            ));
+        }
         if self.in_cw {
             items.push((
                 "i-x",
-                "Remove from This Row",
+                "Remove from This Row".into(),
                 Box::new(|m, cx| {
                     let id = m.id.clone();
                     DISMISSED.with(|d| d.borrow_mut().push(id.clone()));

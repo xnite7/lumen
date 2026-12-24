@@ -22,7 +22,35 @@ pub fn keep(key: &str, name: String, words: String, items: Vec<Meta>) {
     LISTS.lock().get_or_insert_default().insert(key.to_string(), (name, words, items));
 }
 
+/// A list someone made (as the server has it), ready to open as a page.
+pub fn shared(l: &serde_json::Value) -> crate::Route {
+    let key = format!("list/{}", l["id"].as_str().unwrap_or(""));
+    let owner = l["ownerName"].as_str().unwrap_or("someone");
+    let items = l["items"].as_array().into_iter().flatten().map(super::couch::meta_of).filter(|m| !m.id.is_empty()).collect();
+    keep(&key, l["name"].as_str().unwrap_or("A list").to_string(), format!("A list by {owner}."), items);
+    crate::Route::Set(key)
+}
+
 impl Sets {
+    /// someone's list: keep a copy of it among yours
+    fn copy(&self, cx: &mut gpui::App) {
+        let Some((_, _, items)) = self.rows.first() else { return };
+        let core = couch::state::get().core.clone();
+        let mut all = couch::extras::lists(&core);
+        let made = couch::extras::new_list(&core, &self.name, None);
+        let Some(id) = made.as_ref().and_then(|l| l["id"].as_str()) else {
+            return crate::Nav::toast("That's the most lists there can be".into(), cx);
+        };
+        let mut l = made.clone().unwrap_or_default();
+        l["items"] = items.iter().filter_map(|m| serde_json::to_value(m).ok()).map(|m| couch::extras::slim(&m)).collect();
+        all.insert(0, l);
+        let _ = couch::extras::put_lists(&core.db, &all);
+        super::detail::library_changed();
+        super::library::OPEN_NEXT.with(|o| *o.borrow_mut() = Some(id.to_string()));
+        crate::Nav::toast(format!("“{}” is in your lists now", self.name), cx);
+        crate::Nav::go(crate::Route::Lists, cx);
+    }
+
     pub fn new(key: String, cx: &mut Context<Self>) -> Self {
         if key == HOT {
             cx.spawn(async move |this, cx| {
@@ -53,7 +81,7 @@ impl Sets {
 }
 
 impl Render for Sets {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let vh = window.viewport_size().height;
         let y = -f32::from(self.scroll.offset().y);
         // the first title's picture, faint behind the name
@@ -109,7 +137,10 @@ impl Render for Sets {
                             .bottom(px(34.))
                             .w(px(560.))
                             .child(div().text_size(px(46.)).line_height(px(50.)).font_weight(FontWeight::EXTRA_BOLD).child(self.name.clone()))
-                            .child(div().mt(px(10.)).text_size(px(15.5)).line_height(px(23.)).text_color(theme::white(0.85)).child(self.words.clone())),
+                            .child(div().mt(px(10.)).text_size(px(15.5)).line_height(px(23.)).text_color(theme::white(0.85)).child(self.words.clone()))
+                            .when(self.key.starts_with("list/"), |d| {
+                                d.child(div().mt(px(16.)).flex().child(bits::pill("set-copy", Some("i-save"), "Save a Copy", bits::Look::White, 42.).on_click(cx.listener(|s, _, _, cx| s.copy(cx)))))
+                            }),
                     ),
             )
             .child(rows)

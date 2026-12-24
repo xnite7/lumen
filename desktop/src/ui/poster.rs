@@ -148,6 +148,15 @@ pub fn foot(m: &Meta, h: f32, max_w: f32) -> Vec<AnyElement> {
     ]
 }
 
+/// A wall of posters, as many across as fit, edge to edge in `room`.
+pub fn wall(key: &str, items: &[Meta], room: f32) -> Div {
+    const GAP: f32 = 9.;
+    let cols = ((room + GAP) / (W + GAP)).floor().max(2.);
+    // (a hair under, or rounding drops the last one to the next line)
+    let w = ((room - GAP * (cols - 1.)) / cols - 0.02).min(W * 1.25);
+    div().flex().flex_wrap().gap_x(px(GAP)).gap_y(px(12.)).children(items.iter().enumerate().map(|(i, m)| poster(format!("{key}/{i}/{}", m.id), m, w)))
+}
+
 /// A wide card with words under it. `play` puts a round play button on the picture.
 pub struct Wide {
     pub progress: Option<f32>,

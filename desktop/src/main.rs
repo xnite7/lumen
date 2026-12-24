@@ -231,6 +231,20 @@ impl Nav {
     // Everything here changes Root, so it happens just after whatever is
     // running now (which may be Root's own handler or render): never "Root is
     // already being updated".
+    /// your library changed on another device (or on Simkl): Home and your lists take it in
+    pub fn library_moved(cx: &mut App) {
+        views::detail::library_changed();
+        if let Some(r) = Self::root(cx) {
+            r.update(cx, |r, cx| {
+                r.home.update(cx, |h, cx| h.reload_cw(cx));
+                if let Some(l) = r.library.clone().filter(|_| r.route == Route::Lists) {
+                    l.update(cx, |_, cx| views::library::Library::load(cx));
+                }
+                cx.notify();
+            });
+        }
+        cx.refresh_windows();
+    }
     pub fn go(route: Route, cx: &mut App) {
         cx.defer(move |cx| Self::go_now(route, cx));
     }
@@ -2005,11 +2019,78 @@ fn together_of(spec: &str) -> Option<(String, String)> {
     let spec = spec.strip_prefix("couch://").or(spec.strip_prefix("couch:")).unwrap_or(spec).trim_end_matches('/');
     let rest = spec.strip_prefix("together:")?;
     let (id, name) = rest.split_once(':').unwrap_or((rest, "a friend"));
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return None;
     }
     let name = urlencoding::decode(name).map(|n| n.into_owned()).unwrap_or_else(|_| name.to_string());
     Some((id.to_string(), name.chars().take(40).collect()))
+}
+
+/// a moment someone shared: (the title, what to play, where from). Its page has a button for it.
+static MOMENT: parking_lot::Mutex<Option<(String, String, f64)>> = parking_lot::Mutex::new(None);
+pub fn moment(id: &str) -> Option<(String, f64)> {
+    MOMENT.lock().as_ref().filter(|m| m.0 == id).map(|m| (m.1.clone(), m.2))
+}
+
+/// The links couch's web pages open: "title/<kind>/<id>?at=62" and "list/<id>?join=<word>".
+fn web_link(spec: &str, cx: &mut App) -> bool {
+    let spec = spec.trim().trim_matches('"');
+    let Some(spec) = spec.strip_prefix("couch://").or(spec.strip_prefix("couch:")) else { return false };
+    let (path, query) = spec.split_once('?').unwrap_or((spec, ""));
+    let ask = |k: &str| query.split('&').find_map(|q| q.strip_prefix(k)?.strip_prefix('=')).map(String::from);
+    let p: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    match p.as_slice() {
+        ["title", k @ ("movie" | "series"), id] => {
+            let vid = urlencoding::decode(id).map(|s| s.into_owned()).unwrap_or_else(|_| id.to_string());
+            let id = vid.split(':').next().unwrap_or(&vid).to_string();
+            *MOMENT.lock() = ask("at").and_then(|t| t.parse::<f64>().ok()).filter(|t| *t > 0.).map(|t| (id.clone(), vid.clone(), t));
+            Nav::go(Route::Detail(Meta { kind: (*k).into(), id, ..Default::default() }), cx);
+            true
+        }
+        ["list", id] if id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {
+            open_shared(id.to_string(), ask("join"), cx);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Someone's list: with an invitation you're on it from now on, without one you see it (and can keep a copy).
+fn open_shared(id: String, join: Option<String>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let i = id.clone();
+        let r = couch::rt::spawn(async move {
+            let core = couch::state::get().core.clone();
+            match join {
+                Some(code) => couch::extras::join(&core, &i, &code).await.map(|n| (Some(n), json!({}))),
+                None => couch::crew::social(&core, "GET", &format!("/v1/me/lists/{i}"), None).await.map(|v| (None, v["list"].clone())),
+            }
+        })
+        .await;
+        let _ = cx.update(|cx| match r {
+            Ok(Ok((Some(name), _))) => {
+                Nav::toast(format!("You're on “{name}” now. It's in your lists"), cx);
+                views::library::OPEN_NEXT.with(|o| *o.borrow_mut() = Some(id));
+                Nav::go(Route::Lists, cx);
+            }
+            Ok(Ok((None, l))) => Nav::go(views::sets::shared(&l), cx),
+            Ok(Err(e)) => Nav::toast(ui::cap(&e.to_string()), cx),
+            Err(_) => {}
+        });
+    })
+    .detach();
+}
+
+/// A page, a title to play, a friend to join: whatever a link or another launch asked for.
+fn open_spec(spec: &str, cx: &mut App) {
+    if let Some((m, vid)) = play_of(spec) {
+        playback::quick_play(m, vid, None, cx);
+    } else if let Some((host, name)) = together_of(spec) {
+        join_friend(host, name, cx);
+    } else if web_link(spec, cx) {
+    } else if let Some(route) = route_of(spec) {
+        Nav::go(route, cx);
+    }
 }
 
 /// Opens the couch page and asks the friend to let you in.
@@ -2316,19 +2397,12 @@ fn main() {
                         window.focus(&focus, cx);
                         // a page asked for at launch (the jump list, COUCH_START=detail:series:tt0903747)
                         let start = jump::requested().and_then(|v| route_of(&v));
-                        // started from "watch now": play it once couch is up
-                        if let Some((m, vid)) = jump::requested().and_then(|v| play_of(&v)) {
+                        // started from a link ("watch now", a friend's "Watch together", a shared title or
+                        // list): opened once couch is up
+                        if let Some(spec) = jump::requested().filter(|_| start.is_none()) {
                             cx.spawn(async move |_, cx| {
                                 crate::timer::after(std::time::Duration::from_secs(3)).await;
-                                let _ = cx.update(|cx| playback::quick_play(m, vid, None, cx));
-                            })
-                            .detach();
-                        }
-                        // started from a friend's "Watch together": ask once couch is up
-                        if let Some((host, name)) = jump::requested().and_then(|v| together_of(&v)) {
-                            cx.spawn(async move |_, cx| {
-                                crate::timer::after(std::time::Duration::from_secs(3)).await;
-                                let _ = cx.update(|cx| join_friend(host, name, cx));
+                                let _ = cx.update(|cx| open_spec(&spec, cx));
                             })
                             .detach();
                         }
@@ -2343,13 +2417,7 @@ fn main() {
                                         return;
                                     }
                                     // Nav updates Root itself, so not from inside an update of Root
-                                    if let Some((m, vid)) = play_of(&spec) {
-                                        let _ = cx.update(|_, cx| playback::quick_play(m, vid, None, cx));
-                                    } else if let Some((host, name)) = together_of(&spec) {
-                                        let _ = cx.update(|_, cx| join_friend(host, name, cx));
-                                    } else if let Some(route) = route_of(&spec) {
-                                        let _ = cx.update(|_, cx| Nav::go(route, cx));
-                                    }
+                                    let _ = cx.update(|_, cx| open_spec(&spec, cx));
                                     // to the front: Windows messages couch's window right away,
                                     // so only here, with nothing of couch's in the middle of an update
                                     bring_to_front();
@@ -2469,6 +2537,10 @@ fn main() {
                 let _ = cx.update(|cx| match m {
                     host::Msg::OpenUrl(u) => cx.open_url(&u),
                     host::Msg::Notify(t, b) => Nav::toast(format!("{t} · {b}"), cx),
+                    // your phone (or Simkl) changed your library: every page takes it in
+                    host::Msg::Event(e, _) if e == "library-changed" => {
+                        Nav::library_moved(cx);
+                    }
                     host::Msg::Event(..) | host::Msg::Window(..) => {}
                 });
             }

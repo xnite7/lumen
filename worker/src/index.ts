@@ -634,7 +634,9 @@ export default {
     // the sign-in page for the PC and Mac apps (and the dashboard's)
     if (url.pathname === "/login" || url.pathname === "/admin") {
       const page = (url.pathname === "/admin" ? ADMIN_PAGE : LOGIN_PAGE).replace("%GOOGLE%", env.GOOGLE_WEB_CLIENT_ID ?? "").replace("%APPLE%", env.APPLE_SERVICES_ID ?? "");
-      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY" } });
+      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+        // (Google checks which site its button is on, from the referrer: with none it refuses. Only "midnite.club" is sent, never the code in the address)
+        "referrer-policy": "strict-origin-when-cross-origin", "x-frame-options": "DENY" } });
     }
     // Apple's web sign-in posts its answer back here (form_post): handed to the page, which finishes the sign-in
     if (url.pathname === "/login/apple" && req.method === "POST") {
@@ -707,7 +709,7 @@ export default {
       return json(await r.json().catch(() => ({})), r.status);
     }
     // what's switched on (the apps hide what isn't)
-    if (url.pathname === "/config") return json({ scenes: !env.CLIPS_PAUSED, clips: !env.CLIPS_PAUSED }, 200, { "cache-control": "public, max-age=300" });
+    if (url.pathname === "/config") return json({ scenes: !env.CLIPS_PAUSED, clips: !env.CLIPS_PAUSED, signin: { google: !!env.GOOGLE_WEB_CLIENT_ID, apple: !!env.APPLE_SERVICES_ID } }, 200, { "cache-control": "public, max-age=300" });
     // Home's rows for where the asker is (public, the same for everyone in a country)
     if (url.pathname === "/rows") {
       const cc = url.searchParams.get("country") || String((req as any).cf?.country ?? "US");
@@ -1436,7 +1438,8 @@ export class Crew {
       const id = typeof it?.id === "string" && it.id.length <= 120 && /^[\w:.\-]+$/.test(it.id) ? it.id : null;
       const m = Math.floor(num(it?.m));
       if (!id || m <= 0 || !it.d || typeof it.d !== "object") continue;
-      if (JSON.stringify(it.d).length > 16_000) continue;
+      // (a list of yours can be a long one; a title's record is always small)
+      if (JSON.stringify(it.d).length > (id.startsWith("list:") ? 100_000 : 16_000)) continue;
       // (an edit stamped in the future would win forever: no later than now)
       sent.push({ id, m: Math.min(m, Date.now() + 60_000), d: it.d });
     }

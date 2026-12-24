@@ -948,6 +948,23 @@ pub fn wrapped_data(s: S<'_>, year: i32) -> Vec<Value> {
             "watchedMinutes": st["overallTimeWatched"].as_i64().unwrap_or(0) / 60_000,
         }));
     }
+    // and what your other devices saw
+    for (id, w) in crate::extras::watched(core) {
+        let at = crate::library::iso(crate::extras::watched_at(&w));
+        if !at.starts_with(&ys) || out.iter().any(|r| r["id"] == id.as_str()) {
+            continue;
+        }
+        let i = crate::library::get(core, &id).unwrap_or(Value::Null);
+        let st = &i["state"];
+        let done = st["flaggedWatched"].as_i64().unwrap_or(0) > 0 || st["timesWatched"].as_i64().unwrap_or(0) > 0;
+        out.push(json!({
+            "id": id, "type": w["type"], "name": w["name"],
+            "poster": i["poster"].as_str().map(String::from).unwrap_or_else(|| format!("https://images.metahub.space/poster/medium/{id}/img")),
+            "background": i["background"], "logo": i["logo"], "genres": i.get("genres"), "at": at, "status": if done { "completed" } else { "watching" },
+            "eps": w["episodes"].as_u64().or(st["watchedIds"].as_array().map(|a| a.len() as u64).filter(|n| *n > 0)),
+            "minutes": w["minutes"],
+        }));
+    }
     out
 }
 
@@ -968,8 +985,7 @@ pub fn couch_lists_set(s: S<'_>, lists: Value) -> AppResult<()> {
     if !lists.is_array() {
         return Err(AppError::msg("lists must be a list"));
     }
-    s.core.db.set("couch_lists", &lists)?;
-    Ok(())
+    crate::extras::put_lists(&s.core.db, lists.as_array().map_or(&[], |a| a))
 }
 
 /// People and studios you follow: [{ kind: "person"|"studio", id, name, img }]
