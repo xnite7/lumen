@@ -1,8 +1,9 @@
 //! Rows of cards: drag them sideways (with a little momentum when you let
-//! go), or use the round arrows at either end. Up/down on the wheel still
-//! scrolls the page (see `smooth`).
+//! go), or use the round arrows at either end. Pulled past its end, a row
+//! gives a little and comes back, so even one that fits moves with your hand.
+//! Up/down on the wheel still scrolls the page (see `smooth`).
 use crate::ui::{bits, spring};
-use gpui::{canvas, div, point, prelude::*, px, AnyElement, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, Stateful, Div};
+use gpui::{canvas, div, point, prelude::*, px, AnyElement, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, Stateful, Div};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -22,6 +23,8 @@ thread_local! {
     /// where each row is gliding to (arrows, momentum)
     static TARGET: RefCell<HashMap<String, (f32, f32)>> = RefCell::new(HashMap::new());
     static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) };
+    /// rows still to be put where one of their cards is in view
+    static SHOW: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
     /// the press that just ended was a drag: it isn't a click on a card
     /// (when a drag last ended: only the click that very press makes is ignored;
     /// a stale flag used to swallow the next click on any page without rows)
@@ -83,13 +86,56 @@ fn glide_to(key: &str, h: &ScrollHandle, to: f32, speed: Option<f32>, response: 
     spring::more();
 }
 
+/// How far a row follows a pull past its end: less and less the further it goes.
+fn give(over: f32, width: f32) -> f32 {
+    let w = width.max(200.);
+    over.signum() * (1. - 1. / (over.abs() * 0.55 / w + 1.)) * w
+}
+
+/// How far a row is pulled past its end right now (it comes back by itself once it's let go).
+fn pulled(key: &str) -> f32 {
+    let k = format!("pull~{key}");
+    let held = DRAG.with(|d| d.borrow().as_ref().is_some_and(|g| g.key == key && g.moved));
+    match spring::now(&k) {
+        None => 0.,
+        Some(v) if held => v,
+        Some(_) => spring::px_to(&k, 0., 0.5, 1.),
+    }
+}
+
+/// The row starts with this one of its cards in the middle (once it's on screen).
+pub fn show(key: &str, i: usize) {
+    SHOW.with(|s| s.borrow_mut().insert(key.to_string(), i));
+}
+
+/// A press on a row: it may be the start of a drag.
+fn grab(key: &str, h: &ScrollHandle, e: &MouseDownEvent) {
+    DRAGGED.with(|d| d.set(None));
+    TARGET.with(|t| t.borrow_mut().remove(key));
+    let x = f32::from(e.position.x);
+    DRAG.with(|d| *d.borrow_mut() = Some(Drag { key: key.to_string(), start_x: x, start_off: pos(h).0, last_x: x, last_t: Instant::now(), vel: 0., moved: false }));
+}
+
+/// A line of buttons that can be too long for its place (seasons, categories): drag it sideways too.
+pub fn strip(key: impl ToString, inner: Stateful<Div>) -> Div {
+    let key = key.to_string();
+    let h = handle(&key);
+    let (k, h1) = (key.clone(), h.clone());
+    let pull = pulled(&key);
+    div()
+        .relative()
+        .min_w_0()
+        .child(inner.track_scroll(&h).left(px(pull)).on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, _| grab(&k, &h1, e)))
+        .child(mover(key, h, false))
+}
+
 /// Wrap a row (a `div().id(..).overflow_x_scroll()` with its cards).
 pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
     let key = key.to_string();
     let h = handle(&key);
     let (cur, max) = pos(&h);
-    let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
-    let (h1, h2, h3) = (h.clone(), h.clone(), h.clone());
+    let (k1, h1) = (key.clone(), h.clone());
+    let pull = pulled(&key);
     let near = OVER.with(|o| o.borrow().as_deref() == Some(key.as_str())) || ON_ARROW.with(|o| o.borrow().as_deref() == Some(key.as_str()));
     let arrow = |id: &'static str, left: bool, room: bool, key: String, h: ScrollHandle| {
         let a = spring::cl(spring::to(&format!("arr~{id}~{key}"), if near && room { 1. } else { 0. }, 0.3, 1.));
@@ -164,92 +210,112 @@ pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
                 .pb(px(ROOM.1))
                 .mb(px(-ROOM.1))
                 .track_scroll(&h)
-                .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, _| {
-                    DRAGGED.with(|d| d.set(None));
-                    TARGET.with(|t| t.borrow_mut().remove(&k1));
-                    let x = f32::from(e.position.x);
-                    DRAG.with(|d| *d.borrow_mut() = Some(Drag { key: k1.clone(), start_x: x, start_off: pos(&h1).0, last_x: x, last_t: Instant::now(), vel: 0., moved: false }));
-                }),
+                .left(px(pull))
+                .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, _| grab(&k1, &h1, e)),
         )
-        // the drag itself, the momentum after it, and the arrows' glide
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |_, _, window, _| {
-                    if let Some((to, response)) = TARGET.with(|t| t.borrow().get(&k2).copied()) {
-                        let to = to.clamp(0., pos(&h2).1);
-                        let k = format!("row~{k2}");
-                        let v = spring::px_to(&k, to, response, 1.);
-                        h2.set_offset(point(px(-v), h2.offset().y));
-                        if spring::resting(&k) {
-                            TARGET.with(|t| t.borrow_mut().remove(&k2));
-                        } else {
-                            window.request_animation_frame();
-                        }
-                    }
-                    let h = h3.clone();
-                    let key = k3.clone();
-                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
-                        if phase != DispatchPhase::Bubble {
-                            return;
-                        }
-                        DRAG.with(|d| {
-                            let mut d = d.borrow_mut();
-                            let Some(g) = d.as_mut().filter(|g| g.key == key) else { return };
-                            if e.pressed_button != Some(MouseButton::Left) {
-                                *d = None;
-                                return;
-                            }
-                            let x = f32::from(e.position.x);
-                            if !g.moved && (x - g.start_x).abs() > 6. {
-                                g.moved = true;
-                                spring::let_go();
-                            }
-                            if g.moved {
-                                let now = Instant::now();
-                                let dt = now.duration_since(g.last_t).as_secs_f32().max(0.001);
-                                g.vel = 0.7 * g.vel + 0.3 * ((x - g.last_x) / dt);
-                                g.last_x = x;
-                                g.last_t = now;
-                                let max = pos(&h).1;
-                                h.set_offset(point(px(-(g.start_off - (x - g.start_x)).clamp(0., max)), h.offset().y));
-                                window.refresh();
-                            }
-                        });
-                    });
-                    let key = k3.clone();
-                    let h = h3.clone();
-                    // let go: a drag isn't a click; it carries on a little
-                    window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture {
-                            return;
-                        }
-                        // a drag's release never reaches what's under it, so no card,
-                        // feed card or episode opens when a drag ends on it
-                        if DRAG.with(|d| d.borrow().as_ref().map_or(false, |g| g.key == key && g.moved)) {
-                            cx.stop_propagation();
-                        }
-                        DRAG.with(|d| {
-                            let mut d = d.borrow_mut();
-                            if d.as_ref().map_or(false, |g| g.key == key) {
-                                let g = d.take().unwrap();
-                                if g.moved {
-                                    DRAGGED.with(|x| x.set(Some(Instant::now())));
-                                    // thrown: it carries on with the speed it had, and comes to rest on a card
-                                    let v = if g.last_t.elapsed().as_secs_f32() < 0.08 { -g.vel } else { 0. };
-                                    let now = pos(&h).0;
-                                    glide_to(&key, &h, rest(&h, now + v * 0.24), Some(v), 0.6);
-                                    window.refresh();
-                                }
-                            }
-                        });
-                    });
-                },
-            )
-            .absolute()
-            .size_0(),
-        )
+        .child(mover(key.clone(), h.clone(), true))
         .child(arrow("rl", true, cur > 1., key.clone(), h.clone()))
         .child(arrow("rr", false, cur < max - 1., key.clone(), h.clone()))
         .into_any_element()
+}
+
+/// The drag itself, the momentum after it, and the arrows' glide.
+fn mover(key: String, h: ScrollHandle, cards: bool) -> impl IntoElement {
+    let (k2, k3) = (key.clone(), key);
+    let (h2, h3) = (h.clone(), h);
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            if let Some(b) = SHOW.with(|s| s.borrow().get(&k2).copied()).and_then(|i| h2.bounds_for_item(i)).filter(|b| f32::from(b.size.width) > 0.) {
+                let row = h2.bounds();
+                let mid = f32::from(b.origin.x - row.origin.x) + (f32::from(b.size.width) - f32::from(row.size.width)) / 2.;
+                h2.set_offset(point(px(-mid.clamp(0., pos(&h2).1)), h2.offset().y));
+                SHOW.with(|s| s.borrow_mut().remove(&k2));
+                window.request_animation_frame();
+            }
+            if let Some((to, response)) = TARGET.with(|t| t.borrow().get(&k2).copied()) {
+                let to = to.clamp(0., pos(&h2).1);
+                let k = format!("row~{k2}");
+                let v = spring::px_to(&k, to, response, 1.);
+                h2.set_offset(point(px(-v), h2.offset().y));
+                if spring::resting(&k) {
+                    TARGET.with(|t| t.borrow_mut().remove(&k2));
+                } else {
+                    window.request_animation_frame();
+                }
+            }
+            // a hand that's holding it
+            if DRAG.with(|d| d.borrow().as_ref().is_some_and(|g| g.key == k3 && g.moved)) {
+                window.set_window_cursor_style(CursorStyle::ClosedHand);
+            }
+            let h = h3.clone();
+            let key = k3.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                DRAG.with(|d| {
+                    let mut d = d.borrow_mut();
+                    let Some(g) = d.as_mut().filter(|g| g.key == key) else { return };
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        // (let go outside the window)
+                        *d = None;
+                        window.refresh();
+                        return;
+                    }
+                    let x = f32::from(e.position.x);
+                    if !g.moved && (x - g.start_x).abs() > 6. {
+                        g.moved = true;
+                        // (it starts from here: no jump for the few pixels that told a drag from a click)
+                        g.start_x = x;
+                        g.start_off = pos(&h).0;
+                        spring::let_go();
+                    }
+                    if g.moved {
+                        let now = Instant::now();
+                        let dt = now.duration_since(g.last_t).as_secs_f32().max(0.001);
+                        g.vel = 0.7 * g.vel + 0.3 * ((x - g.last_x) / dt);
+                        g.last_x = x;
+                        g.last_t = now;
+                        let want = g.start_off - (x - g.start_x);
+                        let there = want.clamp(0., pos(&h).1);
+                        h.set_offset(point(px(-there), h.offset().y));
+                        spring::set(&format!("pull~{key}"), give(there - want, f32::from(h.bounds().size.width)));
+                        window.refresh();
+                    }
+                });
+            });
+            let key = k3.clone();
+            let h = h3.clone();
+            // let go: a drag isn't a click; it carries on a little
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                // a drag's release never reaches what's under it, so no card,
+                // feed card or episode opens when a drag ends on it
+                if DRAG.with(|d| d.borrow().as_ref().map_or(false, |g| g.key == key && g.moved)) {
+                    cx.stop_propagation();
+                }
+                DRAG.with(|d| {
+                    let mut d = d.borrow_mut();
+                    if d.as_ref().map_or(false, |g| g.key == key) {
+                        let g = d.take().unwrap();
+                        if g.moved {
+                            DRAGGED.with(|x| x.set(Some(Instant::now())));
+                            // thrown: it carries on with the speed it had, and comes to rest on a card
+                            // (pulled past its end: it only comes back)
+                            let past = spring::now(&format!("pull~{key}")).is_some_and(|p| p != 0.);
+                            let v = if !past && g.last_t.elapsed().as_secs_f32() < 0.08 { -g.vel } else { 0. };
+                            let to = pos(&h).0 + v * 0.24;
+                            glide_to(&key, &h, if cards { rest(&h, to) } else { to.clamp(0., pos(&h).1) }, Some(v), 0.6);
+                            window.refresh();
+                        }
+                    }
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }

@@ -249,6 +249,8 @@ impl Detail {
             let quiet = book.as_ref().filter(|b| b["books"][0]["about"].is_null()).and_then(|b| b["books"][0]["link"].as_str().map(String::from));
             let _ = this.update(cx, |d, cx| {
                 d.book_at = book.as_ref().and_then(|b| b["at"].as_u64()).unwrap_or(0) as usize;
+                // (the seventh of twelve: it's in view)
+                crate::ui::rows::show(&format!("books-{}", d.base.id), d.book_at);
                 d.book = book;
                 cx.notify();
             });
@@ -1538,12 +1540,16 @@ impl Detail {
             "book-main",
         );
         let row = (books.len() > 1).then(|| {
-            div()
+            // (it slides out under the card's edge; the room above and below is for a book coming up, and its shadow)
+            let line = div()
                 .id("book-row")
-                .mt(px(22.))
-                .pt(px(8.))
+                .overflow_x_scroll()
+                .mt(px(8.))
+                .pt(px(22.))
+                .pb(px(28.))
+                .mb(px(-28.))
+                .pr(px(24.))
                 .flex()
-                .flex_wrap()
                 .gap(px(15.))
                 .children(books.iter().enumerate().map(|(i, x)| {
                     let key = format!("book-{i}");
@@ -1559,14 +1565,17 @@ impl Detail {
                         .opacity(0.45 + 0.55 * on.max(up).clamp(0., 1.))
                         .tooltip(crate::ui::tip(x["title"].as_str().unwrap_or("").to_string()))
                         .on_click(cx.listener(move |d, _, _, cx| {
-                            d.book_at = i;
-                            cx.notify();
+                            if !crate::ui::rows::dragged() {
+                                d.book_at = i;
+                                cx.notify();
+                            }
                         }))
                         .child(stand(key.clone(), x["cover"].as_str().unwrap_or(""), 62., 94., 5.))
                         // (the one that's open)
                         .child(div().absolute().bottom(px(-11.)).left(px(25.)).w(px(12.)).h(px(3.)).rounded_full().bg(gpui::white()).opacity(spring::cl(on)));
                     spring::hot(d, &key)
-                }))
+                }));
+            crate::ui::rows::strip(format!("books-{}", self.base.id), line).mr(px(-24.))
         });
         Some(
             div()
