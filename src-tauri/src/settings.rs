@@ -167,6 +167,10 @@ pub struct Playback {
     pub next_card_secs: u32,
     pub binge_same_source: bool,
     pub auto_skip_intro: bool,
+    /// a show's intro is skipped from its second episode on (computers)
+    pub skip_intros: bool,
+    /// how fast things start out playing (1 = as made)
+    pub start_speed: f64,
     pub auto_skip_recap: bool,
     pub auto_skip_credits: bool,
     pub show_skip_buttons: bool,
@@ -209,6 +213,8 @@ impl Default for Playback {
             next_card_secs: 35,
             binge_same_source: true,
             auto_skip_intro: false,
+            skip_intros: true,
+            start_speed: 1.0,
             auto_skip_recap: false,
             auto_skip_credits: false,
             show_skip_buttons: true,
@@ -287,6 +293,8 @@ pub struct Streams {
     pub hide_cam: bool,
     pub hide_3d: bool,
     pub max_size_gb: f32,
+    /// the most lines worth having: 0 (any), 1080 or 720
+    pub max_height: u32,
     pub prefer_hdr: bool,
     pub prefer_cached: bool,
     /// Skip the picker and play the best match immediately.
@@ -301,6 +309,7 @@ impl Default for Streams {
             hide_cam: true,
             hide_3d: false,
             max_size_gb: 0.0,
+            max_height: 0,
             prefer_hdr: true,
             prefer_cached: true,
             autoplay_best: true,

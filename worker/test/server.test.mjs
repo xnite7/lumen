@@ -285,6 +285,16 @@ test("signing in on a computer with Google: the waiting app picks the account up
   assert.ok((await call("204", "GET", "/v1/me/friends")).v.friends.some((f) => f.id === "go-mari"));
 });
 
+test("someone who signed in with Apple or Google has a page, for friends only, and can be invited", async () => {
+  await call("go-alia", "PUT", "/v1/profile", { watching: [{ id: "tt1", type: "movie", name: "One" }], recent: [], plan: [], stats: { movies: 3 }, source: "couch" });
+  assert.equal((await call("go-sultan", "GET", "/v1/profile/go-alia")).v.profile.stats.movies, 3);
+  assert.equal((await call("go-mom", "GET", "/v1/profile/go-alia")).status, 404);
+  const p = await call("go-sultan", "POST", "/v1/party", { title: { id: "tt1", type: "movie", name: "One" }, at: Date.now() + 3600_000, invite: ["go-alia"] });
+  assert.equal(p.status, 200, JSON.stringify(p.v));
+  assert.ok((await call("go-alia", "GET", "/v1/parties")).v.parties.some((x) => x.host === "go-sultan"), "she's asked");
+  assert.ok(!(await call("go-mom", "GET", "/v1/parties")).v.parties.some((x) => x.host === "go-sultan"), "nobody else is");
+});
+
 test("a long list of yours follows you; a title's record stays small", async () => {
   const items = Array.from({ length: 180 }, (_, i) => ({ id: `tt${1000000 + i}`, type: "movie", name: `A film with quite a long name, number ${i}`, poster: `https://images.metahub.space/poster/medium/tt${1000000 + i}/img` }));
   const lib = (id, body) => call(id, "POST", "/v1/me/lib", body);

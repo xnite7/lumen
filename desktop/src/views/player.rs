@@ -22,10 +22,30 @@ pub enum Menu {
     Sources,
     /// host: who's on my couch (kick, hand over the remote)
     Couch,
+    /// cut out a moment to keep
+    Clip,
 }
+
+/// The moment being cut: where you were, what there is to cut from, and its two ends (in seconds).
+#[derive(Clone, Copy)]
+struct Cut {
+    back: f64,
+    lo: f64,
+    hi: f64,
+    a: f64,
+    b: f64,
+    /// which end is being dragged (the start?)
+    end: Option<bool>,
+    /// the picture moved to show an end: it goes back afterwards
+    moved: bool,
+}
+/// a clip is at least this long, and no longer than this
+const CUT: (f64, f64) = (2., 90.);
+
 
 pub struct PlayerView {
     pb: Entity<Playback>,
+    cut: Option<Cut>,
     menu: Option<Menu>,
     /// the menu last shown, and when it opened (it rises in)
     menu_seen: Option<Menu>,
@@ -202,7 +222,7 @@ impl PlayerView {
         .detach();
         let reactions = cx.new(super::reactions::Reactions::new);
         cx.observe(&reactions, |_, _, cx| cx.notify()).detach();
-        Self { pb, menu: None, stills: Default::default(), stills_gen: 0, vol_hud: None, last_move: Instant::now(), last_mouse_pos: None, mouse_y: -1., mouse_now: -1., view_h: 0., shown: true, hover_x: None, reactions, next_hover: false, vol_acc: 0., vol_target: None, drag: false, track_w: 1., vol_open: false, click_gen: 0, vol_since: None, vol_pinned: false, next_since: None, scrub_at: std::rc::Rc::new(std::cell::Cell::new((0., 600.))), chrome_on: true, chrome_at: Instant::now(), glow: None, glow_prev: None, glow_at: Instant::now(), pause_on: false, pause_at: Instant::now(), menu_seen: None, menu_at: Instant::now(), tint: None, vol_x: Default::default(), born: Instant::now(), ms: Default::default(), aspect: match couch::state::get().core.settings().playback.aspect.as_str() { "fill" => "fill", "stretch" => "stretch", _ => "fit" }, ep_season: None, signal: None, countdown: None, countdown_off: None, finale_cd: None, finale_off: None, blur_sent: 0., ate_click: false, next_x: Default::default(), chapters: (0, vec![]), wake: (0., None) }
+        Self { pb, cut: None, menu: None, stills: Default::default(), stills_gen: 0, vol_hud: None, last_move: Instant::now(), last_mouse_pos: None, mouse_y: -1., mouse_now: -1., view_h: 0., shown: true, hover_x: None, reactions, next_hover: false, vol_acc: 0., vol_target: None, drag: false, track_w: 1., vol_open: false, click_gen: 0, vol_since: None, vol_pinned: false, next_since: None, scrub_at: std::rc::Rc::new(std::cell::Cell::new((0., 600.))), chrome_on: true, chrome_at: Instant::now(), glow: None, glow_prev: None, glow_at: Instant::now(), pause_on: false, pause_at: Instant::now(), menu_seen: None, menu_at: Instant::now(), tint: None, vol_x: Default::default(), born: Instant::now(), ms: Default::default(), aspect: match couch::state::get().core.settings().playback.aspect.as_str() { "fill" => "fill", "stretch" => "stretch", _ => "fit" }, ep_season: None, signal: None, countdown: None, countdown_off: None, finale_cd: None, finale_off: None, blur_sent: 0., ate_click: false, next_x: Default::default(), chapters: (0, vec![]), wake: (0., None) }
     }
 
     /// the controls are tucked away (the film alone on screen)
@@ -295,6 +315,25 @@ thread_local! {
     static ATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// when the hold began, and how many presses so far (a newer press cancels an older wait)
     static HOLD: std::cell::Cell<(Option<Instant>, u64)> = const { std::cell::Cell::new((None, 0)) };
+}
+
+/// how far the skip buttons (and J, L) go, in seconds: 5, 10 or 30 (Settings)
+pub fn jump() -> f64 {
+    match couch::state::get().core.settings().playback.seek_small {
+        5 => 5.,
+        30 => 30.,
+        _ => 10.,
+    }
+}
+fn jump_icon(way: &str) -> &'static str {
+    match (way, jump() as i64) {
+        ("replay", 5) => "replay5",
+        ("replay", 30) => "replay30",
+        ("replay", _) => "replay10",
+        (_, 5) => "forward5",
+        (_, 30) => "forward30",
+        _ => "forward10",
+    }
 }
 
 /// Hold for 2×: on someone's couch (yours or theirs) speed belongs to sync, so not there.
@@ -1167,6 +1206,127 @@ fn round_btn(id: &'static str, child: impl IntoElement, size: f32) -> gpui::Stat
 }
 
 impl PlayerView {
+    /// Cut out a moment (C): the last 20 seconds to start with.
+    pub fn clip(&mut self, cx: &mut Context<Self>) {
+        let p = self.pb.read(cx);
+        let (pos, dur) = (p.state.pos, p.state.duration);
+        if self.menu == Some(Menu::Clip) {
+            return self.toggle_menu(Menu::Clip, cx);
+        }
+        if p.loading || dur < 5. || p.meta.is_none() || couch::privacy::on() {
+            return;
+        }
+        let pro = couch::state::get().core.db.get::<serde_json::Value>("couch_user").map_or(false, |u| u["pro"] == true);
+        if !pro && !crate::trial::ON {
+            return crate::Nav::toast("Clips are part of couch Pro".into(), cx);
+        }
+        let (lo, hi) = ((pos - 75.).max(0.), (pos + 45.).min(dur));
+        let a = (pos - 20.).max(lo);
+        self.cut = Some(Cut { back: pos, lo, hi: hi.max(lo + 4.), a, b: pos.max(a + CUT.0), end: None, moved: false });
+        self.toggle_menu(Menu::Clip, cx);
+    }
+    /// One end of the clip, dragged to `t`: the picture shows it (on your own couch).
+    fn cut_to(&mut self, start: bool, t: f64, cx: &mut Context<Self>) {
+        let alone = !crate::together::busy(cx);
+        let Some(c) = self.cut.as_mut() else { return };
+        let was = if start { c.a } else { c.b };
+        if start {
+            c.a = t.clamp((c.b - CUT.1).max(c.lo), c.b - CUT.0);
+        } else {
+            c.b = t.clamp(c.a + CUT.0, (c.a + CUT.1).min(c.hi));
+        }
+        let now = if start { c.a } else { c.b };
+        if (now - was).abs() > 0.05 && alone {
+            c.moved = true;
+            self.pb.read(cx).cmd("seek", json!({ "to": now }));
+        }
+        cx.notify();
+    }
+    /// Keep it (and copy its link), then back to where you were.
+    fn cut_done(&mut self, send: bool, cx: &mut Context<Self>) {
+        let Some(c) = self.cut else { return };
+        let p = self.pb.read(cx);
+        let Some(m) = p.meta.clone() else { return };
+        let vid = if p.video_id.is_empty() { m.id.clone() } else { p.video_id.clone() };
+        let part: Vec<&str> = vid.split(':').collect();
+        let code = (part.len() == 3).then(|| format!("S{} · E{}", part[1], part[2]));
+        let kept = couch::extras::keep_clip(&couch::state::get().core, &serde_json::to_value(&m).unwrap_or_default(), &vid, code, Some(p.episode_title.clone()), c.a, c.b);
+        crate::views::detail::library_changed();
+        if let Some(l) = couch::extras::clip_link(&kept).filter(|_| send) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(l));
+        }
+        crate::Nav::toast(if send { "Link copied, and it's in your clips".into() } else { "In your clips. They're on the Me page".into() }, cx);
+        self.toggle_menu(Menu::Clip, cx);
+    }
+    fn cut_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        const W: f32 = 420.;
+        let Some(c) = self.cut else { return div().into_any_element() };
+        let span = (c.hi - c.lo).max(1.);
+        let x = |t: f64| ((t - c.lo) / span) as f32 * W;
+        let origin: std::rc::Rc<std::cell::Cell<f32>> = Default::default();
+        let (o1, o2, o3) = (origin.clone(), origin.clone(), origin.clone());
+        let at = move |p: f32, o: f32| c.lo + ((p - o) / W).clamp(0., 1.) as f64 * span;
+        let (xa, xb) = (x(c.a), x(c.b));
+        let grip = |px_: f32| div().absolute().top(px(0.)).left(px(px_)).w(px(12.)).h(px(52.)).rounded(px(6.)).bg(gpui::white()).flex().items_center().justify_center().child(div().w(px(2.)).h(px(18.)).rounded(px(1.)).bg(theme::black(0.45)));
+        let mid = |t: String, x: f32| div().absolute().top(px(60.)).left(px(x - 40.)).w(px(80.)).text_center().text_size(px(13.)).text_color(theme::label2()).child(t);
+        div()
+            .p(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(div().flex().items_baseline().justify_between().child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Clip a Moment")).child(div().text_size(px(14.)).text_color(theme::label2()).child(format!("{} s", (c.b - c.a).round() as i64))))
+            .child(
+                div()
+                    .id("cut")
+                    .relative()
+                    .w(px(W))
+                    .h(px(80.))
+                    .cursor_pointer()
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let t = at(f32::from(e.position.x), o1.get());
+                        // (the nearer end)
+                        let start = (t - c.a).abs() < (t - c.b).abs();
+                        if let Some(k) = v.cut.as_mut() {
+                            k.end = Some(start);
+                        }
+                        v.cut_to(start, t, cx);
+                    }))
+                    .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, _, cx| {
+                        if e.pressed_button != Some(gpui::MouseButton::Left) {
+                            return;
+                        }
+                        if let Some(start) = v.cut.and_then(|k| k.end) {
+                            v.cut_to(start, at(f32::from(e.position.x), o2.get()), cx);
+                        }
+                    }))
+                    .child(gpui::canvas(move |b, _, _| o3.set(f32::from(b.origin.x)), |_, _, _, _| {}).absolute().size_full())
+                    .child(div().absolute().top_0().left_0().w_full().h(px(52.)).rounded(px(8.)).bg(theme::white(0.1)))
+                    // where you were
+                    .child(div().absolute().top(px(12.)).left(px(x(c.back) - 1.)).w(px(2.)).h(px(28.)).rounded(px(1.)).bg(theme::white(0.4)))
+                    .child(div().absolute().top_0().left(px(xa)).w(px((xb - xa).max(24.))).h(px(52.)).rounded(px(8.)).bg(theme::white(0.22)).border_2().border_color(gpui::white()))
+                    .child(grip(xa))
+                    .child(grip(xb - 12.))
+                    .child(mid(clock(c.a), xa.clamp(20., W - 90.)))
+                    .child(mid(clock(c.b), xb.clamp(90., W - 20.))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(crate::ui::bits::pill("cut-link", Some("i-share"), "Copy Link", crate::ui::bits::Look::Glass, 40.).on_click(cx.listener(|v, _, _, cx| {
+                        cx.stop_propagation();
+                        v.cut_done(true, cx)
+                    })))
+                    .child(crate::ui::bits::pill("cut-keep", None, "Keep It", crate::ui::bits::Look::White, 40.).on_click(cx.listener(|v, _, _, cx| {
+                        cx.stop_propagation();
+                        v.cut_done(false, cx)
+                    }))),
+            )
+            .into_any_element()
+    }
+
     fn toggle_menu(&mut self, m: Menu, cx: &mut Context<Self>) {
         self.menu = if self.menu == Some(m) { None } else { Some(m) };
         if self.menu == Some(Menu::Couch) {
@@ -1593,6 +1753,7 @@ impl PlayerView {
                         .into_any_element(),
                 )
             }
+            Menu::Clip => (440., self.cut_view(cx)),
             // speed, the sleep timer and the picture
             Menu::Speed => {
                 const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -1980,6 +2141,12 @@ impl PlayerView {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // done cutting (kept, or closed any other way): back to where you were
+        if self.menu != Some(Menu::Clip) {
+            if let Some(c) = self.cut.take().filter(|c| c.moved) {
+                self.pb.read(cx).cmd("seek", json!({ "to": c.back }));
+            }
+        }
         let p = self.pb.read(cx);
         let vw = window.viewport_size().width;
         self.view_h = f32::from(window.viewport_size().height);
@@ -2522,7 +2689,7 @@ impl Render for PlayerView {
                 )
                 .when(!crate::together::get(cx).read(cx).locked(), |d| d.child(
                     div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().gap(px(18.))
-                        .child(round_btn("pip-b10", icon("replay10", 26.), 46.).on_click(move |_, _, cx| seek_by(&pa, -10., cx)))
+                        .child(round_btn("pip-b10", icon(jump_icon("replay"), 26.), 46.).on_click(move |_, _, cx| seek_by(&pa, -jump(), cx)))
                         .child(round_btn("pip-play", if paused { icon_fill("play", 34.) } else { icon_fill("pause", 34.) }, 60.).on_click({
                             let pb = self.pb.clone();
                             move |_, _, cx| {
@@ -2532,7 +2699,7 @@ impl Render for PlayerView {
                                 }
                             }
                         }))
-                        .child(round_btn("pip-f10", icon("forward10", 26.), 46.).on_click(move |_, _, cx| seek_by(&pb, 10., cx))),
+                        .child(round_btn("pip-f10", icon(jump_icon("forward"), 26.), 46.).on_click(move |_, _, cx| seek_by(&pb, jump(), cx))),
                 ))
                                 .child({
                     let [c1, c2] = self.tint.as_ref().map(|t| t.1).unwrap_or([theme::text().into(), theme::text().into()]);
@@ -2976,18 +3143,18 @@ impl Render for PlayerView {
                                     }
                                 },
                             ))
-                            .child(bar_btn("pl-back10", fx("pl-back10", icon("replay10", 25.), Fx::Spin(-1.), window), false).on_click({
+                            .child(bar_btn("pl-back10", fx("pl-back10", icon(jump_icon("replay"), 25.), Fx::Spin(-1.), window), false).on_click({
                                 let pb = self.pb.clone();
                                 move |_, _, cx| {
                                     kick("pl-back10");
-                                    seek_by(&pb, -10., cx)
+                                    seek_by(&pb, -jump(), cx)
                                 }
                             }))
-                            .child(bar_btn("pl-fwd10", fx("pl-fwd10", icon("forward10", 25.), Fx::Spin(1.), window), false).on_click({
+                            .child(bar_btn("pl-fwd10", fx("pl-fwd10", icon(jump_icon("forward"), 25.), Fx::Spin(1.), window), false).on_click({
                                 let pb = self.pb.clone();
                                 move |_, _, cx| {
                                     kick("pl-fwd10");
-                                    seek_by(&pb, 10., cx)
+                                    seek_by(&pb, jump(), cx)
                                 }
                             })))
                             // a guest: whose remote it is, instead of the buttons
@@ -3360,6 +3527,13 @@ impl Render for PlayerView {
                                             }
                                         })),
                                 )
+                            })
+                            // a moment to keep (C)
+                            .when(!narrow1 && !guest, |d| {
+                                d.child(bar_btn("pl-clip", fx("pl-clip", icon("i-cut", 21.), Fx::Pop, window), menu_on == Some(Menu::Clip)).tooltip(crate::ui::tip("Clip a moment · C")).on_click(cx.listener(|v, _, _, cx| {
+                                    cx.stop_propagation();
+                                    v.clip(cx);
+                                })))
                             })
                             .child(
                                 bar_btn(

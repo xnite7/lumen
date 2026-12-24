@@ -86,9 +86,25 @@ impl Month {
     }
 }
 
+/// everything watched in a year, on any device: one row a title
+pub async fn year(y: i32) -> Vec<Value> {
+    api::call::<Vec<Value>>("wrapped_data", json!({ "year": y })).await.unwrap_or_default()
+}
+/// about how long all of it took
+pub fn minutes(rows: &[Value]) -> i64 {
+    rows.iter()
+        .map(|r| {
+            r["watchedMinutes"].as_i64().filter(|m| *m > 0).unwrap_or_else(|| {
+                let m = r["minutes"].as_i64().unwrap_or(if r["type"] == "movie" { 110 } else { 40 });
+                if r["type"] == "series" { m * r["eps"].as_i64().unwrap_or(1).max(1) } else { m }
+            })
+        })
+        .sum()
+}
+
 /// What a month was: (titles, films, shows, episodes, hours, top genre, posters)
 async fn card(year: i32, month: u32) -> Option<Vec<u8>> {
-    let rows = api::call::<Vec<Value>>("wrapped_data", json!({ "year": year })).await.unwrap_or_default();
+    let rows = self::year(year).await;
     let pre = format!("{year:04}-{month:02}");
     let mut rows: Vec<Value> = rows.into_iter().filter(|r| r["at"].as_str().map_or(false, |a| a.starts_with(&pre))).collect();
     if rows.is_empty() {
@@ -99,15 +115,7 @@ async fn card(year: i32, month: u32) -> Option<Vec<u8>> {
     let films = rows.iter().filter(|r| r["type"] == "movie").count();
     let shows = rows.iter().filter(|r| r["type"] == "series").count();
     let eps: i64 = rows.iter().filter(|r| r["type"] == "series").map(|r| r["eps"].as_i64().unwrap_or(0)).sum();
-    let mins: i64 = rows
-        .iter()
-        .map(|r| {
-            r["watchedMinutes"].as_i64().unwrap_or_else(|| {
-                let m = r["minutes"].as_i64().unwrap_or(if r["type"] == "movie" { 110 } else { 40 });
-                if r["type"] == "series" { m * r["eps"].as_i64().unwrap_or(1).max(1) } else { m }
-            })
-        })
-        .sum();
+    let mins = minutes(&rows);
     let mut genres: std::collections::HashMap<String, usize> = Default::default();
     for r in &rows {
         for g in r["genres"].as_array().into_iter().flatten().filter_map(|g| g.as_str()) {

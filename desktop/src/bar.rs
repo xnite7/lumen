@@ -63,6 +63,67 @@ pub struct Bell {
     asks: Vec<Value>,
     parties: Vec<Value>,
     pub open: bool,
+    /// what's been said already (and whether this is past the first look)
+    told: Vec<String>,
+    settled: bool,
+}
+
+thread_local! {
+    /// whose bell is on: you hear when they sit down to something (the same ones as on your phone)
+    static BELLS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// which kinds of news you want: friends, parties, watching, game (all, until switched off)
+    static KINDS: std::cell::RefCell<Value> = const { std::cell::RefCell::new(Value::Null) };
+}
+pub fn rings(id: &str) -> bool {
+    BELLS.with(|b| b.borrow().iter().any(|x| x == id))
+}
+pub fn wants(kind: &str) -> bool {
+    KINDS.with(|k| k.borrow()[kind] != false)
+}
+/// Their bell, on or off.
+pub fn ring(id: String, name: String, on: bool, cx: &mut gpui::App) {
+    let set = |id: &str, on: bool| BELLS.with(|b| {
+        let mut b = b.borrow_mut();
+        b.retain(|x| x != id);
+        if on {
+            b.push(id.to_string());
+        }
+    });
+    set(&id, on);
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let r = api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/me/bell", "body": { "id": id, "on": on } })).await;
+        let _ = cx.update(|cx| match r {
+            Ok(_) => Nav::toast(if on { format!("We'll tell you when {name} starts watching something") } else { format!("No more news when {name} starts watching") }, cx),
+            Err(e) => {
+                set(&id, !on);
+                Nav::toast(e, cx);
+            }
+        });
+    })
+    .detach();
+}
+/// One kind of news, on or off (on every device of yours).
+pub fn want(kind: &'static str, on: bool, cx: &mut gpui::App) {
+    KINDS.with(|k| {
+        let mut k = k.borrow_mut();
+        if !k.is_object() {
+            *k = json!({});
+        }
+        k[kind] = json!(on);
+    });
+    let mut kinds = json!({});
+    kinds[kind] = json!(on);
+    // (the server keeps the ones that are off: all four go, or the others would come back on)
+    for k in ["friends", "parties", "watching", "game"] {
+        kinds[k] = json!(wants(k));
+    }
+    cx.spawn(async move |cx| {
+        if let Err(e) = api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/me/push", "body": { "kinds": kinds } })).await {
+            let _ = cx.update(|cx| Nav::toast(e, cx));
+        }
+    })
+    .detach();
 }
 
 impl Bell {
@@ -75,18 +136,66 @@ impl Bell {
             }
         })
         .detach();
-        Self { asks: vec![], parties: vec![], open: false }
+        Self { asks: vec![], parties: vec![], open: false, told: couch::state::get().core.db.get("gpui_told").unwrap_or_default(), settled: false }
     }
     async fn read(this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp) {
         let get = |p: &'static str| api::call::<Value>("crew_social", json!({ "method": "GET", "path": p, "body": Value::Null }));
-        let (f, p) = futures::join!(get("/v1/me/friends"), get("/v1/parties"));
+        let (f, p, n) = futures::join!(get("/v1/me/friends"), get("/v1/parties"), get("/v1/me/push"));
+        if let Ok(n) = n {
+            BELLS.with(|b| *b.borrow_mut() = n["bells"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect());
+            KINDS.with(|k| *k.borrow_mut() = n["kinds"].clone());
+        }
+        // (who's watching: only asked for when there's someone you want to hear about)
+        let on = if BELLS.with(|b| !b.borrow().is_empty()) && wants("watching") { api::call::<Value>("crew_list", json!({})).await.ok() } else { None };
         let me = couch::state::get().core.db.get::<Value>("couch_user").and_then(|u| u["id"].as_str().map(String::from)).unwrap_or_default();
         let _ = this.update(cx, |b, cx| {
+            let fresh = |v: &[Value], key: &str| -> Vec<Value> { v.iter().filter(|x| x[key].as_str().map_or(false, |id| !b.told.contains(&format!("{key}:{id}")))).cloned().collect() };
+            let mut news: Vec<(String, String, String, Option<String>)> = vec![];
+            let mut told: Vec<String> = vec![];
+            let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
             if let Ok(f) = f {
                 b.asks = f["incoming"].as_array().cloned().unwrap_or_default();
+                for x in fresh(&b.asks, "id") {
+                    told.push(format!("id:{}", s(&x, "id")));
+                    if wants("friends") {
+                        news.push((s(&x, "name"), "wants to be your friend".into(), "friends".into(), x["avatar"].as_str().map(String::from)));
+                    }
+                }
             }
             if let Ok(p) = p {
                 b.parties = p["parties"].as_array().into_iter().flatten().filter(|p| p["host"].as_str() != Some(me.as_str()) && p["rsvp"][me.as_str()].is_null()).cloned().collect();
+                let marked: Vec<Value> = b.parties.iter().map(|p| { let mut p = p.clone(); p["party"] = p["id"].clone(); p }).collect();
+                for x in fresh(&marked, "party") {
+                    told.push(format!("party:{}", s(&x, "id")));
+                    if wants("parties") {
+                        news.push((s(&x, "hostName"), format!("is hosting a watch party: {}", s(&x["title"], "name")), "couch".into(), x["title"]["poster"].as_str().map(String::from)));
+                    }
+                }
+            }
+            for m in on.iter().flat_map(|v| v["members"].as_array().or(v.as_array()).into_iter().flatten()) {
+                let (id, w) = (s(m, "id"), &m["watching"]);
+                let what = w["metaId"].as_str().or(w["title"].as_str()).unwrap_or("").split(':').next().unwrap_or("").to_string();
+                if what.is_empty() || !rings(&id) {
+                    continue;
+                }
+                let key = format!("sat:{id}:{what}");
+                if !b.told.contains(&key) {
+                    told.push(key);
+                    let ep = w["episode"].as_str().map(|e| format!(" ({e})")).unwrap_or_default();
+                    news.push((s(m, "name"), format!("is watching {}{ep}", s(w, "title")), "couch".into(), w["poster"].as_str().map(String::from)));
+                }
+            }
+            if !told.is_empty() {
+                b.told.extend(told);
+                let cut = b.told.len().saturating_sub(300);
+                b.told.drain(..cut);
+                let _ = couch::state::get().core.db.set("gpui_told", &b.told);
+            }
+            // (what was already there when couch opened isn't news)
+            if std::mem::replace(&mut b.settled, true) {
+                for (who, what, link, pic) in news.into_iter().take(3) {
+                    crate::notify::tell(who, what, &link, pic, cx);
+                }
             }
             cx.notify();
         });

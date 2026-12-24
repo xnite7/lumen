@@ -913,11 +913,16 @@ impl Root {
             let (paused, pos) = (pb.read(cx).state.paused, pb.read(cx).state.pos);
             let step = match k {
                 "left" => Some(-5.),
-                "j" => Some(-10.),
+                "j" => Some(-views::player::jump()),
                 "right" => Some(5.),
-                "l" => Some(10.),
+                "l" => Some(views::player::jump()),
                 _ => None,
             };
+            // C: cut out a moment
+            if k == "c" && !e.is_held && !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
+                self.player.update(cx, |p, cx| p.clip(cx));
+                return;
+            }
             // V, held: the walkie-talkie (on a couch with friends)
             if k == "v" {
                 if !e.is_held && voice::on_couch() {
@@ -1692,6 +1697,7 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        notify::IN_FRONT.store(window.is_window_active(), std::sync::atomic::Ordering::Relaxed);
         ui::video::begin_frame();
         let fps = FPS_ON.with(|f| f.get()).then(|| {
             // frames drawn in the last second (while it's on, it keeps drawing)

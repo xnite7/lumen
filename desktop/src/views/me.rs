@@ -3,7 +3,7 @@ use crate::api::{self, Meta};
 use crate::theme;
 use crate::ui::{bits, poster};
 use crate::{Nav, Route};
-use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, ScrollHandle, Window};
 use serde_json::{json, Value};
 
 pub struct Me {
@@ -13,13 +13,19 @@ pub struct Me {
     plan: usize,
     going: usize,
     done: Vec<Meta>,
+    /// watched this year: how many titles, and about how many hours
+    year: (usize, i64),
+    /// what you watched last, on any device: (the title, when in ms)
+    lately: Vec<(Meta, i64)>,
+    clips: Vec<Value>,
+    pic_busy: bool,
     lib_seen: u64,
     scroll: ScrollHandle,
 }
 
 impl Me {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let me = Self { who: Value::Null, account: Value::Null, friends: 0, plan: 0, going: 0, done: vec![], lib_seen: u64::MAX, scroll: ScrollHandle::new() };
+        let me = Self { who: Value::Null, account: Value::Null, friends: 0, plan: 0, going: 0, done: vec![], year: (0, 0), lately: vec![], clips: vec![], pic_busy: false, lib_seen: u64::MAX, scroll: ScrollHandle::new() };
         Self::load(cx);
         me
     }
@@ -33,6 +39,13 @@ impl Me {
                 m.done = done;
                 cx.notify();
             });
+            let (rows, clips) = (super::month::year(chrono::Datelike::year(&chrono::Local::now())).await, couch::extras::clips(&couch::state::get().core));
+            let _ = this.update(cx, |m, cx| {
+                m.year = (rows.len(), super::month::minutes(&rows) / 60);
+                m.lately = lately(&rows);
+                m.clips = clips;
+                cx.notify();
+            });
             let get = |p: &'static str| api::call::<Value>("crew_social", json!({ "method": "GET", "path": p, "body": Value::Null }));
             let (who, account, friends) = futures::join!(api::call::<Value>("discord_me", json!({})), get("/v1/me/account"), get("/v1/me/friends"));
             let _ = this.update(cx, |m, cx| {
@@ -40,6 +53,95 @@ impl Me {
                 m.account = account.unwrap_or_default();
                 m.friends = friends.unwrap_or_default()["friends"].as_array().map_or(0, |a| a.len());
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// The last things watched, newest first.
+fn lately(rows: &[Value]) -> Vec<(Meta, i64)> {
+    let mut v: Vec<(Meta, i64)> = rows.iter().filter_map(|r| Some((super::couch::meta_of(r), couch::library::parse_iso(r["at"].as_str()?)))).filter(|x| !x.0.id.is_empty()).collect();
+    v.sort_by_key(|x| -x.1);
+    v.truncate(24);
+    v
+}
+fn when(ms: i64) -> String {
+    let d = (chrono::Utc::now().timestamp_millis() - ms) / 86_400_000;
+    match d {
+        i64::MIN..=0 => "Today".into(),
+        1 => "Yesterday".into(),
+        2..=13 => format!("{d} days ago"),
+        14..=59 => format!("{} weeks ago", d / 7),
+        _ => format!("{} months ago", d / 30),
+    }
+}
+
+/// A moment you kept: its title's picture, where it starts and how long it runs. Right-click for more.
+fn clip_card(c: &Value) -> AnyElement {
+    let m = super::couch::meta_of(&c["meta"]);
+    let (a, b) = (c["start"].as_f64().unwrap_or(0.), c["end"].as_f64().unwrap_or(0.));
+    let t = a as i64;
+    let clock = if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t % 3600 / 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) };
+    let words = [c["code"].as_str().map(String::from), Some(clock), Some(format!("{} s", ((b - a).round() as i64).max(1)))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let (m2, vid) = (m.clone(), c["videoId"].as_str().unwrap_or("").to_string());
+    let (id, link) = (c["id"].as_str().unwrap_or("").to_string(), couch::extras::clip_link(c));
+    let key = format!("me/clip/{id}");
+    let tools = div()
+        .flex()
+        .gap(px(6.))
+        .children(link.map(|l| {
+            bits::round(format!("{key}-link"), "i-share", 32., Some(bits::Look::Glass)).on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(l.clone()));
+                Nav::toast("Link copied. It opens at that moment".into(), cx);
+            })
+        }))
+        .child(bits::round(format!("{key}-del"), "trash", 32., Some(bits::Look::Glass)).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            couch::extras::drop_clip(&couch::state::get().core, &id);
+            crate::views::detail::library_changed();
+            cx.refresh_windows();
+        }));
+    poster::wide(
+        key,
+        &m,
+        poster::Wide {
+            top: Some(m.name.clone()),
+            sub: Some(words),
+            play: Some(Box::new(move |cx: &mut App| {
+                if super::player::may("title", None, cx) {
+                    crate::playback::quick_play(m2.clone(), vid.contains(':').then(|| vid.clone()), Some(a), cx);
+                    crate::playback::until(&m2.id, b, cx);
+                }
+            })),
+            faces: Some(tools.into_any_element()),
+            ..Default::default()
+        },
+    )
+}
+
+impl Me {
+    fn new_picture(&mut self, cx: &mut Context<Self>) {
+        if self.pic_busy {
+            return;
+        }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose a picture".into()) });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |m, cx| {
+                m.pic_busy = true;
+                cx.notify();
+            });
+            let r = super::settings::new_picture(path, cx).await;
+            let _ = this.update(cx, |m, cx| {
+                m.pic_busy = false;
+                if let Ok(u) = &r {
+                    m.who["avatar"] = json!(u);
+                }
+                cx.notify();
+                Nav::toast(match r { Ok(_) => "Picture changed".into(), Err(e) => e }, cx);
             });
         })
         .detach();
@@ -80,6 +182,12 @@ impl Render for Me {
             bits::place("me-follow", "person-fill", None, "Following", "new from people and studios", go(Route::Following)),
             bits::place("me-smart", "sparkles-fill", None, "Smart Bar", "say what you're in the mood for", go(Route::Vibe)),
             bits::place("me-month", "star-fill", None, "Your Month", "what you watched, as a card", Box::new(|cx| Nav::month(cx))),
+        ]);
+        // (the end of the year, once there's a year to tell)
+        if let Some(y) = super::wrapped::season_year().filter(|_| self.year.0.max(self.done.len()) >= 5) {
+            places.push(bits::place("me-wrapped", "sparkles-fill", Some((0x8f7bff, 0x5b3fd6, 0xffffff)), format!("Your {y}"), "the whole year, as a story", Box::new(|cx| Nav::wrapped(cx))));
+        }
+        places.extend([
             bits::place("me-tv", "fullscreen", None, "TV Mode", "big, for across the room", Box::new(|cx| Nav::tv_on(cx))),
         ]);
         for (label, r) in crate::trial::TAB {
@@ -87,7 +195,25 @@ impl Render for Me {
         }
         places.push(bits::place("me-settings", "settings-fill", None, "Settings", "sources, playback, how it looks", go(Route::Settings)));
         let w = (vw - g * 2. - (cols as f32 - 1.) * 14.) / cols as f32;
-        let recent: Vec<AnyElement> = self.done.iter().take(20).map(|m| poster::poster(format!("me/done/{}", m.id), m, poster::W)).collect();
+        // what you watched last (with when), or what you've finished, when nobody kept when
+        let recent: Vec<AnyElement> = if self.lately.is_empty() {
+            self.done.iter().take(20).map(|m| poster::poster(format!("me/done/{}", m.id), m, poster::W)).collect()
+        } else {
+            self.lately
+                .iter()
+                .map(|(m, at)| div().flex_none().child(poster::poster(format!("me/done/{}", m.id), m, poster::W)).child(div().mt(px(8.)).text_size(px(13.)).text_color(theme::label3()).child(when(*at))).into_any_element())
+                .collect()
+        };
+        let clips: Vec<AnyElement> = self.clips.iter().take(40).map(clip_card).collect();
+        let row = |id: &'static str, t: &'static str, cards: Vec<AnyElement>| {
+            div()
+                .mt(px(34.))
+                .flex()
+                .flex_col()
+                .gap(px(11.))
+                .child(div().px(px(g)).child(bits::heading(t)))
+                .child(crate::ui::rows::scroller(id, div().id(id).overflow_x_scroll().flex().gap(px(9.)).px(px(g)).children(cards)))
+        };
         div()
             .id("me")
             .size_full()
@@ -104,7 +230,21 @@ impl Render for Me {
                     .flex()
                     .items_center()
                     .gap(px(24.))
-                    .child(bits::avatar(self.who["avatar"].as_str().or(kept["avatar"].as_str()), &name, 128.))
+                    .child({
+                        // you: click it for a new picture
+                        let up = crate::ui::spring::cl(crate::ui::spring::feel("me-pic").0);
+                        let pic = div()
+                            .id("me-pic")
+                            .relative()
+                            .flex_none()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|m, _, _, cx| m.new_picture(cx)))
+                            .child(bits::avatar(self.who["avatar"].as_str().or(kept["avatar"].as_str()), &name, 128.))
+                            .child(
+                                div().absolute().top_0().left_0().size(px(128.)).rounded_full().bg(theme::black(0.55)).opacity(if self.pic_busy { 1. } else { up }).flex().items_center().justify_center().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(if self.pic_busy { "Uploading…" } else { "Change" }),
+                            );
+                        crate::ui::spring::hot(pic, "me-pic")
+                    })
                     .child(
                         div()
                             .child(
@@ -125,7 +265,8 @@ impl Render for Me {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    .child(tile(self.done.len().to_string(), "watched"))
+                                    .child(tile(self.year.0.to_string(), "watched this year"))
+                                    .when(self.year.1 > 0, |d| d.child(tile(format!("~{}", self.year.1), "hours")))
                                     .child(tile(self.going.to_string(), "in the middle of"))
                                     .child(tile(self.friends.to_string(), "friends"))
                                     .children(id.map(|i| div().ml(px(10.)).child(bits::pill("me-page", None, "See Your Page", bits::Look::Card, 40.).on_click(move |_, _, cx| Nav::go(Route::Member(i.clone()), cx))))),
@@ -133,17 +274,7 @@ impl Render for Me {
                     ),
             )
             .child(div().mt(px(32.)).px(px(g)).flex().flex_wrap().gap(px(14.)).children(places.into_iter().map(|p| div().w(px(w)).child(p))))
-            .when(!recent.is_empty(), |d| {
-                let rid = SharedString::from("me-recent");
-                d.child(
-                    div()
-                        .mt(px(34.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(11.))
-                        .child(div().px(px(g)).child(bits::heading("Recently Watched")))
-                        .child(crate::ui::rows::scroller(rid.clone(), div().id(rid).overflow_x_scroll().flex().gap(px(9.)).px(px(g)).children(recent))),
-                )
-            })
+            .when(!recent.is_empty(), |d| d.child(row("me-recent", "Recently Watched", recent)))
+            .when(!clips.is_empty(), |d| d.child(row("me-clips", "Your Clips", clips)))
     }
 }

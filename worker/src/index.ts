@@ -465,6 +465,8 @@ async function auth(req: Request, env: Env): Promise<Response> {
   }
 }
 
+/** someone's id: a number (from Discord), or "ap-…" / "go-…" (Apple, Google) */
+const PERSON = /^[A-Za-z0-9-]{3,40}$/;
 const STALE_MS = 120_000;
 const MAX_MEMBERS = 64;
 
@@ -595,7 +597,7 @@ export default {
       return new Response(INSTALL_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
     if (url.pathname === "/join") return joinPage(url);
-    if (/^\/w\/\d{5,25}$/.test(url.pathname)) return togetherPage(url);
+    if (/^\/w\/[A-Za-z0-9-]{3,40}$/.test(url.pathname)) return togetherPage(url);
     if (/^\/watch\/(movie|series)\/tt\d{3,12}(\/\d{1,4}\/\d{1,5})?$/.test(url.pathname)) return watchPage(url);
     // a demo source for the App Store app: open movies anyone may stream
     // (Blender Foundation, Creative Commons). Shows how "Add a source" works.
@@ -2220,7 +2222,7 @@ export class Crew {
       const t = title(b?.title);
       const at = num(b?.at);
       if (!t || at < Date.now() - 5 * 60_000 || at > Date.now() + 90 * 86400_000) return json({ error: "pick a title and a time" }, 400);
-      const invited = b?.invite === "all" ? "all" : (Array.isArray(b?.invite) ? b.invite : []).filter((x: unknown) => typeof x === "string" && /^[0-9]{5,25}$/.test(x)).slice(0, 50);
+      const invited = b?.invite === "all" ? "all" : (Array.isArray(b?.invite) ? b.invite : []).filter((x: unknown) => typeof x === "string" && PERSON.test(x)).slice(0, 50);
       const party: Party = {
         id: Math.random().toString(36).slice(2, 10),
         host: who.id,
@@ -2373,7 +2375,7 @@ export class Crew {
       await Promise.all(ids.map(async (id) => { looks[id] = (await this.discordLook(id))?.nameStyle ?? null; }));
       return json({ looks });
     }
-    const pm = p.match(/^\/v1\/profile\/([0-9]{5,25})$/);
+    const pm = p.match(/^\/v1\/profile\/([A-Za-z0-9-]{3,40})$/);
     if (pm && req.method === "GET") {
       const id = pm[1];
       // (someone's page is for them and the people they've added)

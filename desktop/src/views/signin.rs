@@ -2,7 +2,7 @@
 //! invite-only: after this, the ask-to-come-in screen until you're let in.
 use crate::host;
 use crate::theme;
-use crate::ui::icon;
+use crate::ui::{bits, icon, spring};
 use crate::{Nav, Route};
 use futures::StreamExt;
 use gpui::{div, prelude::*, px, Context, FontWeight, Window};
@@ -17,6 +17,8 @@ pub struct SignIn {
     welcome: bool,
     simkl: bool,
     simkl_waiting: bool,
+    /// which sign-ins are ready for computers: (Google, Apple)
+    ways: Option<(bool, bool)>,
 }
 
 impl SignIn {
@@ -69,7 +71,15 @@ impl SignIn {
             }
         })
         .detach();
-        Self { stage: String::new(), error: String::new(), code: String::new(), welcome: false, simkl: false, simkl_waiting: false }
+        cx.spawn(async move |this, cx| {
+            let ways = couch::rt::spawn(async { couch::integrations::couch_auth::ways(&couch::state::get().core).await }).await.ok().flatten();
+            let _ = this.update(cx, |s, cx| {
+                s.ways = ways;
+                cx.notify();
+            });
+        })
+        .detach();
+        Self { stage: String::new(), error: String::new(), code: String::new(), welcome: false, simkl: false, simkl_waiting: false, ways: None }
     }
 }
 
@@ -166,6 +176,13 @@ impl Render for SignIn {
                 )
                 .into_any_element();
         }
+        let (go, words) = match self.ways {
+            Some((true, false)) => (Some("Sign in with Google"), "The same Google account as on your iPhone."),
+            Some((false, true)) => (Some("Sign in with Apple"), "The same Apple account as on your iPhone."),
+            Some((false, false)) => (None, "Signing in on computers isn't switched on yet. couch on your iPhone works as always."),
+            _ => (Some("Sign in with Google or Apple"), "The same one as on your iPhone."),
+        };
+        let k = spring::enter("signin", 0.7);
         div()
             .size_full()
             .bg(theme::bg())
@@ -173,37 +190,29 @@ impl Render for SignIn {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(18.))
-            .child(div().text_size(px(56.)).font_weight(FontWeight::BOLD).child("midnite™ couch"))
-            .child(div().text_size(px(17.)).text_color(theme::label2()).child("Sign in with Apple or Google. Use the same one as on your iPhone."))
             .child(
                 div()
-                    .id("signin-go")
-                    .mt(px(10.))
+                    .relative()
+                    .top(px(18. * (1. - k)))
+                    .opacity(spring::cl(k))
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap(px(10.))
-                    .h(px(54.))
-                    .px(px(26.))
-                    .rounded(px(16.))
-                    .bg(theme::text())
-                    .text_color(gpui::rgb(0x000000))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(18.))
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.9))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.error.clear();
-                        s.stage = "browser".into();
-                        cx.notify();
-                        couch::rt::spawn(async {
-                            let _ = couch::dispatch::invoke("couch_sign_in", json!({})).await;
-                        });
+                    .child(gpui::img("brand/nav-mark.png").w(px(132.)).h(px(75.)).object_fit(gpui::ObjectFit::Contain))
+                    .child(div().mt(px(22.)).text_size(px(44.)).line_height(px(52.)).font_weight(FontWeight::BOLD).child("midnite™ couch"))
+                    .child(div().mt(px(8.)).max_w(px(460.)).text_center().text_size(px(16.5)).line_height(px(24.)).text_color(theme::label2()).child(words))
+                    .children(go.map(|t| {
+                        div().mt(px(30.)).child(bits::pill("signin-go", None, if busy { "Finish in Your Browser…" } else { t }, bits::Look::White, 52.).on_click(cx.listener(|s, _, _, cx| {
+                            s.error.clear();
+                            s.stage = "browser".into();
+                            cx.notify();
+                            couch::rt::spawn(async {
+                                let _ = couch::dispatch::invoke("couch_sign_in", json!({})).await;
+                            });
+                        })))
                     }))
-                    .child(if busy { "Finish in your browser…" } else { "Sign in with Apple or Google" }),
+                    .child(div().mt(px(16.)).h(px(22.)).text_size(px(15.)).text_color(theme::label2()).when(busy && !self.code.is_empty(), |d| d.child(format!("The page should show {}", self.code))).when(!self.error.is_empty(), |d| d.text_color(gpui::rgb(0xff8a8a)).child(crate::ui::cap(&self.error)))),
             )
-            .children((busy && !self.code.is_empty()).then(|| div().text_size(px(15.)).text_color(theme::label2()).child(format!("The page should show {}", self.code))))
-            .children((!self.error.is_empty()).then(|| div().text_size(px(15.)).text_color(gpui::rgb(0xff8a8a)).child(self.error.clone())))
             .into_any_element()
     }
 }

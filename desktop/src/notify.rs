@@ -43,6 +43,25 @@ pub struct Alert {
     pub logo: Option<String>,
 }
 
+/// Something for you happened on the couch: a Windows notification, or a word in couch when it's in front.
+pub fn tell(title: String, body: String, link: &str, pic: Option<String>, cx: &mut App) {
+    if IN_FRONT.load(std::sync::atomic::Ordering::Relaxed) || cfg!(not(target_os = "windows")) {
+        return crate::Nav::note(pic, &format!("{title} {body}"), None, cx);
+    }
+    let a = Alert { title, body, link: format!("couch:{link}"), play: None, hero: None, logo: pic };
+    cx.spawn(async move |_| {
+        let core = couch::state::get().core.clone();
+        #[cfg_attr(not(target_os = "windows"), allow(unused_mut, unused_variables))]
+        let mut a = a;
+        a.logo = picture(&core, a.logo.as_deref()).await;
+        #[cfg(target_os = "windows")]
+        let _ = couch::rt::spawn_blocking(move || imp::toast(&a)).await;
+    })
+    .detach();
+}
+/// couch's window is the one being used
+pub static IN_FRONT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 async fn check() {
     let core = couch::state::get().core.clone();
     if !core.settings().general.episode_alerts {
