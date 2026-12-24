@@ -24,6 +24,8 @@ p{color:var(--dim);margin:0 0 18px}
 input{width:100%;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;font:14px inherit}
 .empty{color:var(--dim);font-size:14px;padding:6px 2px}
 #msg{min-height:22px;color:var(--dim)}
+/* Google's button is a frame of its own: on a dark page it gets a white box unless it's told light */
+#google{color-scheme:light}
 </style>`;
 
 const SIGNIN = `
@@ -68,7 +70,7 @@ ${SIGNIN}
 <script>
 const n=(q.get("n")||"").toLowerCase();
 // (a link someone else sent you would sign THEIR couch in as you: the code has to match yours)
-if(/^[0-9a-f]{32}$/.test(n)){const c=document.createElement("p");c.innerHTML='couch on your computer shows <b style="color:var(--ink);letter-spacing:.12em">'+n.slice(0,4).toUpperCase()+'</b>. If it doesn\'t, or someone sent you this link, close this page.';document.getElementById("signin").before(c)}
+if(/^[0-9a-f]{32}$/.test(n)){const c=document.createElement("p");c.innerHTML='couch on your computer shows <b style="color:var(--ink);letter-spacing:.12em">'+n.slice(0,4).toUpperCase()+'</b>. If it doesn\\'t, or someone sent you this link, close this page.';document.getElementById("signin").before(c)}
 async function done(b){
   say("Signing in…");
   const r=await fetch("/v1/weblogin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...b,n:/^[0-9a-f]{32}$/.test(n)?n:undefined})});
