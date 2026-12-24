@@ -147,6 +147,7 @@ jobs:
               soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open after the drill" || echo "COUCH-NOTE: it CLOSED during the drill"
               for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -30; done
             done
+            git log -1 --pretty=%B | grep -q "\[books\]" || exit 0
           fi
           # the books on a title's page, and nothing else ([books] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[books\]"; then
@@ -288,4 +289,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798151175
+# sent 1798151186
