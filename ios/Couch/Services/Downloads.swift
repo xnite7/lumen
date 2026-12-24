@@ -145,7 +145,7 @@ final class Downloads: NSObject {
         var c = all.filter { $0.isFile && !$0.wrongEpisode(for: id) }
         let mine = c.filter { $0.suits(wanted) >= 2 }
         let ok = c.filter { $0.suits(wanted) > 0 }
-        c = !mine.isEmpty ? mine : (!ok.isEmpty ? ok : c)
+        c = Dubs.without(!mine.isEmpty ? mine : (!ok.isEmpty ? ok : c))
         // (a film under 700 MB in Full HD, or an episode under 150 MB, is usually a poor copy)
         let floor: Int64 = episode ? 150_000_000 : 700_000_000
         let tiers: [(Stream) -> Bool] = [

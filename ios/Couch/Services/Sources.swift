@@ -183,7 +183,10 @@ final class Sources {
         // (and a release that says your language, or says nothing, beats a "multi" one)
         let plain = ordered.filter { $0.suits(wanted) >= 2 }
         if !plain.isEmpty { ordered = plain }
+        // (the ones that said nothing, and turned out to be a dub)
+        ordered = Dubs.without(ordered)
         // same release group as the last episode keeps quality/audio steady
+        if let previous, Dubs.has(previous) { return ordered.max { ($0.rank, $0.suits(wanted)) < ($1.rank, $1.suits(wanted)) } }
         if let g = previous?.behaviorHints?.bingeGroup, let m = ordered.first(where: { $0.behaviorHints?.bingeGroup == g }) { return m }
         // the best picture among those; between equals, the one that says it has your language
         return ordered.max { ($0.rank, $0.suits(wanted)) < ($1.rank, $1.suits(wanted)) }

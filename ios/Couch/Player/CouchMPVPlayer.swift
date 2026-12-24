@@ -593,6 +593,7 @@ final class CouchMPVPlayer: UIViewController {
                         self.updateSpinner()
                         self.rebuildMenus()
                         self.fixAudioLanguage()
+                        self.checkSound()
                         // ready to float from the start, so leaving the app just works
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.pipReadyIfWanted() }
                     }
@@ -1634,6 +1635,10 @@ final class CouchMPVPlayer: UIViewController {
             panels.pickSub = { [weak self] id in self?.command(["set", "sid", id.map(String.init) ?? "no"]) }
             panels.nudgeSubs = { [weak self] by in self?.command(["add", "sub-delay", String(by)]) }
             panels.addSubFile = { [weak self] in self?.pickSubFile() }
+            panels.another = { [weak self] in
+                self?.panels.close()
+                NotificationCenter.default.post(name: .init("couch.player.another"), object: nil)
+            }
             panels.setSpeed = { [weak self] v in
                 self?.command(["set", "speed", String(v)])
                 self?.speed = v
@@ -1915,6 +1920,25 @@ final class CouchMPVPlayer: UIViewController {
         for w in wanted {
             if let good = audio.first(where: { speaks($0, w) }) { command(["set", "aid", String(good.id)]); return }
         }
+    }
+
+    /// a copy whose sound is all in languages you didn't ask for (a dub that didn't say so in its name):
+    /// couch looks for another one
+    private func checkSound() {
+        guard config["chosen"] as? Bool == true else { return }
+        let wanted = Set(((config["audioLangs"] as? [String]) ?? ["eng"]).map { Dubs.code($0) })
+        var spoken: [String] = []
+        for i in 0..<getInt("track-list/count") where getString("track-list/\(i)/type") == "audio" {
+            var l = Dubs.code(getString("track-list/\(i)/lang") ?? "")
+            let title = getString("track-list/\(i)/title") ?? ""
+            if l.isEmpty || l == "und", title.range(of: "\\p{Script=Cyrillic}", options: .regularExpression) != nil { l = "rus" }
+            // (one that doesn't say, or is one of yours: it stays)
+            if l.isEmpty || ["und", "mis", "mul", "zxx"].contains(l) || wanted.contains(l) { return }
+            if title.lowercased().contains("english") || title.lowercased().contains("original") { return }
+            spoken.append(l)
+        }
+        guard let first = spoken.first else { return }
+        NotificationCenter.default.post(name: .init("couch.player.foreign"), object: nil, userInfo: ["lang": first, "name": Self.language(first)])
     }
 
     private func rebuildMenus() {

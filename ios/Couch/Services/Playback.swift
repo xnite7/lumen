@@ -38,9 +38,12 @@ final class Playback {
     /// `asked`: already settled that it plays here (carrying on from another device, or you said yes)
     /// versions that wouldn't play, this time round (so the fallback doesn't go back to them)
     private var tried: Set<String> = []
+    /// couch picked this copy (you didn't choose it from the list), so couch may change it too
+    private var chosen = false
 
     func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil, asked: Bool = false) async {
         tried = []
+        chosen = picked == nil
         // something's on on another of your devices: starting here stops it there. Ask first.
         if !asked, !isOpen, !NetPath.offline { await Devices.shared.fresh() }
         if !asked, !isOpen, let d = Devices.shared.busyElsewhere {
@@ -146,6 +149,7 @@ final class Playback {
             "shareId": ep?.id ?? m.id,
         ]
         if let ep { c["episodeLabel"] = ep.code }
+        c["chosen"] = chosen
         if resume, let p = Library.shared.resume(m.id), p.videoId == (ep?.id ?? m.id), !p.finished {
             if p.position > 30 {
                 c["startAt"] = p.position
@@ -315,11 +319,48 @@ final class Playback {
                 self.present(self.config(m, e, s, resume: true))
             }
         }
+        // it opened, and all its sound is in a language you didn't ask for: a dub that didn't say so
+        on("couch.player.foreign") { [weak self] u in
+            guard let self, let m = self.meta, let s = self.stream, !NetPath.offline,
+                  let lang = u["lang"] as? String, Dubs.isDub(lang, of: m.country) else { return }
+            let name = u["name"] as? String ?? "another language"
+            Dubs.add(s)
+            self.tried.insert(s.id)
+            guard self.tried.count <= 5 else { return }
+            self.control("note", value: "That copy's in \(name). Finding another…")
+            Task { await self.another(m, instead: "This is only out there in \(name) right now") }
+        }
+        // "Try another copy", in the Audio menu
+        on("couch.player.another") { [weak self] _ in
+            guard let self, let m = self.meta, let s = self.stream else { return }
+            guard !NetPath.offline else {
+                self.control("note", value: "You're offline: this is the copy on your phone")
+                return
+            }
+            self.save()
+            self.tried.insert(s.id)
+            self.control("note", value: "Finding another copy…")
+            Task { await self.another(m, instead: "That's every copy there is right now") }
+        }
         on("couch.player.next") { [weak self] _ in
             guard let self, let m = self.meta, let ep = self.episode, let n = m.after(ep.id) else { return }
             self.save()
             Task { await self.switchTo(n) }
         }
+    }
+
+    /// The next best copy of what's on, from the same spot (or `instead`, said in the player, when there's no other).
+    private func another(_ m: MetaDetail, instead: String) async {
+        let e = episode
+        let s = await Sources.shared.best(m.type, e?.id ?? m.id, skip: tried)
+        // (they've closed it, or gone on to something else, while it looked)
+        guard isOpen, meta?.id == m.id, episode?.id == e?.id else { return }
+        guard let s, s.suits(Sources.wantedAudio) > 0, !tried.contains(s.id) else {
+            control("note", value: instead)
+            return
+        }
+        stream = s
+        present(config(m, e, s, resume: true))
     }
 
     /// Another episode in the same player, from the same release when it can.
@@ -332,6 +373,8 @@ final class Playback {
         }
         episode = e
         stream = s
+        tried = []
+        chosen = true
         present(config(m, e, s, resume: true))
         if let was, was.id != e.id, Library.shared.isWatched(was.id) { Downloads.shared.finished(m, was) }
     }

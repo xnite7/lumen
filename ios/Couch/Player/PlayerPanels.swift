@@ -41,6 +41,8 @@ final class PlayerPanels {
     var nudgeSubs: (Double) -> Void = { _ in }
     /// your own subtitle file (from Files)
     var addSubFile: () -> Void = {}
+    /// another copy of the same film or episode (this one's in the wrong language, or looks bad)
+    var another: () -> Void = {}
     var setSpeed: (Double) -> Void = { _ in }
     var seek: (Double) -> Void = { _ in }
     var togglePause: () -> Void = {}
@@ -114,6 +116,18 @@ private struct TracksPanel: View {
                             for i in model.audio.indices { model.audio[i].on = model.audio[i].id == t.id }
                         }
                     }
+                    // nothing here you can follow, or it just looks bad: there's nearly always another one
+                    Button { model.another() } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 16, weight: .semibold)).frame(width: 24)
+                            Text("Try another copy").font(.system(size: 17)).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(.white.opacity(0.7))
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
                 column("Subtitles") {
                     let none = !model.subs.contains { $0.on }
