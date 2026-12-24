@@ -199,7 +199,7 @@ impl Crowd {
                 // low in the picture: just its rim, and a mitten
                 let half = (l.fov.to_radians() / 2.).tan();
                 let d = 0.50;
-                let a = l.eye + q * vec3(half * d * 0.62, -half * d - 0.235 + self.lift * (0.105 + half * d * 0.24), -d);
+                let a = l.eye + q * vec3(half * d * 0.62, -half * d - 0.235 + self.lift * (0.055 + half * d * 0.10), -d);
                 m = Mat4::from_rotation_translation(q * Quat::from_euler(EulerRot::XYZ, 0.20, 0.5, 0.06), a);
             }
             let hand = |x: f32, y: f32, z: f32| m.transform_point3(vec3(x, y, z));

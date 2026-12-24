@@ -729,7 +729,17 @@ impl Scene {
                 }
                 if let Some((m, full)) = k.bucket {
                     let at = m.transform_point3(vec3(0., 0.15, 0.));
-                    let l = if k.in_room { self.seat_light(k, at) } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
+                    let l = if k.in_room {
+                        let l = self.seat_light(k, at);
+                        // up by your own face: the film lights its edge, and enough comes back off the seats to see what you're eating
+                        if k.you.eyes {
+                            let to = (vec3(0., 0.35, 0.) + Quat::from_rotation_y(k.yaw) * vec3(-0.25, 0.55, -1.)).normalize();
+                            let film = l.on(Quat::from_rotation_y(k.yaw) * vec3(0., 0.3, -0.95)).max(l.on(Vec3::Y));
+                            crate::doll::Light::lamps(&[(to, film * 2.4), (Vec3::Y, film * 0.8)], film * 0.55 + vec3(0.006, 0.0045, 0.003))
+                        } else {
+                            l
+                        }
+                    } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
                     self.corn.tub(gl, view.view, view.proj, view.eye, m, full, &l);
                 }
             }
