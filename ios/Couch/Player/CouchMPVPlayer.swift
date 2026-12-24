@@ -74,6 +74,42 @@ private final class MPVMetalLayer: CAMetalLayer {
     }
 }
 
+/// mpv, and the layer it draws in. mpv is only told where the layer is, it doesn't keep it: when the player
+/// closed while mpv was starting its picture again (a turn of the iPad, coming back to the app, another copy),
+/// the layer was gone before mpv was, and the app crashed. So the layer lives in here until mpv has really
+/// finished, however the player goes away.
+private final class MPVHold {
+    let ctx: OpaquePointer
+    private let layer: CALayer?
+    private let queue: DispatchQueue
+    private let pipQueue: DispatchQueue
+    /// what draws the floating picture, while there is one
+    var drawer: OpaquePointer?
+
+    init(_ ctx: OpaquePointer, layer: CALayer, queue: DispatchQueue, pipQueue: DispatchQueue) {
+        self.ctx = ctx
+        self.layer = ProcessInfo.processInfo.arguments.contains("-noHold") ? nil : layer
+        self.queue = queue
+        self.pipQueue = pipQueue
+    }
+
+    deinit {
+        let (ctx, layer, drawer, pip) = (ctx, layer, drawer, pipQueue)
+        mpv_set_wakeup_callback(ctx, nil, nil)
+        queue.async {
+            if let drawer {
+                // (after the frame it's on)
+                pip.sync {
+                    mpv_render_context_set_update_callback(drawer, nil, nil)
+                    mpv_render_context_free(drawer)
+                }
+            }
+            mpv_terminate_destroy(ctx)
+            DispatchQueue.main.async { withExtendedLifetime(layer) {} }
+        }
+    }
+}
+
 private struct Track {
     let id: Int
     let type: String
@@ -93,6 +129,7 @@ final class CouchMPVPlayer: UIViewController {
 
     private var metalLayer = MPVMetalLayer()
     private var mpv: OpaquePointer?
+    private var hold: MPVHold?
     private let queue = DispatchQueue(label: "couch.mpv", qos: .userInitiated)
 
     // state (main thread)
@@ -448,6 +485,7 @@ final class CouchMPVPlayer: UIViewController {
             return
         }
         mpv = ctx
+        hold = MPVHold(ctx, layer: metalLayer, queue: queue, pipQueue: pipQueue)
         mpv_request_log_messages(ctx, "no")
         mpv_set_option(ctx, "wid", MPV_FORMAT_INT64, &metalLayer)
         set("vo", "gpu-next")
@@ -1408,6 +1446,7 @@ final class CouchMPVPlayer: UIViewController {
                       mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)]
         guard mpv_render_context_create(&made, ctx, &params) >= 0, let rc = made else { return }
         pipCtx = rc
+        hold?.drawer = rc
         mpv_render_context_set_update_callback(rc, { raw in
             guard let raw else { return }
             let me = Unmanaged<CouchMPVPlayer>.fromOpaque(raw).takeUnretainedValue()
@@ -1530,6 +1569,7 @@ final class CouchMPVPlayer: UIViewController {
     private func endPiP() {
         guard let rc = pipCtx else { return }
         pipCtx = nil
+        hold?.drawer = nil
         pipWanted = false
         pipWatch = nil
         pipController = nil
@@ -1852,20 +1892,15 @@ final class CouchMPVPlayer: UIViewController {
         guard let ctx = mpv else { return }
         mpv = nil
         mpv_set_wakeup_callback(ctx, nil, nil)
-        let drawer = pipCtx
+        hold?.drawer = pipCtx
         pipCtx = nil
         pipWatch = nil
         pipController?.stopPictureInPicture()
         pipController = nil
         pipLayer?.removeFromSuperlayer()
         pipLayer = nil
-        queue.async {
-            if let drawer {
-                mpv_render_context_set_update_callback(drawer, nil, nil)
-                mpv_render_context_free(drawer)
-            }
-            mpv_terminate_destroy(ctx)
-        }
+        // (it ends mpv, then lets go of the layer)
+        hold = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

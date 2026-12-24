@@ -459,6 +459,7 @@ struct RootView: View {
             if let i = a.firstIndex(of: "-open"), i + 1 < a.count, let u = URL(string: a[i + 1]) { router.handle(u) }
             #if DEBUG
             if a.contains("-drill") { await Downloads.shared.drill() }
+            if a.contains("-playerDrill") { await Playback.shared.drill() }
             #endif
         }
         .sheet(isPresented: $router.paywall) { ProView() }
