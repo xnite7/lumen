@@ -341,7 +341,7 @@ impl Render for Member {
                     poster::wide(format!("m-{id}/on/{}", m.id), m, poster::Wide { progress, sub: Some(sub), ..Default::default() })
                 })
                 .collect();
-            page = page.child(run("In the Middle Of", "on", 9., cards));
+            page = page.child(run("Currently Watching", "on", 9., cards));
         }
         if !self.duo.is_empty() {
             let duo: Vec<(Meta, Value)> = self.duo.iter().map(|m| (m.clone(), Value::Null)).collect();
@@ -363,7 +363,7 @@ impl Render for Member {
                         .into_any_element()
                 })
                 .collect();
-            page = page.child(run("Finished Lately", "recent", 9., cards));
+            page = page.child(run("Recently Finished", "recent", 9., cards));
         }
         let favs = metas(&d["favs"]);
         if !favs.is_empty() {
@@ -395,11 +395,11 @@ impl Render for Member {
             })
             .collect();
         if !said.is_empty() {
-            page = page.child(run(if mine { "What You Said" } else { "What They Said" }, "said", 14., said));
+            page = page.child(run("Activities", "said", 14., said));
         }
         let plan = metas(&p["plan"]);
         if !plan.is_empty() {
-            page = page.child(run(if mine { "Next on Your List" } else { "Next on Their List" }, "plan", 9., posters("plan", &plan)));
+            page = page.child(run("Up Next", "plan", 9., posters("plan", &plan)));
         }
         let list = metas(&p["list"]);
         if !list.is_empty() {

@@ -138,7 +138,7 @@ struct HomeView: View {
                 }
                 let talk = said.filter { $0.isGame ? filter == .all : matches($0.title) }
                 if !talk.isEmpty {
-                    Shelf(title: Account.shared.crew ? "From the couch" : "From your friends") {
+                    Shelf(title: "Activities") {
                         ForEach(talk.prefix(20)) { a in ActivityLink(said: a) }
                     }
                 }
@@ -152,7 +152,7 @@ struct HomeView: View {
                 }
                 // the shows you saved and never started: one tap from episode one
                 if filter != .movies, !fresh.isEmpty {
-                    Shelf(title: "Still Haven't Started", snap: true) {
+                    Shelf(title: "Start Watching", snap: true) {
                         ForEach(fresh, id: \.0.id) { FreshStartCard(detail: $0.0, first: $0.1) }
                     }
                 }

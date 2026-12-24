@@ -46,12 +46,13 @@ struct DetailView: View {
         let mood: [String]?
         let collection: Collection?
     }
-    enum Section: String { case episodes = "Episodes", book = "Book", collection = "Collection", more = "More Like This" }
+    enum Section: String { case episodes = "Episodes", collection = "Collection", more = "More Like This", book = "Book" }
     @State private var section: Section?
     @State private var lit: String?
     @State private var extras: Extras?
     /// the novel it comes from
     @State private var book: BookInfo?
+    @State private var bookAlone = false
     /// "Based on" was tapped: down to the book
     @State private var toBook = 0
     @Environment(\.horizontalSizeClass) private var size
@@ -97,6 +98,7 @@ struct DetailView: View {
         // back from the player: to the episode (once the page has loaded)
         .task(id: focusKey) { await focusIfAsked(proxy) }
         .onChange(of: toBook) {
+            bookAlone = true
             withAnimation(.snappy(duration: 0.45)) {
                 section = .book
                 proxy.scrollTo("sections", anchor: .top)
@@ -271,7 +273,7 @@ struct DetailView: View {
         let col = extras?.collection?.items.filter { $0.id != m.id } ?? []
         let tabs = sections(m, col)
         if !tabs.isEmpty {
-            let on = section.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs[0]
+            let on = section.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs.first { $0 != .book } ?? tabs[0]
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 24) {
                     ForEach(tabs, id: \.self) { t in
@@ -310,13 +312,14 @@ struct DetailView: View {
         }
     }
 
-    /// what there is to pick from (a film opens on its book, a series on its episodes)
+    /// what there is to pick from (the book last, and never the one that's open by itself)
     private func sections(_ m: MetaDetail, _ col: [MetaPreview]) -> [Section] {
         var s: [Section] = []
         if m.type == .series, !m.seasons.isEmpty { s.append(.episodes) }
-        if book != nil { s.append(.book) }
         if !col.isEmpty { s.append(.collection) }
         if !similar.isEmpty { s.append(.more) }
+        // (alone only once everything else has had its time to come)
+        if book != nil, !s.isEmpty || bookAlone { s.append(.book) }
         return s
     }
 
@@ -547,9 +550,9 @@ struct DetailView: View {
             }
             Task {
                 let b = await Books.shared.get(m.id)
-                // (they're already down there looking: what they're on stays put)
-                if b != nil, scrolled, section == nil { section = sections(m, extras?.collection?.items.filter { $0.id != m.id } ?? []).first }
                 withAnimation(.easeOut(duration: 0.3)) { book = b }
+                try? await Task.sleep(for: .seconds(4))
+                withAnimation(.easeOut(duration: 0.3)) { bookAlone = true }
                 // (the simulator's picture of it)
                 if b != nil, ProcessInfo.processInfo.arguments.contains("-book") {
                     try? await Task.sleep(for: .seconds(3))

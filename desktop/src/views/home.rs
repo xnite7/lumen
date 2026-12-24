@@ -268,7 +268,7 @@ impl Home {
                     if !list.is_empty() {
                         let _ = this.update(cx, |v, cx| {
                             let at = v.rows.iter().position(|r| r.key == "cw").map_or(0, |i| i + 1);
-                            v.rows.insert(at, Row { key: "follow".into(), title: "New from Who You Follow".into(), spec: Some(views_catalog::Spec { title: "New from Who You Follow".into(), fixed: Some(list.clone()), ..Default::default() }), items: list, extra: vec![] });
+                            v.rows.insert(at, Row { key: "follow".into(), title: "New From People You Follow".into(), spec: Some(views_catalog::Spec { title: "New From People You Follow".into(), fixed: Some(list.clone()), ..Default::default() }), items: list, extra: vec![] });
                             cx.notify();
                         });
                     }
@@ -780,7 +780,7 @@ impl Render for Home {
         if !feed.is_empty() {
             below = put(below, "said".into(), &mut || {
                 let cards = feed.iter().take(20).enumerate().filter_map(|(i, a)| said_card(scope, i, a)).collect();
-                shelf(&format!("{scope}-said"), "From the couch", None, None, cards)
+                shelf(&format!("{scope}-said"), "Activities", None, None, cards)
             });
         }
         for r in self.rows.iter().filter(|r| r.key == "crewpicks" || r.key == "follow") {
@@ -814,7 +814,7 @@ impl Render for Home {
                         )
                     })
                     .collect();
-                shelf(&format!("{scope}-fresh"), "Still Haven't Started", None, None, cards)
+                shelf(&format!("{scope}-fresh"), "Start Watching", None, None, cards)
             });
         }
         // the server's rows: trending first, the signs after it, picks for you after the second
