@@ -47,7 +47,8 @@ impl Me {
                 cx.notify();
             });
             let get = |p: &'static str| api::call::<Value>("crew_social", json!({ "method": "GET", "path": p, "body": Value::Null }));
-            let (who, account, friends) = futures::join!(api::call::<Value>("discord_me", json!({})), get("/v1/me/account"), get("/v1/me/friends"));
+            let (who, account, friends, people) = futures::join!(api::call::<Value>("discord_me", json!({})), get("/v1/me/account"), get("/v1/me/friends"), get("/v1/people"));
+            crate::ui::rank::learn(&people.unwrap_or_default());
             let _ = this.update(cx, |m, cx| {
                 m.who = who.unwrap_or_default();
                 m.account = account.unwrap_or_default();
@@ -256,7 +257,9 @@ impl Render for Me {
                                     .line_height(px(36.))
                                     .font_weight(FontWeight::BOLD)
                                     .child(crate::ui::emoji::text(&name, 30.))
-                                    .when(pro, |d| d.child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(0xc5a6ff)).child("\u{2726} Pro"))),
+                                    .when(pro, |d| d.child(div().flex().items_center().gap(px(6.)).child(crate::ui::rank::star(20.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).text_color(theme::gold()).child("Pro"))))
+                                    // the endless champion
+                                    .when(id.as_deref().is_some_and(crate::ui::rank::champ), |d| d.child(crate::ui::rank::crown(22.))),
                             )
                             .children(handle.map(|h| div().text_size(px(15.)).text_color(theme::label2()).child(h)))
                             .child(
@@ -267,7 +270,7 @@ impl Render for Me {
                                     .gap(px(8.))
                                     .child(tile(self.year.0.to_string(), "watched this year"))
                                     .when(self.year.1 > 0, |d| d.child(tile(format!("~{}", self.year.1), "hours")))
-                                    .child(tile(self.going.to_string(), "in the middle of"))
+                                    .child(tile(self.going.to_string(), "in progress"))
                                     .child(tile(self.friends.to_string(), "friends"))
                                     .children(id.map(|i| div().ml(px(10.)).child(bits::pill("me-page", None, "See Your Page", bits::Look::Card, 40.).on_click(move |_, _, cx| Nav::go(Route::Member(i.clone()), cx))))),
                             ),

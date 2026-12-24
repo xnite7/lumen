@@ -43,7 +43,7 @@ final class Crew {
     static let shared = Crew()
     private(set) var watching: [CrewMember] = []
     private(set) var parties: [WatchParty] = []
-    /// everyone with the couchers' role (they have couch Pro): for the badge by their name
+    /// who has couch Pro, of the people you've added: for the star by their name
     private(set) var couchers: Set<String> = []
     /// the endless champion, when they're someone you've added: the purple crown on their picture
     private(set) var champion: String?
@@ -415,7 +415,8 @@ extension Crew {
     func people() async -> [CrewPerson]? {
         guard let v = await requestPublic("GET", "/v1/people"), let rows = v["people"] as? [[String: Any]] else { return nil }
         let me = Account.shared.personId
-        couchers = Set(rows.compactMap { $0["id"] as? String })
+        // (the ones with Pro; an older server didn't say which, and everyone it listed had it)
+        couchers = Set((v["pro"] as? [String]) ?? rows.compactMap { $0["id"] as? String })
         champion = v["champion"] as? String
         let all: [CrewPerson] = rows.compactMap { p in
             guard let id = p["id"] as? String, id != me else { return nil }

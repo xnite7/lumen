@@ -54,6 +54,7 @@ impl Couch {
             round += 1;
             let crew = api::call::<Value>("crew_list", json!({})).await.unwrap_or(json!({ "setup": false }));
             let people = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/people", "body": Value::Null })).await.unwrap_or_default();
+            crate::ui::rank::learn(&people);
             let parties = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/parties", "body": Value::Null })).await.unwrap_or_default();
             let me = api::call::<Value>("discord_me", json!({})).await.unwrap_or_default();
             let friends = me_call("GET", "/v1/me/friends", Value::Null).await.ok();
@@ -456,6 +457,7 @@ impl Couch {
         let (up, down) = spring::feel(&key);
         let (k, y) = (S, spring::rise(up, down, 5.));
         let streak = crate::views::crewx::together_streak(&id);
+        let (pro, champ) = (crate::ui::rank::pro(&id), crate::ui::rank::champ(&id));
         let d = div()
             .id(SharedString::from(key.clone()))
             .flex_none()
@@ -480,6 +482,9 @@ impl Couch {
                     .justify_center()
                     .when(on, |d| d.child(div().absolute().size(px(k + 9.)).rounded_full().border_2().border_color(theme::green())))
                     .child(bits::avatar(p["avatar"].as_str(), &name, k))
+                    // Pro, and the endless crown (the star moves over for a streak)
+                    .when(pro, |d| d.child(div().absolute().bottom(px(2.)).map(|d| if streak >= 2 { d.left(px(2.)) } else { d.right(px(2.)) }).child(crate::ui::rank::star(20.))))
+                    .when(champ, |d| d.child(div().absolute().top(px(1.)).right(px(1.)).child(crate::ui::rank::crown(21.))))
                     .when(streak >= 2, |d| {
                         d.child(
                             div()

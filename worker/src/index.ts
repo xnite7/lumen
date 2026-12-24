@@ -2036,6 +2036,11 @@ export class Crew {
   /** the Discord server's owner runs the place (reads reports); asked of Discord, kept an hour */
   owner: { id: string; at: number } | null = null;
   /** couch's owner: OWNER_IDS if set, else the one remembered (learned once from the old server, then kept) */
+  /** does this account have couch Pro? (what the star by a name says) */
+  async hasPro(id: string): Promise<boolean> {
+    const g = await this.access.get(id);
+    return g?.status === "ok" && g.pro;
+  }
   async isOwner(id: string): Promise<boolean> {
     const set = (this.env.OWNER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     if (set.length) return set.includes(id);
@@ -2405,7 +2410,9 @@ export class Crew {
       const people = Object.values((await this.storage.get<Record<string, Person>>("people")) ?? {}).filter((x) => fr.has(x.id)).sort((a, b) => b.at - a.at);
       // (the endless champion, for the crown by their picture: only when it's someone shown here)
       const champ = await this.game.champion();
-      return json({ people, champion: champ && fr.has(champ) ? champ : null });
+      // (and who of them has Pro, for the star)
+      const pro = (await Promise.all([...fr].map(async (id) => ((await this.hasPro(id)) ? id : "")))).filter(Boolean);
+      return json({ people, champion: champ && fr.has(champ) ? champ : null, pro });
     }
     // display-name styles for a few people at once (names drawn in their font)
     if (p === "/v1/looks" && req.method === "GET") {
@@ -2456,6 +2463,7 @@ export class Crew {
         avatar: person?.avatar,
         game,
         badges,
+        pro: await this.hasPro(id),
         profile: prof ? { ...prof, list: open ? prof.list ?? [] : undefined } : null,
         style: style ?? {},
         favs: (favs ?? []).slice(0, 30),

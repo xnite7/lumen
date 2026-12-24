@@ -8,6 +8,7 @@ pub mod badges;
 pub mod emoji;
 pub mod smooth;
 pub mod lazy;
+pub mod rank;
 pub mod rows;
 pub mod hero;
 pub mod input;

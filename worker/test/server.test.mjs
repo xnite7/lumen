@@ -186,6 +186,18 @@ test("friends: only the people you've added show", async () => {
   assert.equal((await seen("go-sultan", "go-alia")).watching.metaId, "tt1");
 });
 
+test("the Pro star: only on the people you've added who have Pro", async () => {
+  for (const [id, pro] of [["go-alia", true], ["go-mom", false]]) {
+    await call(id, "POST", "/v1/me/access", { note: "" }, { crew: false, pro: false });
+    assert.equal((await call("go-owner", "POST", "/v1/admin/decide", { id, status: "ok", pro })).status, 200);
+  }
+  const pro = (await call("go-sultan", "GET", "/v1/people")).v.pro;
+  assert.ok(pro.includes("go-alia") && !pro.includes("go-mom"), JSON.stringify(pro));
+  assert.ok(!(await call("go-mom", "GET", "/v1/people")).v.pro.includes("go-alia"), "mom hasn't added alia");
+  assert.equal((await call("go-sultan", "GET", "/v1/profile/go-alia")).v.pro, true);
+  assert.equal((await call("go-sultan", "GET", "/v1/profile/go-mom")).v.pro, false);
+});
+
 test("on a couch with someone mom hasn't added: she doesn't see it and can't join, whoever hosts", async () => {
   await watch("go-sultan", "tt1");
   assert.equal((await seen("go-mom", "go-sultan")).watching.metaId, "tt1");
