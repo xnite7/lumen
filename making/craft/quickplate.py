@@ -1,0 +1,2 @@
+import sys; sys.argv=['x']; src=open('/home/claude/cine3/craft/parts.py').read(); exec(src[:src.index("if __name__=='__main__':")])
+begin(); t,c,w,bend=ground(); things(bend); frame(6.0,6/3.3,1/2.6); S.render.film_transparent=False; S.render.image_settings.file_format='PNG'; S.render.image_settings.color_mode='RGB'; S.cycles.samples=10; S.render.filepath=C+'quickplate.png'; bpy.ops.render.render(write_still=True)

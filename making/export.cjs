@@ -1,0 +1,27 @@
+// reads the approved web cinema and writes down everything the native one needs: shaders, materials, reflections
+const{chromium}=require('/home/claude/.npm-global/lib/node_modules/playwright'),fs=require('fs'),http=require('http');const P='/home/claude/cine2/pub/';
+const app=fs.readFileSync('/home/claude/cine2/web/app3.js','utf8')+`\nwindow.X={T,man,TX,LM,envs,scene,groups,byName,room:()=>room,RM:()=>RM,R,M,KG,kernMat,tm,buck,pops,BOX,U,RU,AMB,fin,dn,upm,cam,kt,tt,PB,ST,render,Qs:n=>{Q=n;size()},mats2:null,rt:()=>rt};`;
+const html=fs.readFileSync('/home/claude/cine2/web/index.html','utf8').replace('<script type="module" src="app.js"></script>','<script type="module">'+app.replace(/<\/script/g,'<\\/script')+'</script>');
+(async()=>{const srv=http.createServer((q,r)=>{const n=q.url.split('?')[0];if(n==='/'){r.writeHead(200,{'content-type':'text/html'});return r.end(html)}const f=P+n.slice(1);if(!fs.existsSync(f)){r.writeHead(404);return r.end()}r.writeHead(200,{'content-type':{json:'application/json',mp4:'video/mp4'}[f.split('.').pop()]||'application/octet-stream'});fs.createReadStream(f).pipe(r)}).listen(8124);
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});const p=await(await b.newContext({viewport:{width:1280,height:720}})).newPage();
+p.on('console',m=>/error/.test(m.type())&&console.log('ERR',m.text().slice(0,600)));p.on('pageerror',e=>console.log('PAGEERR',e.stack.slice(0,600)));
+await p.route('**/three.module.min.js',r=>r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:fs.readFileSync('/home/claude/cinema/node_modules/three/build/three.module.min.js')}));
+await p.goto('http://localhost:8124/');await p.waitForFunction(()=>window.X&&window.mid,null,{timeout:300000});console.log('up');
+await p.evaluate(()=>{document.getElementById('cover').hidden=true;mid.fade();X.Qs(2)});await p.evaluate(()=>mid.room());console.log('room in');
+const out=await p.evaluate(async()=>{const{R,T}=X,gl=R.getContext(),progs=[],pk={},mats={},texs=new Map();
+ X.TX.forEach((t,i)=>texs.set(t.uuid,'t'+i));X.RM().tx.forEach((t,i)=>{if(!texs.has(t.uuid))texs.set(t.uuid,'r'+(i-X.TX.length))});texs.set(X.LM.uuid,'lm');texs.set(X.kt.uuid,'kiosk');texs.set(X.tt.uuid,'ticket');X.envs.forEach((e,i)=>texs.set(e.uuid,'env'+i));texs.set(X.room().env.uuid,'env2');texs.set(X.RU.film.value.uuid,'film');texs.set(X.RU.low.value.uuid,'low');texs.set(X.RU.probe.value.uuid,'probe');
+ const val=v=>{if(v==null)return null;if(v.isTexture)return{tex:texs.get(v.uuid)||'?'+v.name};if(typeof v==='number'||typeof v==='boolean')return+v;if(v.isColor)return[v.r,v.g,v.b];if(v.toArray)return v.toArray();if(Array.isArray(v))return undefined;return undefined};
+ const add=(key,m)=>{const pr=R.properties.get(m),cp=pr.currentProgram;if(!cp){console.error('no program '+key);return}const vs=gl.getShaderSource(cp.vertexShader),fs_=gl.getShaderSource(cp.fragmentShader),k=vs+fs_;if(pk[k]==null){pk[k]=progs.length;progs.push({vs,fs:fs_})}const u={};for(const[n,o]of Object.entries(pr.uniforms||m.uniforms)){const v=val(o.value);if(v!==undefined&&v!==null)u[n]=v}mats[key]={p:pk[k],u,side:m.side,at:m.alphaTest,name:m.name,tr:m.transparent?1:0}};
+ // draw everything once from a few places so every material is compiled
+ for(const[x,z,y]of[[0,-1,0],[0,-6,3.1],[7,-7,1.5],[-3,-8,0.6]]){mid.at(x,z,y);mid.tick(.001,1);X.kernMat.needsUpdate=false;X.groups.forEach(g=>g.visible=true);X.scene.traverse(o=>o.frustumCulled=false);mid.render()}
+ X.buck.visible=true;X.scene.children.forEach(o=>{if(o.material===X.tm)o.visible=true});mid.render();
+ X.groups.forEach(g=>g.traverse(o=>{if(!o.material)return}));
+ for(const[k,m]of Object.entries(X.M))add('lob|'+k,m);add('kern',X.kernMat);add('ticket',X.tm);add('buck',X.buck.children[0].material);
+ mid.give(0,[4,6]);mid.go();mid.setShow('idle',0,1,1,0);mid.render();const rm=X.room();for(const[k,m]of Object.entries(rm.mats))add('room|'+k,m);add('curtain',rm.cm);add('screen',rm.sm);
+ rm.g.children.forEach(o=>{if(o.isPoints)add('dust',o.material);else if(o.isSprite){o.visible=true;mid.render();add('glow',o.material)}else if(o.renderOrder===6)add('beam',o.material)});
+ for(const n of['dn','upm','fin'])add(n,X[n]);
+ return JSON.stringify({progs,mats})});
+fs.writeFileSync('exp/materials.json',out);const o=JSON.parse(out);console.log('programs',o.progs.length,'materials',Object.keys(o.mats).length,'bytes',out.length);
+// the three reflection maps, as raw half floats
+for(let i=0;i<3;i++){const r=await p.evaluate(async i=>{const e=i<2?X.envs[i]:X.room().env,R=X.R,T=X.T,w=e.image.width,h=e.image.height,rt=new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false}),m=new T.ShaderMaterial({uniforms:{a:{value:e}},vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',fragmentShader:'varying vec2 v;uniform sampler2D a;void main(){gl_FragColor=texture2D(a,v);}',depthTest:false}),q=new T.Mesh(new T.PlaneGeometry(2,2),m),s=new T.Scene();s.add(q);R.setRenderTarget(rt);R.render(s,new T.OrthographicCamera(-1,1,1,-1,0,1));const a=new Uint16Array(w*h*4);R.readRenderTargetPixels(rt,0,0,w,h,a);R.setRenderTarget(null);const u=new Uint8Array(a.buffer);let t='';for(let k=0;k<u.length;k+=32768)t+=String.fromCharCode.apply(null,u.subarray(k,k+32768));return[w,h,btoa(t)]},i);fs.writeFileSync(`exp/env${i}.f16`,Buffer.from(r[2],'base64'));console.log('env',i,r[0],r[1])}
+await b.close();srv.close()})();
