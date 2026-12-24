@@ -1,29 +1,47 @@
 // The novel a title comes from, for its page: which book (or which books, in order), who wrote it, its
 // cover, what it's about, and where it can be read. Looked up once per title and kept.
 //
-// Which book: `books.txt` says, for what was on Wikidata ("based on") on 24 December 2026: one line per
-// title, its IMDb id, the book, who wrote it, the year it came out (or a + for a whole series). Some sixty
-// were added by hand. (Taken all at once because Wikidata lets nobody ask often.) It isn't part of the
-// server itself, which is near Cloudflare's 3 MB: it's read from the repo's main branch, see `list`. For anime it's AniList (light novels). For a title newer than the list:
-// Wikidata itself, then TMDB's writing credit ("Novel: Frank Herbert") and a book of the same name.
+// Which book: two lists say, made on 24 December 2026, because neither place lets a server ask often. They
+// aren't part of the server itself (it's near Cloudflare's 3 MB): they're read from the repo's main branch.
+//   books.txt         from Wikidata ("based on"): IMDb id, the book, who wrote it, the year it came out (or
+//                     a + for a whole series). Some sixty were added by hand.
+//   light-novels.txt  from AniList, for anime: IMDb id, the name, who wrote it, the year, how many volumes,
+//                     AniList's own id, and its cover.
+// For a title newer than the lists: AniList and Wikidata themselves, if they'll answer, then TMDB's writing
+// credit ("Novel: Frank Herbert") and a book of the same name.
 // The book itself: Open Library, which also knows a series and its order.
 // Comics and manga aren't novels: those titles have none.
 
 const DAY = 86400_000;
 
-const WHERE = "https://raw.githubusercontent.com/xnite7/lumen/main/worker/src/books.txt";
-let kept: { text: string; at: number } | null = null;
-/** The list: from the repo, once a day at most, with a copy in the bucket for when GitHub doesn't answer.
+const WHERE = "https://raw.githubusercontent.com/xnite7/lumen/main/worker/src/";
+const kept = new Map<string, { text: string; at: number }>();
+/** One of the lists: from the repo, once a day at most, with a copy in the bucket for when GitHub doesn't answer.
  *  undefined = neither did. */
-export async function list(bucket?: R2Bucket): Promise<string | undefined> {
-  if (kept && Date.now() - kept.at < DAY) return kept.text;
-  const r = await fetch(WHERE, { headers: UA, signal: AbortSignal.timeout(9000) }).catch(() => null);
+export async function list(file: "books.txt" | "light-novels.txt", bucket?: R2Bucket): Promise<string | undefined> {
+  const have = kept.get(file);
+  if (have && Date.now() - have.at < DAY) return have.text;
+  const r = await fetch(WHERE + file, { headers: UA, signal: AbortSignal.timeout(9000) }).catch(() => null);
   let text = r?.ok ? await r.text().catch(() => "") : "";
-  if (text.startsWith("\ntt")) await bucket?.put("data/books.txt", text).catch(() => {});
-  else text = (await (await bucket?.get("data/books.txt").catch(() => null))?.text().catch(() => "")) ?? "";
-  if (!text) return kept?.text;
-  kept = { text, at: Date.now() };
+  if (text.startsWith("\ntt")) await bucket?.put(`data/${file}`, text).catch(() => {});
+  else text = (await (await bucket?.get(`data/${file}`).catch(() => null))?.text().catch(() => "")) ?? "";
+  if (!text) return have?.text;
+  kept.set(file, { text, at: Date.now() });
   return text;
+}
+/** the light novel an anime was made from, by its line in that list */
+async function drawnFrom(LIST: string, id: string): Promise<Book | null> {
+  const i = LIST.indexOf(`\n${id}\t`);
+  if (i < 0) return null;
+  const [, title, author, year, volumes, at, cover] = LIST.slice(i + 1, LIST.indexOf("\n", i + 1)).split("\t");
+  // (what it's about, if they'll say)
+  const m = await fetch("https://graphql.anilist.co", { method: "POST", headers: { ...UA, "content-type": "application/json" }, body: JSON.stringify({ query: "query($i:Int){Media(id:$i){description(asHtml:false)}}", variables: { i: Number(at) } }), signal: AbortSignal.timeout(5000) })
+    .then((r) => (r.ok ? (r.json() as Promise<any>) : null))
+    .catch(() => null);
+  return {
+    kind: "light novel",
+    books: [{ title, author: author || undefined, year: Number(year) || undefined, volumes: Number(volumes) || undefined, cover: `https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/${cover}`, about: about(m?.data?.Media?.description), link: `https://anilist.co/manga/${at}` }],
+  };
 }
 /** its line in the list (never read as a whole: only searched) */
 export function listed(LIST: string, id: string): { title: string; author?: string; series: boolean; year?: number } | null {
@@ -257,7 +275,7 @@ async function credited(key: string, kind: "movie" | "tv", hit: any): Promise<Bo
 
 export async function book(storage: DurableObjectStorage, key: string | undefined, id: string, bucket?: R2Bucket): Promise<Book | null> {
   if (!/^tt\d{5,10}$/.test(id)) return null;
-  const k = `bk1:${id}`;
+  const k = `bk2:${id}`;
   const have = await storage.get<Kept>(k);
   if (have && Date.now() - have.at < (have.shaky ? DAY / 4 : have.book ? 90 * DAY : 30 * DAY)) return have.book;
   const seen = key ? await get(`https://api.themoviedb.org/3/find/${id}?api_key=${key}&external_source=imdb_id`) : null;
@@ -271,13 +289,14 @@ export async function book(storage: DurableObjectStorage, key: string | undefine
     if (b === undefined) shaky = true;
     else out = b;
   };
-  // drawn, and from Japan, Korea or China: AniList first
-  if (hit && ["ja", "ko", "zh"].includes(hit.original_language) && (hit.genre_ids ?? []).includes(16)) {
+  const [all, drawn] = await Promise.all([list("books.txt", bucket), list("light-novels.txt", bucket)]);
+  if (!all || !drawn) shaky = true;
+  if (drawn) await ask(() => drawnFrom(drawn, id));
+  // drawn, from Japan, Korea or China, and newer than the list
+  if (!out && !(all && listed(all, id)) && hit && ["ja", "ko", "zh"].includes(hit.original_language) && (hit.genre_ids ?? []).includes(16)) {
     const year = Number(String(hit.first_air_date ?? hit.release_date ?? "").slice(0, 4)) || undefined;
     await ask(() => lightNovel([hit.name ?? hit.title, hit.original_name ?? hit.original_title].filter(Boolean), year));
   }
-  const all = await list(bucket);
-  if (!all) shaky = true;
   const line = all ? listed(all, id) : null;
   if (line) await ask(() => named(line.title, line.author, line.series, line.year));
   else await ask(() => wikidata(id));
