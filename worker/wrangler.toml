@@ -28,7 +28,7 @@ fallthrough = true
 
 [[rules]]
 type = "Text"
-globs = ["**/*.html", "**/*.txt"]
+globs = ["**/*.html"]
 fallthrough = true
 
 # fetched clips are kept here for good (one ClipCafe download per film, ever)

@@ -2899,7 +2899,7 @@ export class Crew {
       const link = await this.storage.get<string>(`src:${url.searchParams.get("id") ?? ""}`);
       return link ? json({ link }) : json({ error: "gone" }, 404);
     }
-    if (url.pathname === "/internal/book") return json({ book: await book(this.storage, this.env.TMDB_KEY, url.searchParams.get("id") ?? "") });
+    if (url.pathname === "/internal/book") return json({ book: await book(this.storage, this.env.TMDB_KEY, url.searchParams.get("id") ?? "", this.env.CLIPS) });
     if (url.pathname === "/internal/extras") return json(await extras(this.storage, this.env.TMDB_KEY, url.searchParams.get("type") ?? "movie", url.searchParams.get("id") ?? ""));
     if (url.pathname === "/internal/arabic") return json(await new Rows(this.storage, this.env.TMDB_KEY).arabic());
     if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));

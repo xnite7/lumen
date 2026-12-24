@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHmac, createSign, generateKeyPairSync } from "node:crypto";
 import { after, before, test } from "node:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Script } from "node:vm";
@@ -23,6 +23,7 @@ const outside = (q) => {
   if (u.startsWith("https://api.clip.cafe/")) return asked.push(u), clipcafe(new URL(u).searchParams);
   if (u.startsWith("https://clip.cafe/videos/")) return new Response(new Uint8Array(4000).fill(u.includes("southerly") ? 7 : 1), { headers: { "content-type": "video/mp4" } });
   if (u.startsWith("https://v3-cinemeta.strem.io/meta/movie/")) { const id = u.match(/tt\d+/)[0]; return Response.json({ meta: { name: `Film ${id}`, releaseInfo: "1999" } }); }
+  if (u.endsWith("/lumen/main/worker/src/books.txt")) return new Response(readFileSync("src/books.txt"));
   if (u.startsWith("https://openlibrary.org/")) return library.push(u), openLibrary(new URL(u));
   return new Response("no", { status: 404 });
 };
@@ -53,7 +54,7 @@ const options = () => ({
   modules: true,
   modulesRules: [
     { type: "Data", include: ["**/*.png", "**/*.jpg", "**/*.webp", "**/*.woff2", "**/*.gif"], fallthrough: true },
-    { type: "Text", include: ["**/*.html", "**/*.txt"], fallthrough: true },
+    { type: "Text", include: ["**/*.html"], fallthrough: true },
   ],
   scriptPath: ".test/index.js",
   modulesRoot: ".test",
