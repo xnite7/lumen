@@ -245,10 +245,25 @@ impl Detail {
             let r = api::call::<Value>("crew_social", json!({ "method": "GET", "path": format!("/book?id={id}"), "body": Value::Null })).await;
             let Ok(r) = r else { return };
             let book = r["book"]["books"].as_array().is_some_and(|b| !b.is_empty()).then(|| r["book"].clone());
-            BOOKS.with(|b| b.borrow_mut().insert(id, book.clone()));
+            BOOKS.with(|b| b.borrow_mut().insert(id.clone(), book.clone()));
+            let quiet = book.as_ref().filter(|b| b["books"][0]["about"].is_null()).and_then(|b| b["books"][0]["link"].as_str().map(String::from));
             let _ = this.update(cx, |d, cx| {
                 d.book_at = book.as_ref().and_then(|b| b["at"].as_u64()).unwrap_or(0) as usize;
                 d.book = book;
+                cx.notify();
+            });
+            // a light novel with nothing said about it: AniList tells the app what it doesn't tell the server
+            let Some(link) = quiet else { return };
+            let Some(says) = about_light_novel(&link).await else { return };
+            BOOKS.with(|b| {
+                if let Some(Some(b)) = b.borrow_mut().get_mut(&id) {
+                    b["books"][0]["about"] = json!(says);
+                }
+            });
+            let _ = this.update(cx, |d, cx| {
+                if let Some(b) = d.book.as_mut() {
+                    b["books"][0]["about"] = json!(says);
+                }
                 cx.notify();
             });
         })
@@ -424,6 +439,44 @@ impl Detail {
             Some(v) => (if cont { "Continue" } else { "Play" }.into(), Some(v.clone()), label(&v)),
             None => ("Play".into(), None, String::new()),
         }
+    }
+}
+
+/// What a light novel's about, by its page on AniList.
+async fn about_light_novel(link: &str) -> Option<String> {
+    let id: u64 = link.strip_prefix("https://anilist.co/manga/")?.parse().ok()?;
+    let http = couch::state::get().core.http.client().clone();
+    let ask = json!({ "query": "query($i:Int){Media(id:$i){description(asHtml:false)}}", "variables": { "i": id } });
+    let v = couch::rt::spawn(async move { http.post("https://graphql.anilist.co").json(&ask).timeout(std::time::Duration::from_secs(12)).send().await.ok()?.json::<Value>().await.ok() }).await.ok()??;
+    plain_words(v["data"]["Media"]["description"].as_str()?)
+}
+
+/// Theirs come with <br>s and "(Source: Yen Press)": only the words.
+fn plain_words(s: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut tag = false;
+    for c in s.replace("<br", " <br").chars() {
+        match c {
+            '<' => tag = true,
+            '>' if tag => tag = false,
+            '*' | '_' => {}
+            c if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    let low = out.to_ascii_lowercase();
+    let end = ["(source", "[source", "note:", "notes:"].iter().filter_map(|w| low.find(w)).min().unwrap_or(out.len());
+    let t = out.get(..end)?.split_whitespace().collect::<Vec<_>>().join(" ");
+    (t.chars().count() >= 40).then_some(t)
+}
+
+#[cfg(test)]
+mod book_words {
+    #[test]
+    fn only_the_words() {
+        let s = "When Rimuru <i>dies</i>, he wakes up in a cave<br><br>as a slime.\n(Source: Yen Press)";
+        assert_eq!(super::plain_words(s).as_deref(), Some("When Rimuru dies, he wakes up in a cave as a slime."));
+        assert_eq!(super::plain_words("<br>"), None);
     }
 }
 

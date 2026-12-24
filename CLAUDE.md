@@ -122,7 +122,7 @@ Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
   `worker/src/index.ts` is for titles whose scenes were picked by hand.
 - Guess the Scene in activities: only a new best in Endless or a perfect Daily 5, and only the latest one.
 - The book a title comes from (`worker/src/book.ts`): `books.txt` is the list (IMDb id, book, author, year or `+` for a
-  series). A wrong or missing one is fixed by editing its line, and raising `bk1:` in `book()` so what's kept is asked again.
+  series), `light-novels.txt` the same for anime. The server reads both from the `main` branch. A wrong or missing one is fixed by editing its line, and raising `bk2:` in `book()` so what's kept is asked again.
 - Always prefetch the next thing (clips, art, the next episode).
 
 ## Talking to Sultan
