@@ -1,11 +1,38 @@
 //! The visit itself: walking about, buying a ticket, finding your seat, and the show.
 use crate::scene::{Info, Look, Reel, clamp};
+use std::collections::VecDeque;
 use crate::show::{Machine, Panel, Programme, ROWS, Touch, seat_name};
 use crate::sound::Fx;
 use glam::{EulerRot, Mat4, Quat, Vec3, vec3};
 use std::f32::consts::PI;
 
-pub const EYE: f32 = 1.63;
+/// how tall he is
+pub const TALL: f32 = 1.22;
+
+/// The one you're walking about as. The visit says where he is and what he's up to; `sack.rs` gives him legs.
+#[derive(Clone, Copy, Debug)]
+pub struct You {
+    /// where his feet are (y is the floor there)
+    pub at: Vec3,
+    pub vel: Vec3,
+    /// which way he should be facing (0 is towards the front doors), when it isn't just wherever he's going
+    pub face: Option<f32>,
+    pub look: Option<Vec3>,
+    pub sat: bool,
+    /// jump, this hard
+    pub hop: f32,
+    pub cheer: bool,
+    /// he's got popcorn: how full it is, and how far through a mouthful he is
+    pub corn: Option<f32>,
+    pub munch: f32,
+    /// you're looking out of his eyes
+    pub eyes: bool,
+}
+impl Default for You {
+    fn default() -> Self {
+        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, corn: None, munch: 0., eyes: false }
+    }
+}
 
 /// What your hands are doing right now. The app fills this in every frame.
 #[derive(Clone, Default, Debug)]
@@ -25,6 +52,7 @@ pub struct Hands {
     /// a controller at the ticket machine: the d-pad picks, A presses
     pub dpad: (i32, i32),
     pub press: bool,
+    pub jump: bool,
     pub stick: (f32, f32),
     /// the button's still held
     pub down: bool,
@@ -92,26 +120,54 @@ pub enum Stage {
     Over,
 }
 
+/// where you're watching from
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Shot {
+    /// over his shoulder
+    Behind,
+    /// up at the ticket machine, and down at its tray
+    Machine,
+    Tray,
+    /// in from the street
+    Street,
+    /// from the row behind, while he shuffles along to his seat
+    Row,
+    /// out of his own eyes
+    Seat,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pose {
+    at: Vec3,
+    yaw: f32,
+    pitch: f32,
+    fov: f32,
+}
+impl Pose {
+    fn to(at: Vec3, see: Vec3, fov: f32) -> Self {
+        let (yaw, pitch) = towards(at, see);
+        Self { at, yaw, pitch, fov }
+    }
+    fn mix(self, b: Self, k: f32) -> Self {
+        Self { at: self.at.lerp(b.at, k), yaw: self.yaw + turn(self.yaw, b.yaw) * k, pitch: lerp(self.pitch, b.pitch, k), fov: lerp(self.fov, b.fov, k) }
+    }
+}
+
+/// what happens when he gets where he's going by himself
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Then {
-    Nothing,
+    Stay,
     Walk,
-    /// into the row, along it, turn round, sit
-    Row,
+    /// turn round, hop up on the seat
     Turn,
-    Sit,
     Seated,
     Stood,
 }
 
-struct Glide {
-    a: Vec3,
-    b: Vec3,
-    y: (f32, f32),
-    p: (f32, f32),
-    f: (f32, f32),
-    t: f32,
-    d: f32,
+/// something he does without being told how
+struct Errand {
+    path: VecDeque<Vec3>,
+    pace: f32,
     then: Then,
 }
 
@@ -156,24 +212,46 @@ pub struct Visit {
     pub hint: Option<(Do, String)>,
     pub fast: bool,
     st: f32,
+    /// his feet
     pos: Vec3,
     vel: Vec3,
+    face: Option<f32>,
+    /// which way he's facing, near enough
+    facing: f32,
+    errand: Option<Errand>,
+    /// up on to the seat or off it: from, to, how far along, and what then
+    leap: Option<(Vec3, Vec3, f32, Then)>,
+    /// standing in front of his seat, about to
+    ready: f32,
+    hop: f32,
+    aloft: f32,
+    cheer: bool,
+    sat: bool,
+    /// the view: which way, where it's being turned to
     yaw: f32,
     pitch: f32,
     to: (f32, f32),
-    fov: f32,
-    glide: Option<Glide>,
+    shot: Shot,
+    pose: Pose,
+    from: Pose,
+    /// how far from the last shot to this one, and how long that takes
+    mix: (f32, f32),
+    /// how far behind him you are, and where he was when you last looked
+    arm: f32,
+    /// something's behind you: how much further up you've gone to see over it
+    climb: f32,
+    neck: Vec3,
+    /// the seat: how far you've looked away from the picture, and whether it's still got hold of you
+    off: (f32, f32),
+    held: f32,
+    free: bool,
+    quiet: f32,
     dip: Option<(f32, Dip)>,
     fade: (f32, f32),
-    bob: f32,
-    sway: f32,
-    walked: f32,
-    foot: f32,
     idle: f32,
     slip: Option<Slip>,
     corn: u32,
     munch: f32,
-    reach: f32,
     seat: Option<(usize, f32, f32)>,
     ads_done: bool,
     ads_on: bool,
@@ -195,6 +273,10 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
+/// from one way of facing to another, the short way round
+fn turn(a: f32, b: f32) -> f32 {
+    (b - a + PI).rem_euclid(2. * PI) - PI
+}
 /// catch up with `v`, faster for a bigger k
 fn near(x: &mut f32, v: f32, k: f32, dt: f32) {
     *x += (v - *x) * (1. - (-dt * k).exp());
@@ -209,18 +291,21 @@ const WALLS: [[f32; 4]; 14] = [
     [-5.7, -5.18, -12., 0.], [5.18, 5.7, -6.12, 0.], [5.18, 5.7, -12., -8.08], [-5.4, 5.4, -12.3, -11.2], [-3.62, 3.62, -12., -9.5], [-5.4, 5.4, -0.12, 0.4], [5.4, 11.7, -6.12, -5.8],
     [5.4, 11.7, -8.4, -8.08], [11.45, 11.9, -8.2, -6.], [-5.4, -4.88, -2.0, -0.38], [4.42, 5.4, -3.7, -1.4], [3.3, 5.4, -5.55, -3.9], [4.6, 5.4, -1.05, -0.2], [-5.4, -4.9, -10.0, -9.5],
 ];
-/// room to stand in the lobby? (`r`: how wide they are)
-pub fn clear(x: f32, z: f32, r: f32) -> bool {
-    !WALLS.iter().any(|w| x > w[0] - r && x < w[1] + r && z > w[2] - r && z < w[3] + r)
+/// the floor in screen one goes up in steps
+pub fn floor(i: &Info, z: f32) -> f32 {
+    let (y, a) = (-z, i.row0 - 0.35);
+    if y < a { 0. } else { i.rise * (((y - a) / i.pitch).floor() + 1.).min(i.rows as f32) }
 }
 const DOORS: [(f32, f32); 4] = [(7.15, -8.15), (9.85, -8.15), (9.85, -6.05), (7.15, -6.05)];
 const SLOT: Vec3 = vec3(-4.905, 0.765, -1.62);
 
 impl Visit {
     pub fn new(aspect: f32) -> Self {
+        let pose = Pose { at: vec3(0., 1.5, -0.45), yaw: 0., pitch: 0., fov: 58. };
         Self {
-            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, st: 0., pos: vec3(-0.9, EYE, -1.9), vel: Vec3::ZERO, yaw: 0., pitch: 0., to: (0., 0.), fov: 62.,
-            glide: None, dip: None, fade: (0., 1.), bob: 0., sway: 0., walked: 0., foot: 1., idle: 0., slip: None, corn: 0, munch: 0., reach: 1., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., told: 0, seen_ads: false, out: vec![], aspect,
+            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, st: 0., pos: vec3(0., 0., -0.95), vel: Vec3::ZERO, face: None, facing: PI,
+            errand: None, leap: None, ready: 0., hop: 0., aloft: 0., cheer: false, sat: false, yaw: 0., pitch: -0.10, to: (0., -0.10), shot: Shot::Street, pose, from: pose, mix: (1., 1.), arm: 1.2, climb: 0., neck: vec3(0., 1.1, -0.95), off: (0., 0.), held: 0., free: false, quiet: 0.,
+            dip: None, fade: (0., 1.), idle: 0., slip: None, corn: 0, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., told: 0, seen_ads: false, out: vec![], aspect,
         }
     }
 
@@ -247,14 +332,19 @@ impl Visit {
     pub fn settled(&self) -> bool {
         self.mode == Mode::Seat && self.idle > 3.
     }
+    /// straight to somewhere (tests, and a computer with no graphics card)
     pub fn place(&mut self, room: bool, at: Vec3, yaw: f32, pitch: f32) {
         self.look.in_room = room;
         self.pos = at;
-        self.yaw = yaw;
-        self.pitch = pitch;
-        self.to = (yaw, pitch);
+        self.neck = at + Vec3::Y * NECK;
+        (self.yaw, self.pitch, self.to) = (yaw, pitch, (yaw, pitch));
+        self.facing = yaw + PI;
+        self.face = Some(self.facing);
         self.mode = Mode::Walk;
-        self.glide = None;
+        (self.errand, self.leap, self.sat) = (None, None, false);
+        self.shot = Shot::Behind;
+        self.mix = (1., 1.);
+        self.arm = 2.2;
         self.fade = (1., 1.);
     }
     pub fn give(&mut self, film: usize, seat: (usize, usize)) {
@@ -270,15 +360,16 @@ impl Visit {
         self.out.push(Say::Line(s.into(), secs));
     }
 
-    fn go(&mut self, to: Vec3, at: Vec3, secs: f32, fov: f32, then: Then) {
-        let (mut y, p) = towards(to, at);
-        while y - self.yaw > PI {
-            y -= 2. * PI;
-        }
-        while y - self.yaw < -PI {
-            y += 2. * PI;
-        }
-        self.glide = Some(Glide { a: self.pos, b: to, y: (self.yaw, y), p: (self.pitch, p), f: (self.fov, fov), t: 0., d: secs.max(0.05), then });
+    /// watch from somewhere else, over so many seconds
+    fn cut(&mut self, s: Shot, secs: f32) {
+        self.from = self.pose;
+        self.shot = s;
+        self.mix = (0., secs.max(0.01));
+    }
+    /// off he goes
+    fn send(&mut self, path: impl IntoIterator<Item = Vec3>, pace: f32, then: Then) {
+        self.face = None;
+        self.errand = Some(Errand { path: path.into_iter().collect(), pace, then });
     }
 
     fn blocked(&self, i: &Info, x: f32, z: f32) -> bool {
@@ -296,9 +387,25 @@ impl Visit {
         }
         false
     }
-    fn floor(&self, i: &Info, z: f32) -> f32 {
-        let (y, a) = (-z, i.row0 - 0.35);
-        if y < a { 0. } else { i.rise * (((y - a) / i.pitch).floor() + 1.).min(i.rows as f32) }
+
+    /// is there anything in the way of looking from here?
+    fn solid(&self, p: Vec3) -> bool {
+        if self.look.in_room {
+            return p.x.abs() > 5.95 || !(0.9..=15.08).contains(&-p.z) || p.y > 5.6;
+        }
+        let r = 0.13;
+        // (over the counter's fine, but not through the popcorn machine)
+        p.y > 3.45 || WALLS.iter().enumerate().any(|(n, w)| p.x > w[0] - r && p.x < w[1] + r && p.z > w[2] - r && p.z < w[3] + r && !(n == 4 && p.y > 1.35 && !(-3.3..-2.1).contains(&p.x) && p.z > -10.4))
+    }
+    /// the lowest you can look from there: over the seats, off the floor
+    fn least(&self, i: &Info, p: Vec3) -> f32 {
+        if !self.look.in_room {
+            return 0.30;
+        }
+        let g = floor(i, p.z);
+        let y = -p.z;
+        let rows = y > i.row0 - 0.4 && y < i.row0 - 0.35 + i.pitch * i.rows as f32 && p.x.abs() > i.aisle - 0.2 && p.x.abs() < i.aisle + 4.2;
+        g + if rows { 1.75 } else { 0.34 }
     }
     pub fn my_seat(&self, i: &Info) -> Option<(usize, Vec3, (usize, usize))> {
         let (_, s) = self.ticket?;
@@ -308,12 +415,13 @@ impl Visit {
     }
     fn by(&self, x: f32, z: f32, r: f32, min: f32) -> bool {
         let (dx, dz) = (x - self.pos.x, z - self.pos.z);
-        let l = dx.hypot(dz);
-        l < r && (-self.yaw.sin() * dx - self.yaw.cos() * dz) / l.max(1e-4) > min
+        let l = dx.hypot(dz).max(1e-4);
+        // (either of you looking at it will do)
+        l < r && ((-self.yaw.sin() * dx - self.yaw.cos() * dz) / l).max((self.facing.sin() * dx + self.facing.cos() * dz) / l) > min
     }
 
     fn could(&self, i: &Info, p: &Programme) -> Option<(Do, String)> {
-        if self.glide.is_some() || self.dip.is_some() {
+        if self.errand.is_some() || self.leap.is_some() || self.ready > 0. || self.dip.is_some() || self.mix.0 < 0.55 {
             return None;
         }
         match self.mode {
@@ -333,14 +441,14 @@ impl Visit {
                 [-3.35, 3.35].iter().any(|x| self.by(*x, -15.2, 1.5, 0.6)).then(|| (Do::Lobby, "back to the lobby".into()))
             }
             Mode::Walk => {
-                if self.by(-5., -1.62, 1.75, 0.5) {
+                if self.by(-5., -1.62, 2.3, 0.6) {
                     return Some((Do::UseMachine, if self.ticket.is_some() { "get another ticket" } else { "use the ticket machine" }.into()));
                 }
-                if self.by(-2.1, -9.9, 1.55, 0.6) {
+                if self.by(-2.1, -9.9, 1.7, 0.6) {
                     return Some(if self.corn > 0 { (Do::PopcornBack, "put the popcorn back".into()) } else { (Do::Popcorn, "take a popcorn".into()) });
                 }
                 for (n, (x, z)) in DOORS.iter().enumerate() {
-                    if self.by(*x, *z, 1.15, 0.72) {
+                    if self.by(*x, *z, 1.3, 0.72) {
                         let on = self.ticket.filter(|t| t.0 / 3 == n).and_then(|t| p.film(t.0)).map(|f| f.0.title.clone());
                         return Some((Do::Door(n), on.map_or(format!("screen {}", n + 1), |t| format!("go in to {t}"))));
                     }
@@ -360,12 +468,20 @@ impl Visit {
                 }
                 self.machine.over = None;
                 self.out.push(Say::Machine);
-                let h = (27f32).to_radians().tan();
-                self.go(vec3(-4.9 + (0.43 / h).max(0.30 / (h * self.aspect)), 1.36, -1.62), vec3(-4.9, 1.335, -1.62), 0.95, 54., Then::Nothing);
+                // he waits beside it, out of your way
+                self.send([vec3(-4.35, 0., -2.72)], 1.2, Then::Stay);
+                self.cut(Shot::Machine, 1.05);
             }
             Do::Leave => {
-                self.mode = Mode::Moving;
-                self.go(vec3(-3.75, EYE, -1.9), vec3(-1., 1.5, -4.6), 0.8, 62., Then::Walk);
+                self.mode = Mode::Walk;
+                self.face = None;
+                // (along the wall, not away from it: there's room behind him that way)
+                let (y, _) = towards(self.pos, vec3(-3.1, 0., -9.));
+                (self.yaw, self.pitch) = (y, -0.14);
+                self.to = (self.yaw, self.pitch);
+                self.arm = 2.0;
+                self.neck = self.pos + Vec3::Y * NECK;
+                self.cut(Shot::Behind, 1.0);
             }
             Do::TakeTicket => {
                 self.ticket = Some((self.machine.film, self.machine.seat.unwrap_or((4, 5))));
@@ -375,12 +491,13 @@ impl Visit {
                 }
                 self.sound(Fx::Paper, 0.8, 0.);
                 self.act(Do::Leave, i, p);
+                self.cheer = true;
                 let (f, s) = self.ticket.unwrap();
                 self.say(format!("screen {}, row {}, seat {}", f / 3 + 1, &ROWS[s.0..s.0 + 1], s.1 + 1), 4.6);
             }
             Do::Popcorn => {
                 self.corn = 12;
-                self.reach = 0.;
+                self.munch = 0.;
                 self.sound(Fx::Bucket, 0.8, 0.1);
             }
             Do::PopcornBack => {
@@ -391,8 +508,9 @@ impl Visit {
                 if self.ticket.is_some_and(|t| t.0 / 3 == n) {
                     self.mode = Mode::Moving;
                     self.sound(Fx::DoorOpen, 0.9, 0.);
-                    let (a, c) = self.yaw.sin_cos();
-                    self.go(vec3(self.pos.x - a * 0.45, EYE, self.pos.z - c * 0.45), vec3(self.pos.x - a * 4., 1.6, self.pos.z - c * 4.), 0.9, 62., Then::Nothing);
+                    let (x, z) = DOORS[n];
+                    let past = if z < -7. { -0.5 } else { 0.5 };
+                    self.send([vec3(x, 0., z - past * 0.6), vec3(x, 0., z + past)], 1.3, Then::Stay);
                     self.dip = Some((0., Dip::In));
                     self.fade.1 = 0.;
                 } else {
@@ -404,13 +522,15 @@ impl Visit {
             Do::Lobby => {
                 self.mode = Mode::Moving;
                 self.sound(Fx::DoorOpen, 0.8, 0.);
+                let x = 3.35 * self.pos.x.signum();
+                self.send([vec3(x, 0., -15.3)], 1.3, Then::Stay);
                 self.dip = Some((0., Dip::Out));
                 self.fade.1 = 0.;
             }
             Do::Street => {
                 self.mode = Mode::Moving;
                 self.sound(Fx::DoorOpen, 0.9, 0.);
-                self.go(vec3(self.pos.x, EYE, -0.35), vec3(self.pos.x, 1.6, 4.), 0.9, 62., Then::Nothing);
+                self.send([vec3(self.pos.x.clamp(-1.5, 1.5), 0., 0.6)], 1.3, Then::Stay);
                 self.dip = Some((0., Dip::Street));
                 self.fade.1 = 0.;
             }
@@ -420,62 +540,56 @@ impl Visit {
                 }
                 let Some((_, s, _)) = self.my_seat(i) else { return };
                 self.mode = Mode::Moving;
-                let lane = -(s.z - 0.52);
-                if (self.pos.x - s.x).hypot(self.pos.z - lane) < 0.5 {
-                    return self.then(Then::Turn, i);
-                }
+                let lane = -(s.z - LANE);
+                let spot = vec3(s.x, 0., lane);
                 let side = if self.pos.x.abs() > 4.6 { 5. } else { self.pos.x.abs().min(0.5) };
-                let mid = vec3(s.x.signum() * side.max(0.5), s.y + EYE, lane);
-                if (self.pos.x - mid.x).hypot(self.pos.z - mid.z) > 0.3 {
-                    self.go(mid, vec3(s.x, s.y + 1.5, lane), 0.6, 60., Then::Row);
-                } else {
-                    self.then(Then::Row, i);
-                }
+                let mid = vec3(s.x.signum() * side.max(0.5), 0., lane);
+                // (already in the row: straight along it)
+                let near = (self.pos.z - lane).abs() < 0.25 && self.pos.x.abs() > i.aisle && self.pos.x.abs() < 4.6;
+                let path: Vec<Vec3> = if near { vec![spot] } else { vec![mid, spot] };
+                self.send(path, 1.05, Then::Turn);
+                self.cut(Shot::Row, 1.5);
             }
             Do::Up => {
                 let Some((_, s, _)) = self.my_seat(i) else { return };
                 self.mode = Mode::Moving;
-                self.go(vec3(s.x, s.y + 1.62, -(s.z - 0.50)), vec3(s.x * 0.5, 2.6, 0.), 0.8, 62., Then::Stood);
+                self.sat = false;
+                self.hop = 1.5;
+                self.leap = Some((self.pos, vec3(s.x, self.pos.y, -(s.z - LANE)), 0., Then::Stood));
+                if let Some(s) = &mut self.seat {
+                    s.2 = 1.;
+                }
+                self.sound(Fx::SeatUp, 0.8, 0.);
+                // back out of his eyes, still facing the picture
+                (self.yaw, self.pitch) = (PI + clamp(turn(PI, self.pose.yaw), -0.5, 0.5), -0.06);
+                self.to = (self.yaw, self.pitch);
+                self.arm = 1.7;
+                self.neck = self.pos + Vec3::Y * NECK;
+                self.cut(Shot::Behind, 1.15);
             }
         }
     }
 
     fn then(&mut self, t: Then, i: &Info) {
-        let seat = self.my_seat(i);
-        match (t, seat) {
-            (Then::Walk, _) => self.mode = Mode::Walk,
-            (Then::Row, Some((_, s, _))) => {
-                let lane = -(s.z - 0.52);
-                let d = (self.pos.x - s.x).abs();
-                let way = if s.x >= self.pos.x { 1. } else { -1. };
-                self.go(vec3(s.x, s.y + 1.6, lane), vec3(s.x + way * 3., s.y + 1.5, lane), clamp(d * 0.55, 0.4, 2.6), 60., Then::Turn);
+        match t {
+            Then::Stay => {}
+            Then::Walk => self.mode = Mode::Walk,
+            Then::Turn => {
+                self.face = Some(0.);
+                self.ready = 0.42;
             }
-            (Then::Turn, Some((_, s, _))) => {
-                let lane = -(s.z - 0.52);
-                self.go(vec3(s.x, s.y + 1.55, lane), vec3(s.x, s.y + 1.5, lane + 4.), 0.75, 60., Then::Sit);
-            }
-            (Then::Sit, Some((n, s, _))) => {
-                self.seat = Some((n, 1., 0.));
-                self.sound(Fx::SeatDown, 0.9, 0.);
-                self.go(vec3(s.x, s.y + 1.17, -(s.z + 0.03)), vec3(0., 2.78, -0.3), 1.15, 56., Then::Seated);
-            }
-            (Then::Seated, _) => {
+            Then::Seated => {
                 self.mode = Mode::Seat;
-                self.to = (self.yaw, self.pitch);
                 self.idle = 0.;
+                (self.off, self.held, self.free) = ((0., 0.), 0., false);
+                self.cut(Shot::Seat, 1.7);
                 if self.stage == Stage::Idle {
                     self.stage(Stage::House);
                 }
             }
-            (Then::Stood, _) => {
-                if let Some(s) = &mut self.seat {
-                    s.2 = 1.;
-                }
-                self.sound(Fx::SeatUp, 0.8, 0.);
-                self.mode = Mode::Walk;
-            }
-            _ => {}
+            Then::Stood => self.mode = Mode::Walk,
         }
+        let _ = i;
     }
 
     fn stage(&mut self, s: Stage) {
@@ -502,17 +616,21 @@ impl Visit {
 
     fn dipped(&mut self, d: Dip, i: &Info) {
         self.fade.1 = 1.;
-        self.glide = None;
+        (self.errand, self.leap, self.ready, self.sat) = (None, None, 0., false);
         self.vel = Vec3::ZERO;
-        self.fov = 62.;
+        self.face = None;
+        self.shot = Shot::Behind;
+        self.mix = (1., 1.);
         match d {
             Dip::In => {
                 self.reset();
                 self.look.in_room = true;
-                self.pos = vec3(3.35, self.floor(i, -14.4) + EYE, -14.45);
-                self.yaw = PI - 0.12;
-                self.pitch = -0.02;
-                self.mode = Mode::Walk;
+                self.pos = vec3(3.35, floor(i, -14.4), -14.75);
+                self.yaw = PI - 0.42;
+                self.pitch = -0.12;
+                // a couple of steps in, so there's room behind him
+                self.send([vec3(3.05, 0., -13.75)], 1.1, Then::Walk);
+                self.mode = Mode::Moving;
                 self.sound(Fx::DoorShut, 0.7, 0.3);
                 if let Some((_, s)) = self.ticket {
                     self.say(format!("row {}, seat {}. walk down to the lamp", &ROWS[s.0..s.0 + 1], s.1 + 1), 5.2);
@@ -530,10 +648,11 @@ impl Visit {
                 }
                 let (x, z) = DOORS[n];
                 let f = if z < -7. { 1. } else { -1. };
-                self.pos = vec3(x, EYE, z + f * 0.6);
-                self.yaw = if f > 0. { PI } else { 0. };
-                self.pitch = 0.;
-                self.mode = Mode::Walk;
+                self.pos = vec3(x, 0., z + f * 0.35);
+                self.yaw = if f > 0. { PI } else { 0. } + 0.9 * f;
+                self.pitch = -0.12;
+                self.send([vec3(x, 0., z + f * 0.95)], 1.1, Then::Walk);
+                self.mode = Mode::Moving;
                 self.sound(Fx::DoorShut, 0.6, 0.);
             }
             Dip::Street => {
@@ -543,18 +662,22 @@ impl Visit {
             }
         }
         self.to = (self.yaw, self.pitch);
+        self.facing = self.yaw + PI;
+        self.arm = 0.9;
+        self.neck = self.pos + Vec3::Y * NECK;
     }
 
-    fn steps(&mut self, dt: f32, h: &Hands, i: &Info) -> f32 {
+    /// you're steering
+    fn steps(&mut self, dt: f32, h: &Hands, i: &Info) {
         let (mut f, mut s) = (h.fwd, h.side);
         let l = f.hypot(s);
         if l > 1. {
             f /= l;
             s /= l;
         }
-        let sp = if h.run { 3.7 } else { 2.05 };
+        let sp = if h.run { 2.65 } else { 1.50 };
         let (a, c) = self.yaw.sin_cos();
-        let k = if l > 0.05 { 7. } else { 10. };
+        let k = if self.aloft > 0. { 2. } else if l > 0.05 { 7. } else { 10. };
         near(&mut self.vel.x, (-a * f + c * s) * sp, k, dt);
         near(&mut self.vel.z, (-c * f - a * s) * sp, k, dt);
         let n = (self.vel.length() * dt / 0.1).max(1.).ceil();
@@ -563,24 +686,183 @@ impl Visit {
             if self.blocked(i, self.pos.x + d.x, self.pos.z) { self.vel.x *= 0.4 } else { self.pos.x += d.x }
             if self.blocked(i, self.pos.x, self.pos.z + d.z) { self.vel.z *= 0.4 } else { self.pos.z += d.z }
         }
-        if self.look.in_room {
-            let g = self.floor(i, self.pos.z) + EYE;
-            near(&mut self.pos.y, g, 9., dt);
+        // (A on a controller, with nothing to press it for: a jump)
+        if (h.jump || h.press && self.hint.is_none()) && self.aloft <= 0. {
+            self.hop = 2.35;
+            self.aloft = 0.50;
         }
-        let v = self.vel.x.hypot(self.vel.z);
-        self.walked += v * dt;
-        if self.walked > if h.run { 0.92 } else { 0.74 } {
-            self.walked = 0.;
-            self.footstep();
-        }
-        self.bob += v * dt * PI / 0.74;
-        v
     }
-    fn footstep(&mut self) {
-        self.foot = -self.foot;
-        let hard = !self.look.in_room && (self.pos.z < -8.35 || self.pos.z > -1.25 && self.pos.x.abs() < 2.6);
-        let v = 0.5 + self.rng.f32() * 0.2;
-        self.sound(if hard { Fx::StepHard } else { Fx::StepSoft }, v, self.foot * 0.13);
+
+    /// getting somewhere by himself
+    fn errands(&mut self, dt: f32, i: &Info) {
+        if let Some((a, b, t, then)) = &mut self.leap {
+            *t += dt / 0.40;
+            let k = ease(t.min(1.));
+            let at = a.lerp(*b, k);
+            self.vel = vec3(at.x - self.pos.x, 0., at.z - self.pos.z) / dt.max(1e-3);
+            self.pos = vec3(at.x, self.pos.y, at.z);
+            if *t >= 1. {
+                let then = *then;
+                self.leap = None;
+                self.vel = Vec3::ZERO;
+                self.then(then, i);
+            }
+            return;
+        }
+        if self.ready > 0. {
+            self.ready -= dt;
+            near(&mut self.vel.x, 0., 12., dt);
+            near(&mut self.vel.z, 0., 12., dt);
+            if self.ready <= 0. {
+                if let Some((n, s, _)) = self.my_seat(i) {
+                    self.seat = Some((n, 1., 0.));
+                    self.sound(Fx::SeatDown, 0.9, 0.);
+                    self.sat = true;
+                    self.hop = 1.75;
+                    self.leap = Some((self.pos, vec3(s.x, self.pos.y, -(s.z - 0.15)), 0., Then::Seated));
+                }
+            }
+            return;
+        }
+        let Some(e) = &mut self.errand else {
+            near(&mut self.vel.x, 0., 9., dt);
+            near(&mut self.vel.z, 0., 9., dt);
+            return;
+        };
+        let Some(&to) = e.path.front() else {
+            let then = e.then;
+            self.errand = None;
+            return self.then(then, i);
+        };
+        let d = vec3(to.x - self.pos.x, 0., to.z - self.pos.z);
+        let last = e.path.len() == 1;
+        let l = d.length();
+        if l < if last { 0.05 } else { 0.16 } {
+            e.path.pop_front();
+            return;
+        }
+        let v = d / l * e.pace * if last { clamp(l / 0.30, 0.22, 1.) } else { 1. };
+        near(&mut self.vel.x, v.x, 9., dt);
+        near(&mut self.vel.z, v.z, 9., dt);
+        // (never past it)
+        let go = (self.vel * dt).clamp_length_max(l.max(0.001));
+        self.pos += vec3(go.x, 0., go.z);
+    }
+
+    /// Where to watch from, right now
+    fn aim(&mut self, dt: f32, i: &Info) -> Pose {
+        let wide = |deg: f32, a: f32| if a < 1.5 { deg * 1.12 } else { deg };
+        match self.shot {
+            Shot::Behind => {
+                // over his shoulder, as far back as there's room for
+                let want = self.pos + Vec3::Y * NECK;
+                near(&mut self.neck.x, want.x, 16., dt);
+                near(&mut self.neck.z, want.z, 16., dt);
+                near(&mut self.neck.y, want.y, 7., dt);
+                let full = if self.look.in_room { 2.25 } else { 2.45 };
+                let off = 0.30;
+                let from = self.neck + Vec3::Y * 0.12;
+                let way = |pitch: f32| { let q = Quat::from_euler(EulerRot::YXZ, self.yaw, pitch, 0.); (q * Vec3::Z, q * Vec3::X) };
+                let room = |pitch: f32| {
+                    let (back, side) = way(pitch);
+                    let mut l = 0f32;
+                    while l < full && !self.solid(from + back * (l + 0.10) + side * off * ((l + 0.1) / full).min(1.)) {
+                        l += 0.06;
+                    }
+                    l.min(full)
+                };
+                // a wall or a counter behind you: up, and look down over his head
+                let steep = |c: f32| (self.pitch - c).max(-1.22).min(self.pitch);
+                let (mut best, mut over) = (room(self.pitch), 0.);
+                for c in [0.14, 0.28, 0.42, 0.56, 0.70, 0.84] {
+                    if best >= 1.12 {
+                        break;
+                    }
+                    let l = room(steep(c));
+                    if l > best + 0.08 {
+                        (best, over) = (l, c);
+                    }
+                }
+                near(&mut self.climb, over, 5., dt);
+                let pitch = (self.pitch - self.climb).max(-1.22).min(self.pitch);
+                let got = {
+                    let (back, side) = { let q = Quat::from_euler(EulerRot::YXZ, self.yaw, pitch, 0.); (q * Vec3::Z, q * Vec3::X) };
+                    let mut l = 0f32;
+                    while l < full && !self.solid(from + back * (l + 0.10) + side * off * ((l + 0.1) / full).min(1.)) {
+                        l += 0.06;
+                    }
+                    l.min(full)
+                };
+                let q = Quat::from_euler(EulerRot::YXZ, self.yaw, pitch, 0.);
+                let (back, side) = (q * Vec3::Z, q * Vec3::X);
+                // in at once, out again gently
+                if got < self.arm { near(&mut self.arm, got, 22., dt) } else { near(&mut self.arm, got, 2.6, dt) }
+                let l = self.arm;
+                let mut at = from + back * l + side * off * (l / full);
+                let least = self.least(i, at);
+                let up = (least - at.y).max(0.);
+                at.y += up;
+                at.y = at.y.min(if self.look.in_room { 5.5 } else { 3.4 });
+                let down = (up / (l + 0.7)).atan();
+                Pose { at, yaw: self.yaw, pitch: pitch - down * 0.75, fov: wide(58., self.aspect) }
+            }
+            Shot::Machine => {
+                let h = (27f32).to_radians().tan();
+                Pose::to(vec3(-4.9 + (0.43 / h).max(0.30 / (h * self.aspect)), 1.36, -1.62), vec3(-4.9, 1.335, -1.62), 54.)
+            }
+            Shot::Tray => Pose::to(vec3(-4.9 + 0.62, 1.12, -1.62), vec3(-4.9, 0.80, -1.62), 50.),
+            Shot::Street => Pose { at: vec3(0., 1.45, -0.42), yaw: 0., pitch: -0.06, fov: 58. },
+            Shot::Row => {
+                let Some((_, s, _)) = self.my_seat(i) else { return self.pose };
+                let z = (-(s.z) - 2.0).max(-14.95);
+                let x = lerp(self.pos.x, s.x, 0.6);
+                Pose::to(vec3(x * 0.96, floor(i, z).max(s.y) + 1.85, z), vec3(x * 0.86, s.y + 1.0, -(s.z - 1.0)), 58.)
+            }
+            Shot::Seat => {
+                let Some((_, s, _)) = self.my_seat(i) else { return self.pose };
+                let at = vec3(s.x, s.y + 1.17, -(s.z - 0.05));
+                let on = self.held * (self.look.screen_on.max((self.stage == Stage::Curtain) as u8 as f32 * 0.6)).min(1.);
+                // the picture, framed: as wide as it'll go with a bit of the room round it
+                let (w, h) = (i.screen[0], i.screen[1]);
+                let d = s.z - 0.32;
+                let a = self.aspect;
+                let by_w = (w / 2. / 0.90 / d) / a;
+                let by_h = h / 2. / 0.84 / d;
+                let close = clamp(2. * by_w.max(by_h).atan().to_degrees(), 20., 76.);
+                let (y, p) = towards(at, vec3(0., i.screen[2] + h / 2., -0.32));
+                // nobody sits perfectly straight
+                let t = self.look.t;
+                let idle = ((t * 0.21).sin() * 0.0032 + 0.006, (t * 0.27 + 1.).sin() * 0.0022 - 0.004);
+                Pose { at, yaw: y + self.off.0 + idle.0, pitch: p + self.off.1 + idle.1, fov: lerp(60., close, ease(on)) }
+            }
+        }
+    }
+
+    /// the film has hold of you: pull, and it gives a little; keep pulling and it lets go; look back and it has you again
+    fn magnet(&mut self, dt: f32, h: &Hands) {
+        let on = matches!(self.stage, Stage::Curtain | Stage::Ads | Stage::Dark | Stage::Waiting | Stage::Film);
+        let turned = h.turn.0.hypot(h.turn.1);
+        self.quiet = if turned > 0.0004 { 0. } else { self.quiet + dt };
+        // how stiffly the mouse moves your head
+        let give = if !on || self.free { 1. } else { 0.42 };
+        self.off.0 = clamp(self.off.0 - h.turn.0 * give, -2.6, 2.6);
+        self.off.1 = clamp(self.off.1 - h.turn.1 * give, -1.2, 1.1);
+        let far = self.off.0.hypot(self.off.1 * 1.3);
+        const REACH: f32 = 0.34;
+        if on && !self.free {
+            // the nearer you are, the harder it holds
+            let pull = 1.15 + 2.6 * (1. - clamp(far / REACH, 0., 1.)).powi(2);
+            near(&mut self.off.0, 0., pull, dt);
+            near(&mut self.off.1, 0., pull, dt);
+            if far > REACH {
+                self.free = true;
+            }
+        } else if on && self.free && self.quiet > 0.30 && far < REACH * 0.92 {
+            self.free = false;
+        }
+        let want = (on && !self.free) as u8 as f32 * (1. - 0.45 * clamp(far / REACH, 0., 1.));
+        let k = if want > self.held { 0.85 } else { 3.2 };
+        near(&mut self.held, want, k, dt);
     }
 
     /// the lights and the curtain, by themselves
@@ -677,6 +959,7 @@ impl Visit {
         for (a, b) in l.spill.iter_mut().zip(s) {
             *a += (b * 7.6 - *a) * k;
         }
+        l.focus = self.held * l.screen_on;
         near(&mut l.exposure, if l.house < 0.2 { 1.22 } else { 1. }, 0.5, dt);
         let sum = l.spill[0] + l.spill[1] + l.spill[2];
         l.amb = Vec3::splat(0.55 * l.house) + sum * 0.05 + vec3(0.020, 0.018, 0.016);
@@ -688,67 +971,46 @@ impl Visit {
         let t = self.look.t;
         let moved = h.turn.0.abs() + h.turn.1.abs() > 1e-4 || h.act || h.click || h.eat || h.back || h.fwd != 0. || h.side != 0.;
         self.idle = if moved { 0. } else { self.idle + dt };
-        if self.looking() && self.glide.is_none() && self.mode != Mode::Moving {
+        (self.hop, self.cheer) = (0., false);
+        self.aloft = (self.aloft - dt).max(0.);
+        if self.mode == Mode::Seat {
+            self.magnet(dt, h);
+        } else if self.looking() && self.shot == Shot::Behind {
             self.to.0 -= h.turn.0;
-            self.to.1 = clamp(self.to.1 - h.turn.1, -1.3, 1.3);
+            self.to.1 = clamp(self.to.1 - h.turn.1, -1.15, 0.62);
+            near(&mut self.yaw, self.to.0, 26., dt);
+            near(&mut self.pitch, self.to.1, 26., dt);
         }
-        let mut v = 0.;
-        if let Some(g) = &mut self.glide {
-            g.t += dt / g.d;
-            let k = ease(g.t.min(1.));
-            self.pos = g.a.lerp(g.b, k);
-            self.yaw = lerp(g.y.0, g.y.1, k);
-            self.pitch = lerp(g.p.0, g.p.1, k);
-            self.fov = lerp(g.f.0, g.f.1, k);
-            self.to = (self.yaw, self.pitch);
-            if g.t >= 1. {
-                let then = g.then;
-                self.glide = None;
-                self.vel = Vec3::ZERO;
-                self.then(then, i);
-            } else if matches!(g.then, Then::Turn) {
-                // shuffling along the row
-                self.walked += dt;
-                if self.walked > 0.34 {
-                    self.walked = 0.;
-                    self.footstep();
+        match self.mode {
+            Mode::Walk => self.steps(dt, h, i),
+            Mode::Doorway => {
+                // in from the street
+                if self.look.fade > 0.25 {
+                    self.mode = Mode::Moving;
+                    self.send([vec3(0., 0., -2.9)], 1.15, Then::Walk);
+                    self.arm = 1.4;
+                    self.cut(Shot::Behind, 2.4);
+                    self.sound(Fx::DoorShut, 0.5, 0.);
                 }
             }
+            Mode::Seat => self.vel = Vec3::ZERO,
+            _ => self.errands(dt, i),
+        }
+        if self.look.in_room {
+            let g = floor(i, self.pos.z);
+            near(&mut self.pos.y, g, 11., dt);
         } else {
-            match self.mode {
-                Mode::Walk => {
-                    near(&mut self.yaw, self.to.0, 26., dt);
-                    near(&mut self.pitch, self.to.1, 26., dt);
-                    v = self.steps(dt, h, i);
-                }
-                Mode::Seat => {
-                    near(&mut self.yaw, self.to.0, 14., dt);
-                    near(&mut self.pitch, self.to.1, 14., dt);
-                    if matches!(self.stage, Stage::Curtain | Stage::Ads | Stage::Dark | Stage::Waiting | Stage::Film) {
-                        if let Some((_, s, _)) = self.my_seat(i) {
-                            // lean in until the picture fills your view
-                            let d = s.z - 0.32;
-                            let a = self.aspect;
-                            let wide = 2. * (8.7 / 2. / if a > 2. { 0.60 } else { 0.72 } / d).atan();
-                            let to = clamp(2. * ((wide / 2.).tan() / a).atan().to_degrees(), 24., 72.);
-                            near(&mut self.fov, to, 0.42, dt);
-                        }
-                    }
-                }
-                Mode::Doorway => {
-                    // in from the street, a step at a time
-                    self.yaw = 0.;
-                    self.pitch = 0.02;
-                    self.pos = vec3(0., EYE, -0.75);
-                    self.to = (0., 0.02);
-                    if self.look.fade > 0.25 {
-                        self.mode = Mode::Moving;
-                        self.go(vec3(-0.15, EYE, -1.9), vec3(0.1, 1.62, -9.), 1.9, 62., Then::Walk);
-                        self.sound(Fx::DoorShut, 0.5, 0.);
-                    }
-                }
-                _ => {}
+            self.pos.y = 0.;
+        }
+        let v = self.vel.x.hypot(self.vel.z);
+        if let Some(f) = self.face {
+            self.facing = f;
+            if v > 0.3 && self.mode == Mode::Walk {
+                self.face = None;
             }
+        } else if v > 0.25 {
+            let to = self.vel.x.atan2(self.vel.z);
+            self.facing += turn(self.facing, to) * (1. - (-dt * 9.).exp());
         }
         if let Some((a, d)) = &mut self.dip {
             *a += dt;
@@ -769,7 +1031,7 @@ impl Visit {
                 }
                 self.out.push(Say::Machine);
             }
-        } else if self.mode == Mode::Machine && self.glide.is_none() {
+        } else if self.mode == Mode::Machine && self.mix.0 > 0.8 {
             // the controller moves from thing to thing; the mouse takes over again as soon as it moves
             if h.dpad != (0, 0) {
                 self.padded = Some(self.next(h.dpad));
@@ -804,15 +1066,25 @@ impl Visit {
                 self.hint = None;
             }
         }
-        if h.back && self.mode == Mode::Machine && self.machine.panel != Panel::Printing && self.glide.is_none() {
+        if h.back && self.mode == Mode::Machine && self.machine.panel != Panel::Printing && self.mix.0 > 0.6 {
             self.act(Do::Leave, i, p);
         }
         if h.eat && self.corn > 0 && self.munch <= 0. {
-            self.corn -= 1;
-            self.munch = 1.;
-            self.sound(Fx::Munch, 0.7, 0.05);
-            if self.corn == 0 {
-                self.say("all gone", 1.8);
+            self.munch = 0.0001;
+            self.sound(Fx::Rustle, 0.55, 0.05);
+        }
+        if self.munch > 0. {
+            let was = self.munch;
+            self.munch += dt / 1.30;
+            if was < 0.56 && self.munch >= 0.56 {
+                self.corn = self.corn.saturating_sub(1);
+                self.sound(Fx::Munch, 0.75, 0.05);
+                if self.corn == 0 {
+                    self.say("all gone", 1.8);
+                }
+            }
+            if self.munch >= 1. {
+                self.munch = 0.;
             }
         }
 
@@ -839,18 +1111,46 @@ impl Visit {
         }
 
         // where your eyes are
-        near(&mut self.sway, (v / 2.).min(1.), 7., dt);
-        let (s, c) = self.yaw.sin_cos();
-        let b = self.bob.sin();
-        let seated = self.mode == Mode::Seat;
-        self.look.eye = vec3(self.pos.x + c * b * 0.012 * self.sway, self.pos.y - b.abs() * 0.024 * self.sway + (t * 1.1).sin() * if seated { 0.0008 } else { 0.0022 }, self.pos.z - s * b * 0.012 * self.sway);
-        self.look.yaw = self.yaw;
-        self.look.pitch = self.pitch;
-        self.look.roll = b * 0.0026 * self.sway;
-        self.look.fov = self.fov;
+        self.mix.0 = (self.mix.0 + dt / self.mix.1).min(1.);
+        let want = self.aim(dt, i);
+        let k = ease(self.mix.0);
+        self.pose = if self.mix.0 >= 1. { want } else { self.from.mix(want, k) };
+        let p = self.pose;
+        self.look.eye = p.at + Vec3::Y * (t * 1.1).sin() * 0.0010;
+        self.look.yaw = p.yaw;
+        self.look.pitch = p.pitch;
+        // (a little lean of the head, watching)
+        self.look.roll = if self.shot == Shot::Seat { 0.010 * k * self.held } else { 0. };
+        self.look.fov = p.fov;
         self.look.fade = self.fade.0;
 
-        self.hands(dt, t);
+        // and where his are
+        let ahead = vec3(-p.yaw.sin(), 0., -p.yaw.cos());
+        let head = self.pos + Vec3::Y * 1.05;
+        let facing = vec3(self.facing.sin(), 0., self.facing.cos());
+        let see = match self.mode {
+            Mode::Machine => Some(vec3(-4.9, 1.2, -1.62)),
+            Mode::Seat => Some(vec3(0., 2.8, -0.3)),
+            _ if self.ready > 0. || self.leap.is_some() => Some(vec3(self.pos.x * 0.5, 2.4, 0.)),
+            Mode::Walk if v < 0.3 && facing.dot(ahead) > 0.1 => Some(head + (ahead + Vec3::Y * clamp(p.pitch + 0.12, -0.4, 0.5)) * 4.),
+            // you've come round the front: hello
+            Mode::Walk if v < 0.3 && self.idle < 30. => Some(p.at),
+            _ => None,
+        };
+        self.look.you = You {
+            at: self.pos,
+            vel: self.vel,
+            face: self.face.or((v <= 0.25).then_some(self.facing)),
+            look: see,
+            sat: self.sat,
+            hop: self.hop,
+            cheer: self.cheer,
+            corn: (self.corn > 0 || self.munch > 0.).then_some(self.corn as f32 / 12.),
+            munch: self.munch,
+            eyes: self.shot == Shot::Seat && k > 0.86,
+        };
+
+        self.hands(dt);
         // a lamp at the end of your row
         self.look.lamp = match self.my_seat(i) {
             Some((_, s, _)) if self.look.in_room && self.mode == Mode::Walk && matches!(self.stage, Stage::Idle) => Some((vec3(s.x.signum() * (i.aisle - 0.13), s.y + 0.46, -(s.z - 0.02)), 0.50 + 0.35 * (t * 3.2).sin())),
@@ -876,7 +1176,7 @@ impl Visit {
                 self.sound(Fx::Print, 0.8, -0.1);
                 self.out.push(Say::Paper);
                 self.out.push(Say::Ticket(self.machine.film));
-                self.go(vec3(-4.9 + 0.62, 1.12, -1.62), vec3(-4.9, 0.80, -1.62), 1.0, 50., Then::Nothing);
+                self.cut(Shot::Tray, 1.0);
             }
         }
     }
@@ -910,57 +1210,56 @@ impl Visit {
         (x.abs() <= 0.5 && y.abs() <= 0.5).then(|| ((x + 0.5) * 900., (0.5 - y) * 1400.))
     }
 
-    /// what you're carrying
-    fn hands(&mut self, dt: f32, t: f32) {
+    /// your ticket: out of the machine, up for you to read, and into his pocket
+    fn hands(&mut self, dt: f32) {
         let l = &self.look;
         let q = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch, l.roll);
         let cam = Mat4::from_rotation_translation(q, l.eye);
         let half = (l.fov.to_radians() / 2.).tan();
+        let pocket = self.pos + Vec3::Y * 0.52;
         self.look.ticket = None;
-        if let Some(s) = &mut self.slip {
-            match &mut s.grab {
-                None => {
-                    s.t += dt / 1.7;
-                    let k = s.t.min(1.);
-                    let at = vec3(SLOT.x + 0.006 + k * 0.012, SLOT.y - 0.046 - (k * 24.).floor() / 24. * 0.085 + 0.05, SLOT.z);
-                    self.look.ticket = Some(Mat4::from_rotation_translation(Quat::from_rotation_y(PI / 2.), at));
-                    if k >= 1. && self.machine.panel == Panel::Printing {
-                        self.machine.panel = Panel::Take;
-                        self.out.push(Say::Machine);
+        let Some(s) = &mut self.slip else { return };
+        match &mut s.grab {
+            None => {
+                s.t += dt / 1.7;
+                let k = s.t.min(1.);
+                let at = vec3(SLOT.x + 0.006 + k * 0.012, SLOT.y - 0.046 - (k * 24.).floor() / 24. * 0.085 + 0.05, SLOT.z);
+                self.look.ticket = Some(Mat4::from_rotation_translation(Quat::from_rotation_y(PI / 2.), at));
+                if k >= 1. && self.machine.panel == Panel::Printing {
+                    self.machine.panel = Panel::Take;
+                    self.out.push(Say::Machine);
+                }
+            }
+            Some(g) => {
+                *g = (*g + dt * 1.1).min(1.);
+                let k = ease(*g);
+                let side = -(half * 0.40 * self.aspect - 0.095).clamp(0., 0.17);
+                let to = cam * Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, -0.42, 0.28, 0.10), vec3(side, -0.120, -0.40));
+                let (_, ra, pa) = s.from.to_scale_rotation_translation();
+                let (_, rb, pb) = to.to_scale_rotation_translation();
+                if *g >= 1. {
+                    s.held += dt;
+                    if s.held > 3.6 {
+                        s.off = (s.off + dt * 1.5).min(1.);
                     }
                 }
-                Some(g) => {
-                    *g = (*g + dt * 1.1).min(1.);
-                    let k = ease(*g);
-                    let side = -(half * 0.40 * self.aspect - 0.095).clamp(0., 0.17);
-                    let to = cam * Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, -0.42, 0.28, 0.10), vec3(side, -0.135 - s.off * 0.3, -0.40));
-                    let (_, ra, pa) = s.from.to_scale_rotation_translation();
-                    let (_, rb, pb) = to.to_scale_rotation_translation();
-                    self.look.ticket = Some(Mat4::from_rotation_translation(ra.slerp(rb, k), pa.lerp(pb, k)));
-                    if *g >= 1. {
-                        s.held += dt;
-                        if s.held > 4.2 {
-                            s.off = (s.off + dt * 1.4).min(1.);
-                        }
-                        if s.off >= 1. {
-                            self.slip = None;
-                        }
-                    }
+                let o = ease(s.off);
+                let at = pa.lerp(pb, k).lerp(pocket, o) + Vec3::Y * 0.25 * (o * PI).sin();
+                let size = 1. - 0.80 * ((s.off - 0.55) / 0.45).max(0.);
+                self.look.ticket = Some(Mat4::from_scale_rotation_translation(Vec3::splat(size), ra.slerp(rb, k) * Quat::from_rotation_y(o * 2.4), at));
+                if s.off >= 1. {
+                    self.slip = None;
+                    self.out.push(Say::Sound(Fx::Pat, 0.4, 0.));
                 }
             }
         }
-        self.look.bucket = None;
-        self.munch = (self.munch - dt * 1.5).max(0.);
-        if self.corn > 0 || self.munch > 0. {
-            self.reach = (self.reach + dt * 1.8).min(1.);
-            let hw = half * 0.52 * self.aspect;
-            let m = (self.munch.min(1.) * PI).sin();
-            let y = if self.mode == Mode::Seat { -0.46 * half / 0.6 - 0.06 + m * 0.10 } else { -0.30 };
-            let at = vec3((hw * 0.62).min(0.25) - m * 0.06, y - (1. - ease(self.reach)) * 0.3 + m * 0.07 + self.bob.sin() * 0.005 * self.sway + (t * 1.3).sin() * 0.0012, -0.52 + m * 0.05);
-            self.look.bucket = Some((cam * Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, 0.16 + m * 0.12, -1.95, 0.05), at), self.corn as f32 / 12.));
-        }
     }
 }
+
+/// how far in front of a seat you walk along the row
+const LANE: f32 = 0.42;
+/// from his feet to what you look at
+const NECK: f32 = 0.98;
 
 /// the ticket machine's glass: middle, way it faces, across, up
 pub static SCREEN: (Vec3, Vec3, Vec3, Vec3) = (vec3(-4.9025, 1.34, -1.62), vec3(1., 0., 0.), vec3(0., 0., -0.5), vec3(0., 0.75, 0.));

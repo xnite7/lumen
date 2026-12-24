@@ -73,6 +73,8 @@ pub enum News {
     Roll,
     Stop,
     Seated(bool),
+    /// in your seat, or up on your feet
+    Sat(bool),
     /// a controller is being used
     Pad(bool),
     /// Start on it: couch's menu
@@ -151,6 +153,11 @@ pub struct Hall {
     up: f32,
     going: Option<crate::dress::Box_>,
     quality: u8,
+    was_in: bool,
+    /// everything happens, nothing's drawn (tests, in a hurry)
+    pub blind: bool,
+    /// one picture instead of the film (tests)
+    pub still: Option<Tex>,
 }
 
 /// pictures are drawn off to the side, then handed over
@@ -171,7 +178,7 @@ impl Hall {
         let spill = Spill::new(&g)?;
         let (art, done) = channel();
         let crowd = scene.people.as_ref().map(|p| crate::crowd::Crowd::new(&p.joints, &scene.info, None));
-        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, quality: 2 };
+        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, blind: false, still: None, quality: 2 };
         if h.ads_files.is_empty() {
             h.visit.no_ads();
         }
@@ -216,10 +223,10 @@ impl Hall {
     }
     /// he comes along in what he was last dressed in
     pub fn yours(&mut self, pack: &Pack) {
-        let (Some(v), Some(p), Some(c)) = (&self.wear, &self.scene.people, &mut self.crowd) else { return };
+        let (Some(v), Some(c)) = (&self.wear, &mut self.crowd) else { return };
         let mut w = crate::doll::Wear::read(v);
         w.decal = crate::dress::decal(&self.g, pack, &self.studio.fonts, &w, self.photo.as_ref());
-        c.yours(&p.joints, Arc::new(w));
+        c.yours(Arc::new(w));
     }
     fn lay(&mut self, b: crate::dress::Box_) -> Result<(), String> {
         let Some(p) = &self.scene.people else { return Ok(()) };
@@ -313,7 +320,7 @@ impl Hall {
                 if let Some(d) = self.dress.take() {
                     let w = d.free(&self.g.gl);
                     if let Some(c) = &mut self.crowd {
-                        c.yours(&p.joints, Arc::new(w));
+                        c.yours(Arc::new(w));
                     }
                 }
                 self.up = 0.;
@@ -338,6 +345,12 @@ impl Hall {
                 if new {
                     self.spill.read(&self.g, c);
                 }
+            }
+        }
+        if let Some(t) = self.still.filter(|_| on != Reel::None) {
+            picture = Some(t);
+            if self.spill.light[1] == glam::Vec3::ZERO {
+                self.spill.light = [glam::vec3(0.10, 0.13, 0.15); 3];
             }
         }
         // (a player that isn't being looked at still has to be kept moving)
@@ -383,8 +396,11 @@ impl Hall {
         if let Some(c) = &mut self.crowd {
             let mine = self.visit.my_seat(&self.scene.info).map(|s| s.0);
             c.make_room(mine);
-            c.next_to(mine, &self.scene.info);
-            c.step(dt, &look, &self.scene.info, &mut |f, v, at| {
+            if !look.in_room && self.was_in {
+                c.again(&self.scene.info, mine);
+            }
+            self.was_in = look.in_room;
+            look.bucket = c.step(dt, &look, &self.scene.info, &mut |f, v, at| {
                 if let Some(m) = mix {
                     let (v, pan) = crate::crowd::heard(&look, v, at);
                     m.lock().play(f, v, pan);
@@ -393,7 +409,9 @@ impl Hall {
             look.guests = c.guests(&look);
             look.taken = c.taken.clone();
         }
-        self.scene.draw(&self.g, &look, picture, onto, upside_down);
+        if !self.blind {
+            self.scene.draw(&self.g, &look, picture, onto, upside_down);
+        }
         tell
     }
 
@@ -403,6 +421,16 @@ impl Hall {
             let f: &mut Showing = f;
             f.poster = Some(Arc::new(p));
             self.machine();
+            // and up on the wall it goes, wherever that film's hanging
+            let (s, p, tx) = (self.studio.clone(), self.show.clone(), self.art.clone());
+            std::thread::spawn(move || {
+                for (i, _) in WALLS.iter().enumerate().filter(|(_, f)| **f == n) {
+                    if let Some((f, k)) = p.film(n) {
+                        let (w, h, b) = s.poster(i, f, &p.screens[k].name, k + 1);
+                        let _ = tx.send(Art::Poster(i, w, h, b));
+                    }
+                }
+            });
         }
     }
 }
@@ -462,7 +490,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     sound.mix.lock().volume = (s.volume / 100.).clamp(0., 1.) as f32;
 
     let (mut quality, mut size) = (if crawl.is_some() { 0 } else { s.quality }, (0, 0));
-    let (mut hint, mut skip, mut pointer, mut seated) = (None, false, None, None);
+    let (mut hint, mut skip, mut pointer, mut seated, mut sat) = (None, false, None, None, None);
     let (mut last, mut hold, mut open) = (Instant::now(), false, false);
     let (mut slow, mut counted) = (0u32, 0u32);
     let (mut timed, mut frames, mut worst) = (Instant::now(), 0u32, Duration::ZERO);
@@ -529,7 +557,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             let mut l = hands.lock();
             let c = l.clone();
             // one press is one press
-            (l.turn, l.act, l.eat, l.back, l.skip, l.click, l.rub) = ((0., 0.), false, false, false, false, false, false);
+            (l.turn, l.act, l.eat, l.back, l.skip, l.click, l.rub, l.jump) = ((0., 0.), false, false, false, false, false, false, false);
             l.typed.clear();
             c
         };
@@ -586,6 +614,11 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         if pointer != Some(p) {
             pointer = Some(p);
             say(News::Pointer(p));
+        }
+        let st = h.visit.in_seat();
+        if sat != Some(st) {
+            sat = Some(st);
+            say(News::Sat(st));
         }
         let st = h.visit.settled();
         if seated != Some(st) {

@@ -6,7 +6,7 @@ use crate::Route;
 pub const ON: bool = cfg!(feature = "trial");
 pub const ID: &str = if ON { "com.midnite.couch.test" } else { "com.midnite.couch" };
 /// (there's no way into the cinema from couch's pages yet)
-pub const TAB: &[(&str, fn() -> Route)] = if ON { &[("The midnite", || Route::Cinema)] } else { &[] };
+pub const TAB: &[(&str, fn() -> Route)] = if ON { &[("The Theatre", || Route::Cinema)] } else { &[] };
 
 /// Its settings, lists and sign-in, from the couch that's installed here.
 pub fn borrow(_to: &std::path::Path) {

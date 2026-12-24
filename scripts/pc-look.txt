@@ -1,41 +1,45 @@
+from door
+wait 50
+shot dress
+click 0.25 0.585
+wait 0.5
+shot punch
+wait 3
+key Escape
+wait 9
+shot lobby
+key W 3
+wait 1
+shot walked
+key Space
+wait 0.4
+shot jump
+wait 2
+key Escape
+wait 2
+shot menu
+key Down
+wait 1
+key Escape
+wait 2
+from seat
+wait 55
+shot room
+key E
+wait 6
+shot row
+wait 30
+shot sat
+key Space
+wait 12
+shot film
+key F
+wait 1.4
+shot eating
 from home
 wait 30
-shot ticket
-move 0.25 0.3
-wait 2
-shot ticket-light
-click 0.46 0.715
-wait 0.3
-shot torn
-wait 5
-shot after
-wheel 0.5 0.6 -4
-wait 3
-hold 0.2 0.3 0.45 0.3
-wait 1
-shot row-held
-let
-wait 3
-key Oem2
-wait 3
-key W
-key H
-key I
-key P
-key L
-key A
-key S
-key H
-wait 7
-click 0.07 0.29
-wait 8
-wheel 0.5 0.7 -4
-wait 3
-shot reviews
-key Escape
-wait 3
 key Escape
 wait 2
-key D3
+key D4
 wait 7
-shot my-couch
+shot me

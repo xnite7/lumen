@@ -1,9 +1,11 @@
-//! Who else is in tonight: someone on the popcorn, someone on the doors, and a few in the seats.
+//! Who's in tonight: you, someone on the popcorn, someone on the doors, and a few in the seats (who'd like to see the film).
 use crate::doll::{Cloth, Guest, Wear, hex};
 use crate::sack::{Act, Sack};
 use crate::scene::{Info, Look, clamp};
+use crate::visit;
 use crate::sound::Fx;
-use glam::{Vec3, vec3};
+use glam::{EulerRot, Mat4, Quat, Vec3, vec3};
+use std::f32::consts::PI;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -14,8 +16,22 @@ enum Job {
     Doors,
     /// here for the film
     Seat(usize),
-    /// yours: comes along
-    Yours,
+    /// you
+    You,
+}
+
+/// how someone's evening is going, when there's somebody standing in front of it
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mood {
+    Fine,
+    /// a look, and what are you doing
+    Look,
+    /// leaning round for a bit of the picture
+    Peek,
+    /// close to tears
+    Sulk,
+    /// off home, muttering
+    Going,
 }
 
 struct Person {
@@ -27,6 +43,28 @@ struct Person {
     met: bool,
     next: f32,
     busy: f32,
+    mood: Mood,
+    /// how long like this, and how long they've been able to see again
+    t: f32,
+    clear: f32,
+    /// leaning which way, and how far
+    way: f32,
+    path: std::collections::VecDeque<Vec3>,
+    /// until the next thing they mutter
+    hum: f32,
+    /// waiting for you to get out of the way
+    wait: f32,
+    gone: bool,
+}
+impl Person {
+    fn new(s: Sack, job: Job, floor: f32, home: Vec3, next: f32) -> Self {
+        Self { s, job, floor, home, met: false, next, busy: 0., mood: Mood::Fine, t: 0., clear: 0., way: 1., path: Default::default(), hum: 0., wait: 0., gone: false }
+    }
+    fn feel(&mut self, m: Mood) {
+        if self.mood != m {
+            (self.mood, self.t, self.clear, self.hum) = (m, 0., 0., 0.);
+        }
+    }
 }
 
 pub struct Crowd {
@@ -35,13 +73,8 @@ pub struct Crowd {
     had: bool,
     ticket: bool,
     pub taken: Vec<usize>,
-    /// where you've walked, for yours to come after you
-    trail: std::collections::VecDeque<Vec3>,
-    beside: Option<usize>,
-    /// how long you've been standing still, and where
-    still: (f32, Vec3),
-    /// his way round to in front of you
-    round: std::collections::VecDeque<Vec3>,
+    /// how far up to his face the bucket is
+    lift: f32,
 }
 
 /// a few good outfits: skin, hair, two buttons, shirt, its edges, trousers, shoes
@@ -73,59 +106,48 @@ pub fn outfit(i: usize, picture: Option<(crate::gpu::Tex, [f32; 4])>) -> Arc<Wea
 
 impl Crowd {
     pub fn new(joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) -> Self {
-        let mut c = Self { all: vec![], rng: fastrand::Rng::new(), had: false, ticket: false, taken: vec![], trail: Default::default(), beside: None, still: (0., Vec3::ZERO), round: Default::default() };
+        let mut c = Self { all: vec![], rng: fastrand::Rng::new(), had: false, ticket: false, taken: vec![], lift: 0. };
         let mut add = |job: Job, at: Vec3, yaw: f32, floor: f32, look: usize, seed: u64| {
-            let mut s = Sack::new(joints, at, yaw, outfit(look, None), seed);
-            if let Job::Seat(_) = job {
-                s.do_(Act::Sit(0.46));
-                s.look = Some(vec3(0., 3.2, 0.));
-            }
-            c.all.push(Person { s, job, floor, home: at, met: false, next: 3., busy: 0. });
+            c.all.push(Person::new(Sack::new(joints, at, yaw, outfit(look, None), seed), job, floor, at, 3.));
         };
         // (on a box: the counter is taller than they are)
         add(Job::Counter, vec3(-1.15, 0., -10.86), 0.1, 0.44, 5, 3);
         add(Job::Doors, vec3(5.75, 0., -7.55), -1.2, 0., 6, 4);
-        for k in 0..3 {
-            let i = (0..20).map(|_| c.rng.usize(12..info.spots.len().max(13))).find(|i| !c.taken.contains(i) && Some(*i) != mine && !c.taken.iter().any(|t| t.abs_diff(*i) < 2));
-            let Some(i) = i else { continue };
-            let s = info.spots[i];
-            c.taken.push(i);
-            let mut s_ = Sack::new(joints, vec3(s[0], 0., -(s[1] - 0.15)), 0., outfit(1 + k * 2 % 5, None), 20 + k as u64);
-            s_.do_(Act::Sit(0.46));
-            s_.look = Some(vec3(0., 3.2, 0.));
-            c.all.push(Person { s: s_, job: Job::Seat(i), floor: s[2], home: s_at(s), met: false, next: 2. + k as f32 * 3., busy: 0. });
-        }
+        // you, in whatever's to hand until you've been dressed
+        c.all.push(Person::new(Sack::new(joints, vec3(0., 0., -0.9), PI, Arc::new(Wear::default()), 9), Job::You, 0., Vec3::ZERO, 0.));
+        c.fill(joints, info, mine);
         c
     }
 
-    /// your own one, in what you dressed him in. The first time he's just inside, waiting for you
-    pub fn yours(&mut self, joints: &[(String, i32, Vec3)], wear: Arc<Wear>) {
-        if let Some(p) = self.all.iter_mut().find(|p| p.job == Job::Yours) {
-            p.s.wear = wear;
-            p.met = false;
-            return;
+    /// a few people in the seats
+    fn fill(&mut self, joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) {
+        for k in self.all.iter().filter(|p| matches!(p.job, Job::Seat(_))).count()..3 {
+            let i = (0..20).map(|_| self.rng.usize(12..info.spots.len().max(13))).find(|i| !self.taken.contains(i) && Some(*i) != mine && !self.taken.iter().any(|t| t.abs_diff(*i) < 2));
+            let Some(i) = i else { continue };
+            let s = info.spots[i];
+            self.taken.push(i);
+            let mut p = Sack::new(joints, vec3(s[0], 0., -(s[1] - 0.15)), 0., outfit(1 + k * 2 % 5, None), 20 + self.rng.u64(..1000));
+            p.do_(Act::Sit(SEAT));
+            p.look = Some(SCREEN);
+            self.all.push(Person::new(p, Job::Seat(i), s[2], s_at(s), 2. + k as f32 * 3.));
         }
-        let at = vec3(0.25, 0., -3.7);
-        self.all.push(Person { s: Sack::new(joints, at, -0.35, wear, 9), job: Job::Yours, floor: 0., home: at, met: false, next: 4., busy: 0. });
     }
 
-    /// yours has the seat next to yours
-    pub fn next_to(&mut self, mine: Option<usize>, info: &Info) {
-        let want = mine.and_then(|m| {
-            let at = info.spots.get(m)?;
-            // (not over the aisle, and whoever's there budges)
-            (0..info.spots.len()).filter(|i| *i != m && (info.spots[*i][1] - at[1]).abs() < 0.2 && (info.spots[*i][0] - at[0]).abs() < 0.9).min_by(|a, b| info.spots[*a][0].abs().total_cmp(&info.spots[*b][0].abs()))
-        }).filter(|_| self.all.iter().any(|p| p.job == Job::Yours));
-        if want == self.beside {
-            return;
-        }
-        if let Some(b) = self.beside {
-            self.taken.retain(|t| *t != b);
-        }
-        self.beside = want;
-        if let Some(i) = want {
-            self.make_room(want);
-            self.taken.push(i);
+    /// someone in this very seat (tests)
+    pub fn put(&mut self, i: usize, joints: &[(String, i32, Vec3)], info: &Info) {
+        self.make_room(Some(i));
+        let s = info.spots[i];
+        let mut p = Sack::new(joints, vec3(s[0], 0., -(s[1] - 0.15)), 0., outfit(3, None), 31);
+        p.do_(Act::Sit(SEAT));
+        p.look = Some(SCREEN);
+        self.taken.push(i);
+        self.all.push(Person::new(p, Job::Seat(i), s[2], s_at(s), 5.));
+    }
+
+    /// you've been dressed
+    pub fn yours(&mut self, wear: Arc<Wear>) {
+        if let Some(p) = self.all.iter_mut().find(|p| p.job == Job::You) {
+            p.s.wear = wear;
         }
     }
 
@@ -137,153 +159,94 @@ impl Crowd {
         }
     }
 
-    pub fn step(&mut self, dt: f32, l: &Look, info: &Info, sound: &mut dyn FnMut(Fx, f32, Vec3)) {
-        let corn = l.bucket.is_some() && !self.had;
+    /// you: the visit does the walking, this gives it legs. Where the bucket is comes back
+    fn you(&mut self, dt: f32, l: &Look, sound: &mut dyn FnMut(Fx, f32, Vec3)) -> Option<(Mat4, f32)> {
+        let y = l.you;
+        let p = self.all.iter_mut().find(|p| p.job == Job::You)?;
+        let from = y.at - vec3(y.vel.x, 0., y.vel.z) * dt;
+        if vec3(p.s.at.x - from.x, 0., p.s.at.z - from.z).length() > 1.2 {
+            // (through a door)
+            let w = p.s.wear.clone();
+            p.s = Sack::new(&p.s.joints(), vec3(y.at.x, 0., y.at.z), y.face.unwrap_or(p.s.yaw), w, 9);
+        }
+        p.floor = y.at.y;
+        p.s.at = vec3(from.x, 0., from.z);
+        p.s.drive = Some(vec3(y.vel.x, 0., y.vel.z));
+        p.s.face = y.face;
+        p.s.pace = 1.45;
+        p.s.look = y.look;
+        if y.hop > 0. {
+            p.s.jump(y.hop);
+        }
+        match (y.sat, p.s.act.seat()) {
+            (true, None) => p.s.do_(Act::Sit(SEAT)),
+            (false, Some(_)) => p.s.do_(Act::Stand),
+            _ => {}
+        }
+        if p.s.act == Act::Stand && y.cheer {
+            p.s.do_(Act::Hop(1));
+        }
+        // the bucket: hugged, or up by your face while you're looking out of his eyes
+        let mut at = None;
+        p.s.reach = [None; 2];
+        if let Some(full) = y.corn {
+            let dip = clamp(y.munch / 0.30, 0., 1.);
+            let up = (y.munch * PI).sin();
+            self.lift += ((y.eyes && y.munch > 0.) as u8 as f32 - self.lift) * (1. - (-dt * 7.).exp());
+            let mut m = p.s.hug();
+            let q = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch, 0.);
+            if y.eyes {
+                // low in the picture: just its rim, and a mitten
+                let half = (l.fov.to_radians() / 2.).tan();
+                let d = 0.50;
+                let a = l.eye + q * vec3(half * d * 0.62, -half * d - 0.235 + self.lift * (0.105 + half * d * 0.24), -d);
+                m = Mat4::from_rotation_translation(q * Quat::from_euler(EulerRot::XYZ, 0.20, 0.5, 0.06), a);
+            }
+            let hand = |x: f32, y: f32, z: f32| m.transform_point3(vec3(x, y, z));
+            let me = Quat::from_rotation_y(p.s.yaw);
+            p.s.reach[0] = Some((hand(0., 0.07, 0.) + me * vec3(-0.085, 0., 0.02), 1.));
+            let hold = hand(0., 0.05, 0.) + me * vec3(0.090, 0., 0.02);
+            let into = hand(0., 0.215, 0.);
+            let mouth = if y.eyes { l.eye + q * vec3(0.03, -0.10, -0.12) } else { p.s.head() + me * vec3(0.03, -0.09, 0.21) };
+            let to = if y.munch <= 0. { hold } else if y.munch < 0.30 { hold.lerp(into, dip) + Vec3::Y * 0.05 * (dip * PI).sin() } else if y.munch < 0.62 { into.lerp(mouth, smooth((y.munch - 0.30) / 0.26)) } else { mouth.lerp(hold, smooth((y.munch - 0.62) / 0.38)) };
+            p.s.reach[1] = Some((to, 1.));
+            let _ = up;
+            at = Some((m, full));
+        }
+        p.s.chew += ((y.munch > 0.58) as u8 as f32 - p.s.chew) * (1. - (-dt * if y.munch > 0.58 { 12. } else { 1.6 }).exp());
+        p.s.step(dt, p.floor);
+        for (f, v) in p.s.noise.drain(..) {
+            sound(f, v, y.at);
+        }
+        at
+    }
+
+    pub fn step(&mut self, dt: f32, l: &Look, info: &Info, sound: &mut dyn FnMut(Fx, f32, Vec3)) -> Option<(Mat4, f32)> {
+        let y = l.you;
+        let corn = y.corn.is_some() && !self.had;
         let ticket = l.ticket.is_some() && !self.ticket;
-        self.had |= l.bucket.is_some();
+        self.had |= y.corn.is_some();
         self.ticket |= l.ticket.is_some();
-        let you = vec3(l.eye.x, 0., l.eye.z);
-        if l.in_room {
-            self.trail.clear();
-        } else if self.trail.back().is_none_or(|b| b.distance(you) > 0.22) {
-            self.trail.push_back(you);
-            if self.trail.len() > 160 {
-                self.trail.pop_front();
-            }
-        }
-        if let Some(p) = self.all.iter_mut().find(|p| p.job == Job::Yours) {
-            let r = self.rng.f32();
-            p.next -= dt;
-            p.busy -= dt;
-            if l.in_room {
-                if let Some(s) = self.beside.and_then(|i| info.spots.get(i)) {
-                    let at = vec3(s[0], 0., -(s[1] - 0.15));
-                    if p.s.at.distance(at) > 0.3 {
-                        p.s = Sack::new(&p.s.joints(), at, 0., p.s.wear.clone(), 9);
-                        p.s.do_(Act::Sit(0.46));
-                        p.next = 5.;
-                    }
-                    p.floor = s[2];
-                    let near = at.distance(you);
-                    if p.next < 0. {
-                        p.s.do_(if r < 0.62 { Act::Munch(0.46) } else if r < 0.72 && l.house < 0.3 { Act::Doze(0.46) } else { Act::Sit(0.46) });
-                        p.next = 7. + 16. * self.rng.f32();
-                        p.busy = if self.rng.f32() < 0.4 { 1.6 } else { 0. };
-                    }
-                    // mostly the film. now and then, you
-                    p.s.look = Some(if (near > 0.9 && l.house > 0.4) || p.busy > 0. { l.eye } else { vec3(0., 3.2, 0.) });
-                }
-            } else {
-                if matches!(p.s.act, Act::Sit(_) | Act::Munch(_) | Act::Doze(_)) {
-                    // back out in the lobby
-                    let at = self.trail.front().copied().unwrap_or(you) + vec3(0.7, 0., 0.);
-                    p.s = Sack::new(&p.s.joints(), at, 0., p.s.wear.clone(), 9);
-                    p.floor = 0.;
-                }
-                let far = p.s.at.distance(you);
-                p.s.look = Some(l.eye);
-                while self.trail.len() > 1 && self.trail[0].distance(p.s.at) < 0.42 {
-                    self.trail.pop_front();
-                }
-                if self.still.1.distance(you) > 0.10 {
-                    self.still = (0., you);
-                    if !self.round.is_empty() {
-                        self.round.clear();
-                        p.s.go = None;
-                    }
-                }
-                self.still.0 += dt;
-                // stood about for a bit? he comes round to where you can see him
-                let ahead = vec3(-l.yaw.sin(), 0., -l.yaw.cos());
-                let right = vec3(-ahead.z, 0., ahead.x);
-                let hidden = (p.s.at - you).normalize_or_zero().dot(ahead) < 0.6;
-                if self.still.0 > 0.8 && hidden && p.met && p.busy <= 0. && self.round.is_empty() {
-                    let way = |a: Vec3, b: Vec3| (0..=12).all(|i| { let q = a.lerp(b, i as f32 / 12.); crate::visit::clear(q.x, q.z, 0.28) && q.distance(you) > 0.70 });
-                    let near = if (p.s.at - you).dot(right) > 0. { 1. } else { -1. };
-                    for s in [near, -near] {
-                        let (via, spot) = (you + right * s * 1.20 + ahead * 0.1, you + ahead * 2.0 + right * s * 0.75);
-                        if way(p.s.at, spot) {
-                            self.round = [spot].into();
-                        } else if way(p.s.at, via) && way(via, spot) {
-                            self.round = [via, spot].into();
-                        } else {
-                            continue;
-                        }
-                        break;
-                    }
-                    // (nowhere to go: not every moment, then)
-                    p.busy = 0.5;
-                }
-                if !p.met && far > 2.6 {
-                    // not noticed you yet
-                } else if let Some(&to) = self.round.front() {
-                    p.s.pace = 1.25;
-                    p.s.go = Some(to);
-                    if p.s.act != Act::Stand {
-                        p.s.do_(Act::Stand);
-                    }
-                    if p.s.at.distance(to) < if self.round.len() > 1 { 0.35 } else { 0.12 } {
-                        self.round.pop_front();
-                        if self.round.is_empty() {
-                            p.s.go = None;
-                            p.s.do_(if r < 0.5 { Act::Wave } else { Act::Up });
-                            p.busy = 3.4;
-                        }
-                    }
-                } else if far > 2.3 || (p.s.go.is_some() && far > 1.6) {
-                    p.s.pace = clamp(far * 0.50, 0.42, 1.30);
-                    p.s.go = self.trail.get(2.min(self.trail.len().saturating_sub(1))).copied();
-                    if p.s.act != Act::Stand {
-                        p.s.do_(Act::Stand);
-                    }
-                    p.busy = 0.;
-                } else {
-                    p.s.go = None;
-                    if !p.met && far < 2.8 {
-                        p.met = true;
-                        p.s.do_(Act::Wave);
-                        p.busy = 3.6;
-                    }
-                    if corn || ticket {
-                        p.s.do_(Act::Hop(2));
-                        p.busy = 2.8;
-                    }
-                    if p.busy < 0. {
-                        if p.s.act != Act::Stand && !matches!(p.s.act, Act::Hop(_)) {
-                            p.s.do_(Act::Stand);
-                        }
-                        if p.next < 0. {
-                            p.next = 7. + 9. * self.rng.f32();
-                            p.s.do_(if r < 0.4 { Act::Up } else if r < 0.7 { Act::Shy } else { Act::Wave });
-                            p.busy = 3.2;
-                        }
-                    }
-                }
-            }
-            p.s.step(dt, p.floor);
-            for (f, v) in p.s.noise.drain(..) {
-                sound(f, v, p.s.at + Vec3::Y * p.floor);
-            }
-        }
-        for p in self.all.iter_mut().filter(|p| p.job != Job::Yours) {
+        let bucket = self.you(dt, l, sound);
+        let me = self.all.iter().find(|p| p.job == Job::You).map_or(y.at + Vec3::Y * 1.05, |p| p.s.head());
+        for p in self.all.iter_mut().filter(|p| p.job != Job::You) {
             let seat = matches!(p.job, Job::Seat(_));
             if seat != l.in_room {
                 continue;
             }
             p.next -= dt;
             p.busy -= dt;
-            let near = p.s.at.distance(vec3(l.eye.x, 0., l.eye.z));
+            let near = vec3(p.s.at.x - y.at.x, 0., p.s.at.z - y.at.z).length();
             let r = self.rng.f32();
             if seat {
-                if p.next < 0. {
+                p.watch(dt, l, info, me, r, sound);
+                if p.next < 0. && p.mood == Mood::Fine {
                     // somebody always nods off, but only once it's dark
-                    p.s.do_(if r < 0.55 { Act::Munch(0.46) } else if r < 0.70 && l.house < 0.3 { Act::Doze(0.46) } else { Act::Sit(0.46) });
+                    p.s.do_(if r < 0.55 { Act::Munch(SEAT) } else if r < 0.70 && l.house < 0.3 { Act::Doze(SEAT) } else { Act::Sit(SEAT) });
                     p.next = 6. + 14. * self.rng.f32();
                 }
-                // a look round when you come past
-                p.s.look = Some(if near < 1.9 && l.house > 0.5 { l.eye } else { vec3(0., 3.2, 0.) });
             } else {
-                p.s.look = (near < 5.2).then_some(l.eye);
+                p.s.look = (near < 5.2).then_some(me);
                 if near < 3.6 && !p.met {
                     p.met = true;
                     p.s.do_(Act::Wave);
@@ -314,11 +277,225 @@ impl Crowd {
                 sound(f, v, p.s.at + Vec3::Y * p.floor);
             }
         }
+        // their seat's anybody's now
+        for p in self.all.iter().filter(|p| p.mood == Mood::Going) {
+            if let Job::Seat(i) = p.job {
+                self.taken.retain(|t| *t != i);
+            }
+        }
+        self.all.retain(|p| !p.gone);
+        bucket
+    }
+
+    /// back out in the lobby: whoever left has been replaced by the time you're in again
+    pub fn again(&mut self, info: &Info, mine: Option<usize>) {
+        self.all.retain(|p| !(matches!(p.job, Job::Seat(_)) && p.mood == Mood::Going));
+        if let Some(j) = self.all.first().map(|p| p.s.joints()) {
+            self.fill(&j, info, mine);
+        }
     }
 
     pub fn guests(&self, l: &Look) -> Vec<Guest> {
-        self.all.iter().filter(|p| if p.job == Job::Yours { !l.in_room || self.beside.is_some() } else { matches!(p.job, Job::Seat(_)) == l.in_room }).map(|p| p.s.guest(p.floor)).collect()
+        // (too close to see round: he's not drawn, unless you're looking out of his eyes)
+        let near = !l.you.eyes && l.eye.distance(l.you.at + Vec3::Y * 0.9) < 0.62;
+        self.all
+            .iter()
+            .filter(|p| if p.job == Job::You { !near } else { matches!(p.job, Job::Seat(_)) == l.in_room })
+            .map(|p| {
+                let mut g = p.s.guest(p.floor);
+                if p.job == Job::You && l.you.eyes {
+                    // you can't see your own head
+                    let neck = p.s.spot(2, vec3(0., 0.80, -0.05));
+                    g.bones[3] = Mat4::from_scale_rotation_translation(Vec3::splat(1e-4), Quat::IDENTITY, neck);
+                }
+                g
+            })
+            .collect()
     }
+}
+
+const SEAT: f32 = 0.46;
+/// the middle of the picture
+const SCREEN: Vec3 = vec3(0., 2.82, -0.32);
+
+impl Person {
+    /// how much of the picture you're standing in front of (0 to 1), and which side of it you're more on
+    fn hidden(&self, l: &Look, info: &Info) -> (f32, f32) {
+        let y = &l.you;
+        if y.sat {
+            return (0., 0.);
+        }
+        let eye = self.s.head() + vec3(0., 0.02, 0.10);
+        let to = vec3(SCREEN.x - eye.x, 0., SCREEN.z - eye.z);
+        let far = to.length().max(0.1);
+        let d = to / far;
+        let rel = vec3(y.at.x - eye.x, 0., y.at.z - eye.z);
+        let along = rel.dot(d);
+        let across = rel.x * d.z - rel.z * d.x;
+        if !(0.16..3.6).contains(&along) {
+            return (0., across);
+        }
+        // the bottom of the picture is what goes first
+        let low = eye.y + (info.screen[2] + 0.5 - eye.y) * along / far;
+        let tall = clamp((y.at.y + 1.22 + 0.24 - low) / 0.30, 0., 1.);
+        // (and near to, you fill more of it)
+        let half = 0.20 + 0.10 / along.max(0.35);
+        let wide = clamp((half + 0.16 - across.abs()) / 0.22, 0., 1.);
+        (tall * wide * clamp((3.6 - along) / 1.4, 0., 1.), across)
+    }
+
+    /// Someone in a seat. All they want is to watch the film
+    fn watch(&mut self, dt: f32, l: &Look, info: &Info, you: Vec3, r: f32, sound: &mut dyn FnMut(Fx, f32, Vec3)) {
+        self.t += dt;
+        self.hum -= dt;
+        let here = self.s.at + Vec3::Y * (self.floor + 1.);
+        let near = vec3(self.s.at.x - l.you.at.x, 0., self.s.at.z - l.you.at.z).length();
+        let (hid, across) = if self.mood == Mood::Going { (0., 0.) } else { self.hidden(l, info) };
+        let blocked = hid > 0.30;
+        self.clear = if blocked { 0. } else { self.clear + dt };
+        self.s.mutter += ((self.hum > 0. && matches!(self.mood, Mood::Going)) as u8 as f32 - self.s.mutter) * (1. - (-dt * 10.).exp());
+        match self.mood {
+            Mood::Fine => {
+                // a look round when you come past
+                self.s.look = Some(if near < 1.9 && l.house > 0.5 { you } else { SCREEN });
+                self.t = if blocked { self.t.min(20.) } else { 0. };
+                if blocked && self.t > 0.55 {
+                    self.feel(Mood::Look);
+                    self.s.do_(Act::Huh(SEAT));
+                    sound(Fx::Huh, 0.75, here);
+                }
+            }
+            Mood::Look => {
+                self.s.look = Some(you);
+                if self.hum < 0. && self.t > 1.9 {
+                    self.hum = 2.6 + r;
+                    sound(Fx::Huff, 0.62, here);
+                    self.s.nudge(vec3(0., -0.25, 0.7));
+                }
+                if self.clear > 0.7 {
+                    self.settle(sound, here);
+                } else if self.t > 5.2 {
+                    self.feel(Mood::Peek);
+                    self.way = if across > 0. { 1. } else { -1. };
+                    self.s.tilt = 0.;
+                    self.s.do_(Act::Peek(SEAT));
+                    sound(Fx::Huff, 0.35, here);
+                }
+            }
+            Mood::Peek => {
+                self.s.look = Some(SCREEN);
+                // still can't see? further. still can't? the other side, then
+                let want = if hid > 0.10 { 1. } else { self.s.tilt.abs() };
+                if self.t > 5.4 && self.hum < 90. && blocked {
+                    self.hum = 99.;
+                    self.way = -self.way;
+                    sound(Fx::Huff, 0.55, here);
+                }
+                let speed = if self.s.tilt.signum() != self.way && self.s.tilt != 0. { 1.3 } else { 0.34 };
+                self.s.tilt += clamp(self.way * want.max(0.30) - self.s.tilt, -speed * dt, speed * dt);
+                // a hand on you to lean round, if you're near enough
+                let hand = if self.way > 0. { 0 } else { 1 };
+                let side = Quat::from_rotation_y(self.s.yaw) * vec3(self.way, 0., 0.);
+                self.s.reach = [None; 2];
+                let on = l.you.at + Vec3::Y * 0.60 + side * 0.13;
+                let from = self.s.spot(2, vec3(if hand == 0 { -0.11 } else { 0.11 }, 0.83, 0.));
+                if on.distance(from) < 0.62 {
+                    self.s.reach[hand] = Some((on, 0.95 * smooth(self.t / 0.8)));
+                }
+                // the other one holds on to the seat
+                let arm = vec3(self.s.at.x, self.floor + 0.66, self.s.at.z) + side * 0.27 + Vec3::Z * 0.10;
+                self.s.reach[1 - hand] = Some((arm, 0.8 * smooth(self.t / 0.6)));
+                if self.clear > 1.6 && near > 1.5 {
+                    self.settle(sound, here);
+                } else if self.t > 12.5 {
+                    self.feel(Mood::Sulk);
+                    self.s.reach = [None; 2];
+                    self.s.do_(Act::Sulk(SEAT));
+                }
+            }
+            Mood::Sulk => {
+                self.s.look = Some(if (self.t * 0.6).fract() < 0.55 { you } else { self.s.at + vec3(0., self.floor + 0.3, 1.) });
+                if self.hum < 0. {
+                    self.hum = 1.5 + 0.5 * r;
+                    sound(Fx::Whimper, 0.60, here);
+                }
+                if self.clear > 0.8 {
+                    self.settle(sound, here);
+                } else if self.t > 4.4 {
+                    // that's it
+                    self.feel(Mood::Going);
+                    self.s.do_(Act::Stand);
+                    self.s.jump(1.5);
+                    self.s.look = None;
+                    self.path = way_out(self.s.at, l.you.at, info);
+                    self.s.pace = 0.62;
+                    sound(Fx::Huff, 0.8, here);
+                }
+            }
+            Mood::Going => {
+                self.s.pout += (1. - self.s.pout) * (1. - (-dt * 3.).exp());
+                let g = visit::floor(info, self.s.at.z);
+                self.floor += (g - self.floor) * (1. - (-dt * 9.).exp());
+                // muttering all the way: what does he think he's doing, honestly
+                if self.hum < -0.35 - 0.5 * r {
+                    self.hum = 0.75 + 0.5 * r;
+                    sound(if r < 0.72 { Fx::Mutter } else { Fx::Huff }, 0.55, here);
+                }
+                // one look back
+                self.s.look = (2.6..3.5).contains(&self.t).then_some(you);
+                let Some(&to) = self.path.front() else {
+                    self.gone = true;
+                    sound(Fx::DoorShut, 0.45, here);
+                    return;
+                };
+                // you're in the way again. of course you are
+                let ahead = (to - self.s.at).normalize_or_zero();
+                let d = vec3(l.you.at.x - self.s.at.x, 0., l.you.at.z - self.s.at.z);
+                let stop = d.length() < 0.50 && d.dot(ahead) > 0.1;
+                self.wait = if stop { self.wait + dt } else { (self.wait - dt).max(0.) };
+                if stop && self.wait - dt < 1.1 && self.wait >= 1.1 {
+                    // excuse me
+                    self.s.nudge(vec3(0.6, 0.2, 1.4));
+                    sound(Fx::Huff, 0.8, here);
+                }
+                self.s.go = (!stop || self.wait > 1.1).then_some(to);
+                if vec3(self.s.at.x - to.x, 0., self.s.at.z - to.z).length() < 0.16 {
+                    self.path.pop_front();
+                }
+            }
+        }
+    }
+
+    /// they can see again
+    fn settle(&mut self, sound: &mut dyn FnMut(Fx, f32, Vec3), here: Vec3) {
+        self.feel(Mood::Fine);
+        self.s.reach = [None; 2];
+        self.s.do_(Act::Sit(SEAT));
+        self.s.nudge(vec3(0., -0.4, 0.2));
+        self.next = 2.5;
+        sound(Fx::Huff, 0.28, here);
+    }
+}
+
+/// along the row, up the aisle, out of the door: the side you're not standing on, if it can be helped
+fn way_out(at: Vec3, you: Vec3, i: &Info) -> std::collections::VecDeque<Vec3> {
+    let lane = at.z + 0.27;
+    let s = if at.x < 0. { -1. } else { 1. };
+    let (mid, wall) = (s * (i.aisle - 0.22), s * (i.aisle + 4.45));
+    let shut = |x: f32| (you.z - lane).abs() < 0.45 && (you.x - at.x) * (x - at.x) > 0. && (you.x - at.x).abs() < (x - at.x).abs() + 0.2;
+    let x = match (shut(mid), shut(wall)) {
+        (true, false) => wall,
+        (false, true) => mid,
+        _ if (at.x - mid).abs() <= (at.x - wall).abs() => mid,
+        _ => wall,
+    };
+    let door = 3.35 * s;
+    [vec3(at.x, 0., lane), vec3(x, 0., lane), vec3(x, 0., -14.0), vec3(door, 0., -14.4), vec3(door, 0., -15.0)].into()
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = clamp(t, 0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 /// how loud something is from here, and from which side
