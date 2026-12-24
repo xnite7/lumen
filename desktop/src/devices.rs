@@ -64,6 +64,9 @@ fn my_name() -> String {
 const KIND: &str = if cfg!(target_os = "macos") { "mac" } else { "pc" };
 
 pub fn start(cx: &mut App) {
+    if crate::trial::ON {
+        return;
+    }
     let (id, name) = (my_id(), my_name());
     cx.spawn(async move |cx| loop {
         let busy = OTHERS.lock().iter().any(|o| !o.playing.is_null());
@@ -255,7 +258,7 @@ pub fn bar(cx: &mut App) -> Option<gpui::AnyElement> {
                     .w(px(560.))
                     .h(px(64.))
                     .rounded(px(20.))
-                    .bg(gpui::rgba(0x161216e8))
+                    .bg(gpui::rgba(0x1c1c1fe8))
                     .border_1()
                     .border_color(theme::white(0.10))
                     .shadow(vec![gpui::BoxShadow { color: theme::black(0.5), offset: gpui::point(px(0.), px(12.)), blur_radius: px(30.), spread_radius: px(0.), inset: false }])
@@ -313,7 +316,7 @@ pub fn bar(cx: &mut App) -> Option<gpui::AnyElement> {
                             .hover(|s| s.opacity(0.88))
                             .on_click(move |_, _, cx| play_here(&o2, cx))
                             .child(icon_fill("play", 16.).text_color(gpui::rgb(0x000000)))
-                            .child("play here"),
+                            .child("Play here"),
                     )
                     // how far it's got, along the bottom edge
                     .child(div().absolute().left_0().bottom_0().h(px(2.)).w(gpui::relative(frac)).bg(gpui::rgb(0x7ee08a))),

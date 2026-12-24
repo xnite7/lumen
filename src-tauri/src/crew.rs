@@ -27,16 +27,15 @@ pub const CREW_URL: &str = match option_env!("COUCH_CREW_URL") {
     None => "https://midnite.club",
 };
 
-/// You on the couch: your Discord id (the server vouches for it).
+/// You on the couch: your couch account's id (the server vouches for it).
 pub fn member_id(core: &Core) -> String {
-    core.db
-        .get::<Value>("discord_user")
-        .and_then(|u| u.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()))
+    ["couch_user", "discord_user"]
+        .iter()
+        .find_map(|k| core.db.get::<Value>(k).and_then(|u| u.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())))
         .unwrap_or_default()
 }
 
-/// (url, "Bearer <session>") once the server has checked you're in the
-/// midnite Discord server. No codes, no invite links.
+/// (url, "Bearer <session>") once the server has checked who you are.
 pub fn server(core: &Core) -> Option<(String, String)> {
     let session = core.db.secret("crew_session")?;
     let exp = core.db.get::<Value>("crew_session_exp").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -44,43 +43,24 @@ pub fn server(core: &Core) -> Option<(String, String)> {
     (exp > now + 25).then(|| (CREW_URL.trim_end_matches('/').to_string(), format!("Bearer {session}")))
 }
 
-/// Trade your Discord sign-in for a couch session (the server checks you're
-/// in the midnite server with Discord itself).
+/// Trade this computer's sign-in for a couch session.
 pub async fn login(core: &Core) -> AppResult<()> {
     if server(core).is_some() {
         return Ok(());
     }
+    if core.db.secret("couch_account").is_some() {
+        return crate::integrations::couch_auth::refresh(core).await.map(|_| ());
+    }
     if let Some(code) = core.db.secret("access_code") {
         return code_login(core, &code).await.map(|_| ());
     }
-    let tok = crate::integrations::discord_auth::access_token(core).await.ok_or_else(|| AppError::msg("sign in with Discord first"))?;
-    let r = core
-        .http
-        .client()
-        .post(format!("{}/v1/auth", CREW_URL.trim_end_matches('/')))
-        .json(&json!({ "token": tok }))
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .map_err(|e| AppError::msg(format!("the crew server didn't answer: {e}")))?;
-    let st = r.status().as_u16();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
-    if st == 403 {
-        let _ = core.db.set_secret("crew_session", None);
-        // the server needs to see your roles: sign in again ("one more knock")
-        if v.get("reauth").and_then(|r| r.as_bool()) == Some(true) {
-            let _ = core.db.set("discord_scopes", &json!(""));
-            core.emit("discord-gate", "signin");
-            return Err(AppError::msg("sign in with Discord again"));
-        }
-        let _ = core.db.set("discord_member", &json!(false));
-        core.emit("discord-gate", "outsider"); // kicked / no access role: lock the app now
-        return Err(AppError::msg("no access to couch"));
+    #[cfg(feature = "trial")]
+    if true {
+        return if crate::trial::membership(core).await == "member" { Ok(()) } else { Err(AppError::msg("sign in first")) };
     }
-    let session = v.get("session").and_then(|s| s.as_str()).ok_or_else(|| AppError::msg(v.get("error").and_then(|e| e.as_str()).unwrap_or("the crew server said no").to_string()))?;
-    core.db.set_secret("crew_session", Some(session))?;
-    core.db.set("crew_session_exp", &json!(v.get("exp").and_then(|e| e.as_u64()).unwrap_or(0)))?;
-    Ok(())
+    // (signed in from before Apple and Google: that goes on working)
+    #[allow(unreachable_code)]
+    crate::integrations::couch_auth::refresh(core).await.map(|_| ())
 }
 
 /// Trade an access code for a couch session (App Review's demo login).
@@ -131,9 +111,9 @@ pub async fn access(core: &Core, tok: &str) -> Option<bool> {
     }
 }
 
-/// Your Discord name and avatar are who you are on the couch.
+/// Your couch name and picture (kept from before, if you came over from Discord).
 fn who(core: &Core) -> (String, Option<String>) {
-    let d = core.db.get::<Value>("discord_user");
+    let d = core.db.get::<Value>("couch_user").or_else(|| core.db.get::<Value>("discord_user"));
     let name = d
         .as_ref()
         .and_then(|u| u.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
@@ -493,6 +473,13 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path.starts_with("/v1/profile/")
         // (the Arabic collections: the same for everyone)
         || path == "/arabic";
+    // the rows everyone gets (what's trending, the Top 10s, what's on each service) and a title's tagline:
+    // no sign-in needed
+    if path == "/rows" || path.starts_with("/extras?") {
+        let base = server(core).map(|s| s.0).unwrap_or_else(|| "https://midnite.club".into());
+        let res = core.http.client().get(format!("{base}{path}")).timeout(Duration::from_secs(12)).send().await.map_err(|e| AppError::msg(format!("the couch server didn't answer: {e}")))?;
+        return res.json().await.map_err(|e| AppError::msg(e.to_string()));
+    }
     if !ok || path.contains("..") {
         return Err(AppError::msg("not a social path"));
     }

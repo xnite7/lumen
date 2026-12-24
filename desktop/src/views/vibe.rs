@@ -2,7 +2,7 @@
 //! rainy night"). Picks come with a line on why, from your own taste.
 use crate::api::{self, sized, Meta};
 use crate::theme;
-use crate::ui::{icon, input::{Submitted, TextInput}};
+use crate::ui::{bits, input::{Submitted, TextInput}};
 use crate::Nav;
 use gpui::{div, img, prelude::*, px, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
 use serde_json::{json, Value};
@@ -25,7 +25,7 @@ const KEY: &str = "gpui_vibe_history";
 
 impl Vibe {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("a heist movie that's actually smart…", cx));
+        let input = cx.new(|cx| TextInput::new("A heist movie that's actually smart…", cx));
         cx.subscribe(&input, |v, i, _: &Submitted, cx| {
             let q = i.read(cx).content.trim().to_string();
             v.ask(q, cx);
@@ -95,49 +95,31 @@ impl Render for Vibe {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(crate::ui::smooth::wheel(&self.scroll, "vibe"))
-            .pt(px(100.))
+            .pt(px(112.))
             .px(px(g))
-            .pb(px(80.))
+            .pb(px(90.))
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .child(div().flex().flex_col().child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("smart bar")).child(div().text_size(px(15.)).text_color(theme::label2()).child("ask for a feeling, not a title.")))
+            .gap(px(22.))
             .child(
                 div()
-                    .max_w(px(820.))
-                    .h(px(60.))
-                    .px(px(20.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded_full()
-                    .bg(if self.busy { theme::white(0.14) } else { theme::white(0.08) })
-                    .child(icon("sparkles", 22.))
-                    .child(div().flex_1().text_size(px(18.)).child(self.input.clone())),
-            );
+                    .flex_none()
+                    .child(div().text_size(px(34.)).line_height(px(42.)).font_weight(FontWeight::BOLD).child("What are you in the mood for?"))
+                    .child(div().text_size(px(16.)).line_height(px(23.)).text_color(theme::label2()).child("Ask for a feeling, not a title.")),
+            )
+            .child(bits::solid(bits::field(&self.input, Some("sparkles-fill"), 58.)).flex_none().max_w(px(820.)).rounded_full().px(px(22.)).text_size(px(18.)));
         if !self.ready {
-            return page.child(div().text_color(theme::label2()).child("the smart bar isn't set up on this computer yet (it needs an AI key)."));
+            return page.child(div().text_color(theme::label2()).child("The Smart Bar isn't set up on this computer yet."));
         }
         if self.asked.is_empty() && !self.chips.is_empty() {
             page = page.child(div().flex().flex_wrap().gap(px(8.)).max_w(px(900.)).children(self.chips.iter().enumerate().map(|(i, (l, q))| {
                 let q = q.clone();
-                div()
-                    .id(("vchip", i))
-                    .px(px(16.))
-                    .h(px(38.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .bg(theme::white(0.08))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::white(0.14)))
+                bits::pill(format!("vchip-{i}"), None, l.clone(), bits::Look::Card, 40.)
                     .on_click(cx.listener(move |v, _, _, cx| v.ask(q.clone(), cx)))
-                    .child(l.clone())
             })));
         }
         if self.busy {
-            page = page.child(div().text_color(theme::label2()).child("thinking…"));
+            page = page.child(div().text_color(theme::label2()).child("Thinking…"));
         }
         if !self.error.is_empty() {
             page = page.child(div().text_color(gpui::rgb(0xff8a8a)).child(self.error.clone()));
@@ -169,7 +151,7 @@ impl Render for Vibe {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(div().w_full().flex().items_baseline().gap(px(10.)).child(div().min_w_0().truncate().text_size(px(19.)).font_weight(FontWeight::BLACK).child(m.name.clone())).children(m.year().map(|y| div().text_color(theme::label3()).child(y))))
+                            .child(div().w_full().flex().items_baseline().gap(px(10.)).child(div().min_w_0().truncate().text_size(px(19.)).font_weight(FontWeight::BOLD).child(m.name.clone())).children(m.year().map(|y| div().text_color(theme::label3()).child(y))))
                             .child(div().w_full().text_size(px(15.)).line_height(px(21.)).text_color(theme::white(0.82)).whitespace_normal().line_clamp(4).child(why.clone())),
                     )
             })));
@@ -177,7 +159,7 @@ impl Render for Vibe {
         // asked before: reopen without a new request
         let past: Vec<Value> = self.history.iter().filter(|h| h["q"].as_str() != Some(self.asked.as_str())).take(12).cloned().collect();
         if !past.is_empty() && !self.busy {
-            page = page.child(div().mt(px(10.)).text_size(px(18.)).font_weight(FontWeight::BLACK).child("asked before")).child(div().flex().flex_wrap().gap(px(8.)).max_w(px(900.)).children(past.into_iter().enumerate().map(|(i, h)| {
+            page = page.child(div().mt(px(10.)).text_size(px(18.)).font_weight(FontWeight::BOLD).child("Asked before")).child(div().flex().flex_wrap().gap(px(8.)).max_w(px(900.)).children(past.into_iter().enumerate().map(|(i, h)| {
                 let q = h["q"].as_str().unwrap_or("").to_string();
                 let r = h["result"].clone();
                 let label = q.clone();

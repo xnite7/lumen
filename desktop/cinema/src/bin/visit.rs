@@ -1,0 +1,142 @@
+//! A whole visit with nobody there: follows a list of moves, writes the pictures and the sound to files.
+//! cinema-visit FILES OUT.rgb OUT.wav W H FPS FILM STEPS.json POSTERS
+use cinema::{film::Projector, gpu, pack::Pack, run::Hall, show::*, sound::Mixer, visit::*};
+use libmpv2_sys as sys;
+use parking_lot::Mutex;
+use std::ffi::CString;
+use std::io::Write;
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let (w, h, fps): (i32, i32, f32) = (a[4].parse().unwrap(), a[5].parse().unwrap(), a[6].parse().unwrap());
+    let mut g = gpu::Gpu::new().unwrap();
+    g.cache = std::env::var("CACHE").ok().map(Into::into);
+    let pack = Pack::open(&std::path::Path::new(&a[1]).join("cinema.pack")).unwrap();
+    let names = [("just out", "no camera copies", [("The Odyssey", 172), ("Spider-Man: Brand New Day", 141), ("Backrooms", 105)]), ("2010s classics", "every night", [("Whiplash", 107), ("Mad Max: Fury Road", 120), ("Inception", 148)]), ("hidden gems", "staff picks", [("Coherence", 89), ("The Fall", 117), ("Sing Street", 106)]), ("xmas nights", "all december", [("Klaus", 96), ("Home Alone", 103), ("Die Hard", 132)])];
+    let p = Programme {
+        screens: names.iter().map(|(n, t, f)| Screen { name: n.to_string(), note: t.to_string(), films: f.iter().map(|(t, l)| Showing { title: t.to_string(), length: *l, ..Default::default() }).collect() }).collect(),
+        foot: "horror night fridays  ·  after midnight sat  ·  anime sunday  ·  90s rental shelf wed".into(),
+        day: "wed 23 dec".into(),
+    }.timed(20 * 60 + 41);
+    let mut ads: Vec<_> = std::fs::read_dir(&a[1]).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "mp4")).collect();
+    ads.sort();
+    let mix = Mutex::new(Mixer::new(&pack).unwrap());
+    let mut hall = Hall::new(g, &pack, p, ads, &mut |_| {}).unwrap();
+    // WEAR: what their own one has on (its json, or "" for never dressed)
+    if let Ok(v) = std::env::var("WEAR") {
+        hall.wear = serde_json::from_str(&v).ok();
+        hall.yours(&pack);
+        if hall.wear.is_none() {
+            hall.table(&std::path::Path::new(&a[1]).join("cinema.pack"), true).unwrap();
+        }
+    }
+    // stands in for couch's own player: starts out drawing elsewhere, is moved over
+    let m = unsafe {
+        let m = sys::mpv_create();
+        for (k, v) in [("vo", "null"), ("ao", "null"), ("idle", "yes"), ("keep-open", "yes"), ("pause", "yes"), ("terminal", "no")] {
+            sys::mpv_set_option_string(m, CString::new(k).unwrap().as_ptr(), CString::new(v).unwrap().as_ptr());
+        }
+        sys::mpv_initialize(m);
+        m
+    };
+    let run = |c: &[&str]| unsafe {
+        let c: Vec<CString> = c.iter().map(|s| CString::new(*s).unwrap()).collect();
+        let mut p: Vec<_> = c.iter().map(|s| s.as_ptr()).collect();
+        p.push(std::ptr::null());
+        sys::mpv_command_async(m, 0, p.as_mut_ptr())
+    };
+    hall.main = Some(Projector::attach(&hall.g, m, false).unwrap());
+    println!("vo to libmpv: {}", unsafe { sys::mpv_set_property_string(m, c"vo".as_ptr(), c"libmpv".as_ptr()) });
+    hall.ads = Projector::reel(&hall.g, 0.).ok();
+    hall.resize(w, h, std::env::var("Q").ok().and_then(|q| q.parse().ok()).unwrap_or(1));
+    for (i, f) in std::fs::read_dir(&a[9]).map(|d| { let mut v: Vec<_> = d.flatten().map(|e| e.path()).collect(); v.sort(); v }).unwrap_or_default().iter().enumerate().take(12) {
+        let im = image::open(f).unwrap().into_rgba8();
+        hall.poster(i, im.width(), im.height(), im.as_raw());
+    }
+    hall.settle();
+    let out = gpu::Canvas::new(&hall.g, w, h, glow::RGBA8, 0, false);
+    let steps: serde_json::Value = serde_json::from_slice(&std::fs::read(&a[8]).unwrap()).unwrap();
+    let mut pics = std::io::BufWriter::new(std::fs::File::create(&a[2]).unwrap());
+    let mut wav: Vec<f32> = vec![];
+    let (dt, per) = (1. / fps, (44100. / fps) as usize);
+    let (mut clock, mut rolled) = (0f32, false);
+    let slow = std::env::var("REAL").is_ok();
+    for s in steps.as_array().unwrap() {
+        let f = |k: &str, d: f64| s[k].as_f64().unwrap_or(d) as f32;
+        if let Some(v) = s["at"].as_array() {
+            let v: Vec<f32> = v.iter().map(|x| x.as_f64().unwrap() as f32).collect();
+            if let Some(t) = s["ticket"].as_u64() {
+                hall.visit.give(t as usize, (4, 6));
+                // (at the machine, buying it is what sends for the film)
+                run(&["loadfile", &a[7], "replace"]);
+            }
+            hall.visit.place(v[0] > 0., glam::vec3(v[1], v[2], v[3]), v[4], v[5]);
+        }
+        let n = (f("t", 1.) * fps) as usize;
+        let every = f("skip", 1.).max(1.) as usize;
+        for i in 0..n {
+            let first = i == 0;
+            let mut hand = Hands { fwd: f("fwd", 0.), side: f("side", 0.), run: s["run"].as_bool() == Some(true), turn: (f("yaw", 0.) / n as f32, f("pitch", 0.) / n as f32), ..Default::default() };
+            hand.act = first && s["do"] == "act";
+            hand.eat = first && s["do"] == "eat";
+            hand.back = first && s["do"] == "back";
+            hand.skip = first && s["do"] == "skip";
+            if first && s["do"] == "dress" {
+                hall.table(&std::path::Path::new(&a[1]).join("cinema.pack"), false).unwrap();
+            }
+            if let Some(p) = s["point"].as_array() {
+                // (a place on the ticket machine's screen, turned into a place in the window)
+                let (x, y) = (p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32);
+                let (c, _, u, v) = SCREEN;
+                let q = c + u * (x / 900. - 0.5) + v * (0.5 - y / 1400.);
+                let l = &hall.visit.look;
+                let r = glam::Quat::from_euler(glam::EulerRot::YXZ, l.yaw, l.pitch, 0.).inverse() * (q - l.eye);
+                let t = (l.fov.to_radians() / 2.).tan();
+                hand.point = Some((r.x / -r.z / t / (w as f32 / h as f32), r.y / -r.z / t));
+                hand.click = s["do"] == "click" && i == n / 2;
+            }
+            let said = hall.frame(dt, &hand, Some(&mix), Some(&out), false);
+            for t in said {
+                println!("{clock:6.2} {t:?}");
+                match t {
+                    Say::Ticket(_) => { run(&["loadfile", &a[7], "replace"]); }
+                    Say::Roll => { rolled = true; run(&["seek", "0", "absolute"]); run(&["set", "pause", "no"]); }
+                    Say::Stop => { run(&["stop"]); }
+                    _ => {}
+                }
+            }
+            hall.film.ready = hall.main.as_ref().and_then(|m| m.get("duration")).unwrap_or(0.) > 0.;
+            hall.film.ended = rolled && hall.main.as_ref().is_some_and(|m| m.over());
+            let mut b = vec![0f32; per * 2];
+            mix.lock().render(&mut b);
+            wav.extend(b);
+            clock += dt;
+            if i % every == 0 {
+                let px = out.read(&hall.g.gl);
+                for r in px.chunks_exact(w as usize * 4).rev() {
+                    let l: Vec<u8> = r.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+                    pics.write_all(&l).unwrap();
+                }
+            }
+            if slow {
+                std::thread::sleep(std::time::Duration::from_secs_f32(dt * 0.2));
+            }
+        }
+        println!("{clock:6.2} mode {:?} stage {:?} hint {:?} at {:?}", hall.visit.mode, hall.visit.stage, hall.visit.hint.as_ref().map(|h| &h.1), hall.visit.look.eye);
+        if let Some(n) = s["shot"].as_str() {
+            let mut im = image::RgbaImage::from_raw(w as u32, h as u32, out.read(&hall.g.gl)).unwrap();
+            image::imageops::flip_vertical_in_place(&mut im);
+            image::DynamicImage::from(im).to_rgb8().save(n).unwrap();
+        }
+    }
+    // the film goes back where it came from before the cinema shuts
+    println!("vo back: {}", unsafe { sys::mpv_set_property_string(m, c"vo".as_ptr(), c"null".as_ptr()) });
+    hall.main = None;
+    println!("gl error {:x}", unsafe { glow::HasContext::get_error(&*hall.g.gl) });
+    let mut o = vec![];
+    for (k, v) in [(b"RIFF".as_slice(), (36 + wav.len() * 2) as u32), (b"WAVEfmt ", 16)] { o.extend(k); o.extend(v.to_le_bytes()); }
+    o.extend([1u8, 0, 2, 0]); o.extend(44100u32.to_le_bytes()); o.extend((44100u32 * 4).to_le_bytes()); o.extend([4u8, 0, 16, 0]); o.extend(b"data"); o.extend((wav.len() as u32 * 2).to_le_bytes());
+    for s in wav { o.extend(((s * 32767.) as i16).to_le_bytes()); }
+    std::fs::write(&a[3], o).unwrap();
+    unsafe { sys::mpv_terminate_destroy(m) };
+}

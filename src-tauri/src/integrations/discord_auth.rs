@@ -221,6 +221,7 @@ fn save_tokens(core: &Core, tok: &Value) -> AppResult<()> {
     if let Some(r) = tok.get("refresh_token").and_then(|v| v.as_str()) {
         core.db.set_secret("discord_refresh", Some(r))?;
     }
+    let _ = core.db.del("discord_over");
     let ttl = tok.get("expires_in").and_then(|e| e.as_u64()).unwrap_or(604_800);
     core.db.set("discord_expires", &json!(now() + ttl))?;
     core.db.set("discord_scopes", &json!(tok.get("scope").and_then(|s| s.as_str()).unwrap_or("")))?;
@@ -229,6 +230,9 @@ fn save_tokens(core: &Core, tok: &Value) -> AppResult<()> {
 
 /// A working access token (refreshed when it's close to expiring).
 pub async fn access_token(core: &Core) -> Option<String> {
+    // (one at a time: a refresh token works once, so two at the same moment would end the sign-in)
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
     let exp = core.db.get::<Value>("discord_expires").and_then(|v| v.as_u64()).unwrap_or(0);
     if exp > now() + 3600 {
         return core.db.secret("discord_access");
@@ -236,6 +240,7 @@ pub async fn access_token(core: &Core) -> Option<String> {
     let refresh = core.db.secret("discord_refresh")?;
     let form = vec![("client_id", CLIENT_ID.to_string()), ("grant_type", "refresh_token".to_string()), ("refresh_token", refresh)];
     let mut tok: Value = core.http.client().post("https://discord.com/api/oauth2/token").form(&form).timeout(Duration::from_secs(15)).send().await.ok()?.json().await.ok()?;
+    let refused = tok.get("error").and_then(|e| e.as_str()) == Some("invalid_grant");
     // tokens from the desktop-app sign-in refresh through the crew server
     if tok.get("access_token").is_none() {
         let refresh = core.db.secret("discord_refresh")?;
@@ -252,9 +257,21 @@ pub async fn access_token(core: &Core) -> Option<String> {
             .await
             .ok()?;
     }
-    tok.get("access_token")?;
+    if tok.get("access_token").is_none() {
+        // (over for good, not just a bad moment: see `over`)
+        let said = tok.get("error").and_then(|e| e.as_str()).unwrap_or("");
+        if refused && (said == "invalid_grant" || said.contains("isn't set up")) {
+            let _ = core.db.set("discord_over", &json!(true));
+        }
+        return None;
+    }
     save_tokens(core, &tok).ok()?;
     core.db.secret("discord_access")
+}
+
+/// This sign-in was refused for good (not merely unanswered).
+pub fn over(core: &Core) -> bool {
+    core.db.get::<bool>("discord_over").unwrap_or(false)
 }
 
 /// Are you in the midnite server? "member" / "outsider" / "signin" (needs

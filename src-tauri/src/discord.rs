@@ -406,9 +406,9 @@ pub fn update(core: &Core, m: Msg) {
         let id = if id.is_empty() { DEFAULT_APP_ID.to_string() } else { id };
         let m = if on { m } else { Msg::Clear };
         *LAST.lock() = Some(m.clone());
-        let me = core.db.get::<Value>("discord_user").and_then(|u| {
-            let id = u["id"].as_str().filter(|i| i.chars().all(|c| c.is_ascii_digit()))?.to_string();
-            let name = u["global_name"].as_str().or(u["username"].as_str()).unwrap_or("a friend").to_string();
+        let me = core.db.get::<Value>("couch_user").and_then(|u| {
+            let id = u["id"].as_str().filter(|i| !i.is_empty())?.to_string();
+            let name = u["name"].as_str().unwrap_or("a friend").to_string();
             Some((id, name))
         });
         *ME.lock() = me;

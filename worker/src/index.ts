@@ -27,6 +27,9 @@ import { TERMS_HTML } from "./terms";
 import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
 import { Social, appleSubject, googleSubject, cleanName } from "./social";
+import { Access } from "./access";
+import { couchOf, isOver, party, roomFor, roomNow } from "./rooms";
+import { LOGIN_PAGE, ADMIN_PAGE } from "./admin";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
 import { extras } from "./extras";
@@ -35,7 +38,7 @@ import { Game, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
 import { INSTALL_HTML } from "./install";
-import { LANDING_HTML, INSTALL_PAGE, LANDING_FILES, MIDNITE_PAGE } from "./landing/landing";
+import { LANDING_HTML, INSTALL_PAGE, LANDING_FILES, MIDNITE_PAGE, LAMP_PAGE } from "./landing/landing";
 
 export interface Env {
   CREW: DurableObjectNamespace;
@@ -81,6 +84,12 @@ export interface Env {
   GH_REPO?: string;
   /** Discord client secret: only for sign-ins through the Discord app */
   DISCORD_SECRET?: string;
+  /** couch's owner (the dashboard): account ids, comma-separated (else the one remembered from before) */
+  OWNER_IDS?: string;
+  /** Google's web client id: the sign-in page for the PC and Mac apps and the dashboard */
+  GOOGLE_WEB_CLIENT_ID?: string;
+  /** Sign in with Apple on the web: the Services ID */
+  APPLE_SERVICES_ID?: string;
 }
 
 const DISCORD_APP = "1568062298721886290";
@@ -246,7 +255,7 @@ async function gpui(url: URL, env: Env): Promise<Response> {
 /** pro: clip previews etc. crew: the midnite social side. Missing = true
  *  (sessions from the old gate: everyone there had the role). */
 type LibIndex = { seq: number; ids: Record<string, number> };
-type NoteKind = "friends" | "parties" | "watching" | "game";
+type NoteKind = "friends" | "parties" | "watching" | "game" | "access";
 const NOTE_KINDS: NoteKind[] = ["friends", "parties", "watching", "game"];
 type Pushes = { tokens: string[]; off?: NoteKind[]; crew?: boolean };
 type Who = { id: string; name: string; avatar?: string; pro?: boolean; crew?: boolean };
@@ -321,6 +330,48 @@ async function verify(env: Env, header: string | null): Promise<Who | null> {
   }
 }
 
+/** couch's source through couch: the key says whose, the server holds the real
+ *  link, so a copied address dies the moment its key is revoked. */
+const srcKeys = new Map<string, { base: string | null; at: number }>();
+async function sourceProxy(env: Env, key: string, rest: string, search: string, method: string, range?: string | null): Promise<Response> {
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  if (method === "OPTIONS") return new Response(null, { headers: cors });
+  if (method !== "GET" && method !== "HEAD") return json({ error: "not here" }, 405, cors);
+  if (rest.length > 4000 || rest.includes("..")) return json({ error: "not here" }, 404, cors);
+  let k = srcKeys.get(key);
+  // (asked every time, so a key taken away is dead at once; only the pieces of one
+  // file, many a minute, lean on the last answer for a few seconds)
+  if (!k || !range || Date.now() - k.at > 10_000) {
+    const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/source?k=${key}`));
+    k = { base: r.ok ? (((await r.json()) as any).base as string) : null, at: Date.now() };
+    srcKeys.set(key, k);
+    if (srcKeys.size > 2000) srcKeys.delete(srcKeys.keys().next().value!);
+  }
+  if (!k.base) return json({ error: "no access" }, 403, cors);
+  const h: Record<string, string> = { "user-agent": "couch" };
+  if (range) h.range = range;
+  // (a playback link usually sends the player on to the file: passed along, with couch's address in place of the real one)
+  const up = await fetch(`${k.base}${rest}${search}`, { method, headers: h, redirect: "manual" }).catch(() => null);
+  if (!up) return json({ error: "the source didn't answer" }, 502, cors);
+  const loc = up.headers.get("location");
+  if (up.status >= 300 && up.status < 400 && loc) return new Response(null, { status: up.status, headers: { ...cors, location: loc.split(k.base).join(`https://midnite.club/s/${key}`), "cache-control": "no-store" } });
+  const type = up.headers.get("content-type") ?? "application/json";
+  // (JSON answers: the real address never shows in them)
+  if (type.includes("json")) {
+    const ours = `https://midnite.club/s/${key}`;
+    let t = await up.text();
+    // (plain, percent-encoded inside another link, or with JSON's escaped slashes)
+    for (const [a, b] of [[k.base, ours], [encodeURIComponent(k.base), encodeURIComponent(ours)], [k.base.replace(/\//g, "\\/"), ours.replace(/\//g, "\\/")]]) t = t.split(a).join(b);
+    return new Response(t, { status: up.status, headers: { ...cors, "content-type": type, "cache-control": "no-store" } });
+  }
+  const out = new Headers({ ...cors, "content-type": type, "cache-control": "no-store" });
+  for (const x of ["content-length", "content-range", "accept-ranges", "content-disposition"]) {
+    const v = up.headers.get(x);
+    if (v) out.set(x, v);
+  }
+  return new Response(up.body, { status: up.status, headers: out });
+}
+
 /** Discord says who you are and which servers you're in. */
 async function auth(req: Request, env: Env): Promise<Response> {
   let b: any;
@@ -335,7 +386,7 @@ async function auth(req: Request, env: Env): Promise<Response> {
     const stub = env.CREW.get(env.CREW.idFromName("midnite"));
     let body: any;
     if (typeof b.apple === "string") {
-      const sub = await appleSubject(b.apple, ["com.midnite.couch"]);
+      const sub = await appleSubject(b.apple, ["com.midnite.couch", ...(env.APPLE_SERVICES_ID ? [env.APPLE_SERVICES_ID] : [])]);
       if (!sub) return json({ error: "Apple didn't recognise that sign-in" }, 401);
       // (kept so the sign-in can be revoked if the account is deleted)
       // (Apple's one-time code; older builds send it as "code")
@@ -343,7 +394,7 @@ async function auth(req: Request, env: Env): Promise<Response> {
       const refresh = once && once.length < 2000 ? await appleExchange(env, once) : null;
       body = { op: "apple", sub, name: cleanName(b.name), refresh };
     } else if (typeof b.google === "string") {
-      const ids = (env.GOOGLE_IOS_CLIENT_ID ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const ids = [env.GOOGLE_IOS_CLIENT_ID ?? "", env.GOOGLE_WEB_CLIENT_ID ?? ""].join(",").split(",").map((s) => s.trim()).filter(Boolean);
       const g = await googleSubject(b.google, ids);
       if (!g) return json({ error: "Google didn't recognise that sign-in" }, 401);
       body = { op: "google", sub: g.sub, name: cleanName(g.name) };
@@ -353,10 +404,12 @@ async function auth(req: Request, env: Env): Promise<Response> {
     const r = await stub.fetch(new Request("https://couch.internal/internal/account", { method: "POST", body: JSON.stringify(body) }));
     if (!r.ok) return json({ error: "sign in again", gone: true }, 401);
     const a: any = await r.json();
-    const coucher = a.coucher === true;
-    const pro = coucher || (typeof b.appstore === "string" ? !!(await appStorePro(b.appstore)) : false);
-    const who: Who = { id: a.id, name: a.name, avatar: a.avatar, pro, crew: coucher };
-    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, handle: a.handle, pro, crew: coucher, account: a.token });
+    // (in or not is the owner's say on the dashboard; Pro is theirs to give, or bought)
+    const access: string = a.access ?? "none";
+    const inn = access === "ok";
+    const pro = inn && (a.pro === true || (typeof b.appstore === "string" ? !!(await appStorePro(b.appstore)) : false));
+    const who: Who = { id: a.id, name: a.name, avatar: a.avatar, pro, crew: inn };
+    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, handle: a.handle, avatar: a.avatar, pro, crew: inn, access, owner: a.owner === true, account: a.token });
   }
   // App Review's demo login: an access code instead of Discord
   if (typeof b?.code === "string") {
@@ -366,8 +419,8 @@ async function auth(req: Request, env: Env): Promise<Response> {
     const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(got)), crypto.subtle.digest("SHA-256", enc.encode(want))]);
     const same = new Uint8Array(x).every((v, i) => v === new Uint8Array(y)[i]);
     if (!want || !same) return json({ error: "that code didn't work" }, 403);
-    const who: Who = { id: "app-review", name: "App Review" };
-    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name });
+    const who: Who = { id: "app-review", name: "App Review", pro: true, crew: true };
+    return json({ access: "ok", pro: true, crew: true, session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name });
   }
   // no account: a guest session for this device (plays the scenes game;
   // not on the leaderboards, no Pro, no crew)
@@ -392,52 +445,23 @@ async function auth(req: Request, env: Env): Promise<Response> {
   if (me.status === 429 || me.status >= 500) return json({ error: "discord is busy, try again" }, 503);
   if (!me.ok) return json({ error: "discord didn't recognise that sign-in" }, 401);
   const u: any = await me.json();
-  if (env.GUILD_ID) {
-    const roles = (env.ALLOWED_ROLES ?? "").split(/[\s,]+/).filter(Boolean);
-    if (roles.length && env.DISCORD_BOT_TOKEN) {
-      // the bot sees membership AND roles in one call; the user's own server
-      // list isn't needed (and is heavily rate-limited by Discord)
-      const br = await fetch(`https://discord.com/api/guilds/${env.GUILD_ID}/members/${u.id}`, { headers: { authorization: `Bot ${env.DISCORD_BOT_TOKEN}` } });
-      if (br.status === 404) return deny(open, "not in the server");
-      if (!br.ok) return json({ error: "couldn't check your roles" }, 503);
-      const mem: any = await br.json();
-      if (!(mem?.roles ?? []).some((r: string) => roles.includes(r))) return deny(open, "no subscription");
-    } else {
-      const g = await fetch("https://discord.com/api/users/@me/guilds", { headers: h });
-      if (!g.ok) return json({ error: "couldn't check your servers" }, 503);
-      const list: any = await g.json();
-      if (!Array.isArray(list)) return json({ error: "couldn't check your servers" }, 503);
-      if (!list.some((x: any) => x?.id === env.GUILD_ID)) return deny(open, "not in the server");
-    }
-    if (roles.length && !env.DISCORD_BOT_TOKEN) {
-      const mr = await fetch(`https://discord.com/api/users/@me/guilds/${env.GUILD_ID}/member`, { headers: h });
-      // no permission to see roles = an old sign-in (or an old app): no way in
-      // until they sign in again; new apps show "one more knock", old ones lock
-      if (mr.status === 401 || mr.status === 403) return open ? welcome(false) : json({ error: "sign in again (couch needs to see your server roles)", reauth: true, notMember: true }, 403);
-      if (!mr.ok) return json({ error: "couldn't check your roles" }, 503);
-      const mem: any = await mr.json();
-      const has = (mem?.roles ?? []).some((r: string) => roles.includes(r));
-      if (!has) return deny(open, "no subscription");
-    }
-  }
+  // (no server or role checks any more: who's in is the dashboard's say)
   return welcome(true);
 
   // signed in, with or without the role (open mode only for the latter)
-  async function welcome(coucher: boolean) {
+  async function welcome(_role: boolean) {
     const who: Who = {
       id: String(u.id),
       name: String(u.global_name || u.username || "someone").slice(0, 40),
       avatar: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=128` : undefined,
     };
-    if (open) {
-      who.pro = coucher;
-      who.crew = coucher;
-    }
-    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, avatar: who.avatar, pro: coucher, crew: coucher, coucher });
-  }
-  async function deny(open: boolean, why: string) {
-    if (open) return welcome(false);
-    return json({ error: why, notMember: true }, 403);
+    // (older apps still sign in with Discord: who's in is the dashboard's say, as for everyone)
+    const ar = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request("https://couch.internal/internal/access", { method: "POST", body: JSON.stringify({ id: who.id, name: who.name, avatar: who.avatar }) }));
+    const g: any = ar.ok ? await ar.json() : { status: "none", pro: false };
+    const inn = g.status === "ok";
+    who.pro = inn && g.pro === true;
+    who.crew = inn;
+    return json({ session: await sign(env, who), exp: Math.floor(Date.now() / 1000) + SESSION_TTL, id: who.id, name: who.name, avatar: who.avatar, pro: who.pro, crew: inn, coucher: inn, access: g.status });
   }
 }
 
@@ -456,9 +480,9 @@ type Member = {
 };
 
 /** "can I join your couch?" */
-type Ask = { id: string; from: string; fromName: string; fromAvatar?: string; to: string; at: number; status: "pending" | "accepted" | "declined" | "ended"; metaId?: string; title?: string };
+type Ask = { id: string; from: string; fromName: string; fromAvatar?: string; /** the host who's asked */ to: string; /** whose card they pressed Join on, when that's a guest on this host's couch */ via?: string; at: number; status: "pending" | "accepted" | "declined" | "ended"; metaId?: string; title?: string };
 /** a host's playback, followed by the guests they let in */
-type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; /** each guest's own report of how far off the host they are (ms, + = behind) */ drift?: Record<string, { ms: number; at: number }>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string }; /** friends watching in a browser: the link's code and the stream they play */ web?: { code: string; hls: string; v: string; title?: string; poster?: string; bg?: string } };
+type Room = { host: string; metaId: string; type: string; videoId: string; title?: string; sk?: string; pos: number; paused: boolean; at: number; guests: string[]; reacts?: React[]; shared?: boolean; cmds?: Cmd[]; stalled?: boolean; wsAt?: number; remote?: string[]; buf?: Record<string, number>; /** each guest's own report of how far off the host they are (ms, + = behind) */ drift?: Record<string, { ms: number; at: number }>; du?: number; /** the host's own subtitle file, for this episode */ subs?: { n: number; v: string; name: string; text: string }; /** when each guest was last heard from */ seen?: Record<string, number>; /** a guest who came through another guest: whose id their app knows this couch by */ via?: Record<string, string>; /** friends watching in a browser: the link's code and the stream they play */ web?: { code: string; hls: string; v: string; title?: string; poster?: string; bg?: string } };
 /** a guest steering the host's player (only when the host shares control) */
 type Cmd = { from: string; name: string; action: "pause" | "play" | "seek"; pos?: number; at: number };
 type React = { n: number; who: string; name: string; avatar?: string; emoji: string; text?: string; at: number };
@@ -496,7 +520,6 @@ const REACTIONS = ["😂", "😭", "😱", "🔥", "❤️", "👀", "💀", "�
 const isEmoji = (e: unknown): e is string =>
   typeof e === "string" && e.length > 0 && e.length <= 16 && /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\u200D|\uFE0F|\p{Regional_Indicator})+$/u.test(e) && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(e);
 const ASK_TTL = 120_000;
-const ROOM_TTL = 90_000;
 
 const json = (v: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
@@ -553,6 +576,10 @@ export default {
     if (url.pathname === "/" || url.pathname === "/club") {
       return new Response(MIDNITE_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
+    // lamp, the music app: not out yet
+    if (url.pathname === "/lamp") {
+      return new Response(LAMP_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
+    }
     if (url.pathname === "/download" || url.pathname === "/couch") {
       return new Response(LANDING_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
@@ -604,6 +631,24 @@ export default {
     const share = url.pathname.match(/^\/t\/(movie|series)\/([A-Za-z0-9:._-]{1,100})$/);
     if (share) return titlePage(share[1], share[2], url.searchParams.get("n") ?? "", Number(url.searchParams.get("at")) || 0);
     // which Google sign-in the iPhone app uses (public: the app asks before it opens Google)
+    // the sign-in page for the PC and Mac apps (and the dashboard's)
+    if (url.pathname === "/login" || url.pathname === "/admin") {
+      const page = (url.pathname === "/admin" ? ADMIN_PAGE : LOGIN_PAGE).replace("%GOOGLE%", env.GOOGLE_WEB_CLIENT_ID ?? "").replace("%APPLE%", env.APPLE_SERVICES_ID ?? "");
+      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY" } });
+    }
+    // Apple's web sign-in posts its answer back here (form_post): handed to the page, which finishes the sign-in
+    if (url.pathname === "/login/apple" && req.method === "POST") {
+      const f = await req.formData().catch(() => null);
+      const tok = String(f?.get("id_token") ?? "");
+      const st = String(f?.get("state") ?? "");
+      const name = (() => { try { const u = JSON.parse(String(f?.get("user") ?? "{}")); return [u?.name?.firstName, u?.name?.lastName].filter(Boolean).join(" "); } catch { return ""; } })();
+      const back = st.startsWith("admin") ? "/admin" : "/login";
+      const q = new URLSearchParams({ n: st.replace(/^admin:?/, "") });
+      return new Response(null, { status: 303, headers: { location: `${back}?${q}#apple=${encodeURIComponent(tok)}&name=${encodeURIComponent(name)}`, "cache-control": "no-store" } });
+    }
+    // couch's source, through couch: each person's own key; a revoked key gets nothing
+    const sp = url.pathname.match(/^\/s\/([0-9a-f]{32})(\/.*)$/);
+    if (sp) return sourceProxy(env, sp[1], sp[2], url.search, req.method, req.headers.get("range"));
     if (url.pathname === "/v1/google-client") return json({ id: (env.GOOGLE_IOS_CLIENT_ID ?? "").split(",")[0].trim() || null });
     // (these two live outside /v1/, so they come before the /v1/ gate)
     // a scene clip as video (the <video> can't send headers: session in the URL)
@@ -630,7 +675,16 @@ export default {
       return new Response(out.body, { status: out.status, headers: h });
     }
     const clipCheck = url.pathname.match(/^\/clip-status\/(tt\d{5,10})$/);
-    if (clipCheck) return clipStatus(env, clipCheck[1], false, req); // download check verified; off so nobody burns the monthly downloads
+    // (open to anyone and it costs a request: one answer an hour per title)
+    if (clipCheck) {
+      const k = new Request(`https://couch.clips/status/${clipCheck[1]}`);
+      const had = await caches.default.match(k);
+      if (had) return had;
+      const st = await clipStatus(env, clipCheck[1], false, req);
+      const keep = new Response(await st.text(), { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" } });
+      ctx.waitUntil(caches.default.put(k, keep.clone()));
+      return keep;
+    }
     // Discord pictures: a title's animated "on the big screen" card, made by
     // couch and kept here so Discord can show it (public, like the logo)
     const artFile = url.pathname.match(/^\/art\/([A-Za-z0-9_.-]{1,80})\.gif$/);
@@ -691,6 +745,23 @@ export default {
     if (wPage) return new Response(WATCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not here" }, 404);
     if (req.method === "POST" && url.pathname === "/v1/auth") return auth(req, env);
+    // the web sign-in (PC, Mac, the dashboard): Apple's or Google's answer → a couch account.
+    // With "n" (the app's waiting code), the app picks the account up from /v1/weblogin/poll.
+    if (req.method === "POST" && url.pathname === "/v1/weblogin") {
+      const b: any = await req.json().catch(() => ({}));
+      const n = typeof b.n === "string" && /^[0-9a-f]{32}$/.test(b.n) ? b.n : "";
+      const r = await auth(new Request(req.url, { method: "POST", body: JSON.stringify({ apple: b.apple, google: b.google, name: b.name }) }), env);
+      if (!r.ok) return r;
+      const a: any = await r.json();
+      if (n) await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request("https://couch.internal/internal/weblogin", { method: "PUT", body: JSON.stringify({ n, account: a.account }) }));
+      return json(n ? { ok: true, name: a.name } : a);
+    }
+    if (req.method === "GET" && url.pathname === "/v1/weblogin/poll") {
+      const n = url.searchParams.get("n") ?? "";
+      if (!/^[0-9a-f]{32}$/.test(n)) return json({ error: "bad code" }, 400);
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/weblogin?n=${n}`));
+      return json(await r.json().catch(() => ({})), r.status, { "cache-control": "no-store" });
+    }
     if (req.method === "POST" && url.pathname === "/v1/discord/exchange") return discordToken(req, env, "exchange");
     if (req.method === "POST" && url.pathname === "/v1/discord/refresh") return discordToken(req, env, "refresh");
     // a friend's browser link: the page, what it plays, and its live line (no account needed)
@@ -748,6 +819,7 @@ export default {
       if (who.pro === false) return json({ clip: false, pro: true }, 402);
       // already fetched once: it plays from the cache, no request needed
       if (CLIP_NOT.has(clipAsk[1])) return json({ clip: false });
+      if (handPick(clipAsk[1])) return json({ clip: true });
       // kept already (the cache, or the bucket where every fetched clip stays): yes, straight away
       const kept = !!(await caches.default.match(new Request(`https://couch.clips/file3/${clipAsk[1]}.mp4`))) || !!(await env.CLIPS?.head(`${clipAsk[1]}.mp4`));
       if (kept) return json({ clip: true });
@@ -763,7 +835,7 @@ export default {
     // reviews…) is for the server's couchers
     // (anyone signed in can fill in their own page for friends to see; reading others' stays the crew's)
     const ownPage = req.method === "PUT" && /^\/v1\/profile(\/(list|style))?$/.test(url.pathname);
-    if (who.crew === false && !ownPage && !url.pathname.startsWith("/v1/me/") && !url.pathname.startsWith("/v1/game/")) return json({ error: "for couchers", crew: false }, 403);
+    if (who.crew === false && !ownPage && !url.pathname.startsWith("/v1/me/") && !url.pathname.startsWith("/v1/game/") && !url.pathname.startsWith("/v1/admin/")) return json({ error: "waiting for access", crew: false, access: false }, 403);
     // the Durable Object trusts this header; set it here, never from the client
     const fwd = new Request(req);
     // (a header can only carry Latin-1: escaped, or "✿" arrives as "â¿")
@@ -779,7 +851,7 @@ export default {
 // The pick and the video are kept in Cloudflare's cache, so each clip costs
 // one ClipCafe download however many people watch it.
 
-type Clip = { slug: string; download: string; duration: number } | null;
+type Clip = { slug: string; download: string; duration: number; hand?: boolean } | null;
 const CLIP_DAYS = 30;
 
 // ClipCafe: needs the CLIPCAFE_KEY secret. Previews play the most-viewed
@@ -793,7 +865,10 @@ async function clipSearch(env: Env, q: string): Promise<{ status: number; error?
   const error = d?.error ? String(d.error).slice(0, 200) : undefined;
   // out of requests for today (the free plan's 100): say so until midnight UTC,
   // so the apps go straight to a trailer instead of waiting on a clip
-  if (r.status === 429 || r.status === 402 || r.status === 403 || /limit|quota|exceed/i.test(error ?? "")) await clipsOutToday();
+  if (r.status === 429 || r.status === 402 || r.status === 403 || /limit|quota|exceed/i.test(error ?? "")) {
+    // (too many in one minute is only a minute's pause; the month's being used up is asked again tomorrow)
+    await clipsOutToday(r.status === 429 && !/month|day|daily/i.test(error ?? "") ? 60 : undefined);
+  }
   return { status: r.status, error, clips };
 }
 
@@ -802,13 +877,14 @@ async function clipSearch(env: Env, q: string): Promise<{ status: number; error?
 async function clipSubs(env: Env, imdb: string): Promise<Response> {
   const cache = caches.default;
   if (CLIP_NOT.has(imdb)) return json({ lines: [] }, 200, { "cache-control": "no-store" });
-  const key = new Request(`https://couch.clips/subs2/${imdb}`);
+  const hand = handPick(imdb);
+  const key = new Request(`https://couch.clips/subs2/${imdb}${hand ? `_${hand.slug}` : ""}`);
   const hit = await cache.match(key);
   if (hit) return hit;
   const none = () => json({ lines: [] }, 200, { "cache-control": "no-store" });
   // (only for the scene that's already been picked: this never starts a search of its own)
-  const picked = await cache.match(new Request(`https://couch.clips/pick6/${imdb}`));
-  const pick = picked ? ((await picked.json()) as Clip) : null;
+  const picked = await cache.match(new Request(`https://couch.clips/pick7/${imdb}`));
+  const pick = hand ?? (picked ? ((await picked.json()) as Clip) : null);
   if (!pick || !env.CLIPCAFE_KEY || env.CLIPS_PAUSED || (await clipsOut())) return none();
   const r = await clipSearch(env, `slug=${encodeURIComponent(pick.slug)}&size=1`);
   if (r.status !== 200) return none();
@@ -834,10 +910,11 @@ async function clipSubs(env: Env, imdb: string): Promise<Response> {
 }
 
 const CLIPS_OUT = "https://couch.clips/out";
-async function clipsOutToday() {
+/** `secs`: how long to leave ClipCafe alone (default: until midnight UTC) */
+async function clipsOutToday(pause?: number) {
   const now = new Date();
   const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
-  const secs = Math.max(60, Math.floor((midnight - now.getTime()) / 1000));
+  const secs = pause ?? Math.max(60, Math.floor((midnight - now.getTime()) / 1000));
   await caches.default.put(new Request(CLIPS_OUT), new Response("1", { headers: { "cache-control": `public, max-age=${secs}` } }));
 }
 async function clipsOut(): Promise<boolean> {
@@ -846,7 +923,15 @@ async function clipsOut(): Promise<boolean> {
 
 /** null = this film has no fitting clip; undefined = couldn't tell right now */
 /** Titles ClipCafe has only other people's footage for, filed under the real id. */
-const CLIP_NOT = new Set(["tt33764258"]); // The Odyssey (2026): a fan-made film's scenes
+const CLIP_NOT = new Set<string>([]);
+/** Scenes picked by hand (looked at, really from the film), the main one first. For titles where the
+ *  usual rule might pick wrong: The Odyssey (2026) had a fan-made film's scenes under its id. They come straight from ClipCafe's site, no search needed. */
+const CLIP_HAND: Record<string, string[]> = {
+  tt33764258: ["well-raise-the-sail-follow-the-southerly-winds", "no-one-else-ever-did-it", "a-trick-to-break-the-walls-of-troy"],
+};
+const handPick = (imdb: string, v = 0): Clip => (CLIP_HAND[imdb]?.[v] ? { slug: CLIP_HAND[imdb][v], download: "", duration: 0, hand: true } : null);
+/** What a scene's file is kept as. (A hand-picked one has its own name, so a wrong one kept before is never played.) */
+const clipName = (imdb: string, v = 0) => (handPick(imdb, v) ? `${imdb}_${CLIP_HAND[imdb][v]}.mp4` : v ? `${imdb}~${v}.mp4` : `${imdb}.mp4`);
 
 async function clipPick(env: Env, imdb: string, title?: string | null, year?: string | null): Promise<Clip | undefined> {
   if (!env.CLIPCAFE_KEY || env.CLIPS_PAUSED) return undefined;
@@ -854,19 +939,28 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
   if (env.CLIPS_POOL_ONLY && !POOL_IDS.has(imdb)) return null;
   // (titles whose only clips there aren't the film's own scenes: artwork for these)
   if (CLIP_NOT.has(imdb)) return null;
+  if (handPick(imdb)) return handPick(imdb);
   // not out yet: whatever is filed under it can't be a scene from it
   if (year && /^\d{4}$/.test(year) && Number(year) > new Date().getUTCFullYear()) return null;
   const cache = caches.default;
-  const key = new Request(`https://couch.clips/pick6/${imdb}`);
+  const key = new Request(`https://couch.clips/pick7/${imdb}`);
   const hit = await cache.match(key);
   if (hit) return (await hit.json()) as Clip;
+  // (kept in the bucket too: Cloudflare's cache is per city and forgets, and every
+  // forgotten pick was another request out of the month's. "No scene" is asked again after two weeks)
+  const keptPick = (await (await env.CLIPS?.get(`pick/${imdb}.json`))?.json().catch(() => null)) as { pick: Clip; at: number } | null | undefined;
+  if (keptPick && (keptPick.pick || Date.now() - keptPick.at < 14 * 86400_000)) {
+    await cache.put(key, new Response(JSON.stringify(keptPick.pick), { headers: { "content-type": "application/json", "cache-control": "public, max-age=86400" } }));
+    return keptPick.pick;
+  }
   let pick: Clip = null;
   let failed = false;
   // ClipCafe sometimes files a film under a different IMDb id (Zootopia 2):
   // nothing for the id -> the same title (and year), checked word for word
   const norm = (x: unknown) => String(x ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   let by = `imdb=${imdb}`;
-  if (title) {
+  const first = await clipSearch(env, `${by}&duration=20-&size=25`);
+  if (title && first.status === 200 && !first.clips.length) {
     const probe = await clipSearch(env, `imdb=${imdb}&size=1`);
     if (probe.status === 200 && !probe.clips.length) {
       const y = year && /^\d{4}$/.test(year) ? `&movie_year=${year}` : "";
@@ -878,7 +972,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     }
   }
   for (const min of [20, 15, 10]) {
-    const r = await clipSearch(env, `${by}&duration=${min}-&size=25`);
+    const r = min === 20 && by === `imdb=${imdb}` ? first : await clipSearch(env, `${by}&duration=${min}-&size=25`);
     if (r.status !== 200) {
       failed = true; // key/limit trouble: don't remember "no clip"
       break;
@@ -887,10 +981,8 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     // The Matrix, Pulp Fiction, Money Heist) were too heavy to fetch and cache
     const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75);
     fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
-    // hardly watched at all: not the film's scenes but something filed under
-    // its name (a fan-made "The Odyssey" sat under the real one's id)
-    // (a lower bar for new films was tried: it let that fan-made one back in, so the bar is the same for all)
-    if (fit.length && (Number(fit[0].views) || 0) < CLIP_MIN_VIEWS) break;
+    // (the most-watched one first, but no minimum: a new film's real scenes have next to no views yet.
+    // Something wrong filed under a film: CLIP_NOT, or its real scenes in CLIP_HAND)
     if (fit.length) {
       const c = fit[0];
       pick = { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 };
@@ -898,6 +990,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
     }
   }
   if (failed) return undefined;
+  await env.CLIPS?.put(`pick/${imdb}.json`, JSON.stringify({ pick, at: Date.now() })).catch(() => {});
   await cache.put(key, new Response(JSON.stringify(pick), { headers: { "content-type": "application/json", "cache-control": `public, max-age=${pick ? CLIP_DAYS * 86400 : 86400}` } }));
   return pick;
 }
@@ -907,6 +1000,7 @@ async function clipPick(env: Env, imdb: string, title?: string | null, year?: st
  *  xnite7, to fetch what it needs there). Each clip is kept on our side. */
 async function clipDownloadUrls(env: Env, pick: NonNullable<Clip>): Promise<{ url: string; via: string }[]> {
   const out: { url: string; via: string }[] = [];
+  if (pick.hand) return [{ url: `https://clip.cafe/videos/${pick.slug}.mp4`, via: "site" }];
   const r = await clipSearch(env, `slug=${encodeURIComponent(pick.slug)}&size=1`);
   const c = r.clips.find((x: any) => x.slug === pick.slug) ?? r.clips[0];
   const dl = String(c?.download ?? pick.download ?? "");
@@ -1007,15 +1101,13 @@ async function warmGameClips(env: Env, ctx: ExecutionContext) {
   const { ids } = (await r.json()) as { ids: string[] };
   for (const id of ids.slice(0, 10)) {
     for (const v of [0, 1, 2]) {
-      const name = v ? `${id}~${v}.mp4` : `${id}.mp4`;
+      const name = clipName(id, v);
       if (await env.CLIPS.head(name)) continue;
       const res = await clipStream(env, id, new Request(`https://couch.internal/clip/${id}`, { headers: { range: "bytes=0-1" } }), ctx, null, null, v).catch(() => null);
       await res?.body?.cancel().catch(() => {});
     }
   }
 }
-/// a title's most-watched scene has at least this many views, or it gets no preview
-const CLIP_MIN_VIEWS = 250;
 
 async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionContext, title?: string | null, year?: string | null, v = 0): Promise<Response> {
   // another of the film's top scenes (the game, so it isn't always the same one); anything off and it's the usual scene
@@ -1024,7 +1116,8 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
     if (alt) return alt;
   }
   const cache = caches.default;
-  const fileKey = `https://couch.clips/file3/${imdb}.mp4`;
+  const name = clipName(imdb);
+  const fileKey = `https://couch.clips/file3/${name}`;
   // a title that turned out to have no fitting scene plays nothing, even if a file was kept
   if (CLIP_NOT.has(imdb)) return new Response("no clip", { status: 404 });
   // our own copy first (no asking ClipCafe at all): Cloudflare's cache, then the bucket (kept for good)
@@ -1032,16 +1125,17 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   if (cached) return cached;
   if (env.CLIPS) {
     // a range straight from the bucket (the player asks for the start first: it plays before the rest arrives)
-    const part = await bucketRange(env, `${imdb}.mp4`, req);
+    const part = await bucketRange(env, name, req);
     if (part) {
       ctx.waitUntil((async () => {
-        const all = await env.CLIPS!.get(`${imdb}.mp4`);
+        const all = await env.CLIPS!.get(name);
         if (all) await cache.put(new Request(fileKey), new Response(all.body, { headers: { "content-type": "video/mp4", "content-length": String(all.size), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } }));
       })().catch(() => {}));
       return part;
     }
   }
-  const pick = (await clipsOut()) ? undefined : await clipPick(env, imdb, title, year);
+  // (hand-picked: works even when couch is out of ClipCafe requests)
+  const pick = handPick(imdb) ?? ((await clipsOut()) ? undefined : await clipPick(env, imdb, title, year));
   if (!pick) return new Response("no clip", { status: 404 });
   let r: Response | null = null;
   let type = "";
@@ -1070,13 +1164,14 @@ async function clipStream(env: Env, imdb: string, req: Request, ctx: ExecutionCo
   const buf = await r.arrayBuffer();
   if (buf.byteLength < 1000 || buf.byteLength > CLIP_MAX) return new Response("clip unavailable", { status: 502 });
   ctx.waitUntil(cache.put(new Request(fileKey), new Response(buf.slice(0), { headers: { "content-type": "video/mp4", "content-length": String(buf.byteLength), "cache-control": `public, max-age=${CLIP_DAYS * 86400}` } })));
-  if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(`${imdb}.mp4`, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
+  if (env.CLIPS) ctx.waitUntil(env.CLIPS.put(name, buf.slice(0), { httpMetadata: { contentType: "video/mp4" } }));
   return ranged(buf, req, { "x-clip-via": via, ...(why ? { "x-clip-why": why.replace(/[^\x20-\x7e]/g, " ").slice(0, 300) } : {}) });
 }
 
 /** The film's v-th most-watched scene (v = 1, 2), picked and kept like the main one. null = use the main scene. */
 async function clipPickAlt(env: Env, imdb: string, v: number): Promise<Clip | undefined> {
   if (!env.CLIPCAFE_KEY || env.CLIPS_PAUSED || CLIP_NOT.has(imdb)) return null;
+  if (CLIP_HAND[imdb]) return handPick(imdb, v);
   const cache = caches.default;
   const key = new Request(`https://couch.clips/pickalt/${imdb}/${v}`);
   const hit = await cache.match(key);
@@ -1086,7 +1181,7 @@ async function clipPickAlt(env: Env, imdb: string, v: number): Promise<Clip | un
   if (!main) return null;
   const r = await clipSearch(env, `imdb=${imdb}&duration=10-&size=25`);
   if (r.status !== 200) return undefined;
-  const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75 && (Number(c.views) || 0) >= CLIP_MIN_VIEWS && String(c.slug) !== main.slug);
+  const fit = r.clips.filter((c: any) => (Number(c.duration) || 0) <= 75 && String(c.slug) !== main.slug);
   fit.sort((a: any, b: any) => (Number(b.views) || 0) - (Number(a.views) || 0));
   const c = fit[v - 1];
   const pick: Clip = c ? { slug: String(c.slug), download: String(c.download ?? ""), duration: Number(c.duration) || 0 } : null;
@@ -1097,7 +1192,7 @@ async function clipPickAlt(env: Env, imdb: string, v: number): Promise<Clip | un
 /** That other scene's video, from our copy or fetched once. null = fall back to the main scene. */
 async function clipStreamAlt(env: Env, imdb: string, req: Request, ctx: ExecutionContext, v: number): Promise<Response | null> {
   const cache = caches.default;
-  const name = `${imdb}~${v}.mp4`;
+  const name = clipName(imdb, v);
   const fileKey = `https://couch.clips/file3/${name}`;
   const cached = await cachedRange(fileKey, req);
   if (cached) return cached;
@@ -1420,7 +1515,15 @@ export class Crew {
     // (the banner shows the title's poster, and offers to join them or open the title)
     const poster = str(w.poster, 500) ?? (metaId && /^tt\d+$/.test(metaId) ? `https://images.metahub.space/poster/medium/${metaId}/img` : undefined);
     const more = { cat: "WATCHING", from: id, fromName: name, img: poster };
-    for (const to of bells.slice(0, 200)) await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url, more);
+    // (the same rule as the list: watching with someone they haven't added, they hear nothing)
+    const on = this.partyOf(id).filter((x) => x !== id);
+    for (const to of bells.slice(0, 200)) {
+      if (on.length) {
+        const fr = new Set([to, ...(await this.accounts.friendIds(to))]);
+        if (on.some((x) => !fr.has(x))) continue;
+      }
+      await this.notify(to, "watching", name, `is watching ${title}${ep ? ` (${ep})` : ""}`, url, more);
+    }
   }
 
   /** A device's playing changed: tell that person's phone's Live Activity (start it, move it, or end it). */
@@ -1481,7 +1584,7 @@ export class Crew {
 
   /** where the host is right now, by the server's clock */
   roomNow(r: Room) {
-    return r.paused || r.stalled ? r.pos : r.pos + (Date.now() - r.at) / 1000;
+    return roomNow(r, Date.now());
   }
   /** tell every guest on this couch where the host is, at once */
   pushRoom(hostId: string, only?: WebSocket) {
@@ -1544,12 +1647,14 @@ export class Crew {
     const hostId = this.webCodes.get(code);
     const r = hostId ? this.rooms.get(hostId) : undefined;
     if (!hostId || !r?.web || r.web.code !== code) return json({ error: "that link has ended" }, 404);
+    if (r.guests.length >= 20) return json({ error: "that couch is full" }, 429);
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     server.accept();
     const gid = `web-${crypto.randomUUID().slice(0, 8)}`;
     this.faces.set(gid, { name: `${name} (browser)` });
-    if (!r.guests.includes(gid)) r.guests.push(gid);
+    r.guests.push(gid);
+    this.sawGuest(r, gid);
     const s = this.socks.get(hostId) ?? { host: null, guests: new Map<WebSocket, string>() };
     this.socks.set(hostId, s);
     s.guests.set(server, gid);
@@ -1558,6 +1663,7 @@ export class Crew {
     this.roster(hostId);
     server.addEventListener("message", (ev: MessageEvent) => {
       this.heard.set(server, Date.now());
+      this.sawGuest(this.rooms.get(hostId), gid);
       let d: any;
       try {
         d = JSON.parse(typeof ev.data === "string" ? ev.data : "");
@@ -1594,6 +1700,9 @@ export class Crew {
     r.guests = r.guests.filter((x) => x !== g);
     r.remote = (r.remote ?? []).filter((x) => x !== g);
     if (r.buf) delete r.buf[g];
+    if (r.seen) delete r.seen[g];
+    if (r.via) delete r.via[g];
+    this.saveRooms();
     if (kicked) this.toGuests(hostId, { k: "kicked" }, g);
     const s = this.socks.get(hostId);
     for (const [ws, id] of s?.guests ?? []) {
@@ -1625,14 +1734,19 @@ export class Crew {
         title: { id: room.metaId, type: room.type, name: String(room.title ?? now.name ?? ""), poster: now.poster, background: now.background, logo: now.logo },
         people: [face(hostId), ...room.guests.slice(0, 12).map(face)] });
     }
+    if (room?.web) this.webCodes.delete(room.web.code);
     this.rooms.delete(hostId);
+    this.saveRooms();
     for (const a of this.asks.values()) if (a.to === hostId && a.status === "pending") a.status = "ended";
   }
   /** a socket for watch together: host sends state, guests get it pushed */
-  openLine(hostId: string, who: Who): Response {
-    const r = this.rooms.get(hostId);
-    const isHost = hostId === who.id;
-    if (!isHost && !(r && r.guests.includes(who.id))) return json({ error: "not in this room" }, 403);
+  openLine(asked: string, who: Who): Response {
+    const isHost = asked === who.id;
+    // (a guest who came through another guest asks for that guest's couch: it's the host's)
+    const r = isHost ? this.rooms.get(asked) : roomFor(this.rooms, asked, who.id);
+    if (!isHost && !r) return json({ error: "not in this room" }, 403);
+    const hostId = isHost ? asked : r!.host;
+    this.sawGuest(r, who.id);
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     server.accept();
@@ -1661,6 +1775,7 @@ export class Crew {
     this.heard.set(server, Date.now());
     server.addEventListener("message", (ev: MessageEvent) => {
       this.heard.set(server, Date.now());
+      if (!isHost) this.sawGuest(this.rooms.get(hostId), who.id);
       let d: any;
       try {
         d = JSON.parse(typeof ev.data === "string" ? ev.data : "");
@@ -1733,6 +1848,7 @@ export class Crew {
           })(),
           wsAt: Date.now(),
         });
+        this.saveRooms(false);
         this.pushRoom(hostId);
         return;
       }
@@ -1818,9 +1934,11 @@ export class Crew {
   env: Env;
   game: Game;
   accounts: Social;
+  access: Access;
   constructor(state: DurableObjectState, env: Env) {
     this.storage = state.storage;
     this.env = env;
+    void state.blockConcurrencyWhile(() => this.loadRooms());
     this.accounts = new Social(
       state.storage,
       (id) => this.members.get(id),
@@ -1828,6 +1946,13 @@ export class Crew {
       (t) => appleRevoke(env, t),
       (to, kind, title, body, more) => void this.notify(to, kind, title, body, undefined, more).catch(() => {}),
       (id, name, w) => void this.sat(id, name, w).catch(() => {}),
+      (from, into) => this.joinedInto(from, into),
+    );
+    // (who was a coucher before: in, with Pro)
+    this.access = new Access(
+      state.storage,
+      async (id) => /^\d+$/.test(id) && !!((await this.storage.get<Record<string, Person>>("people")) ?? {})[id],
+      (id) => this.isOwner(id),
     );
     this.game = new Game(state.storage, async (id, title, year) => {
       const p = await clipPick(env, id, title, year);
@@ -1847,10 +1972,8 @@ export class Crew {
     const id = `game:${r.user}:${r.mode}:${r.mode === "daily" ? day : "best"}`;
     const act: Act = { id, who: r.user, name: r.name, avatar: r.avatar, kind: "game", score: r.score, mode: r.mode, title: { id: "game", type: "game", name: r.mode === "daily" ? "Today's five" : "Endless" }, at: Date.now() };
     await this.storage.put("feed", [act, ...feed.filter((x) => x.id !== id)].slice(0, FEED_MAX));
-    // who hears: their friends, and the crew when they're in it
+    // who hears: the people they've added, nobody else
     const to = new Set<string>(await this.accounts.friendIds(r.user));
-    const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
-    if (people[r.user]) for (const k of Object.keys(people)) to.add(k);
     to.delete(r.user);
     const n = r.score.toLocaleString("en-US");
     const [title, body] = r.mode === "daily"
@@ -1868,14 +1991,71 @@ export class Crew {
   }
   /** the Discord server's owner runs the place (reads reports); asked of Discord, kept an hour */
   owner: { id: string; at: number } | null = null;
+  /** couch's owner: OWNER_IDS if set, else the one remembered (learned once from the old server, then kept) */
   async isOwner(id: string): Promise<boolean> {
-    if (!/^\d+$/.test(id) || !this.env.GUILD_ID || !this.env.DISCORD_BOT_TOKEN) return false;
-    if (!this.owner || Date.now() - this.owner.at > 3600_000) {
-      const r = await fetch(`https://discord.com/api/guilds/${this.env.GUILD_ID}`, { headers: { authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}` } });
-      if (r.ok) this.owner = { id: String(((await r.json()) as any)?.owner_id ?? ""), at: Date.now() };
-      else return false;
+    const set = (this.env.OWNER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (set.length) return set.includes(id);
+    if (!this.owner) {
+      const kept = await this.storage.get<string>("owner:id");
+      if (kept) this.owner = { id: kept, at: Date.now() };
     }
-    return this.owner.id === id;
+    if (!this.owner && this.env.GUILD_ID && this.env.DISCORD_BOT_TOKEN) {
+      const r = await fetch(`https://discord.com/api/guilds/${this.env.GUILD_ID}`, { headers: { authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}` } }).catch(() => null);
+      const o = r?.ok ? String(((await r.json()) as any)?.owner_id ?? "") : "";
+      if (o) {
+        this.owner = { id: o, at: Date.now() };
+        await this.storage.put("owner:id", o);
+      }
+    }
+    return !!this.owner && this.owner.id === id;
+  }
+
+  /** one account joined into another: its access, and its library (the newer copy of each title wins) */
+  async joinedInto(from: string, into: string) {
+    await this.access.merge(from, into);
+    const a = await this.libIndex(from);
+    const ids = Object.keys(a.ids);
+    if (!ids.length) return;
+    const x = await this.libIndex(into);
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const [mine, theirs] = await Promise.all([
+        this.storage.get<{ m: number; d: unknown }>(chunk.map((id) => `lib:${into}:${id}`)),
+        this.storage.get<{ m: number; d: unknown }>(chunk.map((id) => `lib:${from}:${id}`)),
+      ]);
+      const puts: Record<string, unknown> = {};
+      for (const id of chunk) {
+        const t = theirs.get(`lib:${from}:${id}`);
+        const m = mine.get(`lib:${into}:${id}`);
+        if (!t || (m && m.m >= t.m)) continue;
+        x.seq += 1;
+        x.ids[id] = x.seq;
+        puts[`lib:${into}:${id}`] = t;
+      }
+      if (Object.keys(puts).length) await this.storage.put(puts);
+    }
+    await this.storage.put(`libx:${into}`, x);
+  }
+
+  /** the real source (no /manifest.json): set on the dashboard; before that, the one the owner made midnite's */
+  srcBase: { v: string | null; at: number } | null = null;
+  async sourceBase(): Promise<string | null> {
+    if (this.srcBase && Date.now() - this.srcBase.at < 60_000) return this.srcBase.v;
+    let v = (await this.storage.get<string>("source:main")) ?? null;
+    if (!v) {
+      const id = await this.storage.get<string>("sources:crew");
+      const l = id ? await this.storage.get<string>(`src:${id}`) : undefined;
+      v = l ? l.replace(/\/manifest\.json$/, "") : null;
+    }
+    this.srcBase = { v, at: Date.now() };
+    return v;
+  }
+
+  /** the owner hears someone asked to come in */
+  async askedIn(id: string, name: string, note?: string) {
+    const set = (this.env.OWNER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const owners = set.length ? set : [this.owner?.id ?? (await this.storage.get<string>("owner:id")) ?? ""].filter(Boolean);
+    for (const o of owners) await this.notify(o, "access", `${name} wants in`, note ? `\u201c${note.slice(0, 120)}\u201d` : "Open the dashboard to let them in", "https://midnite.club/admin").catch(() => {});
   }
   /** is this person in the Discord server? (asked of Discord, kept ten minutes) */
   members2 = new Map<string, { in: boolean; at: number }>();
@@ -2312,8 +2492,49 @@ export class Crew {
     const now = Date.now();
     for (const [k, m] of this.members) if (now - m.at > STALE_MS) { this.members.delete(k); this.endAsks(k); }
     for (const [k, a] of this.asks) if (now - a.at > ASK_TTL) this.asks.delete(k);
-    for (const [k, r] of this.rooms) if (now - r.at > ROOM_TTL) this.rooms.delete(k);
+    for (const [k, r] of this.rooms) {
+      const h = this.members.get(k);
+      if (isOver(r, h ? { at: h.at, metaId: str(h.watching?.metaId, 100) } : null, now)) this.endRoom(k);
+    }
     for (const k of this.frames.keys()) if (!this.members.get(k)?.watching) this.frames.delete(k);
+  }
+
+  /** everyone on the couch someone is on (host and guests), or just them */
+  partyOf(id: string): string[] {
+    return party(this.rooms.values(), id, Date.now());
+  }
+
+  /** wrong access codes, per account */
+  private codeTries = new Map<string, { n: number; at: number }>();
+
+  /** couches are kept in storage too: a deploy (or a move to another machine) restarts
+   *  the server, and everyone's app picks its couch up again instead of being thrown off */
+  private savedAt = 0;
+  private saving: Promise<void> | null = null;
+  saveRooms(soon = true) {
+    if (this.saving || (!soon && Date.now() - this.savedAt < 10_000)) return;
+    this.saving = (async () => {
+      await new Promise((f) => setTimeout(f, soon ? 50 : 0));
+      this.saving = null;
+      this.savedAt = Date.now();
+      // (the host's subtitle file stays out: it's big, and they can put it on again)
+      const out = [...this.rooms.values()].filter((r) => r.guests.length || r.web).map((r) => ({ ...r, subs: undefined, reacts: undefined, cmds: undefined }));
+      await this.storage.put("rooms", out);
+    })().catch(() => {});
+  }
+  async loadRooms() {
+    const kept = (await this.storage.get<Room[]>("rooms")) ?? [];
+    for (const r of kept) {
+      // (a browser guest's line can't be picked up again: they open the link anew)
+      r.guests = r.guests.filter((g) => !g.startsWith("web-"));
+      this.rooms.set(r.host, r);
+      if (r.web) this.webCodes.set(r.web.code, r.host);
+    }
+  }
+  /** a guest was heard from: they're still on the couch */
+  sawGuest(r: Room | null | undefined, id: string) {
+    if (!r || !r.guests.includes(id)) return;
+    (r.seen ??= {})[id] = Date.now();
   }
 
   /** watch together: asking, answering, and the host's playback for guests */
@@ -2329,17 +2550,21 @@ export class Crew {
       if (!from || !to || from === to) return json({ error: "bad ask" }, 400);
       // you don't have to be watching anything yourself to ask
       const me = this.members.get(from) ?? { name: who.name, avatar: who.avatar };
+      // (watching on someone else's couch: that couch's host is the one who's asked)
+      const on = couchOf(this.rooms.values(), to, Date.now());
+      const host = on && on.host !== to && on.host !== from ? on.host : to;
       const them = this.members.get(to);
       // only someone you've added, and only a couch where you know everyone on it
       const fr = new Set(await this.accounts.friendIds(from));
       if (!fr.has(to) || !them?.watching) return json({ error: "they're not watching anything right now" }, 409);
-      if ((this.rooms.get(to)?.guests ?? []).some((g) => g !== from && !fr.has(g))) return json({ error: "that couch is private" }, 403);
-      for (const a of this.asks.values()) if (a.from === from && a.to === to && a.status === "pending") return json({ id: a.id });
+      // (host or guest: everyone on that couch, not just whose card it is)
+      if (this.partyOf(to).some((g) => g !== from && g !== to && !fr.has(g))) return json({ error: "that couch is private" }, 403);
+      for (const a of this.asks.values()) if (a.from === from && a.to === host && a.status === "pending") return json({ id: a.id });
       // (one ask at a time: an older one to someone else is withdrawn)
       for (const a of this.asks.values()) if (a.from === from && a.status === "pending") a.status = "ended";
       const id = crypto.randomUUID();
       // the ask is for what they're on right now: a different title later can't take it
-      this.asks.set(id, { id, from, fromName: me.name, fromAvatar: me.avatar, to, at: Date.now(), status: "pending", metaId: str(them.watching.metaId, 100), title: str(them.watching.name, 200) ?? str(them.watching.title, 200) });
+      this.asks.set(id, { id, from, fromName: me.name, fromAvatar: me.avatar, to: host, via: host === to ? undefined : to, at: Date.now(), status: "pending", metaId: str(them.watching.metaId, 100), title: str(them.watching.name, 200) ?? str(them.watching.title, 200) });
       return json({ id });
     }
     let m = p.match(/^\/v1\/inbox\/([A-Za-z0-9_-]{1,40})$/);
@@ -2372,7 +2597,7 @@ export class Crew {
         if (a.status === "accepted") {
           // (someone they don't know got on in the meantime: still private)
           const fr = new Set(await this.accounts.friendIds(a.from));
-          if ((this.rooms.get(a.to)?.guests ?? []).some((g) => g !== a.from && !fr.has(g))) {
+          if (this.partyOf(a.to).some((g) => g !== a.from && !fr.has(g))) {
             a.status = "ended";
             return json({ error: "someone on that couch hasn't added them", private: true }, 409);
           }
@@ -2380,6 +2605,10 @@ export class Crew {
           const r = this.rooms.get(a.to) ?? { host: a.to, metaId: str(host?.watching?.metaId, 100) ?? "", type: str(host?.watching?.type, 20) ?? "", videoId: "", pos: host?.pos ?? 0, paused: !!host?.paused, at: Date.now(), guests: [] };
           if (!r.guests.includes(a.from)) r.guests.push(a.from);
           this.rooms.set(a.to, r);
+          this.sawGuest(r, a.from);
+          if (a.via) (r.via ??= {})[a.from] = a.via;
+          else if (r.via) delete r.via[a.from];
+          this.saveRooms();
           this.roster(a.to);
         }
         return json({ ok: true });
@@ -2403,6 +2632,7 @@ export class Crew {
         at: Date.now() - Math.max(0, Math.min(1500, num(b.lag))),
       });
       if (!live) this.pushRoom(who.id);
+      this.saveRooms(false);
       // hand the host whatever the guests asked for since last time
       const cmds = r.cmds ?? [];
       r.cmds = [];
@@ -2451,15 +2681,15 @@ export class Crew {
     }
     m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/subs$/);
     if (m && req.method === "GET") {
-      const r = this.rooms.get(m[1]);
-      if (!r || !(r.host === who.id || r.guests.includes(who.id))) return json({ error: "not in this room" }, 403);
+      const r = roomFor(this.rooms, m[1], who.id);
+      if (!r) return json({ error: "not in this room" }, 403);
       if (!r.subs || r.subs.v !== r.videoId) return json({ error: "no subtitles" }, 404);
       return json({ n: r.subs.n, name: r.subs.name, text: r.subs.text });
     }
     // a guest steering, when the host lets everyone control
     m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/cmd$/);
     if (m && req.method === "POST") {
-      const r = this.rooms.get(m[1]);
+      const r = roomFor(this.rooms, m[1], who.id);
       if (!r || !r.guests.includes(who.id)) return json({ error: "not in this room" }, 403);
       if (!(r.shared || r.remote?.includes(who.id))) return json({ error: "the host has the remote" }, 403);
       const action = b?.action === "pause" || b?.action === "play" || b?.action === "seek" ? b.action : null;
@@ -2470,9 +2700,9 @@ export class Crew {
     // reactions in watch together: anyone in the room sends, everyone polls
     m = p.match(/^\/v1\/react\/([A-Za-z0-9_-]{1,40})$/);
     if (m) {
-      const r = this.rooms.get(m[1]);
-      const inIt = r && (r.host === who.id || r.guests.includes(who.id));
-      if (!r || !inIt) return json({ reactions: [] });
+      const r = roomFor(this.rooms, m[1], who.id);
+      if (!r) return json({ reactions: [] });
+      this.sawGuest(r, who.id);
       const now = Date.now();
       r.reacts = (r.reacts ?? []).filter((x) => now - x.at < 20_000);
       if (req.method === "POST") {
@@ -2488,23 +2718,26 @@ export class Crew {
       const since = Number(url.searchParams.get("since") ?? 0) || 0;
       // who's on this couch (so everyone can see who they're watching with)
       const people = [r.host, ...r.guests].map((id) => {
-        const mm = this.members.get(id);
+        const mm = this.face(id);
         return { id, name: mm?.name ?? "someone", avatar: mm?.avatar, host: id === r.host };
       });
       return json({ reactions: r.reacts.filter((x) => x.n > since), last: this.reactN, people });
     }
     m = p.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})(?:\/([A-Za-z0-9_-]{1,40}))?$/);
     if (m) {
-      const r = this.rooms.get(m[1]);
+      // (only for the people on it: nobody else gets to know who's watching what with whom)
+      const r = roomFor(this.rooms, m[1], who.id);
       if (req.method === "GET") {
         if (!r || !r.videoId) return json({ room: null });
-        // where the host is right now, by the server's clock
-        return json({ room: { ...r, now: this.roomNow(r) } });
+        this.sawGuest(r, who.id);
+        // where the host is right now, by the server's clock (just what a guest's player needs)
+        const { subs, web, reacts, cmds, seen, via, drift, buf, ...out } = r;
+        return json({ room: { ...out, now: this.roomNow(r) } });
       }
       if (req.method === "DELETE") {
         // a guest leaves, or the host ends it
-        if (r && m[2] && m[2] === who.id) this.dropGuest(m[1], who.id, false);
-        else if (m[1] === who.id && r) this.endRoom(m[1]);
+        if (r && m[2] && m[2] === who.id) this.dropGuest(r.host, who.id, false);
+        else if (r && r.host === who.id) this.endRoom(who.id);
         return json({ ok: true });
       }
     }
@@ -2541,20 +2774,48 @@ export class Crew {
     // from the worker only (it never forwards /internal/ from outside)
     if (url.pathname === "/internal/account") {
       const b: any = await req.json().catch(() => ({}));
+      // (who's in, and with Pro, is the dashboard's say; the picture they chose wins)
+      const out = async (a: { id: string; name: string; handle?: string; avatar?: string }, token: string | undefined, via?: string) => {
+        const avatar = (await this.storage.get<string>(`pfp:${a.id}`)) ?? a.avatar;
+        const g = await this.access.check(a.id, a.name, avatar, via);
+        return json({ id: a.id, name: a.name, handle: a.handle, avatar, token, access: g.status, pro: g.pro, owner: await this.isOwner(a.id) });
+      };
       if (b.op === "google" && typeof b.sub === "string") {
         const { account, token } = await this.accounts.googleSignIn(b.sub, typeof b.name === "string" ? b.name : null);
-        const a = await this.accounts.resolve(account);
-        return json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar, token });
+        return out(await this.accounts.resolve(account), token, "google");
       }
       if (b.op === "apple" && typeof b.sub === "string") {
         const { account, token } = await this.accounts.appleSignIn(b.sub, typeof b.name === "string" ? b.name : null, typeof b.refresh === "string" ? b.refresh : null);
-        const a = await this.accounts.resolve(account);
-        return json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar, token });
+        return out(await this.accounts.resolve(account), token, "apple");
       }
       const a = b.op === "token" && typeof b.token === "string" ? await this.accounts.byToken(b.token) : null;
-      // (an Apple or Google sign-in joined to a Discord coucher is that coucher: Pro and the crew come with it)
-      const coucher = !!a && /^\d+$/.test(a.id) && !!((await this.storage.get<Record<string, Person>>("people")) ?? {})[a.id];
-      return a ? json({ id: a.id, name: a.name, handle: a.handle, avatar: a.avatar, coucher }) : json({ error: "gone" }, 404);
+      return a ? out(a, undefined) : json({ error: "gone" }, 404);
+    }
+    // the old Discord sign-in (older apps): in or not, from the dashboard
+    if (url.pathname === "/internal/access") {
+      const b: any = await req.json().catch(() => ({}));
+      const id = String(b.id ?? "");
+      if (!id) return json({ status: "none", pro: false });
+      return json(await this.access.check(id, typeof b.name === "string" ? b.name : undefined, typeof b.avatar === "string" ? b.avatar : undefined, "discord"));
+    }
+    // the web sign-in's hand-off to a waiting app: kept 5 minutes, read once
+    if (url.pathname === "/internal/weblogin") {
+      if (req.method === "PUT") {
+        const b: any = await req.json().catch(() => ({}));
+        if (typeof b.n === "string" && typeof b.account === "string") await this.storage.put(`wl:${b.n}`, { account: b.account, at: Date.now() });
+        return json({ ok: true });
+      }
+      const n = url.searchParams.get("n") ?? "";
+      const v = await this.storage.get<{ account: string; at: number }>(`wl:${n}`);
+      if (!v || Date.now() - v.at > 300_000) return json({ waiting: true });
+      await this.storage.delete(`wl:${n}`);
+      return json({ account: v.account });
+    }
+    // couch's source for one person's key: the real link never leaves the server
+    if (url.pathname === "/internal/source") {
+      const g = await this.access.byKey(url.searchParams.get("k") ?? "");
+      const base = g ? await this.sourceBase() : null;
+      return base ? json({ base }) : json({ error: "no access" }, 403);
     }
     if (url.pathname === "/internal/ios-access" && req.method === "POST") {
       const b: any = await req.json().catch(() => ({}));
@@ -2614,6 +2875,72 @@ export class Crew {
     if (url.pathname === "/v1/me/avatar" && (req.method === "PUT" || req.method === "DELETE")) return this.setPicture(req, who, ownPic, signInPic);
     // the scenes game; people with an account (Discord or couch) go on the leaderboards
     if (url.pathname.startsWith("/v1/game/")) return this.game.handle(req, url, who, /^\d+$/.test(who.id) || (who.id.startsWith("ap-") || who.id.startsWith("go-")), who.pro !== false, !!this.env.CLIPS_PAUSED);
+    // ---- access: asking to come in, couch's source, and the owner's dashboard
+    if (url.pathname === "/v1/me/access") {
+      if (who.id === "app-review") return json({ status: "ok", pro: true });
+      if (!/^\d+$/.test(who.id) && !who.id.startsWith("ap-") && !who.id.startsWith("go-")) return json({ error: "sign in first" }, 401);
+      if (req.method === "POST") {
+        const b: any = await req.json().catch(() => ({}));
+        const note = typeof b.note === "string" ? b.note.trim().replace(/[<>]/g, "").slice(0, 300) : "";
+        // App Review's code (in their notes): in at once, on the demo source only
+        if (typeof b.code === "string" && b.code.trim()) {
+          const want = this.env.REVIEW_CODE ?? "";
+          const enc = new TextEncoder();
+          const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(b.code.trim())), crypto.subtle.digest("SHA-256", enc.encode(want))]);
+          // (a handful of tries an hour each: it can't be guessed)
+          const tries = this.codeTries.get(who.id);
+          const t = tries && Date.now() - tries.at < 3600_000 ? tries : { n: 0, at: Date.now() };
+          this.codeTries.set(who.id, { n: t.n + 1, at: t.at });
+          if (t.n >= 8) return json({ error: "too many tries. try again in an hour" }, 429);
+          if (!want || !new Uint8Array(x).every((v, i) => v === new Uint8Array(y)[i])) return json({ error: "that code didn't work" }, 403);
+          await this.access.review(who.id, who.name);
+          return json({ status: "ok", pro: true });
+        }
+        const via = who.id.startsWith("ap-") ? "apple" : who.id.startsWith("go-") ? "google" : "discord";
+        const r = await this.access.ask(who.id, who.name, who.avatar, note, via);
+        if (r.fresh) await this.askedIn(who.id, who.name, note);
+        return json({ status: r.status, pro: false });
+      }
+      const g = await this.access.get(who.id);
+      return json({ status: g?.status ?? "none", pro: g?.status === "ok" && g.pro });
+    }
+    // your source: couch's own address with your key (App Review gets the demo)
+    if (url.pathname === "/v1/me/source" && req.method === "GET") {
+      if (who.id === "app-review") return json({ url: "https://midnite.club/demo/manifest.json", name: "couch demo" });
+      const g = await this.access.get(who.id);
+      if (g?.status === "ok" && g.review) return json({ url: "https://midnite.club/demo/manifest.json", name: "couch demo" });
+      if (g?.status !== "ok" || !g.tok) return json({ error: "no access yet", status: g?.status ?? "none" }, 403);
+      if (!(await this.sourceBase())) return json({ error: "no source set yet" }, 503);
+      return json({ url: `https://midnite.club/s/${g.tok}/manifest.json`, name: "midnite" });
+    }
+    if (url.pathname.startsWith("/v1/admin/")) {
+      if (!(await this.isOwner(who.id))) return json({ error: "not yours" }, 403);
+      if (req.method === "GET" && url.pathname === "/v1/admin/people") {
+        const all = await this.access.all();
+        return json({ people: all.map(({ tok, ...g }) => ({ ...g, owner: false })), source: !!(await this.sourceBase()) });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/admin/decide") {
+        const b: any = await req.json().catch(() => ({}));
+        const id = typeof b.id === "string" ? b.id : "";
+        if (!id || id === who.id) return json({ error: id ? "that's you" : "who?" }, 400);
+        const status = ["ok", "denied", "revoked"].includes(b.status) ? b.status : undefined;
+        const g = await this.access.decide(id, { status, pro: typeof b.pro === "boolean" ? b.pro : undefined });
+        if (!g) return json({ error: "they haven't asked" }, 404);
+        if (status === "ok") await this.notify(id, "access", "You're in", "couch is ready. Open it to start watching", "couch://").catch(() => {});
+        const { tok, ...out } = g;
+        return json({ person: out });
+      }
+      // the source everyone with access gets (never shown back, only whether it's set)
+      if (req.method === "POST" && url.pathname === "/v1/admin/source") {
+        const b: any = await req.json().catch(() => ({}));
+        const link = typeof b.link === "string" ? b.link.trim().replace(/^stremio:\/\//i, "https://").replace(/\/manifest\.json$/, "") : "";
+        if (!/^https:\/\/[^\s]{8,3000}$/.test(link)) return json({ error: "that isn't a source link (it starts with https://)" }, 400);
+        await this.storage.put("source:main", link);
+        this.srcBase = { v: link, at: Date.now() };
+        return json({ ok: true });
+      }
+      return json({ error: "not here" }, 404);
+    }
     // couch accounts and friends (for everyone signed in, couchers or not)
     if (url.pathname.startsWith("/v1/me/")) {
       const r = await this.accounts.handle(req, url.pathname.slice("/v1/me".length), who);
@@ -2655,11 +2982,18 @@ export class Crew {
     if (req.method === "GET" && url.pathname === "/v1/presence") {
       // only the people you've added (and you): nobody shows to anyone who hasn't added them
       const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
-      const members = [...this.members.values()].filter((m) => mine.has(m.id)).sort((a, b) => b.at - a.at).map((m) => ({ ...m, frameAt: this.frames.get(m.id)?.at }));
+      // watching with someone you haven't added: you don't see what they're on (nor can you join)
+      const members = [...this.members.values()]
+        .filter((m) => mine.has(m.id))
+        .sort((a, b) => b.at - a.at)
+        .map((m) => (m.id !== who.id && this.partyOf(m.id).some((x) => !mine.has(x)) ? { ...m, watching: undefined } : { ...m, frameAt: this.frames.get(m.id)?.at }));
       return json({ members });
     }
     const fm = url.pathname.match(/^\/v1\/frame(?:\/([A-Za-z0-9_-]{1,40}))?$/);
     if (fm && req.method === "GET" && fm[1]) {
+      // (the same rule as the list: only a friend, and only a couch with nobody you haven't added)
+      const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+      if (fm[1] !== who.id && (!mine.has(fm[1]) || this.partyOf(fm[1]).some((x) => !mine.has(x)))) return json({ img: null });
       return json({ img: this.frames.get(fm[1])?.img ?? null });
     }
     if (fm && req.method === "PUT" && !fm[1]) {

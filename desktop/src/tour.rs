@@ -25,6 +25,10 @@ pub fn spot(name: &'static str) -> impl IntoElement {
 }
 
 pub fn done() -> bool {
+    // (made-up pages, being looked at)
+    if crate::trial::ON && std::env::var("COUCH_TEST_DATA").is_ok_and(|v| !v.is_empty()) {
+        return true;
+    }
     couch::state::try_get().and_then(|s| s.core.db.get::<bool>("gpui_tour_done")).unwrap_or(false)
 }
 
@@ -33,14 +37,15 @@ pub fn finish() {
 }
 
 /// (what it points at, title, words)
-const STEPS: [(&str, &str, &str); 7] = [
-    ("", "welcome to couch", "a quick look around. thirty seconds, promise."),
-    ("tabs", "everything lives up here", "Home, Shows, Movies, your lists, the calendar, and the Couch. the magnifier searches anything."),
-    ("billboard", "something for you", "the big one up top is picked for you. play it, or open it for more."),
-    ("rows", "rest on a poster", "it grows and plays a little preview. click for the whole page, right-click for quick things like mark watched."),
-    ("couch", "watch together", "the Couch shows who's watching right now. join them, or start a watch party from any title."),
-    ("me", "you", "your profile, and settings: subtitles, the progress bar, how text looks, and more."),
-    ("", "that's it", "enjoy. pull up a seat."),
+const STEPS: [(&str, &str, &str); 8] = [
+    ("", "Welcome to couch", "A quick look around. Thirty seconds."),
+    ("tabs", "Four places", "Home, Clips, your couch, and you. Everything's in one of them."),
+    ("chips", "Narrow it down", "Series, movies, anime, live TV. They fold away as you scroll down and come back as you scroll up."),
+    ("billboard", "Something for you", "The big one up top is picked for you. Play it, save it, or open it for more."),
+    ("rows", "Click a poster", "It opens out into its page. Right-click it for quick things, like marking it as watched."),
+    ("couch", "Watch together", "My couch shows who's watching right now. Join them, or start a watch party from any title."),
+    ("me", "You", "Your lists, what's coming up, and your settings."),
+    ("", "That's it", "Pull up a seat."),
 ];
 
 /// The tour over the window: step `i` (None when it's over).
@@ -48,8 +53,8 @@ pub fn view(i: usize, vw: f32, vh: f32, on_step: impl Fn(Option<usize>, &mut gpu
     let (name, title, words) = STEPS[i.min(STEPS.len() - 1)];
     let target: Option<Bounds<Pixels>> = match name {
         "" => None,
-        "rows" => Some(Bounds::new(gpui::point(px(0.), px(vh * 0.52)), gpui::size(px(vw), px(vh * 0.4)))),
-        "billboard" => Some(Bounds::new(gpui::point(px(theme::GUTTER - 12.), px(vh * 0.16)), gpui::size(px(660.), px(vh * 0.36)))),
+        "rows" => Some(Bounds::new(gpui::point(px(0.), px(vh * 0.79)), gpui::size(px(vw), px(vh * 0.21)))),
+        "billboard" => Some(Bounds::new(gpui::point(px(theme::GUTTER - 12.), px(vh * 0.42)), gpui::size(px(560.), px(vh * 0.38)))),
         n => SPOTS.with(|s| s.borrow().get(n).copied()),
     };
     let dim = theme::black(0.72);
@@ -105,14 +110,14 @@ pub fn view(i: usize, vw: f32, vh: f32, on_step: impl Fn(Option<usize>, &mut gpu
         .w(px(cw))
         .p(px(20.))
         .rounded(px(18.))
-        .bg(gpui::rgba(0x17121af7))
+        .bg(gpui::rgba(0x1c1c1ff7))
         .border_1()
         .border_color(theme::white(0.1))
         .shadow(vec![gpui::BoxShadow { color: theme::black(0.5), offset: gpui::point(px(0.), px(14.)), blur_radius: px(36.), spread_radius: px(0.), inset: false }])
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().text_size(px(20.)).font_weight(FontWeight::BLACK).child(title))
+        .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child(title))
         .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(words))
         .child(
             div()
@@ -122,9 +127,9 @@ pub fn view(i: usize, vw: f32, vh: f32, on_step: impl Fn(Option<usize>, &mut gpu
                 .gap(px(8.))
                 // where you are
                 .child(div().flex_1().flex().gap(px(5.)).children((0..STEPS.len()).map(|k| div().size(px(6.)).rounded_full().bg(if k == i { theme::text().into() } else { theme::white(0.25) }))))
-                .when(!last, |d| d.child(btn("tour-skip", "skip", false).on_click(move |_, _, cx| s1(None, cx))))
-                .when(i > 0, |d| d.child(btn("tour-back", "back", false).on_click(move |_, _, cx| s2(Some(i - 1), cx))))
-                .child(btn("tour-next", if last { "let's go" } else { "next" }, true).on_click(move |_, _, cx| s3(if last { None } else { Some(i + 1) }, cx))),
+                .when(!last, |d| d.child(btn("tour-skip", "Skip", false).on_click(move |_, _, cx| s1(None, cx))))
+                .when(i > 0, |d| d.child(btn("tour-back", "Back", false).on_click(move |_, _, cx| s2(Some(i - 1), cx))))
+                .child(btn("tour-next", if last { "Let's go" } else { "Next" }, true).on_click(move |_, _, cx| s3(if last { None } else { Some(i + 1) }, cx))),
         );
     root.child(card).into_any_element()
 }

@@ -1,8 +1,9 @@
-//! Clips, the wide way: a famous scene from a title, big in the middle, what
-//! it's from beside it (Play it, put it on your list), and the next ones
-//! lined up. Scroll, the arrows or ↑↓ move between them.
-use crate::api::{self, sized, Meta};
-use crate::{theme, ui::icon, ui::icon_fill, Nav};
+//! Clips: a famous scene, filling the window, and what it's from at its foot. One flick of the wheel (or
+//! ↑ ↓) is one scene.
+use crate::api::{self, Meta};
+use crate::ui::bits::{self, Look};
+use crate::ui::spring;
+use crate::{theme, Nav};
 use gpui::{div, img, prelude::*, px, Context, FocusHandle, FontWeight, ObjectFit, SharedString, Window};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -117,31 +118,12 @@ impl Clips {
             self.show(n, cx);
         }
     }
-
-    fn round(id: &'static str, ic: &'static str, tip: &'static str) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .size(px(46.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(theme::white(0.1))
-            .hover(|s| s.bg(theme::white(0.2)))
-            .cursor_pointer()
-            .tooltip(crate::ui::tip(tip))
-            .child(icon(ic, 24.))
-    }
 }
 
 impl Render for Clips {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let g = theme::GUTTER;
-        let vs = window.viewport_size();
-        let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
-        let side_w = (vw * 0.26).clamp(300., 420.);
-        let room_w = vw - g * 2. - side_w - 40. - if crate::side_nav() { crate::SIDE_W } else { 0. };
-        let pw = room_w.min((vh - 150.) * 16. / 9.).max(320.);
+        let vh = f32::from(window.viewport_size().height);
         let root = div()
             .id("clips")
             .track_focus(&self.focus)
@@ -157,28 +139,29 @@ impl Render for Clips {
             }))
             .on_scroll_wheel(cx.listener(|c, e: &gpui::ScrollWheelEvent, _, cx| {
                 let dy = f32::from(e.delta.pixel_delta(px(40.)).y);
-                if dy.abs() < 4. || c.wheel_at.map_or(false, |t| t.elapsed().as_millis() < 550) {
+                if dy.abs() < 4. || c.wheel_at.map_or(false, |t| t.elapsed().as_millis() < 420) {
                     return;
                 }
                 c.wheel_at = Some(Instant::now());
                 c.step(if dy < 0. { 1 } else { -1 }, cx);
             }))
             .size_full()
-            .pt(px(100.))
-            .px(px(g))
-            .flex()
-            .flex_col()
-            .gap(px(16.));
+            .relative()
+            .overflow_hidden();
         if self.items.is_empty() {
-            let words = if !self.loaded || self.looking || self.tried < self.pool.len() { "finding scenes…" } else { "no scenes right now (clips are a Pro thing, and some days they run out)" };
-            return root.child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("Clips")).child(div().text_size(px(16.)).text_color(theme::label2()).child(words));
+            let done = self.loaded && !self.looking && self.tried >= self.pool.len();
+            let (a, b) = if done { ("No scenes right now", "Clips are part of Pro, and some days they run out.") } else { ("Finding scenes…", "") };
+            return root.child(
+                div().size_full().flex().flex_col().items_center().justify_center().gap(px(6.)).child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(a)).child(div().text_size(px(15.)).text_color(theme::label2()).child(b)),
+            );
         }
+        // the scene that's on: its video (and picked up again when you come back to the page)
         let m = self.items[self.at].clone();
         let o = owner(&m.id);
         let vid = crate::ui::video::get(cx);
-        let on = vid.read(cx).owner == o;
-        if !on {
-            // back on the page (or something else took the video): this one again
+        // (a title's card is open over the page: it waits)
+        let under = crate::ui::card().is_some();
+        if vid.read(cx).owner != o && !under {
             if let Some(u) = self.urls.get(&m.id).cloned() {
                 let (o2, muted) = (o.clone(), self.muted);
                 vid.update(cx, |v, cx| {
@@ -187,7 +170,7 @@ impl Render for Clips {
                 });
             }
         }
-        let frame = vid.update(cx, |x, _| {
+        let mut frame = vid.update(cx, |x, _| {
             let f = x.frame(&o, window)?;
             let a = x.since.map_or(0., |t| (t.elapsed().as_secs_f32() / 0.5).min(1.));
             Some((f, a))
@@ -195,112 +178,93 @@ impl Render for Clips {
         if frame.as_ref().map_or(false, |f| f.1 < 1.) {
             window.request_animation_frame();
         }
-        let art = m.background.clone().map(|u| sized(&u, "w1280"));
-        let player = div()
-            .relative()
-            .w(px(pw))
-            .h(px(pw * 9. / 16.))
-            .flex_none()
-            .rounded(px(22.))
+        // one flick, one scene: the page is a reel, on a spring
+        let p = spring::to("clips", self.at as f32, 0.5, 0.9);
+        let (from, to) = (p.floor().max(0.) as usize, (p.ceil().max(0.) as usize).min(self.items.len() - 1));
+        let shown: Vec<gpui::AnyElement> = (from..=to.max(from))
+            .filter(|i| *i < self.items.len())
+            .map(|i| {
+                let clip = if i == self.at { frame.take() } else { None };
+                self.scene(i, spring::snap((i as f32 - p) * vh), vh, g, spring::cl(1. - (i as f32 - p).abs() * 2.2), clip, cx)
+            })
+            .collect();
+        // the next one's picture is ready before you flick to it
+        let next = self.items.get(self.at + 1).and_then(crate::ui::zoom::big);
+        root.children(shown).children(next.map(|u| img(u).absolute().size(px(1.)).opacity(0.)))
+    }
+}
+
+impl Clips {
+    fn scene(&self, i: usize, top: f32, h: f32, g: f32, words: f32, clip: Option<(crate::ui::video::Pic, f32)>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let m = self.items[i].clone();
+        let art = crate::ui::zoom::big(&m);
+        let kinds = m.genres.clone().unwrap_or_default().into_iter().take(3).collect::<Vec<_>>().join(" • ");
+        let line = [m.year().unwrap_or_default(), kinds].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
+        let saved = crate::seen::status(&m.id).1;
+        let (m1, m2, m3) = (m.clone(), m.clone(), m.clone());
+        let id = |w: &str| SharedString::from(format!("clip-{w}-{i}"));
+        let shade = |from: f32, to: f32, a: f32, b: f32| {
+            div().absolute().left_0().w_full().top(px(h * from)).h(px(h * (to - from) + 1.)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(theme::black(a), 0.), gpui::linear_color_stop(theme::black(b), 1.)))
+        };
+        div()
+            .absolute()
+            .left_0()
+            .w_full()
+            .top(px(top))
+            .h(px(h))
             .overflow_hidden()
-            .bg(gpui::rgb(0x000000))
-            .shadow(vec![gpui::BoxShadow { color: theme::black(0.6), offset: gpui::point(px(0.), px(24.)), blur_radius: px(60.), spread_radius: px(0.), inset: false }])
             // the still first, the scene fading in over it
-            .children(art.clone().map(|u| img(u).absolute().size_full().object_fit(ObjectFit::Cover).opacity(0.5)))
-            .children(frame.map(|(p, a)| crate::ui::video::layers(None, &p, a, 22.)).unwrap_or_default())
-            .child(div().absolute().left_0().bottom_0().w_full().h(px(120.)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(theme::black(0.), 0.), gpui::linear_color_stop(theme::black(0.55), 1.))))
+            .children(match &clip {
+                Some((p, a)) => crate::ui::video::layers(art.clone(), p, *a, 0.),
+                None => art.map(|u| img(u).absolute().size_full().object_fit(ObjectFit::Cover).into_any_element()).into_iter().collect(),
+            })
+            .child(shade(0., 0.22, 0.62, 0.))
+            .child(shade(0.52, 1., 0., 0.86))
             .child(
                 div()
-                    .id("clip-mute")
                     .absolute()
-                    .right(px(16.))
-                    .bottom(px(16.))
-                    .size(px(44.))
-                    .rounded_full()
+                    .left(px(g))
+                    .bottom(px(44.))
+                    .w(px(560.))
+                    .opacity(words)
+                    .child(div().text_size(px(30.)).line_height(px(36.)).font_weight(FontWeight::BOLD).line_clamp(2).text_ellipsis().child(m.name.clone()))
+                    .when(!line.is_empty(), |d| d.child(div().mt(px(6.)).text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(line)))
+                    .children(m.description.clone().filter(|d| !d.is_empty()).map(|t| div().mt(px(8.)).text_size(px(15.)).line_height(px(22.)).line_clamp(2).text_ellipsis().text_color(theme::white(0.85)).child(t)))
+                    .child(
+                        div()
+                            .mt(px(18.))
+                            .flex()
+                            .gap(px(10.))
+                            .child(bits::pill(id("play"), Some("i-play"), "Play", Look::White, 46.).on_click(move |_, _, cx| Nav::play(&m1, cx)))
+                            .child(bits::pill(id("list"), Some(if saved { "i-check" } else { "i-plus" }), "My List", Look::Glass, 46.).on_click({
+                                let pop = id("list");
+                                move |_, _, cx| {
+                                    bits::popped(&pop);
+                                    crate::views::addto::toggle(&m2, cx)
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(g))
+                    .bottom(px(44.))
+                    .opacity(words)
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .justify_center()
-                    .bg(theme::black(0.5))
-                    .hover(|s| s.bg(theme::black(0.75)))
-                    .cursor_pointer()
-                    .tooltip(crate::ui::tip(if self.muted { "Sound on (M)" } else { "Mute (M)" }))
-                    .on_click(cx.listener(|c, _, _, cx| {
+                    .gap(px(14.))
+                    // its poster: the way to its page
+                    .child(crate::ui::poster::poster(id("poster"), &m3, 64.))
+                    .child(bits::round(id("up"), "i-up", 48., Some(Look::Glass)).when(i == 0, |d| d.opacity(0.35)).on_click(cx.listener(|c, _, _, cx| c.step(-1, cx))))
+                    .child(bits::round(id("down"), "i-down-s", 48., Some(Look::Glass)).on_click(cx.listener(|c, _, _, cx| c.step(1, cx))))
+                    .child(bits::round(id("sound"), if self.muted { "mute" } else { "volume" }, 48., Some(Look::Glass)).on_click(cx.listener(|c, _, _, cx| {
                         c.muted = !c.muted;
                         crate::ui::video::get(cx).read(cx).set_muted(c.muted);
                         cx.notify();
-                    }))
-                    .child(icon(if self.muted { "mute" } else { "volume" }, 22.)),
+                    }))),
             )
-            .child(div().absolute().left(px(18.)).bottom(px(18.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::white(0.7)).child(format!("{} / {}{}", self.at + 1, self.items.len(), if self.tried < self.pool.len() { "+" } else { "" })));
-        let nav = div()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .gap(px(12.))
-            .child(Self::round("clip-up", "chevronUp", "Previous (↑)").when(self.at == 0, |d| d.opacity(0.3)).on_click(cx.listener(|c, _, _, cx| c.step(-1, cx))))
-            .child(Self::round("clip-down", "chevronDown", "Next (↓ or scroll)").on_click(cx.listener(|c, _, _, cx| c.step(1, cx))));
-        let year = m.year().unwrap_or_default();
-        let genres = m.genres.clone().unwrap_or_default().into_iter().take(2).collect::<Vec<_>>().join(" · ");
-        let rating = m.imdb_rating.as_ref().and_then(|r| r.as_str().map(String::from).or_else(|| r.as_f64().map(|f| format!("{f:.1}"))));
-        let facts = [year, genres, rating.map(|r| format!("★ {r}")).unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
-        let (m1, m2, m3) = (m.clone(), m.clone(), m.clone());
-        let side = div()
-            .w(px(side_w))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(match m.logo.clone() {
-                Some(u) => {
-                    let name = m.name.clone();
-                    img(u).max_w(px(side_w)).h(px(90.)).object_fit(ObjectFit::Contain).with_fallback(move || div().text_size(px(30.)).font_weight(FontWeight::BLACK).child(name.clone()).into_any_element()).into_any_element()
-                }
-                None => div().text_size(px(30.)).font_weight(FontWeight::BLACK).line_clamp(2).child(m.name.clone()).into_any_element(),
-            })
-            .when(!facts.is_empty(), |d| d.child(div().text_size(px(15.)).text_color(theme::label2()).child(facts)))
-            .children(m.description.clone().map(|t| div().text_size(px(15.)).line_height(px(22.)).line_clamp(5).text_color(theme::white(0.78)).child(t)))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .id("clip-play")
-                            .h(px(48.))
-                            .px(px(22.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .rounded(px(14.))
-                            .bg(theme::text())
-                            .text_color(gpui::rgb(0x000000))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(17.))
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.88))
-                            .on_click(move |_, _, cx| Nav::play(&m1, cx))
-                            .child(icon_fill("play", 22.).text_color(gpui::rgb(0x000000)))
-                            .child("Play"),
-                    )
-                    .child(Self::round("clip-list", "plus", "Add to a list").on_click(move |_, _, cx| Nav::add(&m2, cx)))
-                    .child(Self::round("clip-info", "info", "More about it").on_click(move |_, _, cx| Nav::detail(&m3, cx))),
-            )
-            .child(div().mt(px(14.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(theme::label3()).child("UP NEXT"))
-            .children(self.items.iter().enumerate().skip(self.at + 1).take(3).map(|(i, n)| {
-                let u = n.background.clone().map(|u| sized(&u, "w500"));
-                div()
-                    .id(SharedString::from(format!("clip-next-{i}")))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .p(px(6.))
-                    .rounded(px(14.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::white(0.07)))
-                    .on_click(cx.listener(move |c, _, _, cx| c.show(i, cx)))
-                    .child(div().w(px(128.)).h(px(72.)).flex_none().rounded(px(10.)).overflow_hidden().bg(theme::white(0.06)).children(u.map(|u| img(u).size_full().object_fit(ObjectFit::Cover))))
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).truncate().child(n.name.clone())).child(div().text_size(px(13.)).text_color(theme::label3()).child(n.year().unwrap_or_default())))
-            }));
-        root.child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("Clips")).child(div().flex().items_start().gap(px(20.)).child(player).child(nav).child(div().w(px(20.))).child(side))
+            .into_any_element()
     }
 }

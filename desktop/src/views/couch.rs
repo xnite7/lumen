@@ -1,10 +1,11 @@
-//! The Couch tab: who's watching right now, upcoming watch parties, and the
-//! crew.
-use crate::api::{self, sized};
+//! My couch: who's watching right now (and a way to join them), tonight's game, watch parties, your
+//! friends, what they said and what you watched together. And the friends page: add, answer, manage.
+use crate::api::{self, sized, Meta};
 use crate::theme;
-use crate::Nav;
 use crate::ui::input::TextInput;
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::{bits, icon, poster, spring, zoom};
+use crate::{Nav, Route};
+use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -24,8 +25,14 @@ pub struct Couch {
     said: Vec<Value>,
     /// lists people made public
     lists: Vec<Value>,
-    /// the friends page (add, answer, manage) is open over the couch
-    friends_open: bool,
+    /// this is the friends page (Route::Friends), not the couch
+    pub friends_open: bool,
+    fscroll: ScrollHandle,
+    /// whose "…" is open on the friends page, and what's been clicked once in it ("sure?")
+    more: Option<String>,
+    sure: Option<&'static str>,
+    /// the party of yours you're about to call off
+    ending: Option<String>,
     add: Entity<TextInput>,
     handle: Entity<TextInput>,
 }
@@ -36,11 +43,11 @@ async fn me_call(method: &str, path: &str, body: Value) -> Result<Value, String>
 
 impl Couch {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let add = cx.new(|cx| TextInput::new("a friend's couch name", cx));
-        let handle = cx.new(|cx| TextInput::new("pick your couch name", cx));
+        let add = cx.new(|cx| TextInput::new("A friend's couch name", cx));
+        let handle = cx.new(|cx| TextInput::new("Pick your couch name", cx));
         cx.subscribe(&add, |c: &mut Self, _, _: &crate::ui::input::Submitted, cx| c.add_friend(cx)).detach();
         cx.subscribe(&handle, |c: &mut Self, _, _: &crate::ui::input::Submitted, cx| c.save_handle(cx)).detach();
-        let me = Self { members: vec![], people: vec![], parties: vec![], me: String::new(), setup: None, scroll: ScrollHandle::new(), friends: Value::Null, reports: vec![], past: vec![], said: vec![], lists: vec![], friends_open: false, add, handle };
+        let me = Self { members: vec![], people: vec![], parties: vec![], me: String::new(), setup: None, scroll: ScrollHandle::new(), friends: Value::Null, reports: vec![], past: vec![], said: vec![], lists: vec![], friends_open: false, fscroll: ScrollHandle::new(), more: None, sure: None, ending: None, add, handle };
         // refresh every 20 s while it's around (the slower rows every 2 minutes)
         let mut round = 0u32;
         cx.spawn(async move |this, cx| loop {
@@ -146,7 +153,7 @@ impl Couch {
     fn remove_review(&mut self, title: String, id: String, cx: &mut Context<Self>) {
         cx.spawn(async move |_, cx| {
             let r = me_call("POST", &format!("/v1/me/reviews/{title}/remove"), json!({ "id": id })).await;
-            let _ = cx.update(|cx| Nav::toast(match r { Ok(_) => "review removed".to_string(), Err(e) => e }, cx));
+            let _ = cx.update(|cx| Nav::toast(match r { Ok(_) => "Review removed".to_string(), Err(e) => e }, cx));
         })
         .detach();
     }
@@ -157,7 +164,7 @@ impl Couch {
             return;
         }
         self.add.update(cx, |i, cx| i.set_text("", cx));
-        self.friend_act("/v1/me/friends/add", json!({ "handle": h }), "asked", cx);
+        self.friend_act("/v1/me/friends/add", json!({ "handle": h }), "Asked them", cx);
     }
 
     fn save_handle(&mut self, cx: &mut Context<Self>) {
@@ -172,664 +179,858 @@ impl Couch {
                 if let Some(f) = f {
                     c.friends = f;
                 }
-                Nav::toast(match r { Ok(_) => "that's your couch name".to_string(), Err(e) => e }, cx);
+                Nav::toast(match r { Ok(_) => "That's your couch name".to_string(), Err(e) => e }, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// "Friday, 25 Dec at 9:00 PM"
+fn when(ms: f64) -> String {
+    use chrono::TimeZone;
+    let Some(t) = chrono::Local.timestamp_millis_opt(ms as i64).single() else { return String::new() };
+    let days = (t.date_naive() - chrono::Local::now().date_naive()).num_days();
+    let clock = t.format("%-I:%M %p");
+    match days {
+        0 if (17..24).contains(&chrono::Timelike::hour(&t)) => format!("Tonight at {clock}"),
+        0 => format!("Today at {clock}"),
+        1 => format!("Tomorrow at {clock}"),
+        _ => format!("{} at {clock}", t.format("%A, %-d %b")),
+    }
+}
+
+/// "2 h ago", "yesterday", "3 days ago" (from a time in ms)
+fn ago(ms: f64) -> String {
+    let m = ((now_ms() - ms) / 60_000.).max(0.) as i64;
+    match m {
+        0..=1 => "Just now".into(),
+        2..=59 => format!("{m} min ago"),
+        60..=1439 => format!("{} h ago", m / 60),
+        1440..=2879 => "Yesterday".into(),
+        2880..=43199 => format!("{} days ago", m / 1440),
+        _ => {
+            use chrono::TimeZone;
+            chrono::Local.timestamp_millis_opt(ms as i64).single().map(|t| t.format("%-d %B").to_string()).unwrap_or_default()
+        }
+    }
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64
+}
+
+/// a title from a feed row ({ id, type, name, poster, background, logo })
+pub(super) fn meta_of(t: &Value) -> Meta {
+    let id = t["id"].as_str().or(t["metaId"].as_str()).unwrap_or("").split(':').next().unwrap_or("").to_string();
+    let hub = |k: &str| id.starts_with("tt").then(|| format!("https://images.metahub.space/{k}/medium/{id}/img"));
+    let s = |k: &str| t[k].as_str().filter(|x| !x.is_empty()).map(String::from);
+    Meta {
+        kind: t["type"].as_str().unwrap_or("movie").into(),
+        name: t["name"].as_str().or(t["title"].as_str()).unwrap_or("").into(),
+        poster: s("poster").or_else(|| hub("poster")),
+        background: s("background").or_else(|| hub("background")),
+        logo: s("logo").or_else(|| hub("logo")),
+        id,
+        ..Default::default()
+    }
+}
+
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
+/// Someone watching something: its picture, them at its foot, and Join.
+pub(super) fn live(p: &Value, w: f32, h: f32, asked: bool) -> AnyElement {
+    let (id, name) = (text(p, "id").to_string(), text(p, "name").to_string());
+    let wt = &p["watching"];
+    let m = meta_of(wt);
+    let key = format!("live-{id}");
+    let (up, down) = spring::feel(&key);
+    let g = w * 0.009 * up - w * 0.012 * down;
+    let pic = poster::art_url(&m).or_else(|| poster::poster_url(&m)).map(|u| crate::net::fit(&sized(&u, "w1280"), w));
+    // Stranger Things · S2:E3 · 25m in
+    let (se, _) = crate::ui::split_episode(text(wt, "episode"));
+    let pos = p["pos"].as_f64().or(wt["pos"].as_f64()).unwrap_or(0.);
+    let paused = p["paused"].as_bool() == Some(true) || wt["paused"].as_bool() == Some(true);
+    let at = if paused {
+        Some("paused".to_string())
+    } else if pos >= 3600. {
+        Some(format!("{}h {}m in", (pos / 3600.) as i64, (pos % 3600. / 60.) as i64))
+    } else {
+        (pos >= 60.).then(|| format!("{}m in", (pos / 60.) as i64))
+    };
+    let line = [Some(m.name.clone()).filter(|n| !n.is_empty()), se.map(|s| s.replace(':', " ")), at].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    // (its page opens out of this picture and goes back into it, like a poster's)
+    let away = zoom::hidden(&key);
+    let (zid, zkey, zpic) = (m.id.clone(), key.clone(), pic.clone());
+    let (k2, k3) = (key.clone(), key.clone());
+    let (pre, open, menu, them, to, nm) = (m.clone(), m.clone(), m.clone(), id.clone(), id.clone(), name.clone());
+    div()
+        .id(SharedString::from(key.clone()))
+        .relative()
+        .flex_none()
+        .w(px(w))
+        .h(px(h))
+        .cursor_pointer()
+        .child(zoom::track(key.clone()))
+        .when(spring::stayed(&key), |d| d.children(zoom::big(&m).map(|u| img(u).absolute().size(px(1.)).opacity(0.))))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| {
+            zoom::pressed(&zid, &zkey, zpic.clone(), 18.);
+            spring::press(&k3);
+            window.refresh();
+        })
+        .on_mouse_down(gpui::MouseButton::Right, move |e, _, cx| {
+            cx.stop_propagation();
+            Nav::menu(&menu, e.position, cx)
+        })
+        .on_hover(move |on, window, cx| {
+            spring::over(&k2, *on);
+            window.refresh();
+            if *on {
+                crate::views::detail::prefetch(&pre, cx);
+            }
+        })
+        .on_click(move |_, _, cx| Nav::detail(&open, cx))
+        .when(!away, |d| d.child(
+            div()
+                .absolute()
+                .top(px(-g))
+                .bottom(px(-g))
+                .left(px(-g))
+                .right(px(-g))
+                .rounded(px(18.))
+                .bg(gpui::rgb(0x1c1c1c))
+                .shadow(vec![bits::drop(16. * up, 40. * up, 0.6 * up)])
+                .children(pic.map(|u| img(u).absolute().size_full().rounded(px(18.)).object_fit(ObjectFit::Cover)))
+                .child(div().absolute().size_full().rounded(px(18.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.))))
+                .child(div().absolute().size_full().rounded(px(18.)).border_1().border_color(gpui::white().opacity(0.07 + 0.24 * spring::cl(up)))),
+        ))
+        .child(
+            div()
+                .absolute()
+                .left(px(18.))
+                .right(px(18.))
+                .bottom(px(16.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{key}-who")))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            Nav::go(Route::Member(them.clone()), cx)
+                        })
+                        .child(bits::avatar(p["avatar"].as_str(), &name, 44.)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(div().truncate().text_size(px(13.5)).line_height(px(18.)).text_color(theme::white(0.72)).child(line)),
+                )
+                .child(bits::pill(format!("{key}-join"), None, if asked { "Asked" } else { "Join" }, if asked { bits::Look::Glass } else { bits::Look::White }, 38.).on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let (to, nm) = (to.clone(), nm.clone());
+                    crate::together::get(cx).update(cx, |t, cx| if asked { t.cancel_ask(cx) } else { t.ask_to_join(to, nm, cx) });
+                })),
+        )
+        .into_any_element()
+}
+
+impl Couch {
+    /// say yes or no to a party (it shows at once), then read them again
+    fn answer(&mut self, id: String, yes: bool, cx: &mut Context<Self>) {
+        let me = self.me.clone();
+        for p in self.parties.iter_mut().filter(|p| p["id"].as_str() == Some(id.as_str())) {
+            p["rsvp"][me.as_str()] = json!({ "yes": yes });
+        }
+        if yes {
+            bits::popped(&format!("pin-{id}"));
+        }
+        cx.notify();
+        self.party_call("POST", format!("/v1/party/{id}/rsvp"), json!({ "yes": yes }), None, cx);
+    }
+
+    fn party_call(&mut self, method: &'static str, path: String, body: Value, done: Option<String>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let r = me_call(method, &path, body).await;
+            let all = me_call("GET", "/v1/parties", Value::Null).await.ok();
+            let _ = this.update(cx, |c, cx| {
+                if let Some(p) = all.and_then(|v| v["parties"].as_array().cloned()) {
+                    c.parties = p;
+                }
+                match (r, done) {
+                    (Err(e), _) => Nav::toast(e, cx),
+                    (_, Some(d)) => Nav::toast(d, cx),
+                    _ => {}
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// friends by couch name: add, answer, who's watching what; and (for whoever runs the place) the reports
-    fn friends_section(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let f = &self.friends;
-        let field = |e: &Entity<TextInput>| div().w(px(260.)).h(px(36.)).px(px(12.)).flex().items_center().rounded_full().bg(theme::white(0.08)).text_size(px(14.)).child(e.clone());
-        let mut col = div().flex_none().mt(px(10.)).flex().flex_col().gap(px(12.)).child(div().text_size(px(24.)).font_weight(FontWeight::BLACK).child("friends"));
-        match f["me"]["handle"].as_str() {
-            None => {
-                col = col
-                    .child(div().text_size(px(14.)).text_color(theme::label2()).child("friends add you by your couch name (on iPhone too). pick one: 3 to 20 letters, numbers, _ or ."))
-                    .child(div().flex().items_center().gap(px(8.)).child(field(&self.handle)).child(btn("fr-name".into(), "save", true).on_click(cx.listener(|c, _, _, cx| c.save_handle(cx)))));
+    fn party(&self, p: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let id = text(p, "id").to_string();
+        let m = meta_of(&p["title"]);
+        let at = p["at"].as_f64().unwrap_or(0.);
+        let mine = p["host"].as_str() == Some(self.me.as_str());
+        let going = p["rsvp"].as_object().map_or(0, |o| o.values().filter(|r| r["yes"].as_bool() == Some(true)).count());
+        let said = p["rsvp"][self.me.as_str()]["yes"].as_bool();
+        let on = at <= now_ms();
+        let by = if mine { "your party".to_string() } else { format!("hosted by {}", p["hostName"].as_str().unwrap_or("someone")) };
+        let note = p["note"].as_str().filter(|n| !n.is_empty()).map(String::from);
+        let b = |id: String, ic: Option<&str>, t: &str, look| bits::pill(id, ic, t.to_string(), look, 34.);
+        let mut acts = div().mt(px(11.)).flex().items_center().gap(px(8.));
+        if mine {
+            if self.ending.as_deref() == Some(id.as_str()) {
+                let (a, name) = (id.clone(), m.name.clone());
+                acts = acts
+                    .child(b(format!("pend-{id}"), None, "Yes, Call It Off", bits::Look::White).on_click(cx.listener(move |c, _, _, cx| {
+                        c.ending = None;
+                        c.parties.retain(|p| p["id"].as_str() != Some(a.as_str()));
+                        cx.notify();
+                        c.party_call("DELETE", format!("/v1/party/{a}"), Value::Null, Some(format!("Called off {name}")), cx);
+                    })))
+                    .child(b(format!("pkeep-{id}"), None, "Keep It", bits::Look::Glass).on_click(cx.listener(|c, _, _, cx| {
+                        c.ending = None;
+                        cx.notify();
+                    })));
+            } else {
+                let a = id.clone();
+                acts = acts.child(b(format!("poff-{id}"), None, "Call It Off", bits::Look::Glass).on_click(cx.listener(move |c, _, _, cx| {
+                    c.ending = Some(a.clone());
+                    cx.notify();
+                })));
             }
-            Some(h) => {
-                col = col.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(field(&self.add))
-                        .child(btn("fr-add".into(), "add", true).on_click(cx.listener(|c, _, _, cx| c.add_friend(cx))))
-                        .child(div().ml(px(8.)).text_size(px(13.)).text_color(theme::label2()).child(format!("you're @{h}"))),
-                );
-            }
-        }
-        let row = |p: &Value| {
-            let name = p["name"].as_str().unwrap_or("someone").to_string();
-            let handle = p["handle"].as_str().map(|h| format!("@{h}")).unwrap_or_default();
-            let watching = p["watching"]["title"].as_str().map(|t| match p["watching"]["episode"].as_str().filter(|e| !e.is_empty()) {
-                Some(e) => format!("watching {t} · {e}"),
-                None => format!("watching {t}"),
-            });
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(avatar(p["avatar"].as_str(), &name, 36.))
+        } else {
+            let (y, n) = (id.clone(), id.clone());
+            acts = acts
                 .child(
-                    div()
-                        .w(px(260.))
-                        .flex()
-                        .flex_col()
-                        .child(div().flex().gap(px(6.)).child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name)).child(div().text_size(px(13.)).text_color(theme::label2()).child(handle)))
-                        .children(watching.map(|w| div().text_size(px(13.)).text_color(gpui::rgb(0x5cd68f)).truncate().child(w))),
+                    b(format!("pin-{id}"), (said == Some(true)).then_some("i-check"), if said == Some(true) { "You're In" } else { "I'm In" }, if said == Some(true) { bits::Look::Glass } else { bits::Look::White })
+                        .on_click(cx.listener(move |c, _, _, cx| c.answer(y.clone(), true, cx))),
                 )
-        };
-        let id_of = |p: &Value| p["id"].as_str().unwrap_or("").to_string();
-        for p in f["incoming"].as_array().into_iter().flatten() {
-            let (a, b) = (id_of(p), id_of(p));
-            col = col.child(
-                row(p)
-                    .child(div().text_size(px(13.)).text_color(theme::label2()).child("wants to be friends"))
-                    .child(btn(SharedString::from(format!("fr-yes-{a}")), "accept", true).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/accept", json!({ "id": a }), "you're friends", cx))))
-                    .child(btn(SharedString::from(format!("fr-no-{b}")), "no", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": b }), "turned down", cx)))),
-            );
+                .child(match said {
+                    Some(false) => div().text_size(px(13.)).text_color(theme::label3()).child("You said no").into_any_element(),
+                    _ => b(format!("pout-{id}"), None, "Can't Make It", bits::Look::Glass).on_click(cx.listener(move |c, _, _, cx| c.answer(n.clone(), false, cx))).into_any_element(),
+                });
         }
-        for p in f["friends"].as_array().into_iter().flatten() {
-            let (a, b) = (id_of(p), id_of(p));
-            col = col.child(
-                row(p)
-                    .child(btn(SharedString::from(format!("fr-rm-{a}")), "remove", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": a }), "removed", cx))))
-                    .child(btn(SharedString::from(format!("fr-bl-{b}")), "block", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/block", json!({ "id": b }), "blocked", cx)))),
-            );
-        }
-        for p in f["outgoing"].as_array().into_iter().flatten() {
-            let a = id_of(p);
-            col = col.child(
-                row(p)
-                    .child(div().text_size(px(13.)).text_color(theme::label2()).child("asked"))
-                    .child(btn(SharedString::from(format!("fr-back-{a}")), "take back", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": a }), "taken back", cx)))),
-            );
-        }
-        if !self.reports.is_empty() {
-            col = col.child(div().mt(px(10.)).text_size(px(24.)).font_weight(FontWeight::BLACK).child("reports")).child(div().text_size(px(13.)).text_color(theme::label2()).child("only you see these."));
-            for r in &self.reports {
-                let who = |n: &str, h: &str, id: &str| format!("{}{}", r[n].as_str().unwrap_or(r[id].as_str().unwrap_or("?")), r[h].as_str().map(|h| format!(" (@{h})")).unwrap_or_default());
-                let line = format!("{} reported {} · {} · {}", who("byName", "byHandle", "by"), who("aboutName", "aboutHandle", "about"), r["what"].as_str().unwrap_or(""), r["why"].as_str().unwrap_or(""));
-                let (at, by) = (r["at"].clone(), r["by"].clone());
-                let key = format!("rep-{}", r["at"].as_f64().unwrap_or(0.) as i64);
-                col = col.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(div().w(px(620.)).text_size(px(14.)).child(line))
-                        .child(btn(SharedString::from(key), "done", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/reports/done", json!({ "at": at, "by": by }), "cleared", cx)))),
-                );
-                if let (Some(t), Some(id)) = (r["title"].as_str(), r["ref"].as_str()) {
-                    let (t, id) = (t.to_string(), id.to_string());
-                    let key = format!("rep-rm-{}", r["at"].as_f64().unwrap_or(0.) as i64);
-                    col = col.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(div().w(px(620.)).text_size(px(13.)).italic().text_color(theme::label2()).child(format!("“{}”", r["text"].as_str().unwrap_or(""))))
-                            .child(btn(SharedString::from(key), "remove review", false).on_click(cx.listener(move |c, _, _, cx| c.remove_review(t.clone(), id.clone(), cx)))),
-                    );
+        div()
+            .p(px(14.))
+            .min_h(px(154.))
+            .rounded(px(18.))
+            .bg(gpui::rgb(0x1c1c1c))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .child(poster::poster(format!("party-{id}"), &m, 78.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().text_size(px(17.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(m.name.clone()))
+                    .child(div().mt(px(2.)).text_size(px(14.)).line_height(px(19.)).font_weight(FontWeight::SEMIBOLD).text_color(if on { theme::green() } else { theme::gold() }).child(if on { "On now".to_string() } else { when(at) }))
+                    .child(div().truncate().text_size(px(13.)).line_height(px(18.)).text_color(theme::label2()).child(if going > 1 { format!("{by} · {going} going") } else { by }))
+                    .children(note.map(|n| div().truncate().text_size(px(13.)).line_height(px(18.)).text_color(theme::label2()).child(crate::ui::emoji::text(&n, 13.))))
+                    .child(acts),
+            )
+            .into_any_element()
+    }
+
+    /// a face with a name under it; a green ring while they're watching, and your nights in a row together
+    fn face(&self, p: &Value, on: bool) -> AnyElement {
+        const S: f32 = 72.;
+        let (id, name) = (text(p, "id").to_string(), text(p, "name").to_string());
+        let key = format!("pal-{id}");
+        let (up, down) = spring::feel(&key);
+        let k = S * (1. + 0.06 * up - 0.05 * down);
+        let streak = crate::views::crewx::together_streak(&id);
+        let d = div()
+            .id(SharedString::from(key.clone()))
+            .flex_none()
+            .w(px(92.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(9.))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                if !crate::ui::rows::dragged() {
+                    Nav::go(Route::Member(id.clone()), cx)
                 }
-            }
-        }
-        col
+            })
+            .child(
+                div()
+                    .relative()
+                    .size(px(S + 10.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(on, |d| d.child(div().absolute().size(px(k + 9.)).rounded_full().border_2().border_color(theme::green())))
+                    .child(bits::avatar(p["avatar"].as_str(), &name, k))
+                    .when(streak >= 2, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(0.))
+                                .bottom(px(-2.))
+                                .h(px(24.))
+                                .px(px(7.))
+                                .rounded_full()
+                                .bg(gpui::black())
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(crate::ui::emoji::text("🔥", 12.))
+                                .child(div().text_color(theme::gold()).child(streak.to_string())),
+                        )
+                    }),
+            )
+            .child(div().max_w_full().truncate().text_size(px(13.5)).line_height(px(18.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.7 + 0.3 * spring::cl(up))).child(name));
+        spring::hot(d, &key).into_any_element()
     }
-}
 
-fn avatar(url: Option<&str>, name: &str, size: f32) -> impl IntoElement {
-    div()
-        .size(px(size))
-        .flex_none()
-        .rounded_full()
-        .when(url.is_none(), |d| d.bg(theme::neon()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(size * 0.42))
-        .font_weight(FontWeight::BLACK)
-        .child(match url {
-            Some(u) => img(crate::net::face(u, size)).size_full().into_any_element(),
-            None => div().child(name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
-        })
-}
-
-fn btn(id: SharedString, label: &str, primary: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .px(px(16.))
-        .h(px(36.))
-        .flex()
-        .items_center()
-        .rounded_full()
-        .text_size(px(14.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .when(primary, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)).hover(|s| s.opacity(0.88)))
-        .when(!primary, |d| d.bg(theme::white(0.12)).hover(|s| s.bg(theme::white(0.2))))
-        .child(label.to_string())
-}
-
-/// "2 hours ago", "yesterday", "3 days ago" (from a time in ms)
-fn ago(ms: f64) -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
-    let m = ((now - ms) / 60_000.).max(0.) as i64;
-    match m {
-        0..=1 => "just now".into(),
-        2..=59 => format!("{m} min ago"),
-        60..=1439 => format!("{} h ago", m / 60),
-        1440..=2879 => "yesterday".into(),
-        _ => format!("{} days ago", m / 1440),
-    }
-}
-
-fn heading(t: &str) -> gpui::Div {
-    div().flex_none().text_size(px(22.)).font_weight(FontWeight::BLACK).child(t.to_string())
-}
-
-/// a title from a feed row ({ id, type, name, poster, background, logo })
-fn meta_of(t: &Value) -> crate::api::Meta {
-    crate::api::Meta {
-        id: t["id"].as_str().or(t["metaId"].as_str()).unwrap_or("").split(':').next().unwrap_or("").into(),
-        kind: t["type"].as_str().unwrap_or("movie").into(),
-        name: t["name"].as_str().or(t["title"].as_str()).unwrap_or("").into(),
-        poster: t["poster"].as_str().map(String::from),
-        background: t["background"].as_str().map(String::from),
-        logo: t["logo"].as_str().map(String::from),
-        ..Default::default()
-    }
-}
-
-/// faces side by side, a little overlapped
-fn faces(people: &[Value], size: f32) -> gpui::Div {
-    let mut row = div().flex().items_center();
-    for (i, p) in people.iter().take(6).enumerate() {
-        row = row.child(div().when(i > 0, |d| d.ml(px(-size * 0.3))).rounded_full().border_2().border_color(gpui::rgb(0x0d0b0c)).child(avatar(p["avatar"].as_str(), p["name"].as_str().unwrap_or("?"), size)));
-    }
-    if people.len() > 6 {
-        row = row.child(div().ml(px(-size * 0.3)).size(px(size + 4.)).rounded_full().bg(theme::surface2()).border_2().border_color(gpui::rgb(0x0d0b0c)).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BLACK).child(format!("+{}", people.len() - 6)));
-    }
-    row
-}
-
-impl Render for Couch {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // everyone's name in their Discord style
-        let looks: std::collections::HashMap<String, _> = self.members.iter().chain(self.people.iter()).filter_map(|m| m["id"].as_str().map(String::from)).map(|id| { let st = crate::ui::names::of(&id, cx); (id, st) }).collect();
+    fn couch_page(&mut self, vw: f32, cx: &mut Context<Self>) -> AnyElement {
         let g = theme::GUTTER;
-        let vw = f32::from(window.viewport_size().width);
+        let full = vw - g * 2.;
         let mut page = div()
             .id("couch")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(crate::ui::smooth::wheel(&self.scroll, "couch"))
-            .pt(px(96.))
-            .px(px(g))
+            .pt(px(104.))
+            .pb(px(90.))
             .flex()
             .flex_col()
             .gap(px(34.));
-
-        // ------------------------------------------------- the friends page
-        if self.friends_open {
-            page = page.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(btn("fr-back".into(), "‹ my couch", false).on_click(cx.listener(|c, _, _, cx| {
-                        c.friends_open = false;
-                        cx.notify();
-                    })))
-                    .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("friends")),
-            );
-            if !self.friends.is_null() {
-                page = page.child(self.friends_section(cx));
-            }
-            return page.child(div().h(px(80.)));
-        }
-
-        page = page.child(
+        let part = |t: &str, body: AnyElement| div().flex_none().px(px(g)).flex().flex_col().gap(px(13.)).child(bits::heading(t.to_string())).child(body);
+        // (a row that runs off the side)
+        let run = |t: &str, id: &'static str, gap: f32, cards: Vec<AnyElement>| {
             div()
                 .flex_none()
                 .flex()
-                .items_center()
-                .justify_between()
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("my couch"))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(btn("month-open".into(), "your month", false).on_click(|_, _, cx| Nav::month(cx)))
-                        .children(crate::views::wrapped::season_year().map(|y| btn("wrapped-open".into(), &format!("your {y} wrapped ✨"), true).on_click(|_, _, cx| Nav::wrapped(cx)))),
-                ),
-        );
-        match self.setup {
-            None => return page.child(div().text_color(theme::label2()).child("finding the remote…")),
-            Some(false) => return page.child(div().text_color(theme::label2()).child("sign in with Discord first, then the couch shows up here.")),
-            _ => {}
-        }
+                .flex_col()
+                .gap(px(11.))
+                .child(div().px(px(g)).child(bits::heading(t.to_string())))
+                .child(crate::ui::rows::scroller(id, div().id(id).overflow_x_scroll().flex().gap(px(gap)).px(px(g)).children(cards)))
+        };
+        let cols = if full > 1420. { 3. } else { 2. };
+        let w = ((full - (cols - 1.) * 14.) / cols).floor();
+        let grid = |cards: Vec<AnyElement>| div().flex().flex_wrap().gap(px(14.)).children(cards.into_iter().map(|c| div().flex_none().w(px(w)).child(c))).into_any_element();
 
-        // ------------------------------------------------- watching now
-        // the crew's, then friends' who aren't in the crew
+        // ---- watching now
         let friends: Vec<Value> = self.friends["friends"].as_array().cloned().unwrap_or_default();
-        let crew_live: Vec<&Value> = self.members.iter().filter(|m| m["watching"]["title"].is_string()).collect();
-        let friend_live: Vec<&Value> = friends.iter().filter(|f| f["watching"]["title"].is_string() && !crew_live.iter().any(|m| m["id"] == f["id"])).collect();
-        let watching_ids: std::collections::HashSet<String> = crew_live.iter().chain(friend_live.iter()).filter_map(|m| m["id"].as_str().map(String::from)).collect();
-        let w = ((vw - g * 2. - 28.) / 3.).clamp(260., 380.);
-        for (title, live) in [("friends watching now", friend_live), ("watching now", crew_live)] {
-            if live.is_empty() {
-                continue;
+        let watching = |m: &&Value| m["watching"]["title"].is_string() && m["id"].as_str() != Some(self.me.as_str());
+        let mut on: Vec<&Value> = self.members.iter().filter(watching).collect();
+        for f in friends.iter().filter(watching) {
+            if !on.iter().any(|m| m["id"] == f["id"]) {
+                on.push(f);
             }
-            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading(title)).child(div().flex().flex_wrap().gap(px(14.)).children(live.into_iter().map(|m| {
-
-                let wt = &m["watching"];
-                let art = wt["background"].as_str().or(wt["poster"].as_str()).map(|u| sized(u, "w780"));
-                let id = m["id"].as_str().unwrap_or("").to_string();
-                let name = m["name"].as_str().unwrap_or("").to_string();
-                let frac = match (m["pos"].as_f64(), m["duration"].as_f64()) {
-                    (Some(p), Some(d)) if d > 0. => (p / d).clamp(0., 1.) as f32,
-                    _ => 0.,
-                };
-                // under the picture: the episode's name only (its S:E is on the picture)
-                let (se, ep_title) = crate::ui::split_episode(wt["episode"].as_str().unwrap_or(""));
-                let line = ep_title.unwrap_or_default();
-                let meta_id = wt["metaId"].as_str().unwrap_or("").to_string();
-                let logo = wt["logo"]
-                    .as_str()
-                    .map(String::from)
-                    .or_else(|| meta_id.starts_with("tt").then(|| format!("https://images.metahub.space/logo/medium/{}/img", meta_id.split(':').next().unwrap_or(&meta_id))))
-                    .map(|u| crate::net::logo(&sized(&u, "w500"), 220.));
-                let tname = wt["title"].as_str().unwrap_or("").to_string();
-                let paused = m["paused"].as_bool() == Some(true);
-                let to = id.clone();
-                let nm = name.clone();
-                let title = crate::api::Meta { id: wt["metaId"].as_str().unwrap_or("").into(), kind: wt["type"].as_str().unwrap_or("").into(), name: wt["title"].as_str().unwrap_or("").into(), poster: wt["poster"].as_str().map(String::from), background: wt["background"].as_str().map(String::from), logo: wt["logo"].as_str().map(String::from), ..Default::default() };
-                let (pre, open) = (title.clone(), title);
-                let bw = w * 0.6;
-                div()
-                    .w(px(w))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        // the picture opens the title's page; "ask to join" asks to join
-                        div()
-                            .id(SharedString::from(format!("live-{id}")))
-                            .cursor_pointer()
-                            .on_hover(move |on, _, cx| {
-                                if *on {
-                                    crate::views::detail::prefetch(&pre, cx);
-                                }
-                            })
-                            .on_click(move |_, _, cx| Nav::detail(&open, cx))
-                            .relative()
-                            .w_full()
-                            .h(px(w * 9. / 16.))
-                            .rounded(px(16.))
-                            .overflow_hidden()
-                            .bg(theme::surface2())
-                            .children(art.map(|u| img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
-                            .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(180., linear_color_stop(theme::black(0.0), 0.4), linear_color_stop(theme::black(0.8), 1.))))
-                            // who: face and name, lifted off the picture
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(10.))
-                                    .top(px(10.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .pl(px(3.))
-                                    .pr(px(12.))
-                                    .py(px(3.))
-                                    .rounded_full()
-                                    .bg(theme::black(0.45))
-                                    .shadow(crate::ui::lift())
-                                    .child(div().rounded_full().shadow(crate::ui::lift()).child(avatar(m["avatar"].as_str(), &name, 28.)))
-                                    .child(crate::ui::names::apply(div().font_weight(FontWeight::SEMIBOLD).text_size(px(14.)), looks.get(&id).copied().flatten()).child(name.clone()))
-                                    .when(paused, |d| d.child(div().text_size(px(12.)).text_color(theme::label2()).child("· paused"))),
-                            )
-                            // S3:E2
-                            .children(se.map(|t| div().absolute().right(px(12.)).top(px(12.)).child(crate::ui::ep_badge(t))))
-                            // the title's logo
-                            .child(
-                                div().absolute().left(px(16.)).bottom(px(16.)).h(px(60.)).max_w(px(w * 0.55)).flex().items_end().child(match logo {
-                                    Some(u) => {
-                                        let n = tname.clone();
-                                        img(u).max_h(px(60.)).max_w(px(w * 0.55)).object_fit(ObjectFit::Contain).with_fallback(move || div().text_size(px(20.)).font_weight(FontWeight::BLACK).line_clamp(2).child(n.clone()).into_any_element()).into_any_element()
-                                    }
-                                    None => div().text_size(px(20.)).font_weight(FontWeight::BLACK).line_clamp(2).child(tname.clone()).into_any_element(),
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .right(px(12.))
-                                    .bottom(px(18.))
-                                    .child(btn(SharedString::from(format!("join-{id}")), "ask to join", true).on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        let (to, nm) = (to.clone(), nm.clone());
-                                        crate::together::get(cx).update(cx, |t, cx| t.ask_to_join(to, nm, cx));
-                                    })),
-                            )
-                    )
-                    // under the picture, like continue watching: square, white, 60% wide
-                    .child(div().w(px(w)).flex().justify_center().child(div().w(px(bw)).h(px(4.)).bg(theme::white(0.18)).child(div().h_full().w(px(bw * frac)).bg(gpui::white()))))
-                    .when(!line.is_empty(), |d| d.child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).truncate().child(line)))
-
-            }))));
         }
-        if watching_ids.is_empty() {
-            page = page.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(14.))
-                    .px(px(20.))
-                    .py(px(18.))
-                    .rounded(px(18.))
-                    .bg(theme::white(0.05))
-                    .child(crate::ui::icon("couch", 28.).text_color(theme::label2()))
-                    .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("nobody's watching right now")).child(div().text_size(px(13.)).text_color(theme::label2()).child("put something on: friends see it here and can ask to join you."))),
-            );
+        let ids: std::collections::HashSet<&str> = on.iter().filter_map(|m| m["id"].as_str()).collect();
+        let h = (w * 0.4).clamp(210., 290.).round();
+        // (you've asked one of them: the button says so until they answer)
+        let asked = crate::together::get(cx).read(cx).asking.as_ref().map(|a| a.1.clone());
+        page = page.child(match self.setup {
+            None => part("Watching Now", grid((0..2).map(|_| div().h(px(h)).rounded(px(18.)).bg(gpui::rgb(0x141414)).into_any_element()).collect())),
+            Some(false) => part("Watching Now", quiet("Sign in to see your couch", "It fills up once you're in.")),
+            Some(true) if on.is_empty() => part("Watching Now", quiet("Nobody's watching right now", "When a friend puts something on, you can join them from here.")),
+            Some(true) => part("Watching Now", grid(on.iter().map(|m| live(m, w, h, asked.as_deref() == m["id"].as_str())).collect())),
+        });
+        if self.setup != Some(true) {
+            return page.into_any_element();
         }
 
-        // ------------------------------------------------- watch parties
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
-        let parties: Vec<&Value> = self.parties.iter().filter(|p| p["at"].as_f64().unwrap_or(0.) > now - 3. * 3600_000.).collect();
+        // ---- tonight
+        let mut tonight: Vec<AnyElement> = vec![];
+        if super::scenes::on() {
+            tonight.push(bits::place("tn-game", "film-fill", Some((0xecc66f, 0xc9963a, 0x2a1c00)), "Guess the Scene", "today's five scenes · beat your friends", Box::new(|cx| Nav::go(Route::Scenes, cx))));
+        }
+        tonight.push(bits::place("tn-next", "calendar-fill", None, "Up Next", "when new episodes of your shows come out", Box::new(|cx| Nav::go(Route::Calendar, cx))));
+        tonight.push(match crate::views::wrapped::season_year() {
+            Some(y) => bits::place("tn-wrap", "star-fill", Some((0x8a63f2, 0x5f3fd0, 0xffffff)), format!("Your {y} Wrapped"), "out now", Box::new(|cx| Nav::wrapped(cx))),
+            None => bits::place("tn-month", "star-fill", None, "Your Month", "what you watched, as a card", Box::new(|cx| Nav::month(cx))),
+        });
+        let tw = if full > 1000. { ((full - (tonight.len() as f32 - 1.) * 14.) / tonight.len() as f32).floor() } else { w };
+        page = page.child(part("Tonight", div().flex().flex_wrap().gap(px(14.)).children(tonight.into_iter().map(|c| div().flex_none().w(px(tw)).child(c))).into_any_element()));
+
+        // ---- watch parties
+        let mut parties: Vec<&Value> = self.parties.iter().filter(|p| p["at"].as_f64().unwrap_or(0.) > now_ms() - 3. * 3600_000.).collect();
+        parties.sort_by(|a, b| a["at"].as_f64().unwrap_or(0.).total_cmp(&b["at"].as_f64().unwrap_or(0.)));
         if !parties.is_empty() {
-            page = page.child(div().flex_none().mt(px(10.)).text_size(px(24.)).font_weight(FontWeight::BLACK).child("watch parties")).child(div().flex_none().flex().flex_wrap().gap(px(14.)).children(
-                parties.into_iter().map(|p| {
-                    let pid = p["id"].as_str().unwrap_or("").to_string();
-                    let at = p["at"].as_f64().unwrap_or(0.);
-                    let mins = ((at - now) / 60_000.).round() as i64;
-                    let when = if mins <= 0 { "on now".to_string() } else if mins < 60 { format!("in {mins} min") } else if mins < 24 * 60 { format!("in {} h", (mins as f64 / 60.).round()) } else { format!("in {} days", (mins as f64 / 1440.).round()) };
-                    let mine = p["host"].as_str() == Some(self.me.as_str());
-                    let answered = p["rsvp"][self.me.as_str()].clone();
-                    let going = p["rsvp"].as_object().map_or(0, |o| o.values().filter(|r| r["yes"].as_bool() == Some(true)).count());
-                    let t = &p["title"];
-                    let art = t["background"].as_str().or(t["poster"].as_str()).map(|u| sized(u, "w780"));
-                    let rsvp = |yes: bool, pid: String| {
-                        move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
-                            let pid = pid.clone();
-                            cx.spawn(async move |cx| {
-                                let r = api::call::<Value>("crew_social", json!({ "method": "POST", "path": format!("/v1/party/{pid}/rsvp"), "body": { "yes": yes } })).await;
-                                let _ = cx.update(|cx| Nav::toast(if r.is_ok() { if yes { "you're going".into() } else { "maybe next time".into() } } else { r.err().unwrap_or_default() }, cx));
-                            })
-                            .detach();
-                        }
-                    };
-                    div()
-                        .w(px(300.))
-                        .rounded(px(16.))
-                        .overflow_hidden()
-                        .bg(theme::white(0.05))
-                        .child(
-                            div()
-                                .relative()
-                                .w_full()
-                                .h(px(130.))
-                                .bg(theme::surface2())
-                                .children(art.map(|u| img(u).size_full().object_fit(ObjectFit::Cover)))
-                                .child(div().absolute().left(px(10.)).top(px(10.)).px(px(10.)).py(px(3.)).rounded_full().bg(if mins <= 0 { theme::neon().into() } else { theme::black(0.6) }).text_size(px(12.)).font_weight(FontWeight::BLACK).child(when)),
-                        )
-                        .child(
-                            div()
-                                .p(px(14.))
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .child(div().text_size(px(16.)).font_weight(FontWeight::BLACK).truncate().child(t["name"].as_str().unwrap_or("").to_string()))
-                                .child(div().text_size(px(12.)).text_color(theme::label2()).child(format!("{} · {going} going", if mine { "your party".to_string() } else { format!("{}'s", p["hostName"].as_str().unwrap_or("")) })))
-                                .child(div().flex().gap(px(8.)).mt(px(4.)).map(|d| {
-                                    if mine {
-                                        d.child(div().text_size(px(13.)).text_color(theme::label2()).child("you're hosting"))
-                                    } else if answered.is_null() {
-                                        d.child(btn(SharedString::from(format!("pin-{pid}")), "I'm in", true).on_click(rsvp(true, pid.clone())))
-                                            .child(btn(SharedString::from(format!("pout-{pid}")), "can't", false).on_click(rsvp(false, pid.clone())))
-                                    } else {
-                                        d.child(div().text_size(px(13.)).text_color(theme::label2()).child(if answered["yes"].as_bool() == Some(true) { "you're going" } else { "you passed" }))
-                                    }
-                                })),
-                        )
-                }),
-            ));
+            let cards = parties.into_iter().map(|p| self.party(p, cx)).collect();
+            page = page.child(part("Watch Parties", grid(cards)));
         }
 
-
-        // ------------------------------------------------- everyone: the crew and friends, one row
+        // ---- friends
         let mut everyone: Vec<Value> = self.people.iter().filter(|p| p["id"].as_str() != Some(self.me.as_str())).cloned().collect();
         for f in &friends {
             if !everyone.iter().any(|p| p["id"] == f["id"]) {
                 everyone.push(f.clone());
             }
         }
-        if !everyone.is_empty() {
-            page = page.child(div().flex_none().flex().flex_wrap().gap(px(18.)).children(everyone.iter().map(|p| {
-                let name = p["name"].as_str().unwrap_or("").to_string();
-                let pid = p["id"].as_str().unwrap_or("").to_string();
-                let on = watching_ids.contains(&pid);
-                let pid2 = pid.clone();
-                // nights in a row the two of you watched together (yours only, nobody else sees it)
-                let streak = crate::views::crewx::together_streak(&pid);
-                let group = SharedString::from(format!("crew-g-{pid}"));
-                div()
-                    .id(SharedString::from(format!("crew-{pid}")))
-                    .group(group.clone())
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| Nav::go(crate::Route::Member(pid.clone()), cx))
-                    .w(px(88.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .relative()
-                            // watching right now: a green ring
-                            .child(div().p(px(3.)).rounded_full().border_2().border_color(if on { gpui::rgb(0x3ddc84).into() } else { theme::black(0.0) }).child(avatar(p["avatar"].as_str(), &name, 64.)))
-                            .when(streak >= 2, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .right(px(-6.))
-                                        .bottom(px(-4.))
-                                        .h(px(24.))
-                                        .px(px(7.))
-                                        .rounded_full()
-                                        .bg(theme::black(0.85))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(2.))
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::BLACK)
-                                        .child(crate::ui::emoji::text("🔥", 12.))
-                                        .child(div().text_color(theme::lamp()).child(streak.to_string())),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .flex()
-                            .justify_center()
-                            .child(crate::ui::names::apply(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD), looks.get(&pid2).copied().flatten()).truncate().when(streak >= 2, |d| d.group_hover(group.clone(), |s| s.opacity(0.))).child(name))
-                            .when(streak >= 2, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-2.))
-                                        .w(px(150.))
-                                        .flex()
-                                        .justify_center()
-                                        .opacity(0.)
-                                        .group_hover(group, |s| s.opacity(1.))
-                                        .child(div().px(px(8.)).py(px(3.)).rounded(px(8.)).bg(theme::black(0.85)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::lamp()).child(format!("{streak}-night streak together"))),
-                                )
-                            }),
-                    )
-            })));
-        }
+        // (whoever's watching first)
+        everyone.sort_by_key(|p| !ids.contains(p["id"].as_str().unwrap_or("")));
+        let asks = self.friends["incoming"].as_array().map_or(0, |a| a.len());
+        let mut faces: Vec<AnyElement> = everyone.iter().map(|p| self.face(p, ids.contains(p["id"].as_str().unwrap_or("")))).collect();
+        faces.push({
+            let (up, down) = spring::feel("pal-add");
+            let k = 72. * (1. + 0.06 * up - 0.05 * down);
+            let d = div()
+                .id("pal-add")
+                .flex_none()
+                .w(px(92.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(9.))
+                .cursor_pointer()
+                .on_click(|_, _, cx| Nav::go(Route::Friends, cx))
+                .child(div().size(px(82.)).flex().items_center().justify_center().child(
+                    div().relative().size(px(k)).rounded_full().bg(gpui::rgb(0x1c1c1c)).flex().items_center().justify_center().child(icon("i-plus", 26.)).when(asks > 0, |d| {
+                        d.child(div().absolute().right(px(0.)).top(px(0.)).min_w(px(20.)).h(px(20.)).px(px(5.)).rounded_full().bg(gpui::rgb(0xff453a)).flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::BOLD).child(asks.to_string()))
+                    }),
+                ))
+                .child(div().text_size(px(13.5)).line_height(px(18.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.7)).child("Add"));
+            spring::hot(d, "pal-add").into_any_element()
+        });
+        page = page.child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(11.))
+                .child(
+                    div()
+                        .px(px(g))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(bits::heading("Friends"))
+                        .child(bits::pill("fr-all", None, if asks > 0 { format!("{asks} waiting") } else { "Manage".to_string() }, bits::Look::Card, 32.).on_click(|_, _, cx| Nav::go(Route::Friends, cx))),
+                )
+                .child(crate::ui::rows::scroller("couch-pals", div().id("couch-pals").overflow_x_scroll().flex().gap(px(6.)).px(px(g - 10.)).children(faces))),
+        );
 
-        // ------------------------------------------------- watched together
-        if !self.past.is_empty() {
-            let cw = 260.;
-            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("watched together")).child(div().flex().flex_wrap().gap(px(16.)).children(self.past.iter().take(8).enumerate().map(|(i, pp)| {
-                let t = meta_of(&pp["title"]);
-                let art = t.background.clone().or(t.poster.clone()).map(|u| sized(&u, "w780"));
-                let people: Vec<Value> = pp["people"].as_array().cloned().unwrap_or_default();
-                let open = t.clone();
-                let name = t.name.clone();
-                div()
-                    .id(SharedString::from(format!("past-{i}")))
-                    .w(px(cw))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| Nav::detail(&open, cx))
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(cw * 9. / 16.))
-                            .rounded(px(12.))
-                            .overflow_hidden()
-                            .bg(theme::surface2())
-                            .children(art.map(|u| img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
-                            .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(180., linear_color_stop(theme::black(0.0), 0.45), linear_color_stop(theme::black(0.75), 1.))))
-                            .child(div().absolute().left(px(12.)).bottom(px(10.)).right(px(12.)).text_size(px(16.)).font_weight(FontWeight::BLACK).truncate().child(name)),
-                    )
-                    .child(div().flex().items_center().gap(px(8.)).child(faces(&people, 24.)).child(div().text_size(px(12.)).text_color(theme::label2()).truncate().child(ago(pp["at"].as_f64().unwrap_or(0.)))))
-            }))));
-        }
-
-        // ------------------------------------------------- what they said
+        // ---- what they said
         if !self.said.is_empty() {
-            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("activities")).child(div().flex().flex_wrap().gap(px(12.)).children(self.said.iter().take(12).enumerate().map(|(i, a)| {
-                let who = a["name"].as_str().unwrap_or("someone").to_string();
-                let game = a["kind"] == "game";
-                let t = meta_of(&a["title"]);
-                let poster = t.poster.clone().map(|u| sized(&u, "w185"));
-                let line = if game {
-                    format!("scored {} in {}", a["score"].as_i64().unwrap_or(0), if a["mode"] == "endless" { "Endless" } else { "Today's five" })
-                } else {
-                    t.name.clone()
-                };
-                let rating = a["rating"].as_i64().filter(|r| *r > 0);
-                let text = a["text"].as_str().filter(|x| !x.is_empty()).map(|x| format!("“{x}”"));
-                let open = t.clone();
-                div()
-                    .id(SharedString::from(format!("said-{i}")))
-                    .w(px(330.))
-                    .p(px(12.))
-                    .rounded(px(14.))
-                    .bg(theme::white(0.05))
-                    .hover(|s| s.bg(theme::white(0.08)))
-                    .cursor_pointer()
-                    .flex()
-                    .gap(px(12.))
-                    .on_click(move |_, _, cx| {
-                        if game {
-                            Nav::go(crate::Route::Scenes, cx)
-                        } else {
-                            Nav::detail(&open, cx)
-                        }
-                    })
-                    .child(match poster {
-                        Some(u) if !game => img(u).w(px(48.)).h(px(72.)).flex_none().rounded(px(6.)).object_fit(ObjectFit::Cover).into_any_element(),
-                        _ => div().w(px(48.)).h(px(72.)).flex_none().rounded(px(6.)).bg(theme::surface2()).flex().items_center().justify_center().child(crate::ui::emoji::text(if game { "🎬" } else { "🍿" }, 22.)).into_any_element(),
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .child(div().flex().items_center().gap(px(6.)).child(avatar(a["avatar"].as_str(), &who, 20.)).child(div().text_size(px(13.)).font_weight(FontWeight::BOLD).truncate().child(who)).child(div().text_size(px(12.)).text_color(theme::label3()).child(ago(a["at"].as_f64().unwrap_or(0.)))))
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).truncate().child(line))
-                            .children(rating.map(|r| div().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(theme::lamp()).child(format!("★ {r}/10"))))
-                            .children(text.map(|x| div().text_size(px(13.)).text_color(theme::label2()).line_clamp(2).child(x))),
+            let cards = self
+                .said
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let game = a["kind"] == "game";
+                    poster::said(
+                        &meta_of(&a["title"]),
+                        poster::Said {
+                            key: format!("couch-said-{i}"),
+                            who: text(a, "who").to_string(),
+                            title: None,
+                            name: a["name"].as_str().unwrap_or("Someone").to_string(),
+                            pic: a["avatar"].as_str().map(String::from),
+                            rating: a["rating"].as_i64().filter(|r| *r > 0),
+                            words: a["text"].as_str().filter(|x| !x.is_empty()).map(String::from),
+                            did: if game { format!("scored {} in {}", a["score"].as_i64().unwrap_or(0), if a["mode"] == "endless" { "Endless" } else { "Today's Five" }) } else { ago(a["at"].as_f64().unwrap_or(0.)) },
+                            game,
+                        },
                     )
-            }))));
+                })
+                .collect();
+            page = page.child(run("What They Said", "couch-said", 14., cards));
         }
 
-        // ------------------------------------------------- lists to explore
+        // ---- watched together
+        if !self.past.is_empty() {
+            let cards = self
+                .past
+                .iter()
+                .take(16)
+                .enumerate()
+                .map(|(i, p)| {
+                    let m = meta_of(&p["title"]);
+                    let who: Vec<(Option<String>, String)> = p["people"].as_array().into_iter().flatten().filter(|x| x["id"].as_str() != Some(self.me.as_str())).map(|x| (x["avatar"].as_str().map(String::from), text(x, "name").to_string())).collect();
+                    let names: Vec<&str> = who.iter().map(|w| w.1.as_str()).collect();
+                    let with = match names.as_slice() {
+                        [] => "You".to_string(),
+                        [a] => format!("With {a}"),
+                        [a, b] => format!("With {a} and {b}"),
+                        [a, rest @ ..] => format!("With {a} and {} more", rest.len()),
+                    };
+                    poster::wide(format!("past-{i}"), &m, poster::Wide { top: Some(with), sub: Some(ago(p["at"].as_f64().unwrap_or(0.))), faces: (!who.is_empty()).then(|| bits::faces(&who, 30.).into_any_element()), ..Default::default() })
+                })
+                .collect();
+            page = page.child(run("Watched Together", "couch-past", 9., cards));
+        }
+
+        // ---- lists to explore
         if !self.lists.is_empty() {
-            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("lists to explore")).child(div().flex().flex_wrap().gap(px(12.)).children(self.lists.iter().take(12).map(|l| {
-                let id = l["id"].as_str().unwrap_or("").to_string();
-                let items: Vec<Value> = l["items"].as_array().cloned().unwrap_or_default();
-                let owner = l["ownerName"].as_str().unwrap_or("someone").to_string();
-                let posters: Vec<String> = items.iter().filter_map(|x| x["poster"].as_str().filter(|u| u.starts_with("http")).map(|u| sized(u, "w185"))).take(3).collect();
-                let mut fan = div().relative().w(px(96.)).h(px(80.)).flex_none();
-                for (k, u) in posters.into_iter().enumerate() {
-                    fan = fan.child(img(u).absolute().left(px(k as f32 * 22.)).top(px(k as f32 * 2.)).w(px(52.)).h(px(78.)).rounded(px(6.)).object_fit(ObjectFit::Cover).shadow(crate::ui::lift()));
-                }
+            let cards = self.lists.iter().take(12).map(list_card).collect();
+            page = page.child(run("Lists to Explore", "couch-lists", 14., cards));
+        }
+        page.into_any_element()
+    }
+
+    // -------------------------------------------------------- the friends page
+
+    /// one person on the friends page: who they are, what they're watching, and what you can do
+    fn person(&self, p: &Value, acts: Vec<AnyElement>) -> AnyElement {
+        let (id, name) = (text(p, "id").to_string(), p["name"].as_str().unwrap_or("Someone").to_string());
+        let key = format!("fr-{id}");
+        let watching = p["watching"]["title"].as_str().map(|t| match crate::ui::split_episode(text(&p["watching"], "episode")).0 {
+            Some(e) => format!("Watching {t} · {e}"),
+            None => format!("Watching {t}"),
+        });
+        let d = div()
+            .id(SharedString::from(key.clone()))
+            .relative()
+            .h(px(78.))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| Nav::go(Route::Member(id.clone()), cx))
+            .child(bits::card(&key, 18.))
+            .child(
                 div()
-                    .id(SharedString::from(format!("list-{id}")))
-                    .w(px(330.))
-                    .p(px(12.))
-                    .rounded(px(14.))
-                    .bg(theme::white(0.05))
-                    .hover(|s| s.bg(theme::white(0.08)))
-                    .cursor_pointer()
+                    .relative()
+                    .size_full()
+                    .px(px(15.))
                     .flex()
                     .items_center()
-                    .gap(px(14.))
-                    .on_click(move |_, _, cx| cx.open_url(&format!("https://midnite.club/list/{id}")))
-                    .child(fan)
+                    .gap(px(13.))
+                    .child(bits::avatar(p["avatar"].as_str(), &name, 48.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(l["name"].as_str().unwrap_or("a list").to_string()))
-                            .child(div().text_size(px(12.)).text_color(theme::label2()).child(format!("by {owner} · {} title{}", items.len(), if items.len() == 1 { "" } else { "s" }))),
+                            .child(div().truncate().text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                            .child(match (watching, p["handle"].as_str()) {
+                                (Some(w), _) => div().truncate().text_size(px(13.)).line_height(px(18.)).text_color(theme::green()).child(w),
+                                (_, Some(h)) => div().truncate().text_size(px(13.)).line_height(px(18.)).text_color(theme::label2()).child(format!("@{h}")),
+                                _ => div(),
+                            }),
                     )
-            }))));
-        }
+                    .children(acts),
+            );
+        spring::hot(d, &key).into_any_element()
+    }
 
-        // ------------------------------------------------- friends: who you have, adding more
-        if !self.friends.is_null() {
-            let n = friends.len();
-            let new = self.friends["incoming"].as_array().map_or(0, |a| a.len());
-            let sub = if n == 0 { "add friends by their couch name".to_string() } else { format!("{n} friend{}{}", if n == 1 { "" } else { "s" }, if new > 0 { format!(" · {new} new") } else { String::new() }) };
-            page = page.child(
+    /// the "…" of a friend: remove, block, report. Each asks once more before it does it.
+    fn more_menu(&self, id: String, cx: &mut Context<Self>) -> AnyElement {
+        let k = spring::to("fr-more", 1., 0.28, 0.78);
+        let rows = [("rm", "Remove", "person"), ("bl", "Block", "hand"), ("rep", "Report and Block", "info")];
+        let menu = bits::solid(div())
+            .absolute()
+            .right_0()
+            .top(px(44. - (1. - k) * 10.))
+            .w(px(216.))
+            .p(px(6.))
+            .rounded(px(16.))
+            .opacity(spring::cl(k * 1.4))
+            .occlude()
+            .flex()
+            .flex_col()
+            .on_mouse_down_out(cx.listener(|c, _, _, cx| {
+                c.more = None;
+                c.sure = None;
+                cx.notify();
+            }))
+            .children(rows.map(|(what, label, ic)| {
+                let sure = self.sure == Some(what);
+                let id = id.clone();
                 div()
-                    .id("friends-card")
-                    .flex_none()
-                    .max_w(px(520.))
-                    .px(px(18.))
-                    .py(px(16.))
-                    .rounded(px(16.))
-                    .bg(theme::white(0.05))
-                    .hover(|s| s.bg(theme::white(0.08)))
-                    .cursor_pointer()
+                    .id(what)
+                    .h(px(40.))
+                    .px(px(12.))
                     .flex()
                     .items_center()
-                    .gap(px(14.))
-                    .on_click(cx.listener(|c, _, _, cx| {
-                        c.friends_open = true;
-                        c.scroll.set_offset(gpui::point(px(0.), px(0.)));
-                        cx.notify();
+                    .gap(px(11.))
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .text_size(px(14.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(gpui::rgb(0xff6961))
+                    .hover(|s| s.bg(theme::white(0.09)))
+                    .on_click(cx.listener(move |c, _, _, cx| {
+                        cx.stop_propagation();
+                        if c.sure != Some(what) {
+                            c.sure = Some(what);
+                            cx.notify();
+                            return;
+                        }
+                        c.sure = None;
+                        c.more = None;
+                        let id = id.clone();
+                        match what {
+                            "rm" => c.friend_act("/v1/me/friends/remove", json!({ "id": id }), "Removed", cx),
+                            "bl" => c.friend_act("/v1/me/friends/block", json!({ "id": id }), "Blocked", cx),
+                            _ => {
+                                let i = id.clone();
+                                cx.spawn(async move |_, _| {
+                                    let _ = me_call("POST", "/v1/me/report", json!({ "id": i, "what": "person", "why": "reported from the friends list" })).await;
+                                })
+                                .detach();
+                                c.friend_act("/v1/me/friends/block", json!({ "id": id }), "Reported and blocked", cx)
+                            }
+                        }
                     }))
-                    .child(crate::ui::icon("person", 24.))
-                    .child(div().flex_1().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("friends")).child(div().text_size(px(13.)).text_color(if new > 0 { theme::lamp().into() } else { theme::label2() }).child(sub)))
-                    .child(div().text_size(px(20.)).text_color(theme::label3()).child("›")),
+                    .child(icon(ic, 17.).text_color(gpui::rgb(0xff6961)))
+                    .child(if sure { "Click again to be sure".to_string() } else { label.to_string() })
+            }));
+        gpui::deferred(menu).with_priority(3).into_any_element()
+    }
+
+    fn friends_page(&mut self, vw: f32, cx: &mut Context<Self>) -> AnyElement {
+        let g = theme::GUTTER;
+        let full = vw - g * 2.;
+        let cols = if full > 1420. { 4. } else if full > 1000. { 3. } else { 2. };
+        let w = ((full - (cols - 1.) * 14.) / cols).floor();
+        let f = &self.friends;
+        let grid = |cards: Vec<AnyElement>| div().flex().flex_wrap().gap(px(14.)).children(cards.into_iter().map(|c| div().flex_none().w(px(w)).child(c)));
+        let part = |t: String, body: AnyElement| div().flex_none().px(px(g)).flex().flex_col().gap(px(13.)).child(bits::heading(t)).child(body);
+        let list = |k: &str| -> Vec<Value> { f[k].as_array().cloned().unwrap_or_default() };
+        let mut page = div()
+            .id("friends")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.fscroll)
+            .child(crate::ui::smooth::wheel(&self.fscroll, "friends"))
+            .pt(px(112.))
+            .pb(px(90.))
+            .flex()
+            .flex_col()
+            .gap(px(34.));
+
+        // ---- add someone, or pick your own name first
+        if !f.is_null() {
+            let handle = f["me"]["handle"].as_str().map(String::from);
+            let (title, words, field, btn) = match &handle {
+                Some(h) => ("Add a Friend", format!("Type their couch name. Yours is @{h}."), &self.add, "Add"),
+                None => ("Pick Your couch Name", "Friends find you by it, on iPhone too. 3 to 20 letters, numbers, _ or .".to_string(), &self.handle, "Save"),
+            };
+            let has = handle.is_some();
+            page = page.child(
+                div().flex_none().px(px(g)).child(
+                    div()
+                        .px(px(22.))
+                        .py(px(20.))
+                        .rounded(px(18.))
+                        .bg(gpui::rgb(0x1c1c1c))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(16.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(260.))
+                                .child(div().text_size(px(17.)).line_height(px(23.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(words)),
+                        )
+                        .child(bits::field(field, None, 44.).w(px(300.)))
+                        .child(bits::pill("fr-go", None, btn, bits::Look::White, 44.).on_click(cx.listener(move |c, _, _, cx| if has { c.add_friend(cx) } else { c.save_handle(cx) }))),
+                ),
             );
         }
-        page.child(div().h(px(80.)))
+
+        let incoming = list("incoming");
+        if !incoming.is_empty() {
+            let cards = incoming
+                .iter()
+                .map(|p| {
+                    let (a, b) = (text(p, "id").to_string(), text(p, "id").to_string());
+                    self.person(
+                        p,
+                        vec![
+                            bits::pill(format!("fr-yes-{a}"), None, "Accept", bits::Look::White, 34.)
+                                .on_click(cx.listener(move |c, _, _, cx| {
+                                    cx.stop_propagation();
+                                    c.friend_act("/v1/me/friends/accept", json!({ "id": a }), "You're friends", cx)
+                                }))
+                                .into_any_element(),
+                            bits::round(format!("fr-no-{b}"), "i-x", 34., Some(bits::Look::Glass))
+                                .on_click(cx.listener(move |c, _, _, cx| {
+                                    cx.stop_propagation();
+                                    c.friend_act("/v1/me/friends/remove", json!({ "id": b }), "Turned down", cx)
+                                }))
+                                .into_any_element(),
+                        ],
+                    )
+                })
+                .collect();
+            page = page.child(part("Wants to Be Friends".into(), grid(cards).into_any_element()));
+        }
+
+        let mine = list("friends");
+        let body = if mine.is_empty() && !f.is_null() {
+            quiet("No friends here yet", "Add someone by their couch name, and what they watch shows up here.")
+        } else {
+            grid(
+                mine.iter()
+                    .map(|p| {
+                        let id = text(p, "id").to_string();
+                        let open = self.more.as_deref() == Some(id.as_str());
+                        let mut acts = vec![];
+                        if p["watching"]["title"].is_string() {
+                            let (to, nm) = (id.clone(), text(p, "name").to_string());
+                            acts.push(
+                                bits::pill(format!("fr-join-{id}"), None, "Join", bits::Look::White, 34.)
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        let (to, nm) = (to.clone(), nm.clone());
+                                        crate::together::get(cx).update(cx, |t, cx| t.ask_to_join(to, nm, cx));
+                                    })
+                                    .into_any_element(),
+                            );
+                        }
+                        let i = id.clone();
+                        acts.push(
+                            div()
+                                .relative()
+                                .child(bits::round(format!("fr-more-{id}"), "i-more", 36., None).on_click(cx.listener(move |c, _, _, cx| {
+                                    cx.stop_propagation();
+                                    c.sure = None;
+                                    c.more = if c.more.as_deref() == Some(i.as_str()) { None } else { Some(i.clone()) };
+                                    spring::set("fr-more", 0.);
+                                    cx.notify();
+                                })))
+                                .when(open, |d| d.child(self.more_menu(id.clone(), cx)))
+                                .into_any_element(),
+                        );
+                        self.person(p, acts)
+                    })
+                    .collect(),
+            )
+            .into_any_element()
+        };
+        let n = mine.len();
+        page = page.child(part(if n > 0 { format!("{n} Friend{}", if n == 1 { "" } else { "s" }) } else { "Friends".into() }, body));
+
+        let asked = list("outgoing");
+        if !asked.is_empty() {
+            let cards = asked
+                .iter()
+                .map(|p| {
+                    let a = text(p, "id").to_string();
+                    self.person(
+                        p,
+                        vec![bits::pill(format!("fr-back-{a}"), None, "Take Back", bits::Look::Glass, 34.)
+                            .on_click(cx.listener(move |c, _, _, cx| {
+                                cx.stop_propagation();
+                                c.friend_act("/v1/me/friends/remove", json!({ "id": a }), "Taken back", cx)
+                            }))
+                            .into_any_element()],
+                    )
+                })
+                .collect();
+            page = page.child(part("Asked".into(), grid(cards).into_any_element()));
+        }
+
+        // ---- (whoever runs the place)
+        if !self.reports.is_empty() {
+            let cards = self.reports.iter().map(|r| self.report(r, cx)).collect::<Vec<_>>();
+            page = page.child(part("Reports".into(), div().flex().flex_col().gap(px(10.)).child(div().text_size(px(13.5)).text_color(theme::label2()).child("Only you see these.")).children(cards).into_any_element()));
+        }
+        page.into_any_element()
+    }
+
+    fn report(&self, r: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let who = |n: &str, h: &str, id: &str| format!("{}{}", r[n].as_str().unwrap_or(r[id].as_str().unwrap_or("?")), r[h].as_str().map(|h| format!(" (@{h})")).unwrap_or_default());
+        let line = format!("{} reported {} · {}", who("byName", "byHandle", "by"), who("aboutName", "aboutHandle", "about"), text(r, "what"));
+        let (at, by) = (r["at"].clone(), r["by"].clone());
+        let n = r["at"].as_f64().unwrap_or(0.) as i64;
+        let review = r["title"].as_str().zip(r["ref"].as_str()).map(|(t, id)| (t.to_string(), id.to_string()));
+        div()
+            .px(px(18.))
+            .py(px(14.))
+            .rounded(px(18.))
+            .bg(gpui::rgb(0x1c1c1c))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(line))
+                    .children(Some(text(r, "why")).filter(|w| !w.is_empty()).map(|w| div().text_size(px(13.5)).line_height(px(19.)).text_color(theme::label2()).child(w.to_string())))
+                    .children(r["text"].as_str().filter(|t| !t.is_empty()).map(|t| div().mt(px(4.)).font_family(theme::quote()).italic().text_size(px(15.)).line_height(px(21.)).line_clamp(6).child(t.to_string())))
+                    .child(div().mt(px(3.)).text_size(px(12.5)).text_color(theme::label3()).child(ago(r["at"].as_f64().unwrap_or(0.)))),
+            )
+            .children(review.map(|(t, id)| bits::pill(format!("rep-rm-{n}"), None, "Remove Review", bits::Look::Glass, 34.).on_click(cx.listener(move |c, _, _, cx| c.remove_review(t.clone(), id.clone(), cx)))))
+            .child(bits::pill(format!("rep-{n}"), None, "Done", bits::Look::White, 34.).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/reports/done", json!({ "at": at, "by": by }), "Cleared", cx))))
+            .into_any_element()
+    }
+}
+
+/// A list someone made: three of its posters fanned out, its name, whose it is. It opens as a page.
+pub(super) fn list_card(l: &Value) -> AnyElement {
+    let id = text(l, "id").to_string();
+    let items: Vec<Meta> = l["items"].as_array().into_iter().flatten().map(meta_of).filter(|m| !m.id.is_empty()).collect();
+    let owner = l["ownerName"].as_str().unwrap_or("someone").to_string();
+    let name = l["name"].as_str().unwrap_or("A list").to_string();
+    let key = format!("list-{id}");
+    let (up, _) = spring::feel(&key);
+    let up = spring::cl(up);
+    let mut fan = div().relative().w(px(112.)).h(px(90.)).flex_none();
+    for (k, u) in items.iter().filter_map(poster::poster_url).take(3).enumerate().collect::<Vec<_>>().into_iter().rev() {
+        fan = fan.child(img(crate::net::fit(&sized(&u, "w185"), 60.)).absolute().left(px(k as f32 * (26. + 5. * up))).top(px(k as f32 * 4.)).w(px(60. - k as f32 * 5.)).h(px(90. - k as f32 * 7.5)).rounded(px(5.)).object_fit(ObjectFit::Cover).shadow(vec![bits::drop(4., 12., 0.5)]));
+    }
+    let count = format!("by {owner} · {} title{}", items.len(), if items.len() == 1 { "" } else { "s" });
+    let set = format!("list/{id}");
+    super::sets::keep(&set, name.clone(), format!("A list by {owner}."), items);
+    let d = div()
+        .id(SharedString::from(key.clone()))
+        .relative()
+        .flex_none()
+        .w(px(340.))
+        .h(px(118.))
+        .cursor_pointer()
+        .on_click(move |_, _, cx| {
+            if !crate::ui::rows::dragged() {
+                Nav::go(Route::Set(set.clone()), cx)
+            }
+        })
+        .child(bits::card(&key, 18.))
+        .child(
+            div().relative().size_full().px(px(14.)).flex().items_center().gap(px(16.)).child(fan).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().line_clamp(2).text_ellipsis().text_size(px(16.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                    .child(div().mt(px(3.)).truncate().text_size(px(13.)).line_height(px(18.)).text_color(theme::label2()).child(count)),
+            ),
+        );
+    spring::hot(d, &key).into_any_element()
+}
+
+/// nothing to show yet: a few words on a quiet card
+pub(super) fn quiet(a: impl Into<SharedString>, b: impl Into<SharedString>) -> AnyElement {
+    div()
+        .h(px(132.))
+        .px(px(26.))
+        .rounded(px(18.))
+        .bg(gpui::rgb(0x121212))
+        .flex()
+        .items_center()
+        .gap(px(20.))
+        .child(img("brand/nav-mark.png").flex_none().w(px(74.)).h(px(42.)).object_fit(ObjectFit::Contain).opacity(0.5))
+        .child(
+            div()
+                .child(div().text_size(px(17.)).line_height(px(23.)).font_weight(FontWeight::SEMIBOLD).child(a.into()))
+                .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(b.into())),
+        )
+        .into_any_element()
+}
+
+impl Render for Couch {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let vw = f32::from(window.viewport_size().width);
+        if self.friends_open { self.friends_page(vw, cx) } else { self.couch_page(vw, cx) }
     }
 }

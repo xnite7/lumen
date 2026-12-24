@@ -1,146 +1,110 @@
-//! The billboard: one title per visit, full-bleed backdrop, the title's
-//! logo, a line of facts, the blurb, and Play / More info / +.
+//! The billboard at the top of Home: one title per visit, its logo, a line of facts, and Play, My List
+//! and Details. The picture moves slower than the page as you scroll away from it.
 use crate::api::{sized, Meta};
 use crate::theme;
-use crate::ui::{icon, icon_fill};
+use crate::ui::{bits, poster, spring};
 use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, ClickEvent, FontWeight, ObjectFit, Pixels, Window};
 
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-pub fn hero(m: &Meta, height: Pixels, clip: Option<(crate::ui::video::Pic, f32)>, on_play: Click, on_info: Click, on_add: Click) -> AnyElement {
-    let q = clip.as_ref().map_or(0., |c| c.1);
-    hero_quiet(m, height, clip, q, on_play, on_info, on_add)
+pub struct Billboard<'a> {
+    pub m: &'a Meta,
+    pub height: Pixels,
+    /// how far the page is scrolled
+    pub y: f32,
+    pub clip: Option<(crate::ui::video::Pic, f32)>,
+    /// how far up from the bottom the words sit
+    pub foot: f32,
+    pub saved: bool,
+    pub resume: bool,
+    pub on_play: Click,
+    pub on_save: Click,
+    pub on_info: Click,
 }
 
-/// `quiet` (0..1): how far the blurb has folded away (while a trailer plays)
-pub fn hero_quiet(m: &Meta, height: Pixels, clip: Option<(crate::ui::video::Pic, f32)>, quiet: f32, on_play: Click, on_info: Click, on_add: Click) -> AnyElement {
-    let ease = |x: f32| if x < 0.5 { 4. * x * x * x } else { 1. - (-2. * x + 2.).powi(3) / 2. };
-    let open = 1. - ease(quiet.clamp(0., 1.));
-    let art = m.background.clone().or(m.poster.clone()).map(|u| crate::net::fit(&sized(&u, "original"), crate::ui::view_w().max(f32::from(height) * 16. / 9.)));
-    let logo = m.logo.clone().map(|u| crate::net::logo(&sized(&u, "large"), 460.));
-    let mut facts: Vec<String> = vec![if m.kind == "series" { "Series".into() } else { "Movie".into() }];
-    if let Some(g) = m.genres.as_ref().and_then(|g| g.first()) {
-        facts.push(g.clone());
+/// A shade from `a` to `b` between two heights (whole pixels: where two of them meet, a hair of overlap or
+/// a gap shows as a line).
+fn band(top: f32, end: f32, a: f32, b: f32) -> AnyElement {
+    let (top, end) = (spring::snap(top), spring::snap(end));
+    div()
+        .absolute()
+        .left_0()
+        .w_full()
+        .top(px(top))
+        .h(px(end - top))
+        .bg(linear_gradient(180., linear_color_stop(theme::black(a), 0.), linear_color_stop(theme::black(b), 1.)))
+        .into_any_element()
+}
+
+/// The shades that let words sit on a picture `h` tall and let its foot run into the page.
+pub fn shades(h: f32, left: f32) -> Vec<AnyElement> {
+    vec![
+        div().absolute().top_0().left_0().size_full().bg(linear_gradient(90., linear_color_stop(theme::black(0.6), 0.), linear_color_stop(theme::black(0.), left))).into_any_element(),
+        band(0., h * 0.26, 0.55, 0.),
+        band(h * 0.46, h * 0.76, 0., 0.5),
+        band(h * 0.76, h + 1., 0.5, 1.),
+    ]
+}
+
+/// The foot of a title's picture running into its page.
+pub fn foot_shade(h: f32) -> Vec<AnyElement> {
+    vec![band(h * 0.44, h * 0.76, 0., 0.52), band(h * 0.76, h + 1., 0.52, 1.)]
+}
+
+pub fn big_name(name: &str, max: f32) -> AnyElement {
+    let n = name.chars().count();
+    let s = if n > 26 { 40. } else if n > 14 { 50. } else { 60. };
+    div().max_w(px(max)).text_size(px(s)).line_height(px(s * 1.04)).font_weight(FontWeight::EXTRA_BOLD).line_clamp(3).text_ellipsis().text_color(theme::text()).child(name.to_string()).into_any_element()
+}
+
+pub fn billboard(b: Billboard) -> AnyElement {
+    let m = b.m;
+    let h = f32::from(b.height);
+    let art = poster::art_url(m).or_else(|| poster::poster_url(m)).map(|u| crate::net::fit(&sized(&u, "original"), crate::ui::view_w().max(h * 16. / 9.)));
+    let logo = poster::logo_url(m).map(|u| crate::net::logo_in(&sized(&u, "large"), 430., 128.));
+    let mut facts = vec![div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(if m.kind == "series" { "Series" } else { "Movie" }).into_any_element()];
+    for g in m.genres.iter().flatten().take(2) {
+        facts.push(div().child(g.clone()).into_any_element());
     }
-    if let Some(y) = m.year() {
-        facts.push(y);
+    if facts.len() < 3 {
+        facts.extend(m.year().map(|y| div().child(y).into_any_element()));
     }
     let name = m.name.clone();
+    // the picture falls behind as the page goes up
+    let slip = (b.y * 0.36).clamp(0., h);
     div()
         .relative()
         .w_full()
-        .h(height)
+        .h(b.height)
         .overflow_hidden()
-        // the art, and the clip fading in over it once it's playing
-        .children(match &clip {
+        .child(div().absolute().left_0().w_full().top(px(spring::snap(slip))).h(px(h + 40.)).children(match &b.clip {
             Some((p, a)) => crate::ui::video::layers(art.clone(), p, *a, 0.),
-            None => art.clone().map(|u| img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover).into_any_element()).into_iter().collect(),
-        })
-        // shade: left for the words, bottom into the rows
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .bg(linear_gradient(90., linear_color_stop(theme::black(0.78), 0.), linear_color_stop(theme::black(0.0), 0.62))),
-        )
-        // the bottom melts into the page (and the glow behind it)
-        .child(div().absolute().left_0().bottom_0().w_full().h(height * 0.55).child(crate::ui::ambient::melt()))
-        // sound on/off while the clip plays
-        .children(clip.is_some().then(|| div().absolute().right(px(theme::GUTTER)).bottom(px(178.)).child(crate::ui::video::sound_button("hero:".into(), 44.))))
+            None => art.map(|u| img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover).into_any_element()).into_iter().collect(),
+        }))
+        .children(shades(h, 0.55))
+        .children(b.clip.is_some().then(|| div().absolute().right(px(theme::GUTTER)).bottom(px(b.foot + 8.)).child(crate::ui::video::sound_button("hero:".into(), 44.))))
         .child(
             div()
                 .absolute()
                 .left(px(theme::GUTTER))
-                .bottom(px(170.))
-                .w(px(620.))
+                .bottom(px(b.foot))
+                .w(px(520.))
                 .flex()
                 .flex_col()
-                .gap(px(14.))
                 .child(match logo {
-                    Some(u) => img(u)
-                        .h(px(150.))
-                        .max_w(px(460.))
-                        .object_fit(ObjectFit::Contain)
-                        .with_fallback(move || big_title(&name).into_any_element())
-                        .into_any_element(),
-                    None => big_title(&m.name).into_any_element(),
+                    Some(u) => img(u).h(px(128.)).w(px(430.)).object_fit(ObjectFit::Contain).with_fallback(move || big_name(&name, 480.)).into_any_element(),
+                    None => big_name(&m.name, 480.),
                 })
-                .child(div().flex().gap(px(10.)).text_size(px(16.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).children(
-                    facts.into_iter().enumerate().flat_map(|(i, f)| {
-                        let dot = (i > 0).then(|| div().text_color(theme::label3()).child("·"));
-                        dot.into_iter().map(|d| d.into_any_element()).chain(std::iter::once(div().child(f).into_any_element()))
-                    }),
-                ))
-                .children(m.description.clone().filter(|_| open > 0.01).map(|d| {
-                    // four lines tall, folding to nothing while a trailer plays
-                    div().max_h(px(100. * open)).overflow_hidden().opacity(open).child(
-                        div().max_w(px(560.)).text_size(px(17.)).line_height(px(25.)).line_clamp(4).text_ellipsis().text_color(theme::white(0.88)).child(d),
-                    )
-                }))
+                .child(div().mt(px(16.)).text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.82)).child(bits::dots(facts)))
                 .child(
                     div()
                         .flex()
                         .gap(px(10.))
-                        .mt(px(6.))
-                        .child(
-                            div()
-                                .id("hero-play")
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .h(px(52.))
-                                .px(px(28.))
-                                .rounded(px(14.))
-                                .bg(theme::text())
-                                .text_color(gpui::rgb(0x000000))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(18.))
-                                .cursor_pointer()
-                                .hover(|s| s.opacity(0.88))
-                                .on_click(on_play)
-                                .child(icon_fill("play", 20.).text_color(gpui::rgb(0x000000)))
-                                .child("Play"),
-                        )
-                        .child(
-                            div()
-                                .id("hero-info")
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .h(px(52.))
-                                .px(px(22.))
-                                .rounded(px(14.))
-                                .bg(theme::white(0.16))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(17.))
-                                .text_color(theme::text())
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme::white(0.24)))
-                                .on_click(on_info)
-                                .child(icon("info", 20.))
-                                .child("More info"),
-                        )
-                        .child(
-                            div()
-                                .id("hero-add")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(52.))
-                                .rounded_full()
-                                .bg(theme::white(0.16))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme::white(0.24)))
-                                .on_click(on_add)
-                                .child(icon("plus", 22.)),
-                        ),
+                        .mt(px(20.))
+                        .child(bits::pill("hero-play", Some("i-play"), if b.resume { "Resume" } else { "Play" }, bits::Look::White, 48.).px(px(32.)).on_click(b.on_play))
+                        .child(bits::pill("hero-add", Some(if b.saved { "i-check" } else { "i-plus" }), "My List", bits::Look::Glass, 48.).px(px(24.)).on_click(b.on_save))
+                        .child(bits::pill("hero-info", None, "Details", bits::Look::Glass, 48.).px(px(26.)).on_click(b.on_info)),
                 ),
         )
         .into_any_element()
-}
-
-fn big_title(name: &str) -> impl IntoElement {
-    div().text_size(px(64.)).line_height(px(66.)).font_weight(FontWeight::BLACK).text_color(theme::text()).child(name.to_string())
 }

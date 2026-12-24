@@ -1,15 +1,16 @@
 //! Search, the way Netflix does it: what you're probably typing is guessed
 //! as you go (IMDb's suggestions know what people usually mean, typos and
-//! all), the closest titles come first, "explore titles related to" offers
-//! the people and titles around it, and "more like" the top match follows.
-//! Empty: top searches right now, and your recent ones.
+//! all), the closest titles come first, with the people and titles around
+//! them, and "more like" the top match follows. Empty: your recent searches,
+//! things to explore, what's popular. The box itself is in the bar (bar.rs):
+//! it opens out of the search button.
 use crate::api::{self, Meta};
 use crate::host;
 use crate::theme;
-use crate::ui::{card, icon, input::{Changed, Submitted, TextInput}};
+use crate::ui::{bits, input::{Changed, Submitted, TextInput}, poster, spring};
 use crate::Nav;
 use futures::StreamExt;
-use gpui::{div, prelude::*, px, Context, Entity, FontWeight, ScrollHandle, SharedString, Task, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, ScrollHandle, Task, Window};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -32,14 +33,16 @@ pub struct Search {
     like_for: String,
     /// what's being watched now (the empty page)
     top: Vec<Meta>,
+    /// things to look for that your sources can answer: (name, where it comes from)
+    explore: Vec<(&'static str, super::catalog::Spec)>,
 }
 
 impl Search {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("shows, movies, people…", cx));
+        let input = cx.new(|cx| TextInput::new("Movies, series, people", cx));
         cx.subscribe(&input, |s, _, _: &Changed, cx| s.changed(cx)).detach();
         cx.subscribe(&input, |s, _, _: &Submitted, cx| s.run(cx)).detach();
-        let me = Self { input, results: vec![], recents: vec![], searching: false, pending: None, req: 0, scroll: ScrollHandle::new(), suggest: vec![], suggest_for: String::new(), meant: None, last_q: String::new(), like: None, like_for: String::new(), top: vec![] };
+        let me = Self { input, results: vec![], recents: vec![], searching: false, pending: None, req: 0, scroll: ScrollHandle::new(), suggest: vec![], suggest_for: String::new(), meant: None, last_q: String::new(), like: None, like_for: String::new(), top: vec![], explore: vec![] };
         cx.spawn(async move |this, cx| {
             let r = api::call::<Vec<String>>("recents_get", json!({})).await.unwrap_or_default();
             let _ = this.update(cx, |s, cx| {
@@ -48,7 +51,20 @@ impl Search {
             });
             let top = api::call::<Vec<Meta>>("hero_items", json!({})).await.unwrap_or_default();
             let _ = this.update(cx, |s, cx| {
-                s.top = top.into_iter().take(12).collect();
+                s.top = top.into_iter().take(24).collect();
+                cx.notify();
+            });
+            let cats = api::call::<Vec<Value>>("catalogs_list", json!({})).await.unwrap_or_default();
+            let has = |c: &Value, genre: &str| c["extra"].as_array().into_iter().flatten().any(|e| e["name"] == "genre" && e["options"].as_array().is_some_and(|o| o.iter().any(|x| x == genre)));
+            let explore = EXPLORE
+                .iter()
+                .filter_map(|(name, genre, kind)| {
+                    let c = cats.iter().find(|c| c["type"] == *kind && has(c, genre))?;
+                    Some((*name, super::catalog::Spec { title: name.to_string(), catalog: c.clone(), genre: Some(genre.to_string()), ..Default::default() }))
+                })
+                .collect();
+            let _ = this.update(cx, |s, cx| {
+                s.explore = explore;
                 cx.notify();
             });
         })
@@ -240,126 +256,116 @@ impl Search {
     }
 }
 
+/// what there is to look for: a name, its genre, and films or series
+const EXPLORE: [(&str, &str, &str); 14] = [
+    ("Action Movies", "Action", "movie"),
+    ("Anime", "Animation", "series"),
+    ("Comedies", "Comedy", "movie"),
+    ("Crime Series", "Crime", "series"),
+    ("Sci-Fi", "Sci-Fi", "movie"),
+    ("Thrillers", "Thriller", "movie"),
+    ("Horror", "Horror", "movie"),
+    ("Drama Series", "Drama", "series"),
+    ("Romance", "Romance", "movie"),
+    ("Documentaries", "Documentary", "series"),
+    ("Fantasy", "Fantasy", "movie"),
+    ("Family", "Family", "movie"),
+    ("Mystery", "Mystery", "series"),
+    ("Reality TV", "Reality-TV", "series"),
+];
+
+impl Search {
+    /// (opened fresh, from the button: nothing typed yet)
+    pub fn fresh(&mut self, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| i.set_text("", cx));
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        crate::ui::smooth::reset("search");
+        self.run(cx);
+        Self::read_recents(cx);
+    }
+
+    fn read_recents(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let r = api::call::<Vec<String>>("recents_get", json!({})).await.unwrap_or_default();
+            let _ = this.update(cx, |s, cx| {
+                s.recents = r;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// a wall of posters, as wide as the page
+    fn wall(&self, key: &str, items: &[Meta], w: f32) -> gpui::Div {
+        div().flex().flex_wrap().gap_x(px(9.)).gap_y(px(12.)).children(items.iter().map(|m| poster::poster(format!("{key}/{}", m.id), m, w)))
+    }
+}
+
 impl Render for Search {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let g = theme::GUTTER;
-        let vw = f32::from(window.viewport_size().width);
-        let cols = (((vw - g * 2.) + 14.) / (176. + 14.)).floor().max(2.);
-        let w = ((vw - g * 2.) - (cols - 1.) * 14.) / cols;
+        let full = f32::from(window.viewport_size().width) - g * 2.;
+        let cols = ((full + 9.) / (164. + 9.)).floor().max(3.);
+        let w = (((full - (cols - 1.) * 9.) / cols) * 2.).floor() / 2.;
         let q = self.input.read(cx).content.to_string();
-        let mut page = div().id("search").size_full().overflow_y_scroll().track_scroll(&self.scroll)
-            .child(crate::ui::smooth::wheel(&self.scroll, "search")).pt(px(100.)).px(px(g)).flex().flex_col().gap(px(26.));
-        page = page.child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .h(px(64.))
-                .px(px(20.))
-                .rounded(px(18.))
-                .bg(theme::white(0.08))
-                .border_1()
-                .border_color(theme::white(0.07))
-                .text_size(px(24.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(icon("search", 26.).text_color(theme::label2()))
-                .child(self.input.clone()),
-        );
+        // it comes up as the field opens out of its button (bar.rs)
+        let f = spring::cl(spring::now("find").unwrap_or(1.));
+        let page = div()
+            .id("search")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(crate::ui::smooth::wheel(&self.scroll, "search"))
+            .opacity(spring::cl(f * 2. - 1.))
+            .pt(px(104. + (1. - f) * 26.))
+            .pb(px(90.))
+            .px(px(g))
+            .flex()
+            .flex_col()
+            .gap(px(30.));
+        let part = |t: String, body: AnyElement| div().flex_none().flex().flex_col().gap(px(13.)).child(bits::heading(t)).child(body);
+
+        // ---- nothing typed: what you looked for before, things to look for, what's popular
         if q.trim().len() < 2 {
-            if !self.recents.is_empty() {
-                page = page
+            let recents = (!self.recents.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(13.))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(14.))
-                            .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("recent"))
-                            .child(
-                                div()
-                                    .id("rec-clear")
-                                    .px(px(12.))
-                                    .h(px(28.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded_full()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::label3())
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(theme::white(0.1)).text_color(theme::text()))
-                                    .on_click(cx.listener(|s, _, _, cx| s.clear_recents(cx)))
-                                    .child("clear"),
-                            ),
-                    )
-                    .child(div().flex().flex_wrap().gap(px(10.)).children(self.recents.iter().enumerate().map(|(i, r)| {
-                        let r2 = r.clone();
-                        div()
-                            .id(SharedString::from(format!("rec-{i}")))
-                            .px(px(16.))
-                            .h(px(38.))
-                            .flex()
-                            .items_center()
-                            .rounded_full()
-                            .bg(theme::white(0.1))
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme::white(0.18)))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                let t = r2.clone();
-                                s.input.update(cx, |i, cx| i.set_text(&t, cx));
-                                s.run(cx);
-                            }))
-                            .child(r.clone())
-                    })));
-            }
-            // what everyone's watching: the wide pictures, a click from playing
-            if !self.top.is_empty() {
-                let tw = ((vw - g * 2. - 14.) / 2.).min(620.);
-                page = page.child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("top searches")).child(div().flex().flex_wrap().gap(px(14.)).children(self.top.iter().enumerate().map(|(i, m)| {
-                    let (m1, m2) = (m.clone(), m.clone());
-                    div()
-                        .id(("top", i))
-                        .w(px(tw))
-                        .h(px(84.))
-                        .flex()
-                        .items_center()
-                        .gap(px(14.))
-                        .pr(px(14.))
-                        .rounded(px(14.))
-                        .overflow_hidden()
-                        .bg(theme::white(0.05))
-                        .hover(|s| s.bg(theme::white(0.1)))
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| Nav::detail(&m1, cx))
-                        .child(div().w(px(150.)).h_full().flex_none().bg(theme::white(0.06)).children(m.background.clone().or(m.poster.clone()).map(|u| gpui::img(crate::api::sized(&u, "w300")).size_full().object_fit(gpui::ObjectFit::Cover))))
-                        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(m.name.clone())).child(div().text_size(px(13.)).text_color(theme::label3()).child(m.year().unwrap_or_default())))
-                        .child(
+                        div().flex().items_center().gap(px(14.)).child(bits::heading("Recent Searches")).child(
                             div()
-                                .id(("top-play", i))
-                                .size(px(40.))
-                                .flex_none()
-                                .rounded_full()
-                                .border_1()
-                                .border_color(theme::white(0.4))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .hover(|s| s.bg(theme::white(0.15)))
-                                .tooltip(crate::ui::tip("Play"))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    Nav::play(&m2, cx)
-                                })
-                                .child(crate::ui::icon_fill("play", 18.)),
-                        )
-                })));
-            }
-            return page;
+                                .id("rec-clear")
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::label2())
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(theme::text()))
+                                .on_click(cx.listener(|s, _, _, cx| s.clear_recents(cx)))
+                                .child("Clear"),
+                        ),
+                    )
+                    .child(div().flex().flex_wrap().gap(px(8.)).children(self.recents.iter().take(12).enumerate().map(|(i, r)| {
+                        let t = r.clone();
+                        bits::pill(format!("rec-{i}"), Some("i-again"), r.clone(), bits::Look::Card, 38.).on_click(cx.listener(move |s, _, _, cx| s.pick(t.clone(), cx)))
+                    })))
+            });
+            let explore = (!self.explore.is_empty()).then(|| {
+                let chips = self.explore.iter().enumerate().map(|(i, (name, spec))| {
+                    let spec = spec.clone();
+                    bits::pill(format!("exp-{i}"), None, *name, bits::Look::Card, 38.).on_click(move |_, _, cx| Nav::go(crate::Route::Catalog(spec.clone()), cx))
+                });
+                part("More to Explore".into(), div().flex().flex_wrap().gap(px(8.)).children(chips).into_any_element())
+            });
+            return page
+                .children(recents)
+                .children(explore)
+                .when(!self.top.is_empty(), |d| d.child(part("Popular Right Now".into(), self.wall("sr-top", &self.top, w).into_any_element())));
         }
+
+        // ---- what you're probably after: IMDb's guesses (ranked by what people mean) for the words so far
         let typed = q.trim().to_lowercase();
-        // what you're probably after: IMDb's guesses (ranked by what people mean) for the words so far
         let fresh = self.suggest_for.to_lowercase() == typed;
         let sugg: Vec<&Value> = if fresh { self.suggest.iter().collect() } else { vec![] };
         let titles_sug: Vec<Meta> = sugg
@@ -371,19 +377,13 @@ impl Render for Search {
                     kind: v["type"].as_str().unwrap_or("movie").to_string(),
                     name: v["name"].as_str()?.to_string(),
                     poster: v["poster"].as_str().map(String::from),
-                    background: None,
-                    logo: None,
-                    description: None,
                     release_info: v["year"].as_i64().map(|y| json!(y.to_string())),
-                    imdb_rating: None,
-                    genres: None,
-                    runtime: None,
-                    lang: None,
+                    ..Default::default()
                 })
             })
             .collect();
-        let people: Vec<(String, String)> = sugg.iter().filter(|v| v["type"] == "person").filter_map(|v| Some((v["name"].as_str()?.to_string(), v["known"].as_str().unwrap_or("").to_string()))).collect();
-        // one list: the guesses (they land first) and every addon's results, the closest first
+        let people: Vec<String> = sugg.iter().filter(|v| v["type"] == "person").filter_map(|v| v["name"].as_str().map(String::from)).take(5).collect();
+        // one list: the guesses (they land first) and every source's results, the closest first
         let mut all: Vec<Meta> = vec![];
         for m in titles_sug.iter().chain(self.results.iter().filter(|m| m.kind == "series" || m.kind == "movie")) {
             if !all.iter().any(|x| x.id == m.id) {
@@ -397,102 +397,69 @@ impl Render for Search {
         let mut scored: Vec<(i64, usize, Meta)> = all.into_iter().enumerate().map(|(i, m)| (rank(&m), i, m)).collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let main: Vec<Meta> = scored.into_iter().map(|x| x.2).collect();
-        // explore titles related to: people, the other guesses, the top match's kind of thing
-        let mut related: Vec<(String, bool)> = people.iter().map(|p| (p.0.clone(), true)).collect();
+
+        // people, and the other things you may have meant
+        let mut related: Vec<(String, bool)> = people.into_iter().map(|p| (p, true)).collect();
         for t in titles_sug.iter().skip(1).take(5) {
             if !related.iter().any(|r| r.0.eq_ignore_ascii_case(&t.name)) && norm(&t.name) != norm(&typed) {
                 related.push((t.name.clone(), false));
             }
         }
-        if !related.is_empty() {
-            page = page.child(
-                div()
-                    .flex_none()
-                    .mt(px(-10.))
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(15.))
-                    .child(div().text_color(theme::label3()).mr(px(6.)).child("Explore titles related to:"))
-                    .children(related.into_iter().enumerate().flat_map(|(i, (name, person))| {
-                        let n2 = name.clone();
-                        let link = div()
-                            .id(("rel", i))
-                            .px(px(4.))
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .text_color(theme::text())
-                            .hover(|s| s.bg(theme::white(0.1)))
-                            .when(person, |d| d.child(div().flex().items_center().gap(px(5.)).child(icon("person", 13.).text_color(theme::label3())).child(name.clone())))
-                            .when(!person, |d| d.child(name.clone()))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                if person {
-                                    Nav::go(crate::Route::Person(n2.clone(), None), cx);
-                                } else {
-                                    s.pick(n2.clone(), cx);
-                                }
-                            }));
-                        [div().text_color(theme::label3()).child(if i == 0 { "" } else { "|" }).into_any_element(), link.into_any_element()]
-                    })),
-            );
-        }
+        let related = (!related.is_empty()).then(|| {
+            div().flex_none().flex().flex_wrap().gap(px(8.)).children(related.into_iter().enumerate().map(|(i, (name, person))| {
+                let n = name.clone();
+                bits::pill(format!("rel-{i}"), Some(if person { "person-fill" } else { "i-search" }), name, bits::Look::Card, 38.).on_click(cx.listener(move |s, _, _, cx| {
+                    if person {
+                        Nav::go(crate::Route::Person(n.clone(), None), cx);
+                    } else {
+                        s.pick(n.clone(), cx);
+                    }
+                }))
+            }))
+        });
+        let mut page = page.children(related);
         if !main.is_empty() {
-            page = page.child(div().flex().flex_wrap().gap(px(14.)).children(main.iter().enumerate().map(|(i, m)| {
-                let mm = m.clone();
-                card::poster(SharedString::from(format!("sr-{i}")), m, w, move |_, _, cx| Nav::detail(&mm, cx))
-            })));
+            page = page.child(self.wall("sr", &main, w).flex_none());
         }
-        // more like the best match (once the search settles on one)
+
+        // ---- more like the best match (once the search settles on one)
         if let Some(best) = main.first().filter(|m| closeness(&m.name, &typed) >= 50).cloned() {
             self.ask_like(&best, cx);
-            if let Some((id, name, recs)) = self.like.clone().filter(|l| l.0 == best.id) {
+            if let Some((_, name, recs)) = self.like.clone().filter(|l| l.0 == best.id) {
                 let recs: Vec<Meta> = recs.into_iter().filter(|r| !main.iter().take(12).any(|x| x.id == r.id)).collect();
                 if !recs.is_empty() {
-                    page = page.child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(format!("More like {name}"))).child(div().flex().flex_wrap().gap(px(14.)).children(recs.iter().enumerate().map(|(i, m)| {
-                        let mm = m.clone();
-                        card::poster(SharedString::from(format!("sl-{id}-{i}")), m, w, move |_, _, cx| Nav::detail(&mm, cx))
-                    })));
+                    page = page.child(part(format!("More Like {name}"), self.wall("sl", &recs, w).into_any_element()));
                 }
             }
         }
-        let more: Vec<&Meta> = self.results.iter().filter(|m| m.kind != "series" && m.kind != "movie").collect();
+        let more: Vec<Meta> = self.results.iter().filter(|m| m.kind != "series" && m.kind != "movie").cloned().collect();
         if !more.is_empty() {
-            page = page.child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child("more")).child(div().flex().flex_wrap().gap(px(14.)).children(more.into_iter().enumerate().map(|(i, m)| {
-                let mm = m.clone();
-                card::poster(SharedString::from(format!("sr-more-{i}")), m, w, move |_, _, cx| Nav::detail(&mm, cx))
-            })));
+            page = page.child(part("More".into(), self.wall("sr-more", &more, w).into_any_element()));
         }
-        if self.results.is_empty() && main.is_empty() {
-            page = page.child(div().text_size(px(16.)).text_color(theme::label2()).child(if self.searching { "looking…" } else { "nothing for that. try another spelling." }));
-            if let (false, Some(m)) = (self.searching, self.meant.clone()) {
-                let m2 = m.clone();
+
+        // ---- nothing (yet)
+        if main.is_empty() && self.results.is_empty() {
+            if self.searching || !fresh {
+                page = page.child(div().flex().flex_wrap().gap_x(px(9.)).gap_y(px(12.)).children((0..cols as usize).map(|i| {
+                    div().w(px(w)).h(px(w * 1.5)).rounded(px(poster::R)).bg(theme::white(0.07 - 0.005 * (i as f32).min(10.)))
+                })));
+            } else {
                 page = page.child(
                     div()
+                        .pt(px(70.))
                         .flex()
+                        .flex_col()
                         .items_center()
-                        .gap(px(8.))
-                        .text_size(px(18.))
-                        .child(div().text_color(theme::label2()).child("did you mean"))
-                        .child(
-                            div()
-                                .id("meant")
-                                .px(px(14.))
-                                .h(px(36.))
-                                .flex()
-                                .items_center()
-                                .rounded_full()
-                                .bg(theme::white(0.1))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::neon())
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme::white(0.18)))
-                                .on_click(cx.listener(move |s, _, _, cx| s.pick(m2.clone(), cx)))
-                                .child(format!("{m}?")),
-                        ),
+                        .gap(px(6.))
+                        .child(div().text_size(px(22.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child("Nothing found"))
+                        .child(div().text_size(px(15.)).text_color(theme::label2()).child("Try another spelling, or fewer words."))
+                        .children(self.meant.clone().map(|m| {
+                            let t = m.clone();
+                            div().mt(px(16.)).child(bits::pill("meant", None, format!("Did you mean {m}?"), bits::Look::White, 42.).on_click(cx.listener(move |s, _, _, cx| s.pick(t.clone(), cx))))
+                        })),
                 );
             }
         }
-        page.child(div().h(px(60.)))
+        page
     }
 }

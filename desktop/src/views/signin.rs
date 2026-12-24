@@ -1,4 +1,5 @@
-//! Signed out: sign in with Discord (the midnite server is the door).
+//! Signed out: sign in with Apple or Google (in the browser). couch is
+//! invite-only: after this, the ask-to-come-in screen until you're let in.
 use crate::host;
 use crate::theme;
 use crate::ui::icon;
@@ -10,6 +11,8 @@ use serde_json::json;
 pub struct SignIn {
     stage: String,
     error: String,
+    /// the four characters the browser page shows too, so you know it's yours
+    code: String,
     /// first time in: one more screen (Simkl, optional), then the couch
     welcome: bool,
     simkl: bool,
@@ -18,17 +21,7 @@ pub struct SignIn {
 
 impl SignIn {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut stage = host::listen("discord-auth-stage");
-        cx.spawn(async move |this, cx| {
-            while let Some(v) = stage.next().await {
-                let _ = this.update(cx, |s, cx| {
-                    s.stage = v.as_str().unwrap_or("").to_string();
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-        let mut done = host::listen("discord-auth");
+        let mut done = host::listen("couch-auth");
         cx.spawn(async move |this, cx| {
             while let Some(v) = done.next().await {
                 let ok = v["ok"].as_bool() == Some(true);
@@ -51,6 +44,16 @@ impl SignIn {
             }
         })
         .detach();
+        let mut code = host::listen("couch-auth-code");
+        cx.spawn(async move |this, cx| {
+            while let Some(v) = code.next().await {
+                let _ = this.update(cx, |s, cx| {
+                    s.code = v.as_str().unwrap_or("").to_string();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         let mut simkl = host::listen("simkl-auth");
         cx.spawn(async move |this, cx| {
             while let Some(v) = simkl.next().await {
@@ -66,7 +69,7 @@ impl SignIn {
             }
         })
         .detach();
-        Self { stage: String::new(), error: String::new(), welcome: false, simkl: false, simkl_waiting: false }
+        Self { stage: String::new(), error: String::new(), code: String::new(), welcome: false, simkl: false, simkl_waiting: false }
     }
 }
 
@@ -74,8 +77,8 @@ impl Render for SignIn {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = !self.stage.is_empty();
         if self.welcome {
-            let me: serde_json::Value = couch::state::get().core.db.get("discord_user").unwrap_or_default();
-            let name = me["global_name"].as_str().or(me["username"].as_str()).or(me["name"].as_str()).unwrap_or("").to_string();
+            let me: serde_json::Value = couch::state::get().core.db.get("couch_user").unwrap_or_default();
+            let name = me["name"].as_str().unwrap_or("").to_string();
             let (on, waiting) = (self.simkl, self.simkl_waiting);
             return div()
                 .size_full()
@@ -85,8 +88,8 @@ impl Render for SignIn {
                 .items_center()
                 .justify_center()
                 .gap(px(14.))
-                .child(div().text_size(px(48.)).font_weight(FontWeight::BLACK).child(if name.is_empty() { "you're in".to_string() } else { format!("you're in, {name}") }))
-                .child(div().text_size(px(17.)).text_color(theme::label2()).child("one thing before the couch. you can skip it."))
+                .child(div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(if name.is_empty() { "You're in".to_string() } else { format!("You're in, {name}") }))
+                .child(div().text_size(px(17.)).text_color(theme::label2()).child("One thing before the couch. You can skip it."))
                 .child(
                     div()
                         .mt(px(14.))
@@ -106,13 +109,13 @@ impl Render for SignIn {
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(div().text_size(px(19.)).font_weight(FontWeight::BLACK).child(if on { "Simkl connected" } else { "connect Simkl" }))
+                                .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).child(if on { "Simkl connected" } else { "Connect Simkl" }))
                                 .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(if on {
-                                    "what you watch is saved to your account from now on."
+                                    "What you watch is saved to your account from now on."
                                 } else if waiting {
-                                    "say yes in your browser, then come back."
+                                    "Say yes in your browser, then come back."
                                 } else {
-                                    "a free account that remembers everything you've watched, your watchlist and your ratings, even on a new PC."
+                                    "A free account that remembers everything you've watched, your watchlist and your ratings, even on a new PC."
                                 })),
                         )
                         .children((!on).then(|| {
@@ -135,7 +138,7 @@ impl Render for SignIn {
                                         let _ = couch::dispatch::invoke("simkl_oauth_start", json!({})).await;
                                     });
                                 }))
-                                .child(if waiting { "open again" } else { "connect" })
+                                .child(if waiting { "Open Again" } else { "Connect" })
                         }))
                         .children(on.then(|| icon("checkCircle", 26.))),
                 )
@@ -159,7 +162,7 @@ impl Render for SignIn {
                             s.welcome = false;
                             cx.defer(|cx| Nav::go(Route::Home, cx));
                         }))
-                        .child(if on { "get on the couch" } else { "skip, get on the couch" }),
+                        .child(if on { "Get on the couch" } else { "Skip, get on the couch" }),
                 )
                 .into_any_element();
         }
@@ -171,11 +174,11 @@ impl Render for SignIn {
             .items_center()
             .justify_center()
             .gap(px(18.))
-            .child(div().text_size(px(56.)).font_weight(FontWeight::BLACK).child("midnite™ couch"))
-            .child(div().text_size(px(17.)).text_color(theme::label2()).child("for the midnite server. sign in with Discord to get on the couch."))
+            .child(div().text_size(px(56.)).font_weight(FontWeight::BOLD).child("midnite™ couch"))
+            .child(div().text_size(px(17.)).text_color(theme::label2()).child("Sign in with Apple or Google. Use the same one as on your iPhone."))
             .child(
                 div()
-                    .id("discord-go")
+                    .id("signin-go")
                     .mt(px(10.))
                     .flex()
                     .items_center()
@@ -183,22 +186,23 @@ impl Render for SignIn {
                     .h(px(54.))
                     .px(px(26.))
                     .rounded(px(16.))
-                    .bg(gpui::rgb(0x5865f2))
+                    .bg(theme::text())
+                    .text_color(gpui::rgb(0x000000))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(18.))
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.9))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.error.clear();
-                        s.stage = "app".into();
+                        s.stage = "browser".into();
                         cx.notify();
                         couch::rt::spawn(async {
-                            let _ = couch::dispatch::invoke("discord_start", json!({})).await;
+                            let _ = couch::dispatch::invoke("couch_sign_in", json!({})).await;
                         });
                     }))
-                    .child(icon("discord", 22.))
-                    .child(if busy { "check Discord or your browser…" } else { "Sign in with Discord" }),
+                    .child(if busy { "Finish in your browser…" } else { "Sign in with Apple or Google" }),
             )
+            .children((busy && !self.code.is_empty()).then(|| div().text_size(px(15.)).text_color(theme::label2()).child(format!("The page should show {}", self.code))))
             .children((!self.error.is_empty()).then(|| div().text_size(px(15.)).text_color(gpui::rgb(0xff8a8a)).child(self.error.clone())))
             .into_any_element()
     }

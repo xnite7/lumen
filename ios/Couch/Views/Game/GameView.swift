@@ -80,7 +80,7 @@ struct GameHomeView: View {
 
     /// The top: the name, one line on where you stand, today's five as five squares, and the button.
     private func hero(_ h: GameHome?) -> some View {
-        let me = account.discord?.id ?? account.personId
+        let me = account.personId
         let rival = h?.boards.daily.first { $0.id != me }
         let played = h?.daily.played == true
         let results = h?.daily.results ?? []
@@ -125,7 +125,7 @@ struct GameHomeView: View {
                     Spacer()
                     ShareCardButton(d: GameCardData(daily: true, score: h.daily.score ?? 0, right: results.filter { $0 >= 0 }.count,
                                                    rounds: results.count, results: results, streak: h.streak,
-                                                   rank: h.ranks.daily, name: account.discord?.name ?? "", day: GameCardData.day(h.day)))
+                                                   rank: h.ranks.daily, name: account.displayName ?? "", day: GameCardData.day(h.day)))
                 }
                 .padding(.top, 14)
             }
@@ -187,7 +187,7 @@ struct GameHomeView: View {
     }
 
     private func boards(_ h: GameHome) -> some View {
-        let me = account.discord?.id
+        let me = account.personId
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Leaderboard").font(.rowTitle)

@@ -87,6 +87,8 @@ struct LibraryView: View {
                         .foregroundStyle(.white)
                         // the scenes game, under your friends (when it's on)
                         if Router.shared.scenes { ScenesCard() }
+                        // what's on the phone (once there's something)
+                        if !Downloads.shared.items.isEmpty { DownloadsCard() }
                     } else {
                         ContentUnavailableView {
                             Label("Your couch is empty", systemImage: "sofa")
@@ -107,7 +109,7 @@ struct LibraryView: View {
         .topFade()
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SearchButton() } }
         // (again when your sign-in changes or settles: the crew's row doesn't stay empty because it was asked for too soon)
-        .task(id: "\(account.discord?.id ?? "")|\(account.crew)") {
+        .task(id: "\(account.personId ?? "")|\(account.crew)") {
             if people.isEmpty { people = crew.peopleBefore() }
             await crew.refresh()
             await friends.refresh()

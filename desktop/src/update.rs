@@ -73,6 +73,9 @@ pub fn start(cx: &mut App) {
     cx.set_global(Ready::default());
     // the update that brought us here (and any before it): not needed anymore
     // (right away: the first look for a newer one is 10 s off)
+    if crate::trial::ON {
+        return;
+    }
     std::thread::spawn(|| crate::packaged::sweep(None));
     if crate::packaged::is_packaged() {
         crate::packaged::tidy_old();
@@ -250,7 +253,7 @@ pub fn card(cx: &mut App) -> Option<impl IntoElement> {
             .pr(px(6.))
             .py(px(6.))
             .rounded_full()
-            .bg(gpui::rgba(0x151114e6))
+            .bg(gpui::rgba(0x1c1c1fe6))
             .border_1()
             .border_color(crate::theme::white(0.1))
             .shadow(vec![gpui::BoxShadow { color: crate::theme::black(0.45), offset: gpui::point(px(0.), px(10.)), blur_radius: px(30.), spread_radius: px(0.), inset: false }])
@@ -268,7 +271,7 @@ pub fn card(cx: &mut App) -> Option<impl IntoElement> {
                     .truncate()
                     .child(if moving { format!("couch {v} · installs as an app (Windows asks once)") } else { format!("couch {v} is ready") }),
             )
-            .child(btn("upd-later", "later", false).on_click(|_, _, cx| {
+            .child(btn("upd-later", "Later", false).on_click(|_, _, cx| {
                 cx.stop_propagation();
                 cx.set_global(Ready(None));
                 cx.refresh_windows();

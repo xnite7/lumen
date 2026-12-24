@@ -42,15 +42,17 @@ final class Playback {
     func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil, asked: Bool = false) async {
         tried = []
         // something's on on another of your devices: starting here stops it there. Ask first.
-        if !asked, !isOpen { await Devices.shared.fresh() }
+        if !asked, !isOpen, !NetPath.offline { await Devices.shared.fresh() }
         if !asked, !isOpen, let d = Devices.shared.busyElsewhere {
             guard await Self.confirmHere(over: d) else { return }
         }
-        guard Sources.shared.any else {
+        let ep = m.type == .series ? (e ?? upNext(m)) : nil
+        // downloaded: the file on the phone, no source or internet needed
+        let local = Downloads.shared.file(for: ep?.id ?? m.id)
+        guard Sources.shared.any || local != nil else {
             problem = "Add a source first. Settings → Sources lets you add your own server."
             return
         }
-        let ep = m.type == .series ? (e ?? upNext(m)) : nil
         if m.type == .series && ep == nil {
             problem = "No episodes are out yet."
             return
@@ -66,7 +68,7 @@ final class Playback {
             openedEarly = true
         }
         var found = picked
-        if found == nil { found = await Sources.shared.best(m.type, vid, like: like) }
+        if found == nil { found = await find(m, vid, like: like) }
         // (closed while it looked: nothing more to do)
         if openedEarly && !isOpen { return }
         guard let s = found else {
@@ -81,11 +83,29 @@ final class Playback {
         meta = m
         episode = ep
         stream = s
-        nextUp = await suggestions(after: m)
+        nextUp = await soon(m)
         var c = config(m, ep, s, resume: from == nil)
         // (a shared moment starts where it was shared from)
         if let from { c["startAt"] = from }
         present(c)
+    }
+
+    /// What plays: the file on this phone when it's downloaded, else the best your sources have.
+    private func find(_ m: MetaDetail, _ id: String, like: Stream?) async -> Stream? {
+        if let f = Downloads.shared.file(for: id), var d = Downloads.shared.item(id)?.stream {
+            d.url = f.absoluteString
+            d.behaviorHints?.proxyHeaders = nil
+            return d
+        }
+        return await Sources.shared.best(m.type, id, like: like)
+    }
+
+    /// The suggestions for the end, if they come quickly: the film never waits on them.
+    private func soon(_ m: MetaDetail) async -> [MetaPreview] {
+        let list = Task { await suggestions(after: m) }
+        let clock = Task { try? await Task.sleep(for: .seconds(1)); list.cancel() }
+        defer { clock.cancel() }
+        return await list.value
     }
 
     /// What to offer when this ends: more like it when your sources can play
@@ -95,7 +115,7 @@ final class Playback {
         var out: [MetaPreview] = []
         var seen: Set<String> = [m.id]
         for x in lib.continueWatching.map(\.meta) + lib.myList where seen.insert(x.id).inserted { out.append(x) }
-        if Sources.shared.openEnded {
+        if Sources.shared.openEnded, !NetPath.offline {
             for x in await Cinemeta.shared.similar(m) where seen.insert(x.id).inserted { out.append(x) }
         }
         return Array(out.prefix(10))
@@ -243,6 +263,7 @@ final class Playback {
             self.save()
             if let m = self.meta { Router.shared.backFromPlayer(m.preview, season: self.episode?.season, episode: self.episode?.id) }
             if let m = self.meta, let p = Library.shared.resume(m.id), p.videoId == (self.episode?.id ?? m.id) { Simkl.shared.paused(p) }
+            if let m = self.meta, let e = self.episode, Library.shared.isWatched(e.id) { Downloads.shared.finished(m, e) }
             self.endActivity()
             self.observers.forEach { NotificationCenter.default.removeObserver($0) }
             self.observers = []
@@ -304,13 +325,15 @@ final class Playback {
     /// Another episode in the same player, from the same release when it can.
     private func switchTo(_ e: Episode) async {
         guard let m = meta else { return }
-        guard let s = await Sources.shared.best(m.type, e.id, like: stream) else {
+        let was = episode
+        guard let s = await find(m, e.id, like: stream) else {
             NotificationCenter.default.post(name: .init("couch.player.failed"), object: nil, userInfo: ["message": "\(e.code) isn't available to play right now"])
             return
         }
         episode = e
         stream = s
         present(config(m, e, s, resume: true))
+        if let was, was.id != e.id, Library.shared.isWatched(was.id) { Downloads.shared.finished(m, was) }
     }
 
     /// Remote control (from your other devices).

@@ -11,3 +11,4 @@ dist-demo
 desktop/target/
 zed-src/
 dist-mobile/
+.test/

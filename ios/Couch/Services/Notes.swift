@@ -193,14 +193,20 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: UNUserNotificationCenterDelegate
 
+    // (both with a completion handler, not `async`: the async kind finishes on a background thread, and iOS
+    // stops the app for that, "Call must be made on main thread", when a tapped notification opens it)
+
     /// (with the app open, a banner still shows; unless a Focus is holding that kind back: then it waits in the list, silently)
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         let held = Set(UserDefaults.standard.stringArray(forKey: "notes.held") ?? [])
-        return held.contains(notification.request.content.threadIdentifier) ? [.list] : [.banner, .sound, .list]
+        let how: UNNotificationPresentationOptions = held.contains(notification.request.content.threadIdentifier) ? [.list] : [.banner, .sound, .list]
+        DispatchQueue.main.async { done(how) }
     }
 
     /// tapped, or one of its buttons pressed
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         let link = info["url"] as? String
         let watch = info["watch"] as? String
@@ -209,26 +215,29 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
         let party = info["party"] as? String
         let thread = response.notification.request.content.threadIdentifier
         let action = response.actionIdentifier
-        await MainActor.run {
-            switch action {
-            case "ACCEPT":
-                if let from { Task { await Friends.shared.accept(id: from) } }
-            case "LATER":
-                break
-            case "IN", "OUT":
-                if let party { Task { await Crew.shared.rsvp(id: party, action == "IN") } }
-            case "JOIN":
-                // ask to sit on their couch (they still have to let you in)
-                if let from { Together.shared.ask(CrewMember(id: from, name: fromName ?? "them", avatar: nil, title: nil, episode: nil, metaId: nil, type: nil, background: nil, paused: false, pos: 0, duration: 0)) }
-            case "PLAY":
-                if let u = (watch ?? link).flatMap(URL.init(string:)) { Router.shared.handle(u) }
-            default:
-                // the banner itself (or "see the title"): where it points
-                if let link, let u = URL(string: link) {
-                    Router.shared.handle(u)
-                } else if thread == "friends" || thread == "parties" {
-                    Router.shared.tab = .home
-                    Router.shared.home.append(Page.notifications)
+        DispatchQueue.main.async {
+            defer { done() }
+            MainActor.assumeIsolated {
+                switch action {
+                case "ACCEPT":
+                    if let from { Task { await Friends.shared.accept(id: from) } }
+                case "LATER":
+                    break
+                case "IN", "OUT":
+                    if let party { Task { await Crew.shared.rsvp(id: party, action == "IN") } }
+                case "JOIN":
+                    // ask to sit on their couch (they still have to let you in)
+                    if let from { Together.shared.ask(CrewMember(id: from, name: fromName ?? "them", avatar: nil, title: nil, episode: nil, metaId: nil, type: nil, background: nil, paused: false, pos: 0, duration: 0)) }
+                case "PLAY":
+                    if let u = (watch ?? link).flatMap(URL.init(string:)) { Router.shared.handle(u) }
+                default:
+                    // the banner itself (or "see the title"): where it points
+                    if let link, let u = URL(string: link) {
+                        Router.shared.handle(u)
+                    } else if thread == "friends" || thread == "parties" {
+                        Router.shared.tab = .home
+                        Router.shared.home.append(Page.notifications)
+                    }
                 }
             }
         }
@@ -241,6 +250,10 @@ final class CouchDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in Notes.shared.got(token: deviceToken) }
     }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    /// iOS woke couch for downloads that finished while it was away
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        Downloads.shared.wake = completionHandler
+    }
 
     /// iPhone: upright everywhere; sideways only while the player is up
     /// (iPad and iPhone Duo's inner display turn freely)

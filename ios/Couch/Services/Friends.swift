@@ -1,6 +1,5 @@
 // Friends: people you've added by their couch name. Works with a couch
-// account (Sign in with Apple) or a Discord sign-in; sits alongside the
-// Discord crew. A friend sees what you're watching (if you let them).
+// account (Apple or Google). A friend sees what you're watching (if you let them).
 
 import Foundation
 import Observation

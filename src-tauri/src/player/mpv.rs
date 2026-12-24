@@ -219,6 +219,9 @@ const OBSERVED: &[(&str, Format)] = &[
     ("estimated-vf-fps", Format::Double),
 ];
 
+/// the film is being shown on the cinema's screen
+static CINEMA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl Mpv {
     pub fn new(core: CoreRef) -> Self {
         Self { core, inner: Mutex::new(None), state: Arc::new(Mutex::new(State { volume: 100.0, speed: 1.0, ..Default::default() })), last: Mutex::new(None), thumbs: Mutex::new(None) }
@@ -496,7 +499,8 @@ impl Mpv {
             sv.stop();
         }
         mpv.command("loadfile", &[url, "replace"]).map_err(|e| AppError::msg(format!("mpv: {e}")))?;
-        let _ = mpv.set_property("pause", false);
+        // (in the cinema the film waits, ready, until the curtain is up)
+        let _ = mpv.set_property("pause", CINEMA.load(std::sync::atomic::Ordering::Relaxed));
         Ok(())
     }
 
@@ -539,6 +543,12 @@ impl Mpv {
     }
 
     fn update_sub_mode(&self, mpv: &libmpv2::Mpv) {
+        // in the cinema subtitles are part of the picture
+        if CINEMA.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = mpv.set_property("sub-visibility", true);
+            self.state.lock().sub_overlay = false;
+            return;
+        }
         let native_ass = self.core.settings().playback.native_ass;
         let tracks = read_tracks(mpv);
         let selected_codec = tracks
@@ -577,6 +587,32 @@ impl Mpv {
         // ("crop", cutting black bars out of the picture itself, is gone: an old
         // saved "crop" plays as "fit")
         let _ = gen;
+    }
+
+    /// The cinema (desktop/cinema) draws the film itself, on the screen in the room. It asks for the
+    /// player here, gets ready to draw, then calls `cinema(true)`; `cinema(false)` puts the film back
+    /// in couch's window.
+    pub fn raw(&self) -> AppResult<usize> {
+        Ok(self.ensure()?.ctx.as_ptr() as usize)
+    }
+    pub fn cinema(&self, on: bool) -> AppResult<()> {
+        let mpv = self.ensure()?;
+        let p = self.core.settings().playback;
+        CINEMA.store(on, std::sync::atomic::Ordering::Relaxed);
+        if on {
+            // (copied back: works with every graphics card the cinema draws on)
+            let _ = mpv.set_property("hwdec", "auto-copy-safe");
+            let _ = mpv.set_property("video-sync", "audio");
+            let _ = mpv.set_property("interpolation", false);
+            mpv.set_property("vo", "libmpv").map_err(|e| AppError::msg(format!("mpv: {e}")))?;
+        } else {
+            let _ = mpv.set_property("vo", format!("{},gpu,", p.vo).as_str());
+            let _ = mpv.set_property("hwdec", p.hwdec.as_str());
+            let _ = mpv.set_property("video-sync", if p.interpolation { "display-resample" } else { "audio" });
+            let _ = mpv.set_property("interpolation", p.interpolation);
+        }
+        self.update_sub_mode(&mpv);
+        Ok(())
     }
 
     pub fn stop(&self) {

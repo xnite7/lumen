@@ -1,6 +1,16 @@
 {
   "name": "midnite-couch-worker",
   "private": true,
-  "scripts": { "deploy": "wrangler deploy" },
-  "devDependencies": { "wrangler": "4.20.0", "@cloudflare/workers-types": "4.20250610.0" }
+  "scripts": {
+    "check": "tsc --noEmit -p .",
+    "test": "node build-test.mjs && node --test test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "4.20250610.0",
+    "esbuild": "0.25.4",
+    "miniflare": "4.20250604.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.20.0"
+  }
 }

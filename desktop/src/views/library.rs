@@ -42,9 +42,56 @@ fn metas(v: &Value) -> Vec<Meta> {
     v.as_array().into_iter().flatten().filter_map(|m| serde_json::from_value(m.clone()).ok()).filter(|m: &Meta| !m.id.is_empty()).collect()
 }
 
+/// My List, what you're in the middle of, and what you've finished: Simkl's when it's connected, else
+/// sorted out of what's been added and watched in couch.
+pub async fn three() -> (Vec<Meta>, Vec<Meta>, Vec<Meta>) {
+    let simkl = api::call::<Value>("my_lists", json!({})).await.unwrap_or(json!({ "simkl": false }));
+    let (mut plan, mut watching, mut completed) = (vec![], vec![], vec![]);
+    if simkl["simkl"].as_bool() == Some(true) {
+        plan = metas(&simkl["plan"]);
+        watching = metas(&simkl["watching"]);
+        completed = metas(&simkl["completed"]);
+    } else {
+        // sort the couch library into the same three lists
+        let items = api::call::<Vec<Value>>("library_list", json!({})).await.unwrap_or_default();
+        let mut items: Vec<Value> = items;
+        items.sort_by(|a, b| b["state"]["lastWatched"].as_str().unwrap_or("").cmp(a["state"]["lastWatched"].as_str().unwrap_or("")));
+        for i in items {
+            let st = &i["state"];
+            let times = st["timesWatched"].as_i64().unwrap_or(0);
+            let flagged = crate::api::flag(&st["flaggedWatched"]);
+            if i["removed"].as_bool() == Some(true) && times == 0 && !flagged {
+                continue;
+            }
+            if i["temp"].as_bool() == Some(true) && st["timeOffset"].as_f64().unwrap_or(0.) == 0. && times == 0 {
+                continue;
+            }
+            let m = Meta {
+                id: i["_id"].as_str().unwrap_or("").into(),
+                kind: i["type"].as_str().unwrap_or("").into(),
+                name: i["name"].as_str().unwrap_or("").into(),
+                poster: i["poster"].as_str().map(|s| s.into()),
+                background: i["background"].as_str().map(|s| s.into()),
+                logo: i["logo"].as_str().map(|s| s.into()),
+                ..Default::default()
+            };
+            let done = flagged || times > 0;
+            let going = !done && (st["timeOffset"].as_f64().unwrap_or(0.) > 0. || st["watchedIds"].as_array().map_or(false, |a| !a.is_empty()));
+            if done {
+                completed.push(m)
+            } else if going {
+                watching.push(m)
+            } else {
+                plan.push(m)
+            }
+        }
+    }
+    (plan, watching, completed)
+}
+
 impl Library {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let new_name = cx.new(|cx| TextInput::new("name it…", cx));
+        let new_name = cx.new(|cx| TextInput::new("Name it…", cx));
         cx.subscribe(&new_name, |_, i, _: &Submitted, cx| {
             let n = i.read(cx).content.clone();
             if crate::views::addto::new_list(&n, None).is_some() {
@@ -53,7 +100,7 @@ impl Library {
             }
         })
         .detach();
-        let rename = cx.new(|cx| TextInput::new("rename…", cx));
+        let rename = cx.new(|cx| TextInput::new("Rename…", cx));
         cx.subscribe(&rename, |l: &mut Self, i, _: &Submitted, cx| {
             let n: String = i.read(cx).content.trim().chars().take(60).collect();
             if let (Some(k), false) = (l.open_list, n.is_empty()) {
@@ -74,47 +121,7 @@ impl Library {
 
     pub fn load(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let simkl = api::call::<Value>("my_lists", json!({})).await.unwrap_or(json!({ "simkl": false }));
-            let (mut plan, mut watching, mut completed) = (vec![], vec![], vec![]);
-            if simkl["simkl"].as_bool() == Some(true) {
-                plan = metas(&simkl["plan"]);
-                watching = metas(&simkl["watching"]);
-                completed = metas(&simkl["completed"]);
-            } else {
-                // sort the couch library into the same three lists
-                let items = api::call::<Vec<Value>>("library_list", json!({})).await.unwrap_or_default();
-                let mut items: Vec<Value> = items;
-                items.sort_by(|a, b| b["state"]["lastWatched"].as_str().unwrap_or("").cmp(a["state"]["lastWatched"].as_str().unwrap_or("")));
-                for i in items {
-                    let st = &i["state"];
-                    let times = st["timesWatched"].as_i64().unwrap_or(0);
-                    let flagged = crate::api::flag(&st["flaggedWatched"]);
-                    if i["removed"].as_bool() == Some(true) && times == 0 && !flagged {
-                        continue;
-                    }
-                    if i["temp"].as_bool() == Some(true) && st["timeOffset"].as_f64().unwrap_or(0.) == 0. && times == 0 {
-                        continue;
-                    }
-                    let m = Meta {
-                        id: i["_id"].as_str().unwrap_or("").into(),
-                        kind: i["type"].as_str().unwrap_or("").into(),
-                        name: i["name"].as_str().unwrap_or("").into(),
-                        poster: i["poster"].as_str().map(|s| s.into()),
-                        background: i["background"].as_str().map(|s| s.into()),
-                        logo: i["logo"].as_str().map(|s| s.into()),
-                        ..Default::default()
-                    };
-                    let done = flagged || times > 0;
-                    let going = !done && (st["timeOffset"].as_f64().unwrap_or(0.) > 0. || st["watchedIds"].as_array().map_or(false, |a| !a.is_empty()));
-                    if done {
-                        completed.push(m)
-                    } else if going {
-                        watching.push(m)
-                    } else {
-                        plan.push(m)
-                    }
-                }
-            }
+            let (plan, watching, completed) = three().await;
             let favs = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/favs", "body": Value::Null })).await.map(|v| metas(&v["favs"])).unwrap_or_default();
             let lists = api::call::<Value>("couch_lists_get", json!({})).await.unwrap_or(json!([]));
             let lists: Vec<(String, String, Vec<Meta>)> = lists
@@ -160,34 +167,8 @@ impl Render for Library {
         let cols = (((vw - g * 2.) + 14.) / (176. + 14.)).floor().max(2.);
         let w = ((vw - g * 2.) - (cols - 1.) * 14.) / cols;
         let mut page = div().id("library").size_full().overflow_y_scroll().track_scroll(&self.scroll)
-            .child(crate::ui::smooth::wheel(&self.scroll, "library")).pt(px(96.)).px(px(g)).flex().flex_col().gap(px(22.));
+            .child(crate::ui::smooth::wheel(&self.scroll, "library")).pt(px(104.)).px(px(g)).flex().flex_col().gap(px(22.));
         page = page
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(18.))
-                    .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("my lists"))
-                    .child(
-                        div()
-                            .id("lists-following")
-                            .px(px(16.))
-                            .h(px(38.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .rounded_full()
-                            .bg(theme::white(0.08))
-                            .hover(|s| s.bg(theme::white(0.16)))
-                            .cursor_pointer()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .on_click(|_, _, cx| crate::Nav::go(crate::Route::Following, cx))
-                            .child(crate::ui::icon("heart", 17.))
-                            .child("following"),
-                    ),
-            )
             .child(div().flex_none().flex().gap(px(8.)).flex_wrap().children(TABS.iter().map(|(t, label)| {
                 let t = *t;
                 chip(SharedString::from(format!("lt-{label}")), label, self.tab == t).on_click(cx.listener(move |l, _, _, cx| {
@@ -265,9 +246,9 @@ impl Render for Library {
                                 .px(px(12.))
                                 .child(crate::ui::icon("plus", 30.))
                                 .child(div().w_full().min_w_0().h(px(40.)).px(px(10.)).flex().items_center().overflow_hidden().rounded(px(10.)).bg(theme::white(0.08)).text_size(px(14.)).child(self.new_name.clone()))
-                                .child(div().text_size(px(12.)).text_color(theme::label3()).child("enter to make it")),
+                                .child(div().text_size(px(12.)).text_color(theme::label3()).child("Enter to make it")),
                         )
-                        .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("new list"));
+                        .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("New list"));
                     page = page.child(div().flex().flex_wrap().gap(px(14.)).child(new_tile).children(tiles));
                     return page.child(div().h(px(60.)));
                 }
@@ -284,9 +265,9 @@ impl Render for Library {
                             l.open_list = None;
                             cx.notify();
                         })))
-                        .child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(name.clone()))
+                        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(name.clone()))
                         .child(div().w(px(240.)).h(px(38.)).px(px(12.)).flex().items_center().rounded_full().bg(theme::white(0.08)).text_size(px(14.)).child(self.rename.clone()))
-                        .child(chip("list-del".into(), "delete list", false).on_click(cx.listener(move |l, _, _, cx| {
+                        .child(chip("list-del".into(), "Delete list", false).on_click(cx.listener(move |l, _, _, cx| {
                             let mut all = crate::views::addto::load();
                             if i < all.len() {
                                 all.remove(i);
@@ -300,7 +281,7 @@ impl Render for Library {
         }
         let list: Vec<Meta> = list.into_iter().filter(|m| self.kind == "all" || m.kind == self.kind).collect();
         if list.is_empty() && self.loaded {
-            page = page.child(div().text_color(theme::label2()).child("nothing here yet."));
+            page = page.child(div().text_color(theme::label2()).child("Nothing here yet."));
         }
         page.child(div().flex().flex_wrap().gap(px(14.)).children(list.into_iter().enumerate().map(|(i, m)| {
             let mm = m.clone();
@@ -333,8 +314,8 @@ impl Library {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_color(theme::label2()).child("nothing saved yet."))
-                .child(div().text_size(px(13.)).text_color(theme::label3()).child("on a title's page, Download saves it (or the episode you're on) to watch without internet."))
+                .child(div().text_color(theme::label2()).child("Nothing saved yet."))
+                .child(div().text_size(px(13.)).text_color(theme::label3()).child("On a title's page, Download saves it (or the episode you're on) to watch without internet."))
                 .into_any_element();
         }
         div()

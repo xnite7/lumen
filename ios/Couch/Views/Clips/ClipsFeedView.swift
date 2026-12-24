@@ -156,7 +156,7 @@ struct ClipsFeedView: View {
             let ahead = Kept.next
             var first = Kept.order()
             if !ahead.isEmpty {
-                let pos = Dictionary(uniqueKeysWithValues: ahead.enumerated().map { ($1, $0) })
+                let pos = Dictionary(ahead.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
                 first.sort { (pos[$0.id] ?? 99) < (pos[$1.id] ?? 99) }
                 Kept.next = []
             }

@@ -23,8 +23,6 @@ pub use types::*;
 
 pub const BUILTIN_TRANSPORT: &str = "couch://builtin/manifest.json";
 
-pub mod locked;
-use locked::LOCKED_ADDONS;
 
 pub struct Addons {
     core: CoreRef,
@@ -59,13 +57,25 @@ impl Addons {
         Arc::new(Self { core, list: RwLock::new(saved) })
     }
 
-    /// The addon list is fixed (see locked.rs): on every launch it's reset
-    /// to exactly those, in that order. A manifest that can't be fetched
-    /// right now keeps its last known copy.
+    /// The addon list is couch's source, handed out by the server with your
+    /// own key once you're let in (nothing is built into the app). Not in, or
+    /// not any more: no addons. A manifest that can't be fetched right now
+    /// keeps its last known copy.
     pub async fn ensure_defaults(&self) {
         let prev = self.list();
         let mut out = Vec::new();
-        for url in LOCKED_ADDONS {
+        let _ = crate::crew::login(&self.core).await;
+        let mine = crate::integrations::couch_auth::source(&self.core).await;
+        // (offline: what was there stays, as long as it's couch's own)
+        if mine.is_none() && crate::crew::server(&self.core).is_none() && (!cfg!(feature = "trial") || prev.iter().any(|a| a.transport_url.contains("midnite.club/s/"))) {
+            let keep: Vec<_> = prev.into_iter().filter(|a| a.transport_url.contains("midnite.club/s/")).collect();
+            *self.list.write() = keep;
+            self.persist();
+            return;
+        }
+        #[cfg(feature = "trial")]
+        let mine = mine.or_else(|| Some(crate::trial::OPEN.to_string()));
+        for url in mine.iter() {
             let t = normalize_transport(url);
             match self.fetch_descriptor(url).await {
                 Ok(d) => out.push(d),
@@ -120,7 +130,7 @@ impl Addons {
         })
     }
 
-    /// The list is fixed (locked.rs): installing and removing do nothing.
+    /// The list is couch's own source: installing and removing do nothing.
     pub async fn install(&self, _url: &str) -> AppResult<AddonDescriptor> {
         Err(AppError::msg("couch's addons are built in"))
     }

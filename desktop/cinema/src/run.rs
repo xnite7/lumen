@@ -1,0 +1,615 @@
+//! The cinema running: its own thread, its own window (under couch's), and a way to talk to it.
+use crate::film::{Projector, Spill};
+use crate::gpu::{self, Canvas, Gpu, Kind, Tex};
+use crate::pack::Pack;
+use crate::scene::{Reel, Scene, clamp};
+use crate::show::{Panel, Programme, Showing, Studio};
+use crate::sound::{Mixer, Speaker};
+use crate::visit::{Film, Hands, Say, Visit};
+use parking_lot::Mutex;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+/// Where it's all drawn
+pub enum Window {
+    /// a window of couch's own (Windows)
+    Hwnd(isize),
+}
+
+pub struct Setup {
+    pub window: Window,
+    /// folder with cinema.pack and what plays before the film
+    pub files: PathBuf,
+    /// compiled shaders are kept here between visits
+    pub cache: PathBuf,
+    pub programme: Programme,
+    /// couch's own player (its mpv handle)
+    pub player: usize,
+    pub volume: f64,
+    pub quality: u8,
+    pub ads: bool,
+    /// what theirs wears, as it was kept (None: never been dressed, so that comes first)
+    pub wear: Option<String>,
+    /// their own picture for the shirt: how wide, and its colours (square, top row first)
+    pub photo: Option<(u32, Vec<u8>)>,
+}
+
+/// To the cinema
+pub enum Tell {
+    /// the film's poster came in
+    Poster(usize, u32, u32, Vec<u8>),
+    Programme(Programme),
+    Film(Film),
+    /// couch's own menu is open: hold still
+    Hold(bool),
+    Quality(u8),
+    Volume(f64),
+    /// to the craft table
+    Dress,
+    /// a picture for the shirt (square, top row first)
+    Photo(u32, Vec<u8>),
+    Close,
+}
+
+/// From the cinema
+#[derive(Clone, Debug)]
+pub enum News {
+    Loading(f32),
+    Open,
+    Failed(String),
+    /// what pressing E would do, if anything
+    Hint(Option<String>),
+    Line(String, f32),
+    /// (the ads can be skipped now)
+    Skip(bool),
+    /// where the pointer is needed (the ticket machine) or should be hidden
+    Pointer(bool),
+    /// couch's player can draw here now: set `vo=libmpv`
+    Screen,
+    Ticket(usize),
+    Roll,
+    Stop,
+    Seated(bool),
+    /// a controller is being used
+    Pad(bool),
+    /// Start on it: couch's menu
+    Menu,
+    /// at the craft table (typing goes on the shirt), or done there
+    Dressing(bool),
+    /// what theirs is wearing now: keep it
+    Dressed(String),
+    /// they'd like a picture of their own on the shirt: ask for one
+    Photo,
+    Closed,
+}
+
+pub struct Cinema {
+    tell: Sender<Tell>,
+    news: Mutex<Receiver<News>>,
+    pub hands: Arc<Mutex<Hands>>,
+    alive: Arc<AtomicBool>,
+}
+
+impl Cinema {
+    pub fn open(s: Setup, wake: impl Fn() + Send + 'static) -> Self {
+        let (tell, orders) = channel();
+        let (out, news) = channel();
+        let hands = Arc::new(Mutex::new(Hands::default()));
+        let alive = Arc::new(AtomicBool::new(true));
+        let (h, a) = (hands.clone(), alive.clone());
+        let _ = std::thread::Builder::new().name("cinema".into()).stack_size(8 << 20).spawn(move || {
+            let say = |n: News| {
+                let _ = out.send(n);
+                wake();
+            };
+            if let Err(e) = run(s, orders, &say, &h) {
+                log::warn!("cinema: {e}");
+                say(News::Failed(e));
+            }
+            a.store(false, Ordering::Release);
+            say(News::Closed);
+        });
+        Self { tell, news: Mutex::new(news), hands, alive }
+    }
+    pub fn tell(&self, t: Tell) {
+        let _ = self.tell.send(t);
+    }
+    pub fn news(&self) -> Vec<News> {
+        self.news.lock().try_iter().collect()
+    }
+    pub fn alive(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+}
+
+/// Everything but the window: tests run this too.
+pub struct Hall {
+    pub g: Gpu,
+    pub scene: Scene,
+    pub visit: Visit,
+    pub studio: Studio,
+    pub show: Programme,
+    pub spill: Spill,
+    pub ads: Option<Projector>,
+    pub main: Option<Projector>,
+    pub film: Film,
+    pub size: (i32, i32),
+    ads_files: Vec<PathBuf>,
+    pub crowd: Option<crate::crowd::Crowd>,
+    done: Receiver<Art>,
+    art: Sender<Art>,
+    /// the craft table, while they're at it
+    pub dress: Option<crate::dress::Dress>,
+    pub wear: Option<serde_json::Value>,
+    pub photo: Option<(u32, Vec<u8>)>,
+    /// where the pack is, to get the table out of it
+    pack: PathBuf,
+    /// up from dark
+    up: f32,
+    going: Option<crate::dress::Box_>,
+    quality: u8,
+}
+
+/// pictures are drawn off to the side, then handed over
+enum Art {
+    Board(u32, u32, Vec<u8>),
+    Poster(usize, u32, u32, Vec<u8>),
+    Machine(Vec<u8>, Vec<([f32; 4], crate::show::Touch)>, Panel),
+    Table(Box<crate::dress::Box_>),
+}
+
+/// which of tonight's films hang on the walls, and where
+const WALLS: [usize; 9] = [0, 3, 9, 6, 10, 1, 4, 7, 11];
+
+impl Hall {
+    pub fn new(g: Gpu, p: &Pack, show: Programme, ads: Vec<PathBuf>, step: &mut dyn FnMut(f32)) -> Result<Self, String> {
+        let scene = Scene::load(&g, p, step)?;
+        let studio = Studio::new(p)?;
+        let spill = Spill::new(&g)?;
+        let (art, done) = channel();
+        let crowd = scene.people.as_ref().map(|p| crate::crowd::Crowd::new(&p.joints, &scene.info, None));
+        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, quality: 2 };
+        if h.ads_files.is_empty() {
+            h.visit.no_ads();
+        }
+        h.hang();
+        h.machine();
+        Ok(h)
+    }
+
+    /// tonight's films go up on the walls and the board
+    pub fn hang(&mut self) {
+        let (s, p, tx) = (self.studio.clone(), self.show.clone(), self.art.clone());
+        std::thread::spawn(move || {
+            let (w, h, b) = s.board(&p);
+            let _ = tx.send(Art::Board(w, h, b));
+            for (i, n) in WALLS.iter().enumerate() {
+                if let Some((f, k)) = p.film(*n) {
+                    let (w, h, b) = s.poster(i, f, &p.screens[k].name, k + 1);
+                    let _ = tx.send(Art::Poster(i, w, h, b));
+                }
+            }
+        });
+    }
+
+    /// his things, out on the table. `now`: it's the first thing they see
+    pub fn table(&mut self, pack: &std::path::Path, now: bool) -> Result<(), String> {
+        if self.dress.is_some() || self.going.is_some() || self.scene.people.is_none() {
+            return Ok(());
+        }
+        self.pack = pack.into();
+        if now {
+            let b = crate::dress::Box_::open(&Pack::open(pack)?)?;
+            return self.lay(b);
+        }
+        let (p, tx) = (self.pack.clone(), self.art.clone());
+        std::thread::spawn(move || match Pack::open(&p).and_then(|p| crate::dress::Box_::open(&p)) {
+            Ok(b) => {
+                let _ = tx.send(Art::Table(Box::new(b)));
+            }
+            Err(e) => log::warn!("craft table: {e}"),
+        });
+        Ok(())
+    }
+    /// he comes along in what he was last dressed in
+    pub fn yours(&mut self, pack: &Pack) {
+        let (Some(v), Some(p), Some(c)) = (&self.wear, &self.scene.people, &mut self.crowd) else { return };
+        let mut w = crate::doll::Wear::read(v);
+        w.decal = crate::dress::decal(&self.g, pack, &self.studio.fonts, &w, self.photo.as_ref());
+        c.yours(&p.joints, Arc::new(w));
+    }
+    fn lay(&mut self, b: crate::dress::Box_) -> Result<(), String> {
+        let Some(p) = &self.scene.people else { return Ok(()) };
+        let mut d = crate::dress::Dress::new(&self.g, b, &self.studio.fonts, p, self.wear.as_ref())?;
+        if let Some((n, b)) = &self.photo {
+            d.picture(&self.g, *n, b, false);
+        }
+        d.resize(&self.g, self.size.0, self.size.1, self.quality);
+        self.dress = Some(d);
+        Ok(())
+    }
+
+    fn machine(&mut self) {
+        let (mut m, f, p, tx) = (self.visit.machine.clone(), self.studio.fonts.clone(), self.show.clone(), self.art.clone());
+        std::thread::spawn(move || {
+            let g = m.draw(&f, &p);
+            let _ = tx.send(Art::Machine(g.pixels(), m.hits, m.panel));
+        });
+    }
+
+    fn collect(&mut self) {
+        while let Ok(a) = self.done.try_recv() {
+            match a {
+                Art::Board(w, h, b) => put(&self.g, &mut self.scene.board, w, h, &b),
+                Art::Poster(i, w, h, b) => {
+                    if self.scene.posters.len() <= i {
+                        self.scene.posters.resize(i + 1, None);
+                    }
+                    put(&self.g, &mut self.scene.posters[i], w, h, &b);
+                }
+                Art::Table(b) => self.going = Some(*b),
+                Art::Machine(b, hits, panel) => {
+                    gpu::repaint(&self.g, self.scene.kiosk, &b, true);
+                    if panel == self.visit.machine.panel {
+                        self.visit.machine.hits = hits;
+                    }
+                }
+            }
+        }
+    }
+    /// wait for anything still being drawn (tests)
+    pub fn settle(&mut self) {
+        std::thread::sleep(Duration::from_millis(900));
+        self.collect();
+    }
+
+    pub fn resize(&mut self, w: i32, h: i32, quality: u8) {
+        if w > 0 && h > 0 {
+            self.size = (w, h);
+            self.quality = quality;
+            self.scene.resize(&self.g, w, h, quality);
+            if let Some(d) = &mut self.dress {
+                d.resize(&self.g, w, h, quality);
+            }
+            self.visit.aspect(w as f32 / h as f32);
+        }
+    }
+
+    /// One frame: move, listen, draw. What couch should hear about comes back.
+    pub fn frame(&mut self, dt: f32, hands: &Hands, mix: Option<&Mutex<Mixer>>, onto: Option<&Canvas>, upside_down: bool) -> Vec<Say> {
+        self.collect();
+        // to the craft table and back: through the dark
+        self.up = clamp(self.up + dt * if self.going.is_some() { -4.5 } else { 2.6 }, 0., 1.);
+        if self.up <= 0. {
+            if let Some(b) = self.going.take() {
+                if let Err(e) = self.lay(b) {
+                    log::warn!("craft table: {e}");
+                }
+            }
+        }
+        if let (Some(d), Some(p)) = (&mut self.dress, &self.scene.people) {
+            let mut tell = vec![];
+            let mut over = false;
+            for s in d.step(&self.g, p, dt, hands) {
+                match s {
+                    Say::Sound(f, v, p) => {
+                        if let Some(m) = mix {
+                            m.lock().play(f, v, p);
+                        }
+                    }
+                    Say::Dressed(w) => {
+                        self.wear = serde_json::from_str(&w).ok();
+                        over = true;
+                        tell.push(Say::Dressed(w));
+                    }
+                    s => tell.push(s),
+                }
+            }
+            d.draw(&self.g, p, onto, upside_down);
+            if over {
+                if let Some(d) = self.dress.take() {
+                    let w = d.free(&self.g.gl);
+                    if let Some(c) = &mut self.crowd {
+                        c.yours(&p.joints, Arc::new(w));
+                    }
+                }
+                self.up = 0.;
+            }
+            return tell;
+        }
+        let on = self.visit.look.reel;
+        // the picture on the screen, and the light it throws
+        let s = &self.scene.info.screen;
+        let aspect = s[0] / s[1];
+        let wide = (self.size.0 as f32 * 0.8) as i32;
+        let p = match on {
+            Reel::Ads => self.ads.as_mut(),
+            Reel::Film => self.main.as_mut(),
+            Reel::None => None,
+        };
+        let mut picture = None;
+        if let Some(p) = p {
+            let new = p.turn(&self.g, wide, aspect);
+            if let Some(c) = p.picture().filter(|_| p.drawn) {
+                picture = Some(c.tex);
+                if new {
+                    self.spill.read(&self.g, c);
+                }
+            }
+        }
+        // (a player that isn't being looked at still has to be kept moving)
+        if on != Reel::Film {
+            if let Some(m) = &mut self.main {
+                m.turn(&self.g, wide, aspect);
+            }
+        }
+        if on == Reel::Ads && self.ads.as_ref().is_none_or(|a| a.over()) {
+            self.visit.ads_over();
+        }
+        self.scene.low = self.spill.low();
+        let said = self.visit.step(dt, hands, &self.scene.info, &self.show, &self.film, picture.map(|_| self.spill.light));
+        let mut tell = vec![];
+        for s in said {
+            match s {
+                Say::Sound(f, v, p) => {
+                    if let Some(m) = mix {
+                        m.lock().play(f, v, p);
+                    }
+                }
+                Say::Machine => self.machine(),
+                Say::Paper => {
+                    if let Some((f, n)) = self.show.film(self.visit.machine.film) {
+                        let b = self.studio.ticket(f, n, self.visit.machine.seat.unwrap_or((4, 5)), &self.show.day);
+                        gpu::repaint(&self.g, self.scene.paper, &b, true);
+                    }
+                }
+                Say::Ads(go) => {
+                    if let Some(a) = &mut self.ads {
+                        if go { a.play(&self.ads_files) } else { a.stop() }
+                    }
+                }
+                s => tell.push(s),
+            }
+        }
+        if let Some(m) = mix {
+            let k = &self.visit.look;
+            m.lock().place(k.in_room, k.screen_on * 0.85);
+        }
+        let mut look = self.visit.look.clone();
+        look.fade *= self.up;
+        if let Some(c) = &mut self.crowd {
+            let mine = self.visit.my_seat(&self.scene.info).map(|s| s.0);
+            c.make_room(mine);
+            c.next_to(mine, &self.scene.info);
+            c.step(dt, &look, &self.scene.info, &mut |f, v, at| {
+                if let Some(m) = mix {
+                    let (v, pan) = crate::crowd::heard(&look, v, at);
+                    m.lock().play(f, v, pan);
+                }
+            });
+            look.guests = c.guests(&look);
+            look.taken = c.taken.clone();
+        }
+        self.scene.draw(&self.g, &look, picture, onto, upside_down);
+        tell
+    }
+
+    pub fn poster(&mut self, n: usize, w: u32, h: u32, rgba: &[u8]) {
+        let Some(p) = crate::paint::pixmap(w, h, rgba) else { return };
+        if let Some(f) = self.show.screens.get_mut(n / 3).and_then(|s| s.films.get_mut(n % 3)) {
+            let f: &mut Showing = f;
+            f.poster = Some(Arc::new(p));
+            self.machine();
+        }
+    }
+}
+
+fn put(g: &Gpu, t: &mut Option<Tex>, w: u32, h: u32, b: &[u8]) {
+    match t {
+        Some(t) if (t.w, t.h) == (w as i32, h as i32) => gpu::repaint(g, *t, b, true),
+        t => {
+            if let Some(o) = t.take() {
+                unsafe { glow::HasContext::delete_texture(&*g.gl, o.id) };
+            }
+            *t = Some(gpu::picture(g, b, w, h, Kind::Color, false, true));
+        }
+    }
+}
+
+fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands>) -> Result<(), String> {
+    say(News::Loading(0.));
+    let pack = Pack::open(&s.files.join("cinema.pack"))?;
+    let mut g = Gpu::new()?;
+    g.cache = Some(s.cache.clone());
+    let Window::Hwnd(hwnd) = s.window;
+    let mut glass = crate::glass::Glass::new(&g, hwnd)?;
+    // ads: every reel-*.mp4 beside the pack, in order
+    let mut ads: Vec<PathBuf> = std::fs::read_dir(&s.files).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "mp4")).collect();
+    ads.sort();
+    if !s.ads {
+        ads.clear();
+    }
+    let mixer = Mixer::new(&pack)?;
+    let mut h = Hall::new(g, &pack, s.programme, ads, &mut |k| say(News::Loading(k)))?;
+    let packed = s.files.join("cinema.pack");
+    h.wear = s.wear.as_deref().and_then(|w| serde_json::from_str(w).ok());
+    h.photo = s.photo;
+    h.yours(&pack);
+    drop(pack);
+    // (looked at on a computer with no graphics card: small and rough, but nearly at walking pace.
+    // "seat": straight to the screening room with a ticket for the open film)
+    let crawl = std::env::var("COUCH_CINEMA_CRAWL").ok();
+    if crawl.as_deref() == Some("seat") {
+        let n = h.show.screens.iter().flat_map(|s| &s.films).position(|f| f.title.contains("Bunny")).unwrap_or(0);
+        h.visit.give(n, (4, 6));
+        h.visit.place(true, glam::vec3(0.3, 2.5, -9.), 0.5, 0.);
+        say(News::Ticket(n));
+    } else if h.wear.is_none() {
+        // nobody's dressed him yet: that first
+        if let Err(e) = h.table(&packed, true) {
+            log::warn!("craft table: {e}");
+        }
+    }
+    if s.player != 0 {
+        h.main = Some(Projector::attach(&h.g, s.player as *mut _, false)?);
+        say(News::Screen);
+    }
+    h.ads = Projector::reel(&h.g, s.volume).map_err(|e| log::warn!("ads: {e}")).ok();
+    let sound = Speaker::new(mixer);
+    sound.mix.lock().volume = (s.volume / 100.).clamp(0., 1.) as f32;
+
+    let (mut quality, mut size) = (if crawl.is_some() { 0 } else { s.quality }, (0, 0));
+    let (mut hint, mut skip, mut pointer, mut seated) = (None, false, None, None);
+    let (mut last, mut hold, mut open) = (Instant::now(), false, false);
+    let (mut slow, mut counted) = (0u32, 0u32);
+    let (mut timed, mut frames, mut worst) = (Instant::now(), 0u32, Duration::ZERO);
+    let (mut eyes, mut pad, mut dressing) = (crate::eyes::Eyes::default(), false, false);
+    'on: loop {
+        for t in orders.try_iter().collect::<Vec<_>>() {
+            match t {
+                Tell::Poster(n, w, hh, b) => h.poster(n, w, hh, &b),
+                Tell::Programme(p) => {
+                    h.show = p;
+                    h.hang();
+                    h.machine();
+                }
+                Tell::Film(f) => h.film = f,
+                Tell::Hold(on) => {
+                    hold = on;
+                    if let Some(a) = &h.ads {
+                        a.pause(on);
+                    }
+                }
+                Tell::Quality(q) => {
+                    quality = q.min(2);
+                    size = (0, 0);
+                }
+                Tell::Volume(v) => {
+                    sound.mix.lock().volume = (v / 100.).clamp(0., 1.) as f32;
+                    if let Some(a) = &h.ads {
+                        a.volume(v);
+                    }
+                }
+                Tell::Dress => {
+                    if let Err(e) = h.table(&packed, false) {
+                        log::warn!("craft table: {e}");
+                    }
+                }
+                Tell::Photo(n, b) => {
+                    if let Some(d) = &mut h.dress {
+                        d.picture(&h.g, n, &b, true);
+                    }
+                    h.photo = Some((n, b));
+                }
+                Tell::Close => break 'on,
+            }
+        }
+        // the window may have changed; very big ones are drawn a little smaller and stretched
+        let (w, hh) = glass.window();
+        if w < 8 || hh < 8 {
+            std::thread::sleep(Duration::from_millis(60));
+            last = Instant::now();
+            continue;
+        }
+        let k = (if crawl.is_some() { 560. } else { [1500., 2000., 2800.][quality as usize] } / w as f32).min(1.);
+        let want = ((w as f32 * k) as i32, (hh as f32 * k) as i32);
+        if want != size {
+            size = want;
+            glass.resize(&h.g, w, hh, want.0, want.1)?;
+            h.resize(want.0, want.1, quality);
+        }
+        let now = Instant::now();
+        let took = now - last;
+        last = now;
+        let dt = took.as_secs_f32().min(if crawl.is_some() { 0.12 } else { 0.05 });
+        let mut hand = {
+            let mut l = hands.lock();
+            let c = l.clone();
+            // one press is one press
+            (l.turn, l.act, l.eat, l.back, l.skip, l.click, l.rub) = ((0., 0.), false, false, false, false, false, false);
+            l.typed.clear();
+            c
+        };
+        let looking = h.visit.looking() && h.dress.is_none();
+        eyes.poll(hwnd, !hold && looking, dt, &mut hand);
+        if eyes.pad != pad {
+            pad = eyes.pad;
+            say(News::Pad(pad));
+        }
+        if eyes.menu {
+            say(News::Menu);
+        }
+        if hold {
+            hand = Hands::default();
+        }
+        glass.begin(&h.g)?;
+        let told = h.frame(if hold { dt * 0.0001 } else { dt }, &hand, Some(&sound.mix), None, true);
+        glass.show(&h.g)?;
+        if !open {
+            open = true;
+            say(News::Open);
+        }
+        for t in told {
+            match t {
+                Say::Line(s, d) => say(News::Line(s, d)),
+                Say::Ticket(n) => say(News::Ticket(n)),
+                Say::Roll => say(News::Roll),
+                Say::Stop => say(News::Stop),
+                Say::Dressed(w) => say(News::Dressed(w)),
+                Say::Photo => say(News::Photo),
+                Say::Street => break 'on,
+                _ => {}
+            }
+        }
+        let at_table = h.dress.is_some();
+        if dressing != at_table {
+            dressing = at_table;
+            say(News::Dressing(at_table));
+        }
+        let hn = h.visit.hint.as_ref().filter(|_| !at_table).map(|h| h.1.clone());
+        if hn != hint {
+            hint = hn.clone();
+            say(News::Hint(hn));
+        }
+        for (now, was, n) in [(h.visit.ads_running(), &mut skip, 0)] {
+            if now != *was {
+                *was = now;
+                if n == 0 {
+                    say(News::Skip(now));
+                }
+            }
+        }
+        let p = !(h.visit.looking() && h.dress.is_none());
+        if pointer != Some(p) {
+            pointer = Some(p);
+            say(News::Pointer(p));
+        }
+        let st = h.visit.settled();
+        if seated != Some(st) {
+            seated = Some(st);
+            say(News::Seated(st));
+        }
+        // how it's going, now and then
+        (frames, worst) = (frames + 1, worst.max(took));
+        if timed.elapsed() > Duration::from_secs(20) {
+            log::info!("cinema: {:.0} a second, slowest {} ms, {}x{}, quality {quality}{}", frames as f32 / timed.elapsed().as_secs_f32(), worst.as_millis(), size.0, size.1, if h.dress.is_some() { ", at the table" } else { "" });
+            (timed, frames, worst) = (Instant::now(), 0, Duration::ZERO);
+        }
+        // can't keep up: draw a little less, by itself
+        counted += 1;
+        slow += (took > Duration::from_millis(24)) as u32;
+        if counted > 150 {
+            if slow > 95 && quality > 0 {
+                quality -= 1;
+                size = (0, 0);
+                log::info!("cinema: quality down to {quality}");
+            }
+            (counted, slow) = (0, 0);
+        }
+    }
+    sound.mix.lock().quiet();
+    Ok(())
+}

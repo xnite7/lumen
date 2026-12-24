@@ -1,0 +1,100 @@
+//! The test copy (`--features trial`): couch with something new in it, tried on a computer that
+//! already has couch. It has its own folder and window, never updates, makes no shortcuts and takes
+//! no couch: links, and opens straight into the cinema. The engine's half is src-tauri/src/trial.rs.
+use crate::Route;
+
+pub const ON: bool = cfg!(feature = "trial");
+pub const ID: &str = if ON { "com.midnite.couch.test" } else { "com.midnite.couch" };
+/// (there's no way into the cinema from couch's pages yet)
+pub const TAB: &[(&str, fn() -> Route)] = if ON { &[("The midnite", || Route::Cinema)] } else { &[] };
+
+/// Its settings, lists and sign-in, from the couch that's installed here.
+pub fn borrow(_to: &std::path::Path) {
+    #[cfg(feature = "trial")]
+    {
+        let mut at = vec![dirs::data_dir().unwrap_or_default().join("com.midnite.couch")];
+        // (an installed app's files can be kept with its package)
+        if let Some(l) = dirs::data_local_dir() {
+            let all = std::fs::read_dir(l.join("Packages")).into_iter().flatten().flatten();
+            at.extend(all.filter(|e| e.file_name().to_string_lossy().starts_with("MidniteCouch_")).map(|e| e.path().join("LocalCache/Roaming/com.midnite.couch")));
+        }
+        let touched = |d: &std::path::PathBuf| ["couch.db", "couch.db-wal"].iter().filter_map(|f| d.join(f).metadata().ok()?.modified().ok()).max();
+        if let Some(from) = at.into_iter().filter(|d| d.join("couch.db").exists()).max_by_key(touched) {
+            couch::trial::borrow(&from, _to);
+        } else {
+            log::warn!("test copy: no couch on this computer to borrow from");
+        }
+    }
+}
+
+/// What happened, in "test log.txt" beside it (web addresses cut short: they can hold private keys).
+pub fn log() {
+    #[cfg(feature = "trial")]
+    {
+        use std::io::Write;
+        let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) else { return };
+        let Ok(f) = std::fs::File::create(dir.join("test log.txt")) else { return };
+        let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,librqbit=warn,tracing=warn,naga=warn,blade_graphics=warn,cosmic_text=warn"))
+            .format(|b, r| writeln!(b, "{} {} {} {}", b.timestamp_millis(), r.level(), r.target(), short(&r.args().to_string())))
+            .target(env_logger::Target::Pipe(Box::new(f)))
+            .try_init();
+    }
+}
+
+#[cfg(any(feature = "trial", test))]
+fn short(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("://") {
+        let (a, b) = rest.split_at(i + 3);
+        out.push_str(a);
+        let host = b.find(|c: char| !(c.is_ascii_alphanumeric() || ".-:[]".contains(c))).unwrap_or(b.len());
+        let end = b.find(|c: char| c.is_whitespace() || "\"'<>)".contains(c)).unwrap_or(b.len());
+        // (a name and password in front of the host go too)
+        if b[..end].contains('@') { out.push('…') } else { out.push_str(&b[..host]) }
+        if end > host {
+            out.push_str("/…");
+        }
+        rest = &b[end..];
+    }
+    out + rest
+}
+
+#[cfg(test)]
+#[test]
+fn addresses_are_cut_short() {
+    assert_eq!(short("got https://midnite.club/s/abc123/stream/x.json ok"), "got https://midnite.club/… ok");
+    assert_eq!(short("\"https://a.b/c?k=1\" and http://u:p@h/x"), "\"https://a.b/…\" and http://…/…");
+    assert_eq!(short("plain"), "plain");
+}
+
+/// "@+7h", "@-20h" in the made-up data: that long from now, in ms
+#[cfg(feature = "trial")]
+fn times(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => {
+            if let Some(h) = s.strip_prefix('@').and_then(|s| s.strip_suffix('h')).and_then(|s| s.parse::<f64>().ok()) {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
+                *v = serde_json::json!((now + h * 3_600_000.) as i64);
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(times),
+        serde_json::Value::Object(o) => o.values_mut().for_each(times),
+        _ => {}
+    }
+}
+
+/// Made-up answers for looking at the pages (`COUCH_TEST_DATA`: a file of { "call or path": answer }).
+#[cfg(feature = "trial")]
+pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value> {
+    static ALL: std::sync::OnceLock<Option<serde_json::Value>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let mut v = serde_json::from_slice(&std::fs::read(std::env::var("COUCH_TEST_DATA").ok()?).ok()?).ok()?;
+        times(&mut v);
+        Some(v)
+    }).as_ref()?;
+    let key = if cmd == "crew_social" { args["path"].as_str()? } else { cmd };
+    let v = all.get(key).cloned()?;
+    // (a scene for Clips: the same stand-in video as the billboard's)
+    if v == "TESTCLIP" { std::env::var("COUCH_TEST_CLIP").ok().map(serde_json::Value::String) } else { Some(v) }
+}

@@ -1,0 +1,120 @@
+# midnite™ couch: read this first
+
+A streaming app by midnite (Sultan). iPhone, Windows, Mac, plus the server and
+site at https://midnite.club. More than one AI works in this repo, so keep to
+the branch rules below.
+
+## Where things are
+
+| Folder | What |
+|---|---|
+| `desktop/` | Windows and Mac app: Rust + GPUI (Zed's official release only, the tag in `desktop/Cargo.toml`) |
+| `desktop/cinema/` | The midnite: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; only the test copy has a way in (Me page) |
+| `src-tauri/` | The Rust engine the desktop app uses (playback, sign-in, sources, together). The Tauri/Svelte app around it (`src/`) is the old one |
+| `ios/Couch/` | iPhone app: SwiftUI, project made by XcodeGen (`ios/project.yml`) |
+| `worker/` | Server and website: Cloudflare Worker + one Durable Object (`Crew` in `src/index.ts`) |
+
+`README.md` describes the old app. Trust the code over it.
+
+## Branches: pushing some of these goes LIVE
+
+| Branch | What a push does |
+|---|---|
+| `next` | Nothing. **Work here** (or on your own branch from it) |
+| `main` | Deploys the server and site |
+| `gpui` | Updates everyone's Windows app |
+| `mac` | Updates everyone's Mac app |
+| `testflight` | Sends an iPhone build to TestFlight |
+| `ios-native` | iPhone compile check only (uses paid Mac minutes) |
+| `pc-test` | Makes a test copy for Windows, as a download on the run's page. Sends it to nobody |
+| `mac-test` | Builds and opens the Mac app on GitHub's Mac, keeps pictures on the run's page. Sends it to nobody |
+| `cinema-files` | Nothing. Holds `cinema.pack` and the scripts that made it. Never merge it |
+
+Never push to `main`, `gpui`, `mac` or `testflight` unless Sultan says so in
+that moment. His words: **"push to main"** = server and site, **"ship"** =
+TestFlight, **"roll out"** = Windows and Mac. One yes covers one push.
+`main` holds different history: copy only the changed `worker/` files onto it,
+never merge `next` into it.
+
+**Signing in on a computer** needs `GOOGLE_WEB_CLIENT_ID` and `APPLE_SERVICES_ID` on the server.
+Until they're there, nobody new can sign in on Windows or Mac. Computers signed in from before
+(`couch_auth::earlier`) stay in as they are; when those people sign in with Apple or Google, the old
+sign-in moves into their account.
+
+## Run and check
+
+**Windows app** (needs Rust, Visual Studio C++ build tools, Git Bash)
+```
+bash scripts/fetch-zed.sh          # once: GPUI's source
+pwsh scripts/fetch-mpv.ps1         # once: libmpv
+cd desktop && cargo build --release
+copy ..\src-tauri\mpv\libmpv-2.dll target\release\
+target\release\couch.exe
+```
+Quick check: `cargo check` in `desktop/`. The full packaging steps are in
+`.github/workflows/gpui.yml`.
+
+**The midnite** needs a `cinema` folder beside `couch.exe`: `cinema.pack` (from the `cinema-files`
+branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from). What's in it:
+`scene` the building, `visit` walking about, `show` the programme, `crowd` everyone else, `doll` and
+`sack` the stuffed people and how they move, `dress` the craft table, `run` the thread it lives on.
+`cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
+The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public.
+
+**Looking at the desktop app without Windows**: `cargo build --features trial` also runs on Linux
+(Xvfb, `libxkbcommon-x11`), with `COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA=scripts/pc-look.json` for
+made-up friends and lists. No video plays there.
+
+**A test copy** is `--features trial`: own folder (`com.midnite.couch.test`), no updates, no sign-in
+page (it reads the installed couch's sign-in and never writes there), the cinema on the Me page, and keeps
+`test log.txt` beside itself. `scripts/pc-look.ps1` opens it on GitHub's Windows computer and takes
+pictures; `[look]` in the commit's message does only that, with the last build.
+
+**Server**: `cd worker && npm install && npm run check && npm test`. The tests
+run the real server locally, and again before every deploy. Add one for any bug
+you fix there.
+
+**iPhone**: builds only on GitHub's Macs (Xcode 27, slow and strict: split big
+view expressions into smaller properties). A push only builds if something in
+`ios/` changed.
+
+Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
+
+## Rules that don't bend
+
+- **Privacy:** nobody sees anyone, or what they watch, until they've added each
+  other. That covers presence, joining, notifications, game boards, reviews and
+  pages. Watching with someone your friend hasn't added hides it from that friend.
+- **Invite only:** people sign in with Apple or Google, ask to come in, and
+  Sultan approves them at midnite.club/admin. Pro is a separate switch.
+- **The source link** lives only on the server. Each person gets their own key
+  (`/s/<key>/`). Never put a source link in an app, a log or a commit.
+- **Secrets** go in GitHub or Cloudflare secrets, added by Sultan. Never print,
+  commit or ask for them in chat.
+- **App Review** gets in with a code and only ever sees the demo source.
+- **Discord:** only Rich Presence ("Watching X") stays. No sign-in, links or
+  mentions in the apps or on couch's pages.
+
+## How it should look and read
+
+- No generic AI-looking UI. No capsule with a coloured dot, no neon, no wall of
+  pills, no gradient-for-no-reason.
+- **Show a preview and wait for a yes before committing a visual change.**
+- Animations: smooth, eased, no pop or size jump at the end.
+- No Apple emoji artwork, and don't redraw brand logos. Keep `/couch.png`.
+- Words are short, plain and friendly. The apps use normal capital letters; couch's
+  web pages use lowercase.
+- The Windows and Mac app looks and moves like the iPhone app: black, plain white in
+  three strengths, grey cards, Inter (the system font on a Mac). Everything that moves goes
+  through `ui/spring.rs`; buttons and glass come from `ui/bits.rs`, cards from
+  `ui/poster.rs`; a title opens out of its poster (`title_card` in `main.rs`, `ui/zoom.rs`).
+- Clips: ClipCafe's API key is limited (most likely tier 1: 10 requests a minute, 10,000 requests and
+  1,000 downloads a month), and the Creator plan doesn't change that. Never add a call without need;
+  don't filter clips by views; `CLIP_HAND` in
+  `worker/src/index.ts` is for titles whose scenes were picked by hand.
+- Always prefetch the next thing (clips, art, the next episode).
+
+## Talking to Sultan
+
+Short, quick to scan, plain words. Say what's live and what isn't. If you broke
+something, say so.

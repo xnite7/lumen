@@ -140,7 +140,7 @@ struct WrappedView: View {
 
     private var shareImage: Image? {
         let r = ImageRenderer(content: MonthCard(title: String(year), titles: items.count, films: films.count, shows: shows.count, hours: hours,
-                                                 posters: posters, name: Account.shared.discord?.name ?? Account.shared.couch?.name ?? ""))
+                                                 posters: posters, name: Account.shared.displayName ?? ""))
         r.scale = 1
         return r.uiImage.map { Image(uiImage: $0) }
     }

@@ -1,7 +1,8 @@
-// Who you are to couch. Nobody has to sign in: the catalogue, your library
-// and your own sources work for everyone. Signing in with Discord connects
-// you to the midnite server; the server's coucher role includes couch Pro.
-// Pro can also be bought in the app (Store).
+// Who you are to couch: an Apple or Google sign-in (either, once they're
+// joined in Settings). couch is invite-only: after signing in you ask to come
+// in, and the owner lets you in from midnite.club/admin. Pro is theirs to give
+// (or bought in the app). Older Discord sign-ins still work quietly until you
+// sign in with Apple or Google once; then everything moves over.
 
 import AuthenticationServices
 import CryptoKit
@@ -10,12 +11,9 @@ import Observation
 import Security
 import UIKit
 
-/// the sign-in sheet must outlive the call that starts it
-nonisolated(unsafe) private var liveAuth: ASWebAuthenticationSession?
 
 let crewURL = "https://midnite.club"
 private let discordClient = "1568062298721886290"
-private let discordRedirect = "couch://auth/discord"
 
 @MainActor @Observable
 final class Account: NSObject {
@@ -36,17 +34,34 @@ final class Account: NSObject {
         var id: String
         var name: String
         var handle: String?
+        var avatar: String?
     }
     private(set) var couch: Couch? {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(couch), forKey: "couch.v1") }
     }
-    /// who you are to other people: the Discord sign-in if there is one, else the couch account
-    var personId: String? { discord?.id ?? couch?.id }
+    /// who you are to other people (an old Discord sign-in joined to yours keeps its id)
+    var personId: String? { couch?.id ?? discord?.id }
     var isPerson: Bool { personId != nil }
+    var displayName: String? { couch?.name ?? discord?.name }
+    var avatar: String? { couch?.avatar ?? discord?.avatar }
     /// bought in the App Store (set by Store)
     var storePro = false { didSet { if oldValue != storePro { Library.shared.refreshWidgets() } } }
-    var pro: Bool { storePro || (discord?.coucher ?? false) }
-    var crew: Bool { discord?.coucher ?? false }
+
+    /// "none" (hasn't asked), "pending", "ok", "denied", "revoked": the owner's say
+    private(set) var access: String = UserDefaults.standard.string(forKey: "access.v1") ?? "none" {
+        didSet { if oldValue != access { UserDefaults.standard.set(access, forKey: "access.v1") } }
+    }
+    /// Pro, as the server says (given on the dashboard, or bought here)
+    private(set) var serverPro: Bool = UserDefaults.standard.bool(forKey: "pro.v1") {
+        didSet { if oldValue != serverPro { UserDefaults.standard.set(serverPro, forKey: "pro.v1"); Library.shared.refreshWidgets() } }
+    }
+    /// couch's owner (the dashboard)
+    private(set) var owner: Bool = UserDefaults.standard.bool(forKey: "owner.v1") {
+        didSet { UserDefaults.standard.set(owner, forKey: "owner.v1") }
+    }
+    var pro: Bool { serverPro || (storePro && access == "ok") }
+    /// let in: the whole app, friends and watch together
+    var crew: Bool { access == "ok" }
 
     private var session: (token: String, exp: Date)?
 
@@ -60,92 +75,13 @@ final class Account: NSObject {
         UserDefaults.standard.set(try? JSONEncoder().encode(discord), forKey: "discord.v1")
     }
 
-    // MARK: Discord sign-in (PKCE, no secret on the phone)
-
-    /// `inSafari`: the sign-in page opens in Safari itself (for when the sheet inside couch comes up blank).
-    func signIn(inSafari: Bool = false) async throws {
-        let verifier = Self.random(64)
-        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
-        let state = Self.random(24)
-        var c = URLComponents(string: "https://discord.com/oauth2/authorize")!
-        c.queryItems = [
-            .init(name: "response_type", value: "code"), .init(name: "client_id", value: discordClient),
-            .init(name: "scope", value: "identify guilds"), .init(name: "redirect_uri", value: discordRedirect),
-            .init(name: "state", value: state), .init(name: "code_challenge", value: challenge),
-            .init(name: "code_challenge_method", value: "S256"), .init(name: "prompt", value: "consent"),
-        ]
-        let back: URL = try await withCheckedThrowingContinuation { cont in
-            // (answered once: by the sign-in sheet, or by the Discord app
-            // handing the answer straight to couch)
-            authWaiting = cont
-            if inSafari {
-                // Discord sends the answer back to couch as a link (couch://auth/discord): wait for it a few minutes
-                authLeft = true
-                UIApplication.shared.open(c.url!)
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(300))
-                    guard let self, let w = self.authWaiting else { return }
-                    self.authWaiting = nil
-                    w.resume(throwing: CouchError.message("the sign-in didn't come back from Safari"))
-                }
-                return
-            }
-            let s = ASWebAuthenticationSession(url: c.url!, callbackURLScheme: "couch") { [weak self] url, err in
-                Task { @MainActor in
-                    guard let self, let w = self.authWaiting else { return }
-                    if let url {
-                        self.authWaiting = nil
-                        w.resume(returning: url)
-                    } else {
-                        // the sheet closed. With the Discord app installed the
-                        // answer comes to couch as a link a moment later: wait for it
-                        try? await Task.sleep(for: .seconds(self.authLeft ? 90 : 1.5))
-                        guard let w = self.authWaiting else { return }
-                        self.authWaiting = nil
-                        w.resume(throwing: err ?? CouchError.message("sign-in was cancelled"))
-                    }
-                }
-            }
-            s.presentationContextProvider = self
-            s.prefersEphemeralWebBrowserSession = false
-            liveAuth = s
-            authLeft = false
-            s.start()
-        }
-        liveAuth?.cancel()
-        liveAuth = nil
-        let q = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        guard q.first(where: { $0.name == "state" })?.value == state, let code = q.first(where: { $0.name == "code" })?.value else {
-            throw CouchError.message("Discord didn't finish the sign-in")
-        }
-        let tok = try await discordToken([
-            "grant_type": "authorization_code", "code": code, "redirect_uri": discordRedirect, "code_verifier": verifier,
-        ])
-        try await crewLogin(with: tok)
-        // already have a couch account (Apple): the two become one person
-        if Keychain.get("couch.account") != nil { await link() }
-    }
-
-    /// the Discord sign-in in progress, waiting for its answer
-    private var authWaiting: CheckedContinuation<URL, Error>?
-    /// couch went to the background during it (the Discord app took over)
-    private var authLeft = false
-    func wentAway() { if authWaiting != nil { authLeft = true } }
-
-    /// couch://auth/discord?code=…: the Discord app finished the sign-in itself.
-    func authReturned(_ url: URL) {
-        guard let w = authWaiting else { return }
-        authWaiting = nil
-        w.resume(returning: url)
-    }
-
-    func signOut() {
+    /// the old Discord sign-in, gone (no way to make a new one): its tokens are dropped
+    func forgetDiscord() {
         discord = nil
         session = nil
         Keychain.set("discord.refresh", nil)
         Keychain.set("discord.access", nil)
         keep()
-        Library.shared.refreshWidgets()
     }
 
     private struct Token: Decodable {
@@ -214,6 +150,9 @@ final class Account: NSObject {
         let handle: String?
         /// couch's own long-lived token (only when signing in with Apple)
         let account: String?
+        let access: String?
+        let pro: Bool?
+        let owner: Bool?
     }
 
     // MARK: couch account (Sign in with Apple)
@@ -234,9 +173,9 @@ final class Account: NSObject {
         let a = try await post(body)
         guard let t = a.account, let id = a.id else { throw CouchError.message("the couch server said no") }
         Keychain.set("couch.account", t)
-        couch = Couch(id: id, name: a.name ?? "someone", handle: a.handle)
-        // already signed in with Discord: the two become one person
-        if discord != nil, let e = await link() { throw CouchError.message(e) }
+        couch = Couch(id: id, name: a.name ?? "someone", handle: a.handle, avatar: a.avatar)
+        // an old Discord sign-in on this phone: it moves into this account (friends, lists, Pro)
+        await moveDiscord()
     }
 
     /// Google said who you are (its ID token): trade that for a couch account, like Apple's.
@@ -244,19 +183,30 @@ final class Account: NSObject {
         let a = try await post(["google": idToken])
         guard let t = a.account, let id = a.id else { throw CouchError.message("the couch server said no") }
         Keychain.set("couch.account", t)
-        couch = Couch(id: id, name: a.name ?? "someone", handle: a.handle)
-        if discord != nil, let e = await link() { throw CouchError.message(e) }
+        couch = Couch(id: id, name: a.name ?? "someone", handle: a.handle, avatar: a.avatar)
+        await moveDiscord()
     }
 
     /// both sign-ins are joined on the server (one person, one friends list)
     var linked: Bool { discord != nil && couch != nil && UserDefaults.standard.string(forKey: "couch.linked") == discord?.id }
 
-    /// Join the Apple sign-in to the Discord one. Returns what went wrong, or nil.
+    /// the old Discord sign-in moves into this account; if it can't (it ran out), it's just dropped
+    private func moveDiscord() async {
+        guard discord != nil else { return }
+        if let e = await link() { HUD.show("exclamationmark.triangle.fill", e) }
+    }
+
+    /// Join the Apple or Google sign-in to the old Discord one (asked as the Discord person). Returns what went wrong, or nil.
     @discardableResult
     func link() async -> String? {
         guard let d = discord, let t = Keychain.get("couch.account") else { return nil }
-        session = nil
-        guard let tok = await token() else { return "couldn't reach the couch server" }
+        // (as the Discord person: that's who the account is joined to)
+        guard let da = await discordAccess(), let s = try? await post(["token": da, "open": true]) else {
+            forgetDiscord()
+            _ = await couchSession()
+            return nil
+        }
+        let tok = s.session
         var r = URLRequest(url: URL(string: crewURL + "/v1/me/account/link")!)
         r.httpMethod = "POST"
         r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
@@ -265,9 +215,13 @@ final class Account: NSObject {
         guard let (data, res) = try? await Net.session.data(for: r), let h = res as? HTTPURLResponse else { return "couldn't reach the couch server" }
         if h.statusCode == 200 {
             UserDefaults.standard.set(d.id, forKey: "couch.linked")
+            // (moved over: the Discord sign-in isn't needed any more)
+            forgetDiscord()
             _ = await couchSession()
             return nil
         }
+        session = nil
+        _ = await couchSession()
         return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String ?? "couldn't link them"
     }
 
@@ -315,7 +269,7 @@ final class Account: NSObject {
         if let jws = await Store.shared.proTransaction() { body["appstore"] = jws }
         do {
             let a = try await post(body)
-            if let id = a.id { couch = Couch(id: id, name: a.name ?? couch?.name ?? "someone", handle: a.handle) }
+            if let id = a.id { couch = Couch(id: id, name: a.name ?? couch?.name ?? "someone", handle: a.handle, avatar: a.avatar ?? couch?.avatar) }
             return a.session
         } catch let e as CouchError {
             // the server doesn't know this token any more (signed out or deleted elsewhere)
@@ -324,13 +278,6 @@ final class Account: NSObject {
         } catch {
             return nil // offline: still signed in
         }
-    }
-
-    private func crewLogin(with tok: Token) async throws {
-        let a = try await post(["token": tok.access_token, "open": true])
-        discord = Discord(id: a.id ?? "", name: a.name ?? "you", avatar: a.avatar, coucher: a.coucher ?? false)
-        keep()
-        Library.shared.refreshWidgets()
     }
 
     private func post(_ body: [String: Any]) async throws -> Auth {
@@ -344,23 +291,115 @@ final class Account: NSObject {
             throw CouchError.message(msg ?? "the couch server said no")
         }
         session = (a.session, Date(timeIntervalSince1970: a.exp))
+        // (in or not, and Pro: kept current with every session)
+        if let x = a.access {
+            access = x
+            serverPro = a.pro ?? false
+            owner = a.owner ?? false
+        }
         return a
+    }
+
+    // MARK: Apple and Google on one account (either one signs you in)
+
+    /// which sign-ins reach this account
+    private(set) var ways: (apple: Bool, google: Bool) = (UserDefaults.standard.bool(forKey: "ways.apple"), UserDefaults.standard.bool(forKey: "ways.google")) {
+        didSet {
+            UserDefaults.standard.set(ways.apple, forKey: "ways.apple")
+            UserDefaults.standard.set(ways.google, forKey: "ways.google")
+        }
+    }
+    private func setWays(_ v: Any?) {
+        guard let w = v as? [String: Any] else { return }
+        ways = (w["apple"] as? Bool ?? false, w["google"] as? Bool ?? false)
+    }
+
+    func loadWays() async {
+        guard let tok = await token() else { return }
+        var r = URLRequest(url: URL(string: crewURL + "/v1/me/account")!)
+        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+        guard let (d, _) = try? await Net.session.data(for: r), let v = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
+        setWays(v["ways"])
+    }
+
+    /// Add Apple's or Google's sign-in to this account (`{"apple": …}` or `{"google": …}`). Returns what went wrong, or nil.
+    func addSignIn(_ proof: [String: Any]) async -> String? {
+        guard let tok = await token() else { return "couldn't reach the couch server" }
+        // (the other sign-in's own couch token, without signing in as it)
+        var a = URLRequest(url: URL(string: crewURL + "/v1/auth")!)
+        a.httpMethod = "POST"
+        a.setValue("application/json", forHTTPHeaderField: "content-type")
+        a.httpBody = try? JSONSerialization.data(withJSONObject: proof)
+        guard let (ad, ares) = try? await Net.session.data(for: a), let av = (try? JSONSerialization.jsonObject(with: ad)) as? [String: Any] else { return "couldn't reach the couch server" }
+        guard (ares as? HTTPURLResponse)?.statusCode == 200, let other = av["account"] as? String else { return av["error"] as? String ?? "that sign-in didn't work" }
+        if av["id"] as? String == personId { return nil }
+        var r = URLRequest(url: URL(string: crewURL + "/v1/me/account/link")!)
+        r.httpMethod = "POST"
+        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+        r.setValue("application/json", forHTTPHeaderField: "content-type")
+        r.httpBody = try? JSONSerialization.data(withJSONObject: ["account": other])
+        guard let (d, res) = try? await Net.session.data(for: r), let h = res as? HTTPURLResponse else { return "couldn't reach the couch server" }
+        let v = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        if h.statusCode != 200 { return v?["error"] as? String ?? "couldn't add it" }
+        setWays(v?["ways"])
+        session = nil
+        return nil
+    }
+
+    /// Take Apple's or Google's sign-in off ("apple" | "google"). Returns what went wrong, or nil.
+    func removeSignIn(_ kind: String) async -> String? {
+        guard let tok = await token() else { return "couldn't reach the couch server" }
+        var r = URLRequest(url: URL(string: crewURL + "/v1/me/account/unlink")!)
+        r.httpMethod = "POST"
+        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+        r.setValue("application/json", forHTTPHeaderField: "content-type")
+        r.httpBody = try? JSONSerialization.data(withJSONObject: ["kind": kind])
+        guard let (d, res) = try? await Net.session.data(for: r), let h = res as? HTTPURLResponse else { return "couldn't reach the couch server" }
+        let v = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        if h.statusCode != 200 { return v?["error"] as? String ?? "couldn't take it off" }
+        setWays(v?["ways"])
+        return nil
+    }
+
+    /// the owner's dashboard, signed in already (the account goes after the #, which never leaves the browser)
+    var dashboardURL: URL {
+        let t = Keychain.get("couch.account") ?? ""
+        return URL(string: "\(crewURL)/admin" + (t.isEmpty ? "" : "#account=\(t)"))!
+    }
+
+    // MARK: access (couch is invite-only)
+
+    /// "let me in" (a note for the owner), or App Review's code. Returns what went wrong, or nil.
+    func askIn(note: String = "", code: String? = nil) async -> String? {
+        guard let tok = await token() else { return "couldn't reach the couch server" }
+        var r = URLRequest(url: URL(string: crewURL + "/v1/me/access")!)
+        r.httpMethod = "POST"
+        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+        r.setValue("application/json", forHTTPHeaderField: "content-type")
+        var b: [String: Any] = ["note": note]
+        if let code { b["code"] = code }
+        r.httpBody = try? JSONSerialization.data(withJSONObject: b)
+        guard let (d, res) = try? await Net.session.data(for: r), let h = res as? HTTPURLResponse else { return "couldn't reach the couch server" }
+        let v = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        if h.statusCode != 200 { return v?["error"] as? String ?? "that didn't work" }
+        if let x = v?["status"] as? String { access = x }
+        if access == "ok" { await refresh() }
+        return nil
+    }
+
+    /// has the owner decided? (a fresh session says)
+    func checkAccess() async {
+        session = nil
+        _ = await token()
     }
 
     /// A fresh couch-server session: from Discord, else from an App Store
     /// purchase. Nil when you're neither (the free app needs no server).
     func token(guest: Bool = false) async -> String? {
         if let s = session, s.exp > Date().addingTimeInterval(15) { return s.token }
-        if discord != nil, let a = await discordAccess(), let r = try? await post(["token": a, "open": true]) {
-            // the role can change any time: keep the tier current
-            if let c = r.coucher, c != discord?.coucher {
-                discord?.coucher = c
-                keep()
-                Library.shared.refreshWidgets()
-            }
-            return r.session
-        }
         if let s = await couchSession() { return s }
+        // (an old Discord sign-in, until it moves into an Apple or Google account)
+        if couch == nil, discord != nil, let a = await discordAccess(), let r = try? await post(["token": a, "open": true]) { return r.session }
         if let jws = await Store.shared.proTransaction(), let r = try? await post(["appstore": jws]) {
             return r.session
         }
@@ -382,17 +421,12 @@ final class Account: NSObject {
     /// iCloud Keychain, so sign in quietly with it.
     func restore() async {
         // (a couch account whose token came over in iCloud Keychain)
-        if discord == nil, couch == nil, Keychain.get("couch.account") != nil { _ = await couchSession() }
+        if couch == nil, Keychain.get("couch.account") != nil { _ = await couchSession() }
         // both here but never joined (signed in before linking existed, or on two devices)
         if discord != nil, Keychain.get("couch.account") != nil, !linked {
             if couch == nil { _ = await couchSession() }
             await link()
         }
-        guard discord == nil, Keychain.get("discord.refresh") != nil, let a = await discordAccess(),
-              let r = try? await post(["token": a, "open": true]) else { return }
-        discord = Discord(id: r.id ?? "", name: r.name ?? "you", avatar: r.avatar, coucher: r.coucher ?? false)
-        keep()
-        Library.shared.refreshWidgets()
     }
 
     /// Check the role again (pull to refresh in Settings).
@@ -422,7 +456,7 @@ extension Data {
 }
 
 /// Tokens live in the Keychain, not in preferences: in iCloud Keychain when
-/// it's on, so your Discord and Simkl links follow your Apple ID to your
+/// it's on, so your couch and Simkl links follow your Apple ID to your
 /// other devices (and stay on this one when it's off).
 enum Keychain {
     private static func base(_ key: String) -> [String: Any] {

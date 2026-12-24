@@ -1,5 +1,4 @@
-// couch Pro: what it adds and how to get it (App Store, or the coucher role
-// in the midnite Discord server).
+// couch Pro: what it adds and how to get it (the App Store, or given by couch's owner).
 
 import StoreKit
 import SwiftUI
@@ -63,7 +62,7 @@ struct ProView: View {
                         }
                         .disabled(store.busy)
                         .overlay { if store.busy { ProgressView() } }
-                        Text("Couchers in the midnite Discord server get Pro included: sign in with Discord in Settings.")
+                        Text("Pro can also be given to you with your access.")
                             .font(.footnote)
                             .foregroundStyle(Theme.faint)
                             .multilineTextAlignment(.center)

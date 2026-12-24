@@ -142,10 +142,10 @@ impl Wrapped {
 }
 
 fn big(t: String) -> gpui::Div {
-    div().text_size(px(120.)).line_height(px(118.)).font_weight(FontWeight::BLACK).child(t)
+    div().text_size(px(120.)).line_height(px(118.)).font_weight(FontWeight::BOLD).child(t)
 }
 fn line(t: String) -> gpui::Div {
-    div().text_size(px(30.)).font_weight(FontWeight::BLACK).child(t)
+    div().text_size(px(30.)).font_weight(FontWeight::BOLD).child(t)
 }
 fn sub(t: String) -> gpui::Div {
     div().max_w(px(640.)).text_size(px(19.)).line_height(px(27.)).text_color(theme::white(0.75)).child(t)
@@ -179,7 +179,7 @@ impl Render for Wrapped {
         let yr = self.year;
 
         let body: gpui::AnyElement = match slide {
-            "loading" => div().text_size(px(22.)).text_color(theme::label2()).child("adding up your year…").into_any_element(),
+            "loading" => div().text_size(px(22.)).text_color(theme::label2()).child("Adding up your year…").into_any_element(),
             "empty" => div().flex().flex_col().gap(px(14.)).child(line(format!("a quiet {yr} on the couch."))).child(sub("watch a few things and come back. your year fills in as you go.".into())).into_any_element(),
             "intro" => div().flex().flex_col().gap(px(10.)).child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::white(0.7)).child("midnite™ couch")).child(big(format!("{yr}"))).child(line("your year on the couch.".into())).into_any_element(),
             "hours" => div().flex().flex_col().gap(px(10.)).child(sub("you spent".into())).child(big(format!("{}", count(y.hours)))).child(line("hours on the couch.".into())).child(sub(format!("that's {} full days of watching.", (y.hours as f32 / 24.).round() as i64))).into_any_element(),
@@ -203,8 +203,8 @@ impl Render for Wrapped {
                         .items_baseline()
                         .gap(px(18.))
                         .opacity(a)
-                        .child(div().w(px(50.)).text_size(px(40.)).font_weight(FontWeight::BLACK).text_color(theme::white(0.5)).child(format!("{}", n + 1)))
-                        .child(div().text_size(px(if n == 0 { 64. } else { 40. })).font_weight(FontWeight::BLACK).child(g.to_lowercase()))
+                        .child(div().w(px(50.)).text_size(px(40.)).font_weight(FontWeight::BOLD).text_color(theme::white(0.5)).child(format!("{}", n + 1)))
+                        .child(div().text_size(px(if n == 0 { 64. } else { 40. })).font_weight(FontWeight::BOLD).child(g.to_lowercase()))
                         .child(div().text_size(px(16.)).text_color(theme::white(0.6)).child(format!("{c}")))
                 }))
                 .into_any_element(),
@@ -234,7 +234,7 @@ impl Render for Wrapped {
                     "morning" => ("early riser", "you watch in the morning. a rare and powerful creature."),
                     _ => ("prime-time regular", "evenings were yours. dinner, then the couch, every time."),
                 };
-                div().flex().flex_col().gap(px(12.)).child(sub("you are".into())).child(div().text_size(px(72.)).line_height(px(74.)).font_weight(FontWeight::BLACK).child(t)).child(sub(s.into())).into_any_element()
+                div().flex().flex_col().gap(px(12.)).child(sub("you are".into())).child(div().text_size(px(72.)).line_height(px(74.)).font_weight(FontWeight::BOLD).child(t)).child(sub(s.into())).into_any_element()
             }
             "binge" => {
                 let b = y.binge.clone().unwrap_or_default();
@@ -249,7 +249,7 @@ impl Render for Wrapped {
                             .flex_col()
                             .gap(px(10.))
                             .child(sub("your binge of the year".into()))
-                            .child(div().text_size(px(56.)).line_height(px(58.)).font_weight(FontWeight::BLACK).max_w(px(560.)).child(b["name"].as_str().unwrap_or("").to_string()))
+                            .child(div().text_size(px(56.)).line_height(px(58.)).font_weight(FontWeight::BOLD).max_w(px(560.)).child(b["name"].as_str().unwrap_or("").to_string()))
                             .child(line(format!("{} episodes.", count(b["eps"].as_i64().unwrap_or(0))))),
                     )
                     .into_any_element()

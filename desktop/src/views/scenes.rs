@@ -433,7 +433,7 @@ impl Scenes {
         self.stop(cx);
         self.round = None;
         self.card = None;
-        let name = couch::state::get().core.db.get::<Value>("discord_user").and_then(|u| u["name"].as_str().map(String::from)).unwrap_or_default();
+        let name = couch::state::get().core.db.get::<Value>("couch_user").and_then(|u| u["name"].as_str().map(String::from)).unwrap_or_default();
         let day = nice_day(&chrono::Utc::now().format("%Y-%m-%d").to_string());
         let svg = card_svg(&done, &name, &day);
         self.done = Some(done);
@@ -490,14 +490,14 @@ impl Scenes {
                 .flex_col()
                 .gap(px(4.))
                 .pb(px(6.))
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("scenes"))
-                .child(div().text_size(px(15.)).text_color(theme::label2()).child("guess the movie from its most famous scene. the less you watch, the more you score.")),
+                .child(div().text_size(px(26.)).line_height(px(33.)).font_weight(FontWeight::BOLD).child("Guess the movie from its most famous scene"))
+                .child(div().text_size(px(15.)).text_color(theme::label2()).child("The less you watch, the more you score.")),
         );
         let Some(h) = &self.home else {
-            return col.child(div().text_color(theme::label2()).child(if self.error.is_empty() { "loading…".to_string() } else { self.error.clone() }));
+            return col.child(div().text_color(theme::label2()).child(if self.error.is_empty() { "Loading…".to_string() } else { self.error.clone() }));
         };
         if h["paused"].as_bool() == Some(true) {
-            return col.child(card().child(div().text_color(theme::label2()).child("scenes is taking a break while we sort out where the clips come from. back soon.")));
+            return col.child(card().child(div().text_color(theme::label2()).child("Scenes is taking a break while we sort out where the clips come from. back soon.")));
         }
         let streak = h["streak"].as_i64().unwrap_or(0);
         let mut daily = card().child(
@@ -505,7 +505,7 @@ impl Scenes {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().flex().items_center().gap(px(10.)).child(icon("calendar", 20.)).child(div().text_size(px(20.)).font_weight(FontWeight::BLACK).child("daily 5")))
+                .child(div().flex().items_center().gap(px(10.)).child(icon("calendar", 20.)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Daily 5")))
                 .child(
                     div()
                         .px(px(12.))
@@ -528,8 +528,8 @@ impl Scenes {
                         .flex()
                         .items_baseline()
                         .gap(px(10.))
-                        .child(div().text_size(px(48.)).font_weight(FontWeight::BLACK).child(commas(h["daily"]["score"].as_i64().unwrap_or(0))))
-                        .child(div().text_color(theme::label2()).child("points"))
+                        .child(div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(commas(h["daily"]["score"].as_i64().unwrap_or(0))))
+                        .child(div().text_color(theme::label2()).child("Points"))
                         .children(h["ranks"]["daily"].as_i64().map(|r| div().ml_auto().font_weight(FontWeight::BOLD).child(format!("#{r} today")))),
                 )
                 .child(dots(&h["daily"]["results"]))
@@ -544,7 +544,7 @@ impl Scenes {
                 .child(pill("sc-daily", "continue today's five", true).on_click(cx.listener(|s, _, _, cx| s.start(true, cx))));
         } else {
             daily = daily
-                .child(div().text_color(theme::label2()).child("five scenes, the same for everyone. easy first, then nicher. one go a day."))
+                .child(div().text_color(theme::label2()).child("Five scenes, the same for everyone. easy first, then nicher. one go a day."))
                 .child(pill("sc-daily", "play today's five", true).on_click(cx.listener(|s, _, _, cx| s.start(true, cx))));
         }
         let best = h["bestRun"].as_i64().unwrap_or(0);
@@ -554,10 +554,10 @@ impl Scenes {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().flex().items_center().gap(px(10.)).child(icon("refresh", 20.)).child(div().text_size(px(20.)).font_weight(FontWeight::BLACK).child("endless")))
+                    .child(div().flex().items_center().gap(px(10.)).child(icon("refresh", 20.)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Endless")))
                     .children((best > 0).then(|| div().text_color(theme::label2()).child(format!("best {}", commas(best))))),
             )
-            .child(div().text_color(theme::label2()).child("play whenever. it starts easy and gets nicher. three misses and the run is over."))
+            .child(div().text_color(theme::label2()).child("Play whenever. it starts easy and gets nicher. three misses and the run is over."))
             .child(pill("sc-endless", "start a run", false).on_click(cx.listener(|s, _, _, cx| s.start(false, cx))));
         col = col.child(daily).child(endless);
         if !self.error.is_empty() {
@@ -583,7 +583,7 @@ impl Scenes {
         };
         let rows: Vec<Value> = h["boards"][if self.board == 0 { "daily" } else { "runs" }].as_array().cloned().unwrap_or_default();
         let me = couch::crew::member_id(&couch::state::get().core);
-        col = col.child(div().mt(px(12.)).text_size(px(22.)).font_weight(FontWeight::BLACK).child("leaderboard")).child(
+        col = col.child(div().mt(px(12.)).text_size(px(22.)).font_weight(FontWeight::BOLD).child("Leaderboard")).child(
             div()
                 .p(px(3.))
                 .flex()
@@ -613,7 +613,7 @@ impl Scenes {
                 .gap(px(12.))
                 .rounded(px(12.))
                 .when(mine, |d| d.bg(theme::white(0.08)))
-                .child(div().w(px(26.)).text_color(if i < 3 { theme::white(1.) } else { theme::white(0.5) }).font_weight(FontWeight::BLACK).child((i + 1).to_string()))
+                .child(div().w(px(26.)).text_color(if i < 3 { theme::white(1.) } else { theme::white(0.5) }).font_weight(FontWeight::BOLD).child((i + 1).to_string()))
                 .child(match r["avatar"].as_str() {
                     Some(a) => img(a.to_string()).size(px(30.)).rounded_full().into_any_element(),
                     None => div().size(px(30.)).rounded_full().bg(theme::surface2()).into_any_element(),
@@ -643,7 +643,7 @@ impl Scenes {
         }
         let (sw, sh) = (COL, COL * 9. / 16.);
         let mut screen = div().relative().w(px(sw)).h(px(sh)).rounded(px(16.)).overflow_hidden().flex().items_center().justify_center();
-        let waiting = || div().text_size(px(14.)).text_color(theme::label2()).child("loading the scene…");
+        let waiting = || div().text_size(px(14.)).text_color(theme::label2()).child("Loading the scene…");
         screen = match &frame {
             Some(pic) => {
                 let s = screen.children(video::layers(None, pic, 1., 16.));
@@ -662,7 +662,7 @@ impl Scenes {
                             .flex_col()
                             .items_center()
                             .gap(px(10.))
-                            .child(div().text_color(theme::label2()).child("couldn't load this scene"))
+                            .child(div().text_color(theme::label2()).child("Couldn't load this scene"))
                             .child(pill("sc-retry", "try again", false).on_click(cx.listener(|s, _, _, cx| s.replay(cx)))),
                     )
                 } else if self.on || self.clip.is_empty() {
@@ -723,7 +723,7 @@ impl Scenes {
                             .child(div().font_weight(FontWeight::BOLD).child(if total > 0 { format!("scene {n} of {total}") } else { format!("scene {n}") }))
                             .child(div().text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(match r["level"].as_i64().unwrap_or(1) { 2 => GOLD, 3 => VIOLET, _ => GREEN })).child(level)),
                     )
-                    .child(div().flex().flex_col().items_end().gap(px(3.)).child(div().text_size(px(20.)).font_weight(FontWeight::BLACK).text_color(gpui::rgb(GOLD)).child(commas(score))).children(hearts)),
+                    .child(div().flex().flex_col().items_end().gap(px(3.)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(GOLD)).child(commas(score))).children(hearts)),
             )
             .child(screen);
 
@@ -742,7 +742,7 @@ impl Scenes {
                     .items_center()
                     .justify_center()
                     .gap(px(10.))
-                    .font_weight(FontWeight::BLACK)
+                    .font_weight(FontWeight::BOLD)
                     .text_size(px(17.))
                     .text_color(gpui::black())
                     .bg(gpui::rgb(if ok { GREEN } else { RED }))
@@ -822,7 +822,7 @@ impl Scenes {
         // (the card is only what gets shared: copy / save. It isn't shown here.)
         col = col
             .child(div().text_color(theme::label2()).font_weight(FontWeight::BOLD).child(if daily { "today's five" } else { "run over" }))
-            .child(div().text_size(px(92.)).font_weight(FontWeight::BLACK).text_color(gpui::rgb(GOLD)).child(commas(score)))
+            .child(div().text_size(px(92.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(GOLD)).child(commas(score)))
             .child(div().text_color(theme::label2()).child(format!("points · {} of {} right", d["right"].as_i64().unwrap_or(0), d["rounds"].as_i64().unwrap_or(0))))
             .child(dots(&d["results"]));
         let chip = |text: String, c: u32| div().px(px(12.)).py(px(6.)).rounded_full().bg(gpui::rgba((c << 8) | 0x2a)).text_color(gpui::rgb(c)).font_weight(FontWeight::BOLD).text_size(px(13.)).child(text);
@@ -843,7 +843,7 @@ impl Scenes {
                 .child(div().flex_1().child(pill("sc-copy", "copy card", false).on_click(cx.listener(|s, _, _, cx| {
                     if let Some((i, _)) = &s.card {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_image(i));
-                        crate::Nav::toast("copied. paste it in Discord".into(), cx);
+                        crate::Nav::toast("copied. paste it anywhere".into(), cx);
                     }
                 }))))
                 .child(div().flex_1().child(pill("sc-save", "save", false).on_click(cx.listener(|s, _, _, cx| {

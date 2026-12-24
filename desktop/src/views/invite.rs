@@ -5,6 +5,7 @@
 use crate::api::sized;
 use crate::parties::{self, Parties};
 use crate::theme;
+use crate::ui::bits;
 use gpui::{
     div, img, prelude::*, px, Context, Entity, FontWeight, ImageSource, ObjectFit, Resource, SharedString, Window,
 };
@@ -193,7 +194,7 @@ impl Render for Invite {
         let number = format!("{:06}", hash(&format!("{pid}n")) % 1_000_000);
         let host = p["hostName"].as_str().unwrap_or("someone").to_string();
         let going = p["rsvp"].as_object().map_or(0, |o| o.values().filter(|r| r["yes"].as_bool() == Some(true)).count());
-        let me_name = couch::state::get().core.db.get::<Value>("discord_user").and_then(|u| u["name"].as_str().map(|s| s.to_string())).unwrap_or("you".into());
+        let me_name = couch::state::get().core.db.get::<Value>("couch_user").and_then(|u| u["name"].as_str().map(|s| s.to_string())).unwrap_or("you".into());
         let meta = [t["year"].as_str().unwrap_or(""), if t["type"] == "series" { "SERIES" } else { "FEATURE" }, t["runtime"].as_str().unwrap_or("")]
             .into_iter()
             .filter(|x| !x.is_empty())
@@ -234,9 +235,9 @@ impl Render for Invite {
                             .flex()
                             .flex_col()
                             .gap(sp(4.))
-                            .child(div().flex().justify_between().text_size(sp(9.)).font_weight(FontWeight::BLACK).text_color(pink).child("MIDNITE™ COUCH").child("PRESENTS"))
+                            .child(div().flex().justify_between().text_size(sp(9.)).font_weight(FontWeight::BOLD).text_color(pink).child("MIDNITE™ COUCH").child("PRESENTS"))
                             .child(div().h(px(1.)).bg(gpui::rgba(0x3b10294d)))
-                            .child(div().text_size(sp(30.)).line_height(sp(30.)).font_weight(FontWeight::BLACK).line_clamp(2).child(title))
+                            .child(div().text_size(sp(30.)).line_height(sp(30.)).font_weight(FontWeight::BOLD).line_clamp(2).child(title))
                             .child(div().text_size(sp(10.)).font_weight(FontWeight::SEMIBOLD).opacity(0.6).child(meta))
                             .child(div().flex_1())
                             .child(
@@ -252,11 +253,11 @@ impl Render for Invite {
                                             .px(sp(4.))
                                             .when(i > 0, |d| d.border_l_1().border_color(gpui::rgba(0x3b102955)))
                                             .child(div().text_size(sp(8.)).font_weight(FontWeight::SEMIBOLD).opacity(0.6).child(k))
-                                            .child(div().text_size(sp(14.)).font_weight(FontWeight::BLACK).child(v))
+                                            .child(div().text_size(sp(14.)).font_weight(FontWeight::BOLD).child(v))
                                     })),
                             )
                             .child(div().flex().items_center().gap(sp(6.)).text_size(sp(11.)).child(
-                                div().size(sp(16.)).rounded_full().bg(ink).text_color(gpui::rgb(0xf7eedd)).flex().items_center().justify_center().text_size(sp(9.)).font_weight(FontWeight::BLACK).child(host.chars().next().unwrap_or('?').to_string()),
+                                div().size(sp(16.)).rounded_full().bg(ink).text_color(gpui::rgb(0xf7eedd)).flex().items_center().justify_center().text_size(sp(9.)).font_weight(FontWeight::BOLD).child(host.chars().next().unwrap_or('?').to_string()),
                             ).child(format!("hosted by {host}{}", if going > 1 { format!(" · {} more going", going - 1) } else { String::new() })))
                             .children(note.map(|n| div().text_size(sp(12.)).italic().text_color(gpui::rgb(0x2a2a55)).child(format!("“{n}”")))),
                     ),
@@ -275,8 +276,8 @@ impl Render for Invite {
                     .justify_center()
                     .gap(sp(10.))
                     .text_color(pink)
-                    .child(div().text_size(sp(15.)).font_weight(FontWeight::BLACK).child("ADMIT"))
-                    .child(div().text_size(sp(15.)).font_weight(FontWeight::BLACK).child("ONE"))
+                    .child(div().text_size(sp(15.)).font_weight(FontWeight::BOLD).child("ADMIT"))
+                    .child(div().text_size(sp(15.)).font_weight(FontWeight::BOLD).child("ONE"))
                     .child(div().flex().gap(px(1.5 * s)).h(sp(36.)).children((0..22).map(|i| {
                         let w = 1. + ((hash(&format!("{pid}bars")) >> (i % 16)) & 3) as f32 * 0.8;
                         div().w(px(w * s)).h_full().bg(ink)
@@ -295,7 +296,7 @@ impl Render for Invite {
                             .rounded(sp(6.))
                             .text_color(gpui::rgba(0xc4206fdd))
                             .text_size(sp(26. + (1. - k) * 40.))
-                            .font_weight(FontWeight::BLACK)
+                            .font_weight(FontWeight::BOLD)
                             .opacity(k * 0.9)
                             .child("ADMITTED"),
                     ),
@@ -357,21 +358,6 @@ impl Render for Invite {
 
         let parties = self.parties.clone();
         let _ = parties;
-        let btn = |id: &'static str, label: &'static str, primary: bool| {
-            div()
-                .id(id)
-                .h(px(48.))
-                .px(px(26.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .text_size(px(16.))
-                .font_weight(FontWeight::BLACK)
-                .cursor_pointer()
-                .when(primary, |d| d.bg(gpui::rgb(0xd9257f)).text_color(theme::text()).shadow_lg().hover(|s| s.bg(gpui::rgb(0xe8338f))))
-                .when(!primary, |d| d.bg(gpui::rgb(0xd8c9ad)).text_color(gpui::rgb(0x3b1029)).hover(|s| s.bg(gpui::rgb(0xe6d8bc))))
-                .child(label)
-        };
         div()
             .absolute()
             .top_0()
@@ -384,7 +370,7 @@ impl Render for Invite {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .bg(gpui::rgba(0x060308b8))
+                    .bg(gpui::rgba(0x000000c0))
                     .opacity(dim_a)
                     .on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Later, cx))),
             )
@@ -399,8 +385,8 @@ impl Render for Invite {
                     .justify_center()
                     .gap(px(12.))
                     .opacity(answers_a)
-                    .child(btn("inv-yes", "I'm in", true).on_click(cx.listener(|v, _, _, cx| v.leave(Leave::In, cx))))
-                    .child(btn("inv-no", "can't make it", false).on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Out, cx))))
+                    .child(bits::pill("inv-yes", None, "I'm In", bits::Look::White, 48.).on_click(cx.listener(|v, _, _, cx| v.leave(Leave::In, cx))))
+                    .child(bits::pill("inv-no", None, "Can't Make It", bits::Look::Glass, 48.).on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Out, cx))))
                     .child(
                         div()
                             .id("inv-later")
@@ -413,7 +399,7 @@ impl Render for Invite {
                             .cursor_pointer()
                             .hover(|s| s.text_color(theme::text()))
                             .on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Later, cx)))
-                            .child("decide later"),
+                            .child("Decide Later"),
                     ),
             )
             .into_any_element()

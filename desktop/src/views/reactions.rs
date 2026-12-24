@@ -132,7 +132,7 @@ impl Reactions {
 
     /// open the chat box (Enter sends, Esc / empty closes)
     pub fn start_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new("say something to the couch…", cx));
+        let input = cx.new(|cx| TextInput::new("Say something to the couch…", cx));
         cx.subscribe(&input, |v, i, _: &Submitted, cx| {
             let t = i.read(cx).content.trim().to_string();
             v.typing = None;
@@ -166,7 +166,7 @@ impl Reactions {
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new("paste an emoji (win + .)", cx));
+        let input = cx.new(|cx| TextInput::new("Paste an emoji (win + .)", cx));
         cx.subscribe(&input, |v, i, _: &Submitted, cx| {
             let t = i.read(cx).content.trim().to_string();
             // keep the emoji characters only
@@ -360,10 +360,10 @@ impl Render for Reactions {
                         .px(px(14.))
                         .py(px(8.))
                         .rounded(px(16.))
-                        .bg(gpui::rgba(0x0c090be0))
+                        .bg(gpui::rgba(0x1c1c1fe0))
                         .border_1()
                         .border_color(theme::white(0.08))
-                        .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::BLACK).text_color(if *mine { gpui::Hsla::from(theme::neon()) } else { gpui::Hsla::from(theme::label2()) }).child(name.clone()))
+                        .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(if *mine { gpui::Hsla::from(theme::neon()) } else { gpui::Hsla::from(theme::label2()) }).child(name.clone()))
                         .child(div().text_size(px(15.)).line_height(px(20.)).child(text.clone()))
                 }))
         });

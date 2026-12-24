@@ -2,8 +2,8 @@
 //! any setting by name), the chosen section on the right.
 use crate::api;
 use crate::theme;
-use crate::ui::icon;
 use crate::ui::input::{Changed, Submitted, TextInput};
+use crate::ui::{bits, icon, spring};
 use crate::Nav;
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window};
 use serde_json::{json, Value};
@@ -25,7 +25,7 @@ const TABS: [(Tab, &str, &str, &str); 9] = [
     (Tab::Playing, "playing", "play", "what plays next, how loud, which files"),
     (Tab::Video, "picture", "tv", "the picture, the glow around it, the bar under it"),
     (Tab::Subtitles, "subtitles", "subtitles", "how they look"),
-    (Tab::Couch, "couch", "couch", "Home, alerts and what your crew sees"),
+    (Tab::Couch, "couch", "couch", "Home, alerts and what your friends see"),
     (Tab::Simkl, "Simkl", "checkCircle", "keep what you've watched, everywhere"),
     (Tab::Lights, "lights", "bulb", "Philips Hue: the room dims or follows the picture"),
     (Tab::Network, "network", "globe", "getting past blocks"),
@@ -58,7 +58,7 @@ fn rows(tab: Tab) -> Vec<R> {
             Switch("debanding", "smooths colour bands in dark scenes", "playback.deband"),
             Switch("smooth motion", "frame interpolation (needs a good GPU)", "playback.interpolation"),
             Choice("hardware decoding", "playback.hwdec", vec![(json!("auto-safe"), "auto"), (json!("nvdec"), "NVDEC"), (json!("d3d11va"), "D3D11"), (json!("no"), "off")]),
-            Choice("renderer", "playback.vo", vec![(json!("gpu-next"), "gpu-next"), (json!("gpu"), "gpu")]),
+            Choice("renderer", "playback.vo", vec![(json!("gpu-next"), "GPU Next"), (json!("gpu"), "GPU")]),
         ],
         Tab::Subtitles => vec![
             Switch("on by default", "", "subtitles.enabledByDefault"),
@@ -76,7 +76,7 @@ fn rows(tab: Tab) -> Vec<R> {
             Switch("previews on hover", "posters play a clip when you rest on them", "general.hoverPreviews"),
             Switch("new episode alerts", "a notification when something you watch is out", "general.episodeAlerts"),
             Switch("big releases on the calendar", "", "general.calendarHits"),
-            Switch("show what I'm watching on the couch", "your crew sees it on their Home", "integrations.crewShare"),
+            Switch("show what I'm watching on the couch", "your friends see it on their Home", "integrations.crewShare"),
             Switch("gatekeeper", "friends see you're on the couch, not what you're watching (Discord still shows it)", "integrations.crewGatekeeper"),
             Switch("Discord status", "\"watching …\" on your Discord profile", "integrations.discordPresence"),
         ],
@@ -99,7 +99,7 @@ fn keywords(tab: Tab) -> &'static str {
         Tab::Simkl => "simkl connect account watch history watchlist sync ratings",
         Tab::Lights => "philips hue lights bridge room ambilight dim couch mode",
         Tab::Storage => "storage cache clear space",
-        Tab::About => "about version update text smooth sharp sign out discord account remove uninstall intro sound profile picture avatar pfp photo",
+        Tab::About => "about version update text smooth sharp sign out account remove uninstall intro sound profile picture avatar pfp photo",
         _ => "",
     }
 }
@@ -160,13 +160,13 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| TextInput::new("find a setting", cx));
+        let find = cx.new(|cx| TextInput::new("Find a setting", cx));
         cx.subscribe(&find, |s, _, _: &Changed, cx| {
             s.scroll.set_offset(gpui::point(px(0.), px(0.)));
             cx.notify();
         })
         .detach();
-        let hue_ip = cx.new(|cx| TextInput::new("or the bridge's address, e.g. 192.168.1.20, and press enter", cx));
+        let hue_ip = cx.new(|cx| TextInput::new("Or the bridge's address, e.g. 192.168.1.20, and press enter", cx));
         cx.subscribe(&hue_ip, |s, i, _: &Submitted, cx| {
             let ip = i.read(cx).content.trim().to_string();
             if !ip.is_empty() {
@@ -174,7 +174,7 @@ impl Settings {
             }
         })
         .detach();
-        let torbox = cx.new(|cx| TextInput::new("paste your TorBox API key and press enter", cx));
+        let torbox = cx.new(|cx| TextInput::new("Paste your TorBox API key and press enter", cx));
         cx.subscribe(&torbox, |_, i, _: &Submitted, cx| {
             let key = i.read(cx).content.trim().to_string();
             if key.is_empty() {
@@ -254,6 +254,9 @@ impl Settings {
         .detach();
     }
     fn go(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab != tab {
+            spring::set("set~in", 0.);
+        }
         self.tab = tab;
         self.confirm_remove = false;
         self.confirm_simkl = false;
@@ -271,7 +274,7 @@ impl Settings {
                 s.hue_busy = false;
                 match r {
                     Ok(b) if !b.is_empty() => s.bridges = b,
-                    Ok(_) => Nav::toast("no bridge found. type its address instead".into(), cx),
+                    Ok(_) => Nav::toast("no bridge found. Type its address instead".into(), cx),
                     Err(e) => Nav::toast(e, cx),
                 }
                 cx.notify();
@@ -301,58 +304,116 @@ impl Settings {
     }
 }
 
-fn toggle(on: bool) -> impl IntoElement {
+thread_local! {
+    /// where each choice sits in its picker, as last painted: (x, y, width), from the picker's corner
+    static AT: std::cell::RefCell<std::collections::HashMap<String, (f32, f32, f32)>> = Default::default();
+    static CORNER: std::cell::RefCell<std::collections::HashMap<String, (f32, f32)>> = Default::default();
+}
+
+/// A switch, on a spring: the knob slides over and gives a little when you press it. (`key`: its row's id)
+fn toggle(key: &str, on: bool) -> gpui::Div {
+    const W: f32 = 50.;
+    let k = spring::to(&format!("{key}~on"), if on { 1. } else { 0. }, 0.34, 0.78);
+    let (_, down) = spring::feel(key);
+    let knob = 25. + 6. * down;
+    let c = spring::cl(k);
     div()
-        .w(px(46.))
-        .h(px(28.))
+        .relative()
         .flex_none()
+        .w(px(W))
+        .h(px(31.))
         .rounded_full()
+        .bg(gpui::rgb(0x3a3a3c))
+        .child(div().absolute().size_full().rounded_full().bg(theme::green()).opacity(c))
+        .child(div().absolute().top(px(3.)).left(px(spring::lerp(3., W - knob - 3., k))).w(px(knob)).h(px(25.)).rounded_full().bg(gpui::white()).shadow(vec![bits::drop(2., 6., 0.35)]))
+}
+
+/// One of a few: the light patch slides to what you pick.
+fn picker(key: &str, names: Vec<String>, now: Option<usize>, pick: std::rc::Rc<dyn Fn(usize, &mut Window, &mut gpui::App)>) -> gpui::Div {
+    let at = now.and_then(|i| AT.with(|a| a.borrow().get(&format!("{key}/{i}")).copied()));
+    let thumb = at.map(|(x, y, w)| {
+        let (x, w) = (spring::px_to(&format!("{key}~x"), x, 0.32, 0.86), spring::px_to(&format!("{key}~w"), w, 0.32, 0.9));
+        let y = spring::px_to(&format!("{key}~y"), y, 0.32, 0.9);
+        div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(32.)).rounded(px(10.)).bg(gpui::rgb(0x5a5a5e)).shadow(vec![bits::drop(2., 8., 0.3)])
+    });
+    let k0 = key.to_string();
+    div()
+        .relative()
         .p(px(3.))
         .flex()
-        .when(on, |d| d.bg(theme::neon()).justify_end())
-        .when(!on, |d| d.bg(theme::white(0.16)))
-        .child(div().size(px(22.)).rounded_full().bg(theme::text()))
+        .flex_wrap()
+        .rounded(px(13.))
+        .bg(gpui::rgb(0x2c2c2e))
+        .child(gpui::canvas(move |b, _, _| CORNER.with(|c| { c.borrow_mut().insert(k0.clone(), (f32::from(b.origin.x), f32::from(b.origin.y))); }), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+        .children(thumb)
+        .children(names.into_iter().enumerate().map(|(i, name)| {
+            let (k, me, pick) = (key.to_string(), format!("{key}/{i}"), pick.clone());
+            let on = now == Some(i);
+            div()
+                .id(SharedString::from(me.clone()))
+                .relative()
+                .px(px(13.))
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .rounded(px(10.))
+                .text_size(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if on { theme::text() } else { theme::label2() })
+                .cursor_pointer()
+                .when(!on, |d| d.hover(|s| s.text_color(theme::text())))
+                .on_click(move |_, window, cx| pick(i, window, cx))
+                .child(
+                    gpui::canvas(
+                        move |b, window, _| {
+                            let o = CORNER.with(|c| c.borrow().get(&k).copied()).unwrap_or_default();
+                            let v = (f32::from(b.origin.x) - o.0, f32::from(b.origin.y) - o.1, f32::from(b.size.width));
+                            if AT.with(|a| a.borrow_mut().insert(me.clone(), v)) != Some(v) {
+                                window.request_animation_frame();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+                .child(name)
+        }))
 }
 
 /// a card of rows, hairlines between them
 fn group(rows: Vec<AnyElement>) -> gpui::Div {
     let n = rows.len();
-    div().flex_none().rounded(px(18.)).bg(theme::white(0.045)).border_1().border_color(theme::white(0.06)).overflow_hidden().children(rows.into_iter().enumerate().map(move |(i, r)| {
-        div().flex().flex_col().child(r).when(i + 1 < n, |d| d.child(div().mx(px(18.)).h(px(1.)).bg(theme::white(0.06))))
+    div().flex_none().rounded(px(18.)).bg(gpui::rgb(0x1c1c1c)).overflow_hidden().children(rows.into_iter().enumerate().map(move |(i, r)| {
+        div().flex().flex_col().child(r).when(i + 1 < n, |d| d.child(div().ml(px(20.)).h(px(1.)).bg(theme::white(0.07))))
     }))
 }
 fn line(_i: usize) -> gpui::Div {
-    div().flex().items_center().gap(px(16.)).px(px(18.)).min_h(px(58.)).py(px(10.))
+    div().relative().flex().items_center().gap(px(18.)).px(px(20.)).min_h(px(60.)).py(px(11.))
+}
+/// a row you can click anywhere on (it lights up a little under the pointer)
+fn tap(key: &str) -> gpui::Stateful<gpui::Div> {
+    let (up, _) = spring::feel(key);
+    spring::hot(line(0).id(SharedString::from(key.to_string())).cursor_pointer().child(div().absolute().top_0().left_0().size_full().bg(theme::white(0.035 * spring::cl(up)))), key)
 }
 fn label(t: &str, sub: &str) -> gpui::Div {
     div()
+        .relative()
         .flex_1()
-        .min_w_0()
+        .min_w(px(160.))
         .flex()
         .flex_col()
-        .gap(px(2.))
-        .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(t.to_string()))
-        .children((!sub.is_empty()).then(|| div().text_size(px(13.)).text_color(theme::label3()).child(sub.to_string())))
+        .gap(px(1.))
+        .child(div().text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::MEDIUM).child(crate::ui::cap(t)))
+        .children((!sub.is_empty()).then(|| div().text_size(px(13.5)).line_height(px(18.)).text_color(theme::label2()).child(crate::ui::cap(sub))))
 }
 fn small_btn(id: SharedString, t: &str, strong: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .px(px(16.))
-        .h(px(36.))
-        .flex()
-        .items_center()
-        .rounded_full()
-        .when(strong, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-        .when(!strong, |d| d.bg(theme::white(0.1)))
-        .text_size(px(14.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.85))
-        .child(t.to_string())
+    bits::pill(id, None, crate::ui::cap(t), if strong { bits::Look::White } else { bits::Look::Glass }, 34.)
 }
 fn caption(t: &str) -> gpui::Div {
-    div().flex_none().mt(px(10.)).px(px(4.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child(t.to_string())
+    div().flex_none().mt(px(14.)).mb(px(-3.)).px(px(20.)).text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::label2()).child(crate::ui::cap(t))
 }
 
 /// one-click looks for subtitles: (name, font, weight, colour, style, background, size)
@@ -373,18 +434,18 @@ impl Settings {
             .flex_none()
             .relative()
             .w_full()
-            .h(px(250.))
+            .h(px(270.))
             .rounded(px(18.))
             .overflow_hidden()
             // a bright, busy picture: what reads on this reads on anything
             .bg(gpui::rgb(0x2a1a0c))
-            .child(gpui::img("brand/sub-preview.jpg").absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover))
+            .child(gpui::img("brand/sub-preview.jpg").absolute().top_0().left_0().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover))
             .child(
                 div()
                     .absolute()
                     .left_0()
                     .w_full()
-                    .bottom(px((250. * ss.bottom_offset / 100.).max(10.)))
+                    .bottom(px((270. * ss.bottom_offset / 100.).max(10.)))
                     .flex()
                     .justify_center()
                     .child(crate::views::player::sub_block("[door creaks] We made it. (whispering) Don't wake them.", 1150., &ss)),
@@ -395,18 +456,7 @@ impl Settings {
         let presets = div().flex_none().flex().flex_wrap().gap(px(8.)).children(SUB_PRESETS.iter().enumerate().map(|(i, p)| {
             let on = cur_is(p);
             let p = *p;
-            div()
-                .id(("sub-preset", i))
-                .px(px(16.))
-                .h(px(36.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .when(on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                .when(!on, |d| d.bg(theme::white(0.08)).hover(|s| s.bg(theme::white(0.14))))
+            bits::pill(format!("sub-preset-{i}"), None, crate::ui::cap(p.0), if on { bits::Look::White } else { bits::Look::Card }, 38.)
                 .on_click(cx.listener(move |_, _, _, cx| {
                     set_many(&[
                         ("subtitles.font", json!(p.1)),
@@ -418,7 +468,6 @@ impl Settings {
                     ]);
                     cx.notify();
                 }))
-                .child(p.0)
         }));
         vec![preview.into_any_element(), caption("presets").into_any_element(), presets.into_any_element(), caption("your own").into_any_element()]
     }
@@ -476,18 +525,15 @@ impl Settings {
             .into_any_element()
     }
 
-    fn switch_row(&self, key: String, i: usize, t: &'static str, sub: &str, path: &'static str, cur: &Value, cx: &mut Context<Self>) -> AnyElement {
+    fn switch_row(&self, key: String, _i: usize, t: &'static str, sub: &str, path: &'static str, cur: &Value, cx: &mut Context<Self>) -> AnyElement {
         let on = get(cur, path).as_bool().unwrap_or(false);
-        line(i)
-            .id(SharedString::from(key))
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::white(0.03)))
+        tap(&key)
             .on_click(cx.listener(move |_, _, _, cx| {
                 set(path, json!(!on));
                 cx.notify();
             }))
             .child(label(t, sub))
-            .child(toggle(on))
+            .child(toggle(&key, on))
             .into_any_element()
     }
     fn choice_row(&self, key: String, i: usize, t: &'static str, path: &'static str, opts: Vec<(Value, String)>, cur: &Value, cx: &mut Context<Self>) -> AnyElement {
@@ -496,92 +542,36 @@ impl Settings {
             (Some(x), Some(y)) => (x - y).abs() < 1e-6,
             _ => a == b,
         };
-        line(i)
-            .child(label(t, ""))
-            .child(div().flex().flex_wrap().gap(px(4.)).p(px(3.)).rounded_full().bg(theme::white(0.08)).children(opts.into_iter().enumerate().map(|(k, (v, l))| {
-                let on = same(&v, &now);
-                div()
-                    .id(SharedString::from(format!("{key}-{k}")))
-                    .px(px(12.))
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                    .when(!on, |d| d.hover(|s| s.bg(theme::white(0.1))))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        set(path, v.clone());
-                        cx.notify();
-                    }))
-                    .child(l)
-            })))
-            .into_any_element()
+        let on = opts.iter().position(|o| same(&o.0, &now));
+        let names = opts.iter().map(|o| crate::ui::cap(&o.1)).collect();
+        let me = cx.entity();
+        let pick = std::rc::Rc::new(move |i: usize, _: &mut Window, cx: &mut gpui::App| {
+            set(path, opts[i].0.clone());
+            me.update(cx, |_, cx| cx.notify());
+        });
+        line(i).child(label(t, "")).child(picker(&key, names, on, pick)).into_any_element()
     }
 
     fn plain(&self, tab: Tab, filter: &str, cur: &Value, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let name = TABS.iter().find(|t| t.0 == tab).map(|t| t.1).unwrap_or("");
         let mut extra: Vec<AnyElement> = vec![];
-        // where the tabs go: along the top, or a strip of icons down the left
-        if tab == Tab::Couch && (filter.is_empty() || "sidebar tabs top bar".contains(filter)) {
-            let side = crate::side_nav();
-            extra.push(
-                line(99)
-                    .child(label("tabs", "along the top, or icons down the side"))
-                    .child(div().flex().gap(px(4.)).p(px(3.)).rounded_full().bg(theme::white(0.08)).children([(false, "top bar"), (true, "sidebar")].into_iter().map(|(v, l)| {
-                        let on = side == v;
-                        div()
-                            .id(SharedString::from(format!("navside-{v}")))
-                            .px(px(12.))
-                            .h(px(30.))
-                            .flex()
-                            .items_center()
-                            .rounded_full()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .cursor_pointer()
-                            .when(on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                            .when(!on, |d| d.hover(|s| s.bg(theme::white(0.1))))
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                crate::set_side_nav(v);
-                                window.refresh();
-                                cx.notify();
-                            }))
-                            .child(l)
-                    })))
-                    .into_any_element(),
-            );
-        }
         // TorBox: for watching with friends in their browser
         if tab == Tab::Network && (filter.is_empty() || "torbox key browser link watch party".contains(filter)) {
             let have = self.secrets["torbox"].as_bool() == Some(true);
             extra.push(line(98).child(label("TorBox key", if have { "saved on this computer ✓ · lets friends watch with you in a browser (TorBox Pro)" } else { "lets friends watch with you in a browser, no app (TorBox Pro). From torbox.app → settings → API" })).into_any_element());
             extra.push(
                 line(97)
-                    .child(div().flex_1().h(px(40.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(theme::white(0.08)).child(self.torbox.clone()))
+                    .child(bits::field(&self.torbox, None, 42.).flex_1())
                     .when(have, |d| {
                         d.child(
-                            div()
-                                .id("tb-forget")
-                                .px(px(14.))
-                                .h(px(36.))
-                                .flex()
-                                .items_center()
-                                .rounded_full()
-                                .bg(theme::white(0.1))
-                                .hover(|s| s.bg(theme::white(0.18)))
-                                .cursor_pointer()
-                                .text_size(px(14.))
+                            small_btn("tb-forget".into(), "Forget It", false)
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.spawn(async move |this, cx| {
                                         let _ = crate::api::call::<Value>("secret_set", json!({ "name": "torbox", "value": null })).await;
                                         let _ = this.update(cx, |_, cx| Self::load(cx));
                                     })
                                     .detach();
-                                }))
-                                .child("forget it"),
+                                })),
                         )
                     })
                     .into_any_element(),
@@ -618,13 +608,11 @@ impl Settings {
             .flex_none()
             .p(px(22.))
             .rounded(px(18.))
-            .bg(theme::white(0.045))
-            .border_1()
-            .border_color(if on { theme::white(0.14) } else { theme::white(0.06) })
+            .bg(gpui::rgb(0x1c1c1c))
             .flex()
             .items_center()
             .gap(px(16.))
-            .child(div().size(px(52.)).flex_none().rounded(px(14.)).bg(theme::white(0.08)).flex().items_center().justify_center().child(icon(if on { "checkCircle" } else { "link" }, 26.)))
+            .child(div().size(px(52.)).flex_none().rounded(px(14.)).bg(gpui::rgb(0x2e2e30)).flex().items_center().justify_center().child(icon(if on { "checkCircle" } else { "link" }, 26.)))
             .child(
                 div()
                     .flex_1()
@@ -632,11 +620,11 @@ impl Settings {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(div().text_size(px(20.)).font_weight(FontWeight::BLACK).child("Simkl"))
-                    .child(div().text_size(px(14.)).text_color(theme::label2()).child(status)),
+                    .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Simkl"))
+                    .child(div().text_size(px(14.)).text_color(theme::label2()).child(crate::ui::cap(&status))),
             )
             .child(if on {
-                small_btn("simkl-off".into(), if sure { "sure? disconnect" } else { "disconnect" }, false)
+                small_btn("simkl-off".into(), if sure { "sure? Disconnect" } else { "disconnect" }, false)
                     .on_click(cx.listener(|s, _, _, cx| {
                         if !s.confirm_simkl {
                             s.confirm_simkl = true;
@@ -674,10 +662,10 @@ impl Settings {
             })
             .into_any_element();
         let why = [
-            ("refresh", "your history is never lost", "everything you finish is saved to your Simkl account. new PC, reinstall, a wiped drive: connect again and your watched ticks and progress come back."),
+            ("refresh", "your history is never lost", "everything you finish is saved to your Simkl account. New PC, reinstall, a wiped drive: connect again and your watched ticks and progress come back."),
             ("bookmark", "one watchlist everywhere", "add something on couch and it's on Simkl's phone app and website too, and the other way round."),
             ("star", "your ratings stay yours", "what you rate on couch is kept on your Simkl profile, not just on this PC."),
-            ("tv", "it counts what you watch elsewhere", "Simkl can track Netflix, Crunchyroll and others. those ticks show up here, so couch knows what you've already seen."),
+            ("tv", "it counts what you watch elsewhere", "Simkl can track Netflix, Crunchyroll and others. Those ticks show up here, so couch knows what you've already seen."),
             ("sparkles", "it's free", "a free Simkl account is all you need. couch only reads and updates your lists and history."),
         ];
         let mut out = vec![head, caption(if on { "what you're getting" } else { "why connect" }).into_any_element()];
@@ -699,8 +687,8 @@ impl Settings {
                                     .flex()
                                     .flex_col()
                                     .gap(px(3.))
-                                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t))
-                                    .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(sub)),
+                                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(crate::ui::cap(t)))
+                                    .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(crate::ui::cap(sub))),
                             )
                             .into_any_element()
                     })
@@ -721,7 +709,7 @@ impl Settings {
         if !paired {
             hue.push(
                 line(0)
-                    .child(label("find your bridge", "press the round button on the bridge, then pick it here within 30 seconds"))
+                    .child(label("Find your bridge", "Press the round button on the bridge, then pick it here within 30 seconds"))
                     .child(small_btn("hue-find".into(), if self.hue_busy { "searching…" } else { "search" }, false).on_click(cx.listener(|s, _, _, cx| s.discover(cx))))
                     .into_any_element(),
             );
@@ -734,7 +722,7 @@ impl Settings {
                         .into_any_element(),
                 );
             }
-            hue.push(line(1).child(div().flex_1().h(px(40.)).px(px(12.)).flex().items_center().rounded(px(10.)).bg(theme::white(0.08)).child(self.hue_ip.clone())).into_any_element());
+            hue.push(line(1).child(bits::field(&self.hue_ip, None, 42.).flex_1()).into_any_element());
         } else {
             hue.push(self.switch_row("hue-on".into(), 0, "use Hue", "", "hue.enabled", &cur, cx));
             hue.push(self.choice_row("hue-mode".into(), 1, "during playback", "hue.playbackMode", vec![(json!("off"), "nothing".to_string()), (json!("dim"), "couch mode".to_string()), (json!("ambilight"), "match the picture".to_string())], &cur, cx));
@@ -762,7 +750,7 @@ impl Settings {
                 let testing = self.testing;
                 hue.push(
                     line(5)
-                        .child(label("test", "the lights follow a few colours"))
+                        .child(label("Test", "The lights follow a few colours"))
                         .child(small_btn("hue-test".into(), if testing { "stop" } else { "start sync" }, testing).on_click(cx.listener(move |s, _, _, cx| {
                             s.testing = !s.testing;
                             let on = s.testing;
@@ -786,7 +774,7 @@ impl Settings {
         let mb = |k: &str| self.cache[k].as_f64().map(|b| format!("{:.0} MB", b / 1_048_576.)).unwrap_or_default();
         let total = ["images", "torrents", "thumbs", "bytes", "total"].iter().map(|k| mb(k)).find(|s| !s.is_empty()).unwrap_or_default();
         vec![group(vec![line(0)
-            .child(label("cache", &if total.is_empty() { "pictures and bits of video couch keeps to be quick".to_string() } else { format!("{total} · pictures and bits of video couch keeps to be quick") }))
+            .child(label("Cache", &if total.is_empty() { "pictures and bits of video couch keeps to be quick".to_string() } else { format!("{total} · pictures and bits of video couch keeps to be quick") }))
             .child(small_btn("cache-clear".into(), "clear", false).on_click(cx.listener(|_, _, _, cx| {
                 cx.spawn(async move |this, cx| {
                     let _ = api::call::<Value>("cache_clear", json!({})).await;
@@ -801,26 +789,28 @@ impl Settings {
         .into_any_element()]
     }
 
-    /// your profile picture: one of your own (friends and the crew see it), or Discord's
+    /// your profile picture: one of your own (friends and the crew see it), or the one you had
     fn picture_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let own = couch::state::get().core.db.get::<String>("own_pic").filter(|u| !u.is_empty());
-        let shown = own.clone().or_else(|| self.secrets["discordUser"]["avatar"].as_str().map(String::from));
+        let shown = own.clone().or_else(|| self.secrets["couchUser"]["avatar"].as_str().map(String::from));
         let busy = self.pic_busy;
         line(0)
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(14.))
                     .child(div().size(px(44.)).flex_none().rounded_full().overflow_hidden().bg(theme::white(0.1)).children(shown.map(|u| gpui::img(crate::net::face(&u, 44.)).size_full())))
-                    .child(label("profile picture", if own.is_some() { "your own. friends and the crew see it" } else { "your Discord one. pick your own any time" })),
+                    .child(label("Profile picture", if own.is_some() { "your own. Friends and the crew see it" } else { "the one you had. Pick your own any time" })),
             )
             .child(
                 div()
                     .flex()
                     .gap(px(8.))
                     .children(own.is_some().then(|| {
-                        small_btn("pic-reset".into(), "use Discord's", false).on_click(cx.listener(|s, _, _, cx| {
+                        small_btn("pic-reset".into(), "use the old one", false).on_click(cx.listener(|s, _, _, cx| {
                             s.pic_busy = true;
                             cx.notify();
                             cx.spawn(async move |s, cx| {
@@ -830,7 +820,7 @@ impl Settings {
                                         let _ = couch::state::get().core.db.set("own_pic", &String::new());
                                         crate::Nav::my_avatar(None, cx);
                                     } else {
-                                        crate::Nav::toast("couldn't change it. try again".into(), cx);
+                                        crate::Nav::toast("couldn't change it. Try again".into(), cx);
                                     }
                                 });
                                 let _ = s.update(cx, |s, cx| {
@@ -880,59 +870,44 @@ impl Settings {
     }
 
     fn about(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let me = self.secrets["discordUser"].clone();
-        let name = me["global_name"].as_str().or(me["username"].as_str()).or(me["name"].as_str()).unwrap_or("").to_string();
+        let me = self.secrets["couchUser"].clone();
+        let name = me["name"].as_str().unwrap_or("").to_string();
+        let pro = me["pro"].as_bool() == Some(true);
         let (sure_out, sure_rm) = (self.confirm_out, self.confirm_remove);
         let mode = crate::theme::text_mode();
         let text = line(0)
-            .child(label("how text is drawn", "smooth is softest. its edges settle after a restart"))
-            .child(div().flex().gap(px(4.)).p(px(3.)).rounded_full().bg(theme::white(0.08)).children([("auto", "auto"), ("sharp", "sharp"), ("smooth", "smooth")].into_iter().map(|(k, l)| {
-                let on = mode == k;
-                div()
-                    .id(SharedString::from(format!("tm-{k}")))
-                    .px(px(12.))
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                    .when(!on, |d| d.hover(|s| s.bg(theme::white(0.1))))
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        let _ = couch::state::get().core.db.set("gpui_text_mode", &k.to_string());
-                        crate::theme::apply_text_mode(cx);
-                        window.refresh();
-                        cx.notify();
-                    }))
-                    .child(l)
-            })))
+            .child(label("How text is drawn", "Smooth is softest. Its edges settle after a restart"))
+            .child(picker("text-mode", ["auto", "sharp", "smooth"].map(crate::ui::cap).to_vec(), ["auto", "sharp", "smooth"].iter().position(|k| *k == mode), {
+                let me = cx.entity();
+                std::rc::Rc::new(move |i, window, cx| {
+                    let _ = couch::state::get().core.db.set("gpui_text_mode", &["auto", "sharp", "smooth"][i].to_string());
+                    crate::theme::apply_text_mode(cx);
+                    window.refresh();
+                    me.update(cx, |_, cx| cx.notify());
+                })
+            }))
             .into_any_element();
         vec![
             group(vec![
-                line(0).child(label("midnite™ couch", &format!("version {}", crate::update::VERSION))).child(div().text_size(px(13.)).text_color(theme::label3()).child("updates install themselves")).into_any_element(),
+                line(0).child(label("midnite™ couch", &format!("version {}", crate::update::VERSION))).child(div().text_size(px(13.)).text_color(theme::label3()).child("Updates install themselves")).into_any_element(),
                 text,
                 {
                     let on = couch::state::get().core.db.get::<bool>("gpui_intro_sound").unwrap_or(true);
-                    line(0)
-                        .id("intro-sound")
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::white(0.03)))
+                    tap("intro-sound")
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let _ = couch::state::get().core.db.set("gpui_intro_sound", &!on);
                             cx.notify();
                         }))
-                        .child(label("intro sound", "when couch opens"))
-                        .child(toggle(on))
+                        .child(label("Intro sound", "When couch opens"))
+                        .child(toggle("intro-sound", on))
                         .into_any_element()
                 },
             ])
             .into_any_element(),
             caption("account").into_any_element(),
             group(vec![self.picture_row(cx), line(0)
-                .child(label(if name.is_empty() { "Discord" } else { &name }, "signed in with Discord"))
-                .child(small_btn("sign-out".into(), if sure_out { "sure? sign out" } else { "sign out" }, false).on_click(cx.listener(|s, _, _, cx| {
+                .child(label(if name.is_empty() { "you" } else { &name }, if sure_out && couch::integrations::couch_auth::earlier(&couch::state::get().core) { "To come back in you'll need Apple or Google" } else if pro { "signed in · couch Pro" } else { "signed in" }))
+                .child(small_btn("sign-out".into(), if sure_out { "sure? Sign out" } else { "sign out" }, false).on_click(cx.listener(|s, _, _, cx| {
                     if !s.confirm_out {
                         s.confirm_out = true;
                         cx.notify();
@@ -940,7 +915,7 @@ impl Settings {
                     }
                     s.confirm_out = false;
                     cx.spawn(async move |_, cx| {
-                        let _ = api::call::<Value>("discord_logout", json!({})).await;
+                        let _ = api::call::<Value>("sign_out", json!({})).await;
                         let _ = cx.update(|cx| Nav::go(crate::Route::SignIn, cx));
                     })
                     .detach();
@@ -949,7 +924,7 @@ impl Settings {
             .into_any_element(),
             caption("this PC").into_any_element(),
             group(vec![line(0)
-                .child(label("remove couch", if sure_rm { "sure? click again. your lists, ratings and sign-ins are kept" } else { "takes the app off this PC" }))
+                .child(label("Remove couch", if sure_rm { "sure? Click again. Your lists, ratings and sign-ins are kept" } else { "takes the app off this PC" }))
                 .child(small_btn("remove-couch".into(), if sure_rm { "remove it" } else { "remove" }, false).on_click(cx.listener(|s, _, _, cx| {
                     if !s.confirm_remove {
                         s.confirm_remove = true;
@@ -968,63 +943,57 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let g = theme::GUTTER;
+        let vw = f32::from(window.viewport_size().width);
         let cur = serde_json::to_value(couch::state::get().core.settings()).unwrap_or_default();
         let q = self.find.read(cx).content.trim().to_lowercase();
         let tab = self.tab;
 
-        // ---- the section list
+        // ---- the section list: a light patch slides to the one you're in
+        const ROW: f32 = 44.;
+        let total = 1060f32.min(vw - g * 2.);
+        let at = TABS.iter().position(|t| t.0 == tab).unwrap_or(0) as f32;
+        let y = spring::px_to("set~y", at * ROW, 0.34, 0.84);
+        let lit = spring::cl(spring::to("set~lit", if q.is_empty() { 1. } else { 0. }, 0.3, 1.));
         let side = div()
             .flex_none()
-            .w(px(250.))
+            .w(px(236.))
             .h_full()
-            .pt(px(96.))
+            .pt(px(112.))
             .pb(px(28.))
-            .pl(px(g))
             .flex()
             .flex_col()
-            .gap(px(3.))
-            .child(div().flex_none().mb(px(14.)).text_size(px(34.)).font_weight(FontWeight::BLACK).child("settings"))
+            .child(bits::field(&self.find, Some("i-search"), 42.).flex_none().mb(px(14.)).bg(gpui::rgb(0x1c1c1c)))
             .child(
                 div()
+                    .relative()
                     .flex_none()
-                    .mb(px(12.))
-                    .h(px(42.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded_full()
-                    .bg(theme::white(0.07))
-                    .border_1()
-                    .border_color(theme::white(0.06))
-                    .text_size(px(15.))
-                    .child(icon("search", 17.).text_color(theme::label3()))
-                    .child(div().flex_1().min_w_0().child(self.find.clone())),
+                    .child(div().absolute().left_0().top(px(y)).w_full().h(px(ROW)).rounded(px(13.)).bg(theme::white(0.13 * lit)))
+                    .children(TABS.iter().enumerate().map(|(i, (t, name, ic, _))| {
+                        let on = q.is_empty() && *t == tab;
+                        let t = *t;
+                        let key = format!("set-tab-{i}");
+                        let (up, down) = spring::feel(&key);
+                        let ink = theme::white(if on { 1. } else { 0.62 + 0.38 * spring::cl(up) });
+                        let d = div()
+                            .id(SharedString::from(key.clone()))
+                            .relative()
+                            .h(px(ROW))
+                            .px(px(14.))
+                            .flex()
+                            .items_center()
+                            .gap(px(13.))
+                            .cursor_pointer()
+                            .text_size(px(15.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(ink)
+                            .on_click(cx.listener(move |s, _, _, cx| s.go(t, cx)))
+                            .child(div().size(px(20.)).flex().items_center().justify_center().child(icon(ic, 20. * (1. - 0.1 * down)).text_color(ink)))
+                            .child(crate::ui::cap(name));
+                        spring::hot(d, &key)
+                    })),
             )
-            .children(TABS.iter().enumerate().map(|(i, (t, name, ic, _))| {
-                let on = q.is_empty() && *t == tab;
-                let t = *t;
-                div()
-                    .id(("set-tab", i))
-                    .flex_none()
-                    .h(px(42.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded(px(12.))
-                    .cursor_pointer()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if on { theme::text() } else { theme::label2() })
-                    .when(on, |d| d.bg(theme::white(0.09)))
-                    .hover(|s| s.bg(theme::white(0.06)))
-                    .on_click(cx.listener(move |s, _, _, cx| s.go(t, cx)))
-                    .child(icon(ic, 19.).text_color(if on { theme::text() } else { theme::label3() }))
-                    .child(name.to_string())
-            }))
             .child(div().flex_1())
-            .child(div().flex_none().px(px(12.)).text_size(px(13.)).text_color(theme::label3()).child(format!("couch {}", crate::update::VERSION)));
+            .child(div().flex_none().px(px(14.)).text_size(px(13.)).text_color(theme::label3()).child(format!("couch {}", crate::update::VERSION)));
 
         // ---- what's chosen (or what was found)
         let mut body: Vec<AnyElement> = vec![];
@@ -1033,12 +1002,10 @@ impl Render for Settings {
             body.push(
                 div()
                     .flex_none()
-                    .mb(px(6.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_size(px(26.)).font_weight(FontWeight::BLACK).child(name))
-                    .child(div().text_size(px(15.)).text_color(theme::label2()).child(about))
+                    .mb(px(8.))
+                    .px(px(2.))
+                    .child(div().text_size(px(30.)).line_height(px(37.)).font_weight(FontWeight::BOLD).child(crate::ui::cap(name)))
+                    .child(div().text_size(px(15.)).line_height(px(21.)).text_color(theme::label2()).child(crate::ui::cap(about)))
                     .into_any_element(),
             );
             match tab {
@@ -1065,7 +1032,7 @@ impl Render for Settings {
                         rows.insert(
                             1,
                             line(0)
-                                .child(label("progress bar", "how the bar under the film fills"))
+                                .child(label("Progress bar", "How the bar under the film fills"))
                                 .child(div().flex().flex_wrap().justify_end().max_w(px(560.)).gap(px(8.)).children(crate::views::player::BAR_STYLES.iter().map(|&(k, l, _)| {
                                     let on = now == k;
                                     div()
@@ -1090,7 +1057,7 @@ impl Render for Settings {
                                                 .flex()
                                                 .items_center()
                                                 .justify_between()
-                                                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if on { theme::text() } else { theme::label2() }).child(l))
+                                                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if on { theme::text() } else { theme::label2() }).child(crate::ui::cap(l)))
                                                 // these follow what's on: a small mark says so
                                                 .when(crate::views::player::bar_dynamic(k), |d| {
                                                     d.child(div().text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(tc[0]).child("✦"))
@@ -1102,16 +1069,13 @@ impl Render for Settings {
                         let on = couch::state::get().core.db.get::<bool>("gpui_immersive").unwrap_or(true);
                         rows.insert(
                             1,
-                            line(0)
-                                .id("immersive")
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme::white(0.03)))
+                            tap("immersive")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     let _ = couch::state::get().core.db.set("gpui_immersive", &!on);
                                     cx.notify();
                                 }))
-                                .child(label("ambient mode", "the film's light glows softly into the black bars, live"))
-                                .child(toggle(on))
+                                .child(label("Ambient mode", "The film's light glows softly into the black bars, live"))
+                                .child(toggle("immersive", on))
                                 .into_any_element(),
                         );
                     }
@@ -1135,23 +1099,22 @@ impl Render for Settings {
                 if section && (none || !keywords(*t).is_empty()) {
                     let t = *t;
                     body.push(
-                        group(vec![line(0)
-                            .id(("set-goto", i))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme::white(0.03)))
+                        group(vec![tap(&format!("set-goto-{i}"))
                             .on_click(cx.listener(move |s, _, _, cx| s.go(t, cx)))
                             .child(icon(ic, 20.))
                             .child(label(&format!("open {name}"), about))
-                            .child(icon("chevron", 16.).text_color(theme::label3()))
+                            .child(icon("i-right", 15.).text_color(theme::label3()))
                             .into_any_element()])
                         .into_any_element(),
                     );
                 }
             }
             if !any {
-                body.push(div().flex_none().pt(px(40.)).text_size(px(17.)).text_color(theme::label2()).child(format!("nothing called \"{q}\"")).into_any_element());
+                body.push(div().flex_none().pt(px(40.)).text_size(px(17.)).text_color(theme::label2()).child(format!("Nothing called \"{q}\"")).into_any_element());
             }
         }
+        // (a section slides up as it comes in)
+        let a = spring::to("set~in", 1., 0.42, 1.);
         let page = div()
             .id("settings")
             .flex_1()
@@ -1160,11 +1123,10 @@ impl Render for Settings {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(crate::ui::smooth::wheel(&self.scroll, "settings"))
-            .pt(px(104.))
-            .pl(px(44.))
-            .pr(px(g))
-            .child(div().max_w(px(760.)).flex().flex_col().gap(px(12.)).children(body).child(div().flex_none().h(px(80.))));
-        div().size_full().flex().child(side).child(page)
+            .pt(px(108. + (1. - a) * 16.))
+            .opacity(spring::cl(a))
+            .child(div().flex().flex_col().gap(px(12.)).children(body).child(div().flex_none().h(px(80.))));
+        div().size_full().flex().justify_center().child(div().w(px(total)).h_full().flex().gap(px(44.)).child(side).child(page))
     }
 }
 

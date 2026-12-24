@@ -903,7 +903,7 @@ fn loading_name(t: &str) -> gpui::AnyElement {
         .w(px(640.))
         .flex()
         .justify_center()
-        .child(div().max_w(px(640.)).text_center().text_size(px(size)).line_height(px(lh)).line_clamp(2).text_ellipsis().font_weight(FontWeight::BLACK).child(t.to_string()))
+        .child(div().max_w(px(640.)).text_center().text_size(px(size)).line_height(px(lh)).line_clamp(2).text_ellipsis().font_weight(FontWeight::BOLD).child(t.to_string()))
         .into_any_element()
 }
 
@@ -967,7 +967,7 @@ pub fn glass_off(cx: &mut gpui::App) {
 
 /// the dark glass the controls sit on
 fn glass(d: gpui::Div) -> gpui::Div {
-    d.bg(gpui::rgba(0x151114cc)).border_1().border_color(theme::white(0.10)).shadow(vec![gpui::BoxShadow {
+    d.bg(gpui::rgba(0x1c1c1fcc)).border_1().border_color(theme::white(0.10)).shadow(vec![gpui::BoxShadow {
         color: theme::black(0.45),
         offset: gpui::point(px(0.), px(10.)),
         blur_radius: px(30.),
@@ -1294,7 +1294,7 @@ impl PlayerView {
                         rows.push(row_f(SharedString::from(format!("{kind}-{i}")), label, on, flag).on_click(move |_, _, cx| pb.update(cx, |p, cx| p.pick_track(kind, Some(id), cx))).into_any_element());
                     }
                     if list.is_empty() && kind == "audio" {
-                        rows.push(div().px(px(12.)).py(px(8.)).text_size(px(14.)).text_color(theme::label3()).child("just the one").into_any_element());
+                        rows.push(div().px(px(12.)).py(px(8.)).text_size(px(14.)).text_color(theme::label3()).child("Just the one").into_any_element());
                     }
                     if kind == "sub" {
                         // your own file (.srt, .vtt, .ass…): picked from the computer, added and switched on
@@ -1389,7 +1389,7 @@ impl PlayerView {
                             .px(px(10.))
                             .py(px(5.))
                             .rounded(px(10.))
-                            .bg(gpui::rgba(0x0c090bf2))
+                            .bg(gpui::rgba(0x1c1c1ff2))
                             .border_1()
                             .border_color(theme::white(0.12))
                             .whitespace_nowrap()
@@ -1640,7 +1640,7 @@ impl PlayerView {
                     window,
                     cx,
                 );
-                let label = |t: &str, val: String| div().px(px(4.)).flex().justify_between().items_baseline().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child(t.to_string())).child(div().text_size(px(17.)).font_weight(FontWeight::BLACK).child(val));
+                let label = |t: &str, val: String| div().px(px(4.)).flex().justify_between().items_baseline().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child(t.to_string())).child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).child(val));
                 let picture = div().flex().gap(px(8.)).children([("fit", "fit"), ("fill", "fill"), ("stretch", "stretch")].into_iter().map(|(k, t)| {
                     let on = self.aspect == k;
                     div()
@@ -1671,13 +1671,13 @@ impl PlayerView {
                         .flex()
                         .flex_col()
                         .gap(px(8.))
-                        .child(label("speed", if (cur - 1.).abs() < 0.01 { "normal".into() } else { speed_label(cur) }))
+                        .child(label("Speed", if (cur - 1.).abs() < 0.01 { "normal".into() } else { speed_label(cur) }))
                         .child(speed)
                         .child(div().h(px(1.)).my(px(6.)).bg(theme::white(0.08)))
-                        .child(label("sleep timer", sl_text))
+                        .child(label("Sleep timer", sl_text))
                         .child(sleep)
                         .child(div().h(px(1.)).my(px(6.)).bg(theme::white(0.08)))
-                        .child(label("picture", String::new()))
+                        .child(label("Picture", String::new()))
                         .child(picture)
                         // immersive light: the film's colours glowing in the black bars
                         .child({
@@ -1695,7 +1695,7 @@ impl PlayerView {
                                     let _ = couch::state::get().core.db.set("gpui_immersive", &!on);
                                     cx.notify();
                                 }))
-                                .child(div().flex().flex_col().child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("ambient mode")).child(div().text_size(px(12.)).text_color(theme::label3()).child("the film's light glows into the black bars")))
+                                .child(div().flex().flex_col().child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Ambient mode")).child(div().text_size(px(12.)).text_color(theme::label3()).child("The film's light glows into the black bars")))
                                 .child(
                                     div()
                                         .w(px(38.))
@@ -1826,7 +1826,7 @@ impl PlayerView {
                                 div().relative().size(px(36.)).flex_none()
                                     .child(match &g.avatar {
                                         Some(a) => img(a.clone()).size(px(36.)).rounded_full().into_any_element(),
-                                        None => div().size(px(36.)).rounded_full().bg(theme::neon()).flex().items_center().justify_center().font_weight(FontWeight::BLACK).child(g.name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
+                                        None => div().size(px(36.)).rounded_full().bg(theme::neon()).flex().items_center().justify_center().font_weight(FontWeight::BOLD).child(g.name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
                                     })
                                     .child(div().absolute().right(px(-1.)).bottom(px(-1.)).size(px(12.)).rounded_full().bg(dot).border_2().border_color(gpui::rgb(0x151114))),
                             )
@@ -1868,7 +1868,7 @@ impl PlayerView {
                     );
                 }
                 if rows.is_empty() {
-                    rows.push(div().px(px(12.)).py(px(10.)).text_size(px(14.)).text_color(theme::label2()).child("nobody's on your couch right now").into_any_element());
+                    rows.push(div().px(px(12.)).py(px(10.)).text_size(px(14.)).text_color(theme::label2()).child("Nobody's on your couch right now").into_any_element());
                 }
                 let t3 = t.clone();
                 let everyone = div()
@@ -1883,7 +1883,7 @@ impl PlayerView {
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::white(0.08)))
                     .child(div().w(px(18.)).flex_none().children(shared.then(|| icon("check", 18.))))
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("everyone gets the remote"))
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Everyone gets the remote"))
                     .on_click(move |_, _, cx| t3.update(cx, |t, cx| t.set_shared(!shared, cx)));
                 (360., div().flex().flex_col().child(head("on your couch")).children(rows).child(div().mx(px(10.)).my(px(4.)).h(px(1.)).bg(theme::white(0.08))).child(everyone).into_any_element())
             }
@@ -1898,7 +1898,7 @@ impl PlayerView {
             .w(px(width))
             .p(px(8.))
             .rounded(px(22.))
-            .bg(gpui::rgba(0x151114f2))
+            .bg(gpui::rgba(0x1c1c1ff2))
             .border_1()
             .border_color(theme::white(0.10))
             .shadow(vec![gpui::BoxShadow { color: theme::black(0.5), offset: gpui::point(px(0.), px(14.)), blur_radius: px(40.), spread_radius: px(0.), inset: false }])
@@ -1956,7 +1956,7 @@ impl PlayerView {
                     .rounded_full()
                     .bg(theme::white(0.14))
                     .child(gpui::canvas(move |b, _, _| o2.set(f32::from(b.origin.x)), |_, _, _, _| {}).absolute().size_full())
-                    .child(div().absolute().h_full().w(px(fx)).rounded_full().bg(theme::neon())),
+                    .child(div().absolute().h_full().w(px(fx)).rounded_full().bg(theme::text())),
             )
             // the stops, and their names under them
             .children(labels.into_iter().enumerate().map(move |(i, l)| {
@@ -1970,7 +1970,7 @@ impl PlayerView {
                     .flex_col()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().size(px(10.)).rounded_full().bg(if i <= at { theme::neon().into() } else { theme::white(0.3) }))
+                    .child(div().size(px(10.)).rounded_full().bg(if i <= at { theme::text().into() } else { theme::white(0.3) }))
                     .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(if i == at { theme::text().into() } else { theme::label3() }).child(l))
             }))
             .child(div().absolute().left(px(10. + fx - 9.)).top(px(4.)).size(px(18.)).rounded_full().bg(theme::text()).shadow(vec![gpui::BoxShadow { color: theme::black(0.5), offset: gpui::point(px(0.), px(2.)), blur_radius: px(6.), spread_radius: px(0.), inset: false }]))
@@ -2117,7 +2117,7 @@ impl Render for PlayerView {
         // the progress bar takes its colours from the title's logo (or its picture)
         let tint_src = p.meta.as_ref().and_then(|m| m.logo.clone().or(m.background.clone()));
         if let Some(src) = tint_src.filter(|u| self.tint.as_ref().map_or(true, |t| &t.0 != u)) {
-            self.tint = Some((src.clone(), [theme::neon().into(), theme::neon().into()]));
+            self.tint = Some((src.clone(), [theme::text().into(), theme::text().into()]));
             PLAY_TINT.with(|c| c.set(None));
             let back = p.meta.as_ref().and_then(|m| m.background.clone());
             cx.spawn(async move |this, cx| {
@@ -2323,7 +2323,7 @@ impl Render for PlayerView {
                         .px(px(18.))
                         .py(px(10.))
                         .rounded_full()
-                        .bg(gpui::rgba(0x151114cc))
+                        .bg(gpui::rgba(0x1c1c1fcc))
                         .border_1()
                         .border_color(theme::white(0.10))
                         .flex()
@@ -2352,11 +2352,11 @@ impl Render for PlayerView {
                         .h(px(40.))
                         .px(px(16.))
                         .rounded_full()
-                        .bg(gpui::rgba(0x151114d9))
+                        .bg(gpui::rgba(0x1c1c1fd9))
                         .border_1()
                         .border_color(theme::white(0.1))
                         .text_size(px(15.))
-                        .font_weight(FontWeight::BLACK)
+                        .font_weight(FontWeight::BOLD)
                         .child(icon("forward", 18.))
                         .child("2×"),
                 ),
@@ -2458,10 +2458,10 @@ impl Render for PlayerView {
                         .gap(px(6.))
                         .when(has_ep, |d| {
                             d.children(label.clone().map(|l| {
-                                div().relative().top(rise(pv_label)).opacity(pv_label).text_size(px(28.)).line_height(px(38.)).font_weight(FontWeight::BLACK).text_color(theme::white(0.72)).child(l.replace(' ', ":"))
+                                div().relative().top(rise(pv_label)).opacity(pv_label).text_size(px(28.)).line_height(px(38.)).font_weight(FontWeight::BOLD).text_color(theme::white(0.72)).child(l.replace(' ', ":"))
                             }))
                             .children((!ep.is_empty()).then(|| {
-                                div().relative().top(rise(pv_title)).opacity(pv_title).text_size(px(44.)).line_height(px(54.)).pb(px(4.)).font_weight(FontWeight::BLACK).line_clamp(2).child(ep.clone())
+                                div().relative().top(rise(pv_title)).opacity(pv_title).text_size(px(44.)).line_height(px(54.)).pb(px(4.)).font_weight(FontWeight::BOLD).line_clamp(2).child(ep.clone())
                             }))
                         })
                         .child(div().relative().top(rise(pv_logo)).opacity(pv_logo).mt(px(if has_ep { 18. } else { 0. })).child(match big_logo {
@@ -2469,9 +2469,9 @@ impl Render for PlayerView {
                                 .h(px(if has_ep { 110. } else { 170. }))
                                 .max_w(px(520.))
                                 .object_fit(ObjectFit::Contain)
-                                .with_fallback(move || div().text_size(px(56.)).font_weight(FontWeight::BLACK).child(t2.clone()).into_any_element())
+                                .with_fallback(move || div().text_size(px(56.)).font_weight(FontWeight::BOLD).child(t2.clone()).into_any_element())
                                 .into_any_element(),
-                            None => div().text_size(px(if has_ep { 36. } else { 64. })).font_weight(FontWeight::BLACK).child(title.clone()).into_any_element(),
+                            None => div().text_size(px(if has_ep { 36. } else { 64. })).font_weight(FontWeight::BOLD).child(title.clone()).into_any_element(),
                         })),
                 );
         }
@@ -2535,7 +2535,7 @@ impl Render for PlayerView {
                         .child(round_btn("pip-f10", icon("forward10", 26.), 46.).on_click(move |_, _, cx| seek_by(&pb, 10., cx))),
                 ))
                                 .child({
-                    let [c1, c2] = self.tint.as_ref().map(|t| t.1).unwrap_or([theme::neon().into(), theme::neon().into()]);
+                    let [c1, c2] = self.tint.as_ref().map(|t| t.1).unwrap_or([theme::text().into(), theme::text().into()]);
                     let style = bar_style();
                     if !paused && bar_moves(style) {
                         window.request_animation_frame();
@@ -2726,7 +2726,7 @@ impl Render for PlayerView {
                 .w(px(340.))
                 .rounded(px(18.))
                 .overflow_hidden()
-                .bg(gpui::rgba(0x151114f2))
+                .bg(gpui::rgba(0x1c1c1ff2))
                 // no outline: a faint shadow lifts it off the picture
                 .shadow(vec![gpui::BoxShadow { color: theme::black(0.45), offset: gpui::point(px(0.), px(14.)), blur_radius: px(36.), spread_radius: px(-6.), inset: false }])
                 .flex()
@@ -2746,7 +2746,7 @@ impl Render for PlayerView {
                         .flex_col()
                         .gap(px(4.))
                         .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child(format!("NEXT · S{} E{}", n["season"].as_i64().unwrap_or(0), n["episode"].as_i64().or(n["number"].as_i64()).unwrap_or(0))))
-                        .child(div().text_size(px(17.)).font_weight(FontWeight::BLACK).child(playback::episode_name(&n)))
+                        .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).child(playback::episode_name(&n)))
                         .children((!over.is_empty()).then(|| div().text_size(px(13.)).line_height(px(18.)).text_color(theme::label2()).line_clamp(3).child(over))),
                 )
         });
@@ -2867,10 +2867,10 @@ impl Render for PlayerView {
                                         .h(px(46.))
                                         .max_w(px(320.))
                                         .object_fit(ObjectFit::Contain)
-                                        .with_fallback(move || div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(t.clone()).into_any_element())
+                                        .with_fallback(move || div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(t.clone()).into_any_element())
                                         .into_any_element()
                                 }
-                                None => div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(top_title).into_any_element(),
+                                None => div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(top_title).into_any_element(),
                             })),
                     ),
             )
@@ -2944,7 +2944,7 @@ impl Render for PlayerView {
                             // the film, blurred, behind it (mpv draws that in the bar's place);
                             // when the bar sits in a letterbox's black band (no film behind
                             // it to blur) a dark glass of its own instead
-                            .bg(if bar_on_film { theme::black(0.04) } else { gpui::rgba(0x161216b8).into() })
+                            .bg(if bar_on_film { theme::black(0.04) } else { gpui::rgba(0x1c1c1fb8).into() })
                             .border_1()
                             .border_color(theme::white(if bar_on_film { 0.06 } else { 0.10 }))
                             .absolute()
@@ -3071,7 +3071,7 @@ impl Render for PlayerView {
                                     .child(div().absolute().top_0().left_0().h_full().w(px(tw * ahead)).rounded_full().bg(theme::white(0.3)))
                                     .child({
                                         // the fill, in the style picked in settings
-                                        let [c1, c2] = self.tint.as_ref().map(|t| t.1).unwrap_or([theme::neon().into(), theme::neon().into()]);
+                                        let [c1, c2] = self.tint.as_ref().map(|t| t.1).unwrap_or([theme::text().into(), theme::text().into()]);
                                         let style = bar_style();
                                         let t = self.born.elapsed().as_secs_f32();
                                         if ca > 0. && !paused && bar_moves(style) {
@@ -3116,7 +3116,7 @@ impl Render for PlayerView {
                                             .items_center()
                                             .gap(px(6.))
                                             .children(still.map(|i| {
-                                                div().p(px(3.)).rounded(px(14.)).bg(gpui::rgba(0x151114e6)).border_1().border_color(theme::white(0.12)).child(img(i).w(px(200.)).h(px(112.)).rounded(px(11.)).object_fit(ObjectFit::Cover))
+                                                div().p(px(3.)).rounded(px(14.)).bg(gpui::rgba(0x1c1c1fe6)).border_1().border_color(theme::white(0.12)).child(img(i).w(px(200.)).h(px(112.)).rounded(px(11.)).object_fit(ObjectFit::Cover))
                                             }))
                                             .child(glass(div()).px(px(12.)).py(px(4.)).rounded_full().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).flex().gap(px(8.)).children(chapter_at(t).map(|c| div().max_w(px(150.)).truncate().text_color(theme::white(0.75)).child(c))).child(clock(t)))
                                     })),
@@ -3364,7 +3364,7 @@ impl Render for PlayerView {
                             .child(
                                 bar_btn(
                                     "pl-speed",
-                                    if (snap(st.speed) - 1.).abs() < 0.01 { icon("sliders", 22.).into_any_element() } else { div().text_size(px(14.)).font_weight(FontWeight::BLACK).child(speed_label(st.speed)).into_any_element() },
+                                    if (snap(st.speed) - 1.).abs() < 0.01 { icon("sliders", 22.).into_any_element() } else { div().text_size(px(14.)).font_weight(FontWeight::BOLD).child(speed_label(st.speed)).into_any_element() },
                                     menu_on == Some(Menu::Speed),
                                 )
                                 .on_click(cx.listener(|v, _, _, cx| {
@@ -3391,7 +3391,7 @@ impl Render for PlayerView {
 fn faded(list: impl IntoElement, h: &gpui::ScrollHandle) -> gpui::Div {
     let off = -f32::from(h.offset().y);
     let max = f32::from(h.max_offset().y);
-    let bg = gpui::rgba(0x151114f2);
+    let bg = gpui::rgba(0x1c1c1ff2);
     let clear = gpui::Rgba { a: 0., ..bg };
     div()
         .relative()
@@ -3459,15 +3459,15 @@ fn together_overlay(cx: &mut Context<PlayerView>) -> Option<gpui::AnyElement> {
                 .gap(px(10.))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(icon("couch", 44.))
-                .child(div().text_size(px(30.)).font_weight(FontWeight::BLACK).child(format!("{name} left the couch")))
-                .child(div().text_size(px(16.)).text_color(theme::label2()).child("paused right where they stopped"))
+                .child(div().text_size(px(30.)).font_weight(FontWeight::BOLD).child(format!("{name} left the couch")))
+                .child(div().text_size(px(16.)).text_color(theme::label2()).child("Paused right where they stopped"))
                 .child(
                     div()
                         .mt(px(14.))
                         .flex()
                         .gap(px(12.))
-                        .child(btn("tg-alone", "keep watching on your own", true).on_click(move |_, _, cx| t1.update(cx, |t, cx| t.keep_alone(cx))))
-                        .child(btn("tg-stop", "stop", false).on_click(move |_, _, cx| t2.update(cx, |t, cx| t.stop_too(cx)))),
+                        .child(btn("tg-alone", "Keep watching on your own", true).on_click(move |_, _, cx| t1.update(cx, |t, cx| t.keep_alone(cx))))
+                        .child(btn("tg-stop", "Stop", false).on_click(move |_, _, cx| t2.update(cx, |t, cx| t.stop_too(cx)))),
                 )
                 .into_any_element(),
         );
@@ -3489,7 +3489,7 @@ fn together_overlay(cx: &mut Context<PlayerView>) -> Option<gpui::AnyElement> {
                         .h(px(44.))
                         .px(px(18.))
                         .rounded_full()
-                        .bg(gpui::rgba(0x151114e6))
+                        .bg(gpui::rgba(0x1c1c1fe6))
                         .border_1()
                         .border_color(theme::white(0.1))
                         .text_size(px(15.))

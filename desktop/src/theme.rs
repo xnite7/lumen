@@ -1,9 +1,8 @@
-//! couch's look, from the webview's base.css: OLED black, warm white text,
-//! neon pink and lamp amber.
+//! couch's look: black, plain white in three strengths, grey cards. The same colours as the iPhone app.
 use gpui::{rgb, rgba, Hsla, Rgba};
 
 #[cfg(not(target_os = "macos"))]
-pub const FONT: &str = "Satoshi";
+pub const FONT: &str = "Inter";
 /// On the Mac: the system's own font (San Francisco, with SF Arabic).
 #[cfg(target_os = "macos")]
 pub const FONT: &str = ".SystemUIFont";
@@ -23,17 +22,17 @@ pub fn choose_font(cx: &mut gpui::App) {
     let missing = ts.resolve_font(&gpui::font("couch-no-such-font"));
     let works = |name: &str| -> bool {
         let id = ts.resolve_font(&gpui::font(name.to_string()));
-        if id == missing && name != "Satoshi" {
+        if id == missing && name != "Inter" {
             return false;
         }
         ts.advance(id, gpui::px(16.), 'a').map(|s| s.width > gpui::px(1.)).unwrap_or(false)
     };
     let tries: &[&str] = if cfg!(target_os = "macos") {
-        &[FONT, ".AppleSystemUIFont", "SF Pro Text", "SF Pro", "Helvetica Neue", "Satoshi"]
+        &[FONT, ".AppleSystemUIFont", "SF Pro Text", "SF Pro", "Helvetica Neue", "Inter"]
     } else {
-        &[FONT, "Satoshi", "Segoe UI"]
+        &[FONT, "Segoe UI", "Satoshi"]
     };
-    let pick = tries.iter().find(|n| works(n)).copied().unwrap_or("Satoshi");
+    let pick = tries.iter().find(|n| works(n)).copied().unwrap_or("Inter");
     eprintln!("couch: drawing text in {pick}");
     let _ = CHOSEN.set(pick.into());
 }
@@ -55,29 +54,30 @@ pub fn bg() -> Rgba {
     rgb(0x000000)
 }
 pub fn surface() -> Rgba {
-    rgb(0x0a0809)
+    rgb(0x121212)
 }
 pub fn surface2() -> Rgba {
-    rgb(0x141113)
+    rgb(0x1c1c1c)
 }
 pub fn text() -> Rgba {
-    rgb(0xf4eaf0)
+    rgb(0xffffff)
 }
-/// label-2 / label-3: warm white at 60% / 34%
+/// label-2 / label-3: white at 60% / 38%
 pub fn label2() -> Rgba {
-    rgba(0xf4eaf099)
+    rgba(0xffffff99)
 }
 pub fn label3() -> Rgba {
-    rgba(0xf4eaf057)
+    rgba(0xffffff61)
 }
+/// a plain accent, for the pages that haven't been redone yet
 pub fn neon() -> Rgba {
-    rgb(0xe0309a)
+    rgb(0x6e6e73)
 }
 pub fn neon_soft() -> Rgba {
-    rgb(0xff6ec4)
+    rgb(0xffffff)
 }
 pub fn lamp() -> Rgba {
-    rgb(0xffb25c)
+    gold()
 }
 pub fn white(a: f32) -> Hsla {
     let mut c: Hsla = text().into();
@@ -90,5 +90,16 @@ pub fn black(a: f32) -> Hsla {
     c
 }
 
-/// page side padding (the webview's --gutter on a wide window)
-pub const GUTTER: f32 = 56.0;
+/// page side padding
+pub const GUTTER: f32 = 44.0;
+/// stars
+pub fn gold() -> Rgba {
+    rgb(0xffcf5c)
+}
+pub fn green() -> Rgba {
+    rgb(0x30d158)
+}
+/// a title's tagline, a friend's words: quoted, in a serif
+pub fn quote() -> gpui::SharedString {
+    "Source Serif 4".into()
+}

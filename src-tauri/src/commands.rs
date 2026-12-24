@@ -77,7 +77,7 @@ pub fn secrets_status(s: S<'_>) -> Value {
     m.insert("simkl_client_id".into(), json!(true));
     m.insert("simklUser".into(), s.core.db.get::<Value>("simkl_user").unwrap_or(Value::Null));
     m.insert("stremioUser".into(), s.core.db.get::<Value>("stremio_user").unwrap_or(Value::Null));
-    m.insert("discordUser".into(), crate::integrations::discord_auth::user(&s.core).unwrap_or(Value::Null));
+    m.insert("couchUser".into(), crate::integrations::couch_auth::user(&s.core).unwrap_or(Value::Null));
     m.insert("smartBar".into(), json!(crate::integrations::ai::available(&s.core)));
     Value::Object(m)
 }
@@ -1079,10 +1079,10 @@ pub fn discord_rpc_status() -> String {
     crate::discord::status()
 }
 
-/// Who you are on the couch (your Discord name and picture).
+/// Who you are on the couch (your couch name and picture).
 #[cfg_attr(feature = "tauri-app", tauri::command)]
 pub fn discord_me(s: S<'_>) -> Value {
-    s.core.db.get::<Value>("discord_user").unwrap_or(Value::Null)
+    s.core.db.get::<Value>("couch_user").unwrap_or(Value::Null)
 }
 
 #[cfg_attr(feature = "tauri-app", tauri::command)]
@@ -1404,6 +1404,46 @@ pub async fn discord_finish(s: S<'_>, url: String) -> AppResult<Value> {
 #[cfg_attr(feature = "tauri-app", tauri::command)]
 pub async fn discord_membership(s: S<'_>) -> AppResult<String> {
     Ok(crate::integrations::discord_auth::membership(&s.core).await.to_string())
+}
+
+/// Sign in with Apple or Google in the browser; "couch-auth" says how it went.
+#[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn couch_sign_in(s: S<'_>) -> AppResult<()> {
+    let core = s.core.clone();
+    let addons = s.addons.clone();
+    crate::rt::spawn(async move {
+        let r = crate::integrations::couch_auth::web_login(&core).await;
+        if r.is_ok() {
+            addons.ensure_defaults().await;
+        }
+        let _ = core.emit("couch-auth", json!({ "ok": r.is_ok(), "error": r.err().map(|e| e.to_string()) }));
+    });
+    Ok(())
+}
+
+/// "member" | "outsider" | "signin" | "unknown": let in yet? (couch is invite-only).
+/// Just let in: couch's source arrives.
+#[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn access_state(s: S<'_>) -> AppResult<String> {
+    let m = crate::integrations::couch_auth::membership(&s.core).await;
+    let ours = s.addons.list().iter().any(|a| a.transport_url.contains("midnite.club/s/"));
+    if (m == "member") != ours && m != "unknown" {
+        s.addons.ensure_defaults().await;
+    }
+    Ok(m.to_string())
+}
+
+/// Ask to come in, with a note for the owner. The new state ("pending", …).
+#[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn access_ask(s: S<'_>, note: String) -> AppResult<String> {
+    crate::integrations::couch_auth::ask(&s.core, &note).await
+}
+
+#[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn sign_out(s: S<'_>) -> AppResult<()> {
+    crate::integrations::couch_auth::logout(&s.core)?;
+    s.addons.ensure_defaults().await;
+    Ok(())
 }
 
 /// Get in with an access code instead of Discord (App Review's demo login).

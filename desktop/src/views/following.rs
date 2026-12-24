@@ -89,7 +89,7 @@ fn section(title: &str, n: usize) -> gpui::Div {
         .flex()
         .items_baseline()
         .gap(px(10.))
-        .child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(title.to_string()))
+        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(title.to_string()))
         .child(div().text_size(px(15.)).text_color(theme::label3()).child(n.to_string()))
 }
 
@@ -104,7 +104,7 @@ impl Render for Following {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(crate::ui::smooth::wheel(&self.scroll, "following"))
-            .pt(px(100.))
+            .pt(px(112.))
             .pb(px(80.))
             .flex()
             .flex_col()
@@ -122,11 +122,7 @@ impl Render for Following {
             div()
                 .flex_none()
                 .px(px(g))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("following"))
-                .child(div().text_size(px(16.)).text_color(theme::label2()).child(if self.list.is_empty() { "their new films and shows land on Home".to_string() } else { format!("{count} · their new films and shows land on Home") })),
+                .child(div().text_size(px(16.)).text_color(theme::label2()).child(if self.list.is_empty() { "Their new films and series show up on Home".to_string() } else { format!("{count} · their new films and shows land on Home") })),
         );
 
         // nobody yet: say how
@@ -135,36 +131,17 @@ impl Render for Following {
                 div()
                     .flex_none()
                     .mx(px(g))
-                    .mt(px(30.))
-                    .max_w(px(560.))
-                    .p(px(28.))
-                    .rounded(px(22.))
-                    .bg(theme::white(0.045))
-                    .border_1()
-                    .border_color(theme::white(0.06))
+                    .max_w(px(620.))
+                    .p(px(26.))
+                    .rounded(px(18.))
+                    .bg(gpui::rgb(0x1c1c1c))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(icon("heart", 30.))
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child("nobody yet"))
-                    .child(div().text_size(px(16.)).line_height(px(23.)).text_color(theme::label2()).child("open an actor, a director or a studio from any title and press follow. when they have something new, it's waiting for you on Home."))
-                    .child(
-                        div()
-                            .id("fol-find")
-                            .mt(px(8.))
-                            .px(px(18.))
-                            .h(px(40.))
-                            .flex()
-                            .items_center()
-                            .rounded_full()
-                            .bg(theme::text())
-                            .text_color(gpui::rgb(0x000000))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.88))
-                            .on_click(|_, _, cx| Nav::go(crate::Route::Search, cx))
-                            .child("find someone"),
-                    ),
+                    .items_start()
+                    .gap(px(6.))
+                    .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("You don't follow anyone yet"))
+                    .child(div().text_size(px(15.)).line_height(px(22.)).text_color(theme::label2()).child("Open an actor, a director or a studio from any title and press Follow. When they have something new, it's waiting for you on Home."))
+                    .child(div().mt(px(12.)).child(crate::ui::bits::pill("fol-find", Some("i-search"), "Find Someone", crate::ui::bits::Look::White, 42.).on_click(|_, _, cx| Nav::find(cx)))),
             );
         }
 
@@ -190,7 +167,7 @@ impl Render for Following {
                 })
                 .collect();
             page = page
-                .child(div().px(px(g)).child(section("new from them", self.feed.len().min(30))))
+                .child(div().px(px(g)).child(section("New from them", self.feed.len().min(30))))
                 .child(crate::ui::rows::scroller("row-fol-new", div().id("row-fol-new").flex_none().overflow_x_scroll().flex().gap(px(14.)).px(px(g)).children(items)));
         }
 
@@ -221,10 +198,10 @@ impl Render for Following {
                                     let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
                                     img(u)
                                         .size(px(132.))
-                                        .with_fallback(move || div().size(px(132.)).rounded_full().bg(theme::white(0.08)).flex().items_center().justify_center().text_size(px(46.)).font_weight(FontWeight::BLACK).child(initial.clone()).into_any_element())
+                                        .with_fallback(move || div().size(px(132.)).rounded_full().bg(theme::white(0.08)).flex().items_center().justify_center().text_size(px(46.)).font_weight(FontWeight::BOLD).child(initial.clone()).into_any_element())
                                         .into_any_element()
                                 }
-                                None => div().size(px(132.)).rounded_full().bg(theme::white(0.08)).flex().items_center().justify_center().text_size(px(46.)).font_weight(FontWeight::BLACK).child(name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
+                                None => div().size(px(132.)).rounded_full().bg(theme::white(0.08)).flex().items_center().justify_center().text_size(px(46.)).font_weight(FontWeight::BOLD).child(name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
                             })
                             // unfollow, while you point at them
                             .child(
@@ -235,7 +212,7 @@ impl Render for Following {
                                     .right(px(0.))
                                     .size(px(34.))
                                     .rounded_full()
-                                    .bg(gpui::rgba(0x151114e6))
+                                    .bg(gpui::rgba(0x1c1c1fe6))
                                     .border_1()
                                     .border_color(theme::white(0.14))
                                     .flex()
@@ -282,7 +259,7 @@ impl Render for Following {
                     .on_click(move |_, _, cx| Nav::go(crate::Route::Studio(id, n1.clone()), cx))
                     .child(match logo {
                         Some(l) => img(l).max_w(px(150.)).max_h(px(60.)).object_fit(ObjectFit::Contain).into_any_element(),
-                        None => div().px(px(16.)).text_center().text_size(px(18.)).font_weight(FontWeight::BLACK).line_clamp(2).child(name).into_any_element(),
+                        None => div().px(px(16.)).text_center().text_size(px(18.)).font_weight(FontWeight::BOLD).line_clamp(2).child(name).into_any_element(),
                     })
                     .child(
                         div()
@@ -292,7 +269,7 @@ impl Render for Following {
                             .right(px(8.))
                             .size(px(30.))
                             .rounded_full()
-                            .bg(gpui::rgba(0x151114e6))
+                            .bg(gpui::rgba(0x1c1c1fe6))
                             .border_1()
                             .border_color(theme::white(0.14))
                             .flex()

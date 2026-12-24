@@ -132,7 +132,7 @@ async fn card(year: i32, month: u32) -> Option<Vec<u8>> {
             }
         }
     }
-    let me: Value = core.db.get("discord_user").unwrap_or_default();
+    let me: Value = core.db.get("couch_user").unwrap_or_default();
     let who = me["global_name"].as_str().or(me["name"].as_str()).or(me["username"].as_str()).unwrap_or("you").to_string();
     let svg = svg(year, month, rows.len(), films, shows, eps, mins / 60, top_genre, &posters, &who);
     couch::rt::spawn_blocking(move || render(&svg)).await.ok().flatten()
@@ -263,7 +263,7 @@ impl Render for Month {
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(match (&self.card, self.busy, self.empty) {
                         (Some(c), _, _) => img(c.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element(),
-                        (_, true, _) => div().text_color(theme::label2()).child("putting your month together…").into_any_element(),
+                        (_, true, _) => div().text_color(theme::label2()).child("Putting your month together…").into_any_element(),
                         _ => div().text_color(theme::label2()).child(format!("nothing watched in {title} yet.")).into_any_element(),
                     }),
             )
@@ -275,21 +275,21 @@ impl Render for Month {
                         cx.stop_propagation();
                         m.shift(-1, cx);
                     })))
-                    .child(div().w(px(170.)).flex().items_center().justify_center().font_weight(FontWeight::BLACK).child(title))
+                    .child(div().w(px(170.)).flex().items_center().justify_center().font_weight(FontWeight::BOLD).child(title))
                     .child(btn("month-next", "›".into(), false).on_click(cx.listener(|m, _, _, cx| {
                         cx.stop_propagation();
                         m.shift(1, cx);
                     })))
                     .child(div().w(px(16.)))
                     .when(self.png.is_some(), |d| {
-                        d.child(btn("month-copy", "copy for Discord".into(), true).on_click(cx.listener(|m, _, _, cx| {
+                        d.child(btn("month-copy", "Copy".into(), true).on_click(cx.listener(|m, _, _, cx| {
                             cx.stop_propagation();
                             if let Some(c) = &m.card {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_image(c));
-                                crate::Nav::toast("copied. paste it in Discord".into(), cx);
+                                crate::Nav::toast("copied. paste it anywhere".into(), cx);
                             }
                         })))
-                        .child(btn("month-save", "save".into(), false).on_click(cx.listener(|m, _, _, cx| {
+                        .child(btn("month-save", "Save".into(), false).on_click(cx.listener(|m, _, _, cx| {
                             cx.stop_propagation();
                             let Some(b) = m.png.clone() else { return };
                             let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("couch");
@@ -298,7 +298,7 @@ impl Render for Month {
                             crate::Nav::toast(if ok { format!("saved to Pictures\\couch\\{}", m.file_name()) } else { "couldn't save it".into() }, cx);
                         })))
                     })
-                    .child(btn("month-close", "close".into(), false).on_click(cx.listener(|m, _, _, cx| {
+                    .child(btn("month-close", "Close".into(), false).on_click(cx.listener(|m, _, _, cx| {
                         cx.stop_propagation();
                         m.open = false;
                         cx.notify();

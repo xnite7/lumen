@@ -1,13 +1,17 @@
 name: Build couch (iPhone / iPad, native)
 
 # The native SwiftUI app (ios/). Every run builds an unsigned .ipa (kept as an
-# artifact). With the App Store Connect secrets set, runs on gpui also sign it
+# artifact). With the App Store Connect secrets set, runs on gpui and testflight also sign it
 # and send it to App Store Connect (TestFlight / App Store):
 #   APPLE_TEAM_ID   the 10-character team id
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8's text): an App Store
 #     Connect API key with the Admin role (Xcode makes the certificates and
 #     profiles itself, "cloud signing")
 # and the app made once in App Store Connect (bundle id com.midnite.couch).
+#
+# Sometimes GitHub has no free Mac: the run ends after 15 minutes with nothing run
+# ("not acquired by Runner"). Nothing's wrong with the code; it needs another push that
+# touches ios/ or this file.
 
 on:
   push:
@@ -115,6 +119,14 @@ jobs:
           go() { xcrun simctl terminate "$DEV" com.midnite.couch >/dev/null 2>&1; xcrun simctl launch "$DEV" com.midnite.couch "$@" >/dev/null; }
           grep -n "AppIcon" Couch.xcodeproj/project.pbxproj | head -5
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist" 2>&1 | head -12
+          # downloads, put through it ([drill] in the commit message: only this, the pictures are skipped)
+          if git log -1 --pretty=%B | grep -q "\[drill\]"; then
+            go -open couch://title/series/tt0903747 -drill; sleep 30; shot drill; sleep 25
+            xcrun simctl spawn "$DEV" log show --last 3m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL|couch: " | cut -c1-260
+            xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open after the drill" || echo "COUCH-NOTE: it CLOSED during the drill"
+            for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
+            exit 0
+          fi
           sleep 6; shot springboard
           go; sleep 12; shot welcome
           go -demo; sleep 25; shot home

@@ -94,7 +94,7 @@ struct PartiesSection: View {
                             .font(.caption).foregroundStyle(Theme.dim)
                         if !p.note.isEmpty { Text(p.note).font(.caption).foregroundStyle(Theme.dim).lineLimit(2) }
                         HStack(spacing: 8) {
-                            if p.host == Account.shared.discord?.id {
+                            if p.host == Account.shared.personId {
                                 // your own party: you're in; all you can do is call it off
                                 Label("Your party", systemImage: "crown.fill")
                                     .padding(.horizontal, 12).padding(.vertical, 7)

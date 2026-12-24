@@ -1,4 +1,6 @@
 pub mod home;
+pub mod sets;
+pub mod me;
 pub mod crewx;
 pub mod wrapped;
 pub mod finale;
@@ -28,3 +30,4 @@ pub mod following;
 pub mod scenes;
 pub mod live;
 pub mod clips;
+pub mod cinema;

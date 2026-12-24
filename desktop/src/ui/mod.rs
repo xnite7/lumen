@@ -1,5 +1,7 @@
+pub mod spring;
+pub mod bits;
+pub mod poster;
 pub mod pblur;
-pub mod ambient;
 pub mod zoom;
 pub mod card;
 pub mod badges;
@@ -35,6 +37,15 @@ impl gpui::Render for Tip {
 pub fn tip(t: impl Into<gpui::SharedString>) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
     let t: gpui::SharedString = t.into();
     move |_, cx| cx.new(|_| Tip(t.clone())).into()
+}
+
+/// Words that start with a capital (couch's own name stays small).
+pub fn cap(t: &str) -> String {
+    if t.starts_with("couch") || t.starts_with("midnite") {
+        return t.to_string();
+    }
+    let mut c = t.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 /// One of couch's icons (Material Symbols Rounded + couch's own marks).
@@ -105,6 +116,18 @@ pub fn set_card(c: Option<(f32, f32, f32)>) {
 }
 pub fn card() -> Option<(f32, f32, f32)> {
     *CARD.lock().unwrap()
+}
+/// how far a trailer has opened the title's card out to the whole window (0 to 1)
+static THEATER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub fn set_theater(k: f32) {
+    THEATER.store((k * 10000.) as u32, std::sync::atomic::Ordering::Relaxed);
+}
+/// the open title's round top corners (straight in the trailer, or once it's scrolled)
+pub fn card_corner() -> f32 {
+    20. * (1. - theater()) * (1. - (smooth::scrolled() / 40.).clamp(0., 1.))
+}
+pub fn theater() -> f32 {
+    THEATER.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10000.
 }
 static WIN_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1600);
 /// the window's real width (view_w is rounded up, for picture sizes)
@@ -181,7 +204,7 @@ pub fn ep_badge(t: String) -> impl IntoElement {
         .bg(theme::black(0.55))
         .shadow(lift())
         .text_size(px(14.))
-        .font_weight(gpui::FontWeight::BLACK)
+        .font_weight(gpui::FontWeight::BOLD)
         .text_color(theme::text())
         .child(t)
 }
@@ -217,7 +240,7 @@ fn faces_at(key: &str, people: Vec<(Option<String>, String)>, size: f32, above: 
             .items_center()
             .justify_center()
             .text_size(px(size * 0.42))
-            .font_weight(gpui::FontWeight::BLACK)
+            .font_weight(gpui::FontWeight::BOLD)
             .child(match pic {
                 Some(u) => gpui::img(if cut { crate::net::face_cut(&u, size) } else { crate::net::face(&u, size) }).size_full().into_any_element(),
                 None => gpui::div().child(initial).into_any_element(),
@@ -232,7 +255,7 @@ fn faces_at(key: &str, people: Vec<(Option<String>, String)>, size: f32, above: 
                     .px(px(10.))
                     .py(px(4.))
                     .rounded_full()
-                    .bg(gpui::rgba(0x151114f0))
+                    .bg(gpui::rgba(0x1c1c1ff0))
                     .border_1()
                     .border_color(theme::white(0.12))
                     .shadow(lift())
@@ -248,39 +271,6 @@ fn faces_at(key: &str, people: Vec<(Option<String>, String)>, size: f32, above: 
 }
 
 
-/// "join the Discord": the crew server's invite (made by couch's bot), for
-/// anyone who isn't in the server yet and so can't get on the couch.
-pub fn join_discord(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
-    use gpui::prelude::*;
-    gpui::div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(gpui::px(8.))
-        .h(gpui::px(44.))
-        .px(gpui::px(18.))
-        .rounded_full()
-        .bg(theme::white(0.1))
-        .border_1()
-        .border_color(gpui::rgba(0x5865f299))
-        .text_size(gpui::px(15.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .hover(|s| s.bg(gpui::rgba(0x5865f244)))
-        .child(icon("discord", 19.))
-        .child(label)
-        .on_click(|_, _, cx| {
-            cx.stop_propagation();
-            cx.spawn(async move |cx| {
-                let url = crate::api::call::<Option<String>>("crew_server_invite", serde_json::json!({})).await.ok().flatten();
-                let _ = cx.update(|cx| match url {
-                    Some(u) => cx.open_url(&u),
-                    None => crate::Nav::toast("couldn't get the server invite right now, try again in a bit".into(), cx),
-                });
-            })
-            .detach();
-        })
-}
 
 
 /// A picture that fades out softly at its edges into whatever is behind it

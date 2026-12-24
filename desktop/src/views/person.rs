@@ -71,7 +71,7 @@ impl Render for Person {
                             .flex_col()
                             .gap(px(12.))
                             .max_w(px(760.))
-                            .child(div().flex().items_center().gap(px(16.)).child(div().text_size(px(48.)).font_weight(FontWeight::BLACK).child(d["name"].as_str().unwrap_or(&self.name).to_string())).children(d["id"].as_u64().map(|id| crate::ui::follow_btn("person", id, d["name"].as_str().unwrap_or(&self.name).to_string(), d["profile"].as_str().map(String::from)))))
+                            .child(div().flex().items_center().gap(px(16.)).child(div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(d["name"].as_str().unwrap_or(&self.name).to_string())).children(d["id"].as_u64().map(|id| crate::ui::follow_btn("person", id, d["name"].as_str().unwrap_or(&self.name).to_string(), d["profile"].as_str().map(String::from)))))
                             .child(div().text_size(px(15.)).text_color(theme::label2()).child(facts.join(" · ")))
                             .children(d["bio"].as_str().filter(|b| !b.is_empty()).map(|b| {
                                 div().text_size(px(16.)).line_height(px(24.)).line_clamp(4).text_ellipsis().text_color(theme::white(0.85)).child(b.to_string())
@@ -79,7 +79,7 @@ impl Render for Person {
                     ),
             )
             .when(!credits.is_empty(), |p| {
-                p.child(div().flex_none().text_size(px(24.)).font_weight(FontWeight::BLACK).child("known for")).child(div().flex_none().flex().flex_wrap().gap(px(14.)).children(
+                p.child(div().flex_none().text_size(px(24.)).font_weight(FontWeight::BOLD).child("Known for")).child(div().flex_none().flex().flex_wrap().gap(px(14.)).children(
                     credits.into_iter().enumerate().map(|(i, m)| {
                         let mm = m.clone();
                         card::poster(SharedString::from(format!("pc-{i}")), &m, w, move |_, _, cx| crate::views::detail::open_rec(&mm, cx))

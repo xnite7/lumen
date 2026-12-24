@@ -32,6 +32,8 @@ pub mod tauri_host;
 #[cfg(desktop)]
 pub mod tobii;
 pub mod torrent;
+#[cfg(feature = "trial")]
+pub mod trial;
 pub mod dispatch;
 
 #[cfg(feature = "tauri-app")]

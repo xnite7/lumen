@@ -1,7 +1,7 @@
 // Your own devices, Spotify style: this iPhone / iPad tells the couch server
 // what it's playing; your PC, Mac or another phone playing shows here as
 // "playing on …" with play/pause and Play Here (the film moves over at the
-// same spot). Needs a couch session (Discord, or Pro from the App Store).
+// same spot). Needs a couch session.
 
 import ActivityKit
 import Foundation
@@ -387,7 +387,7 @@ enum PartyCountdown {
     static func sync(_ parties: [WatchParty]) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         wire()
-        let me = Account.shared.discord?.id
+        let me = Account.shared.personId
         let now = Date()
         // the next one you said yes to (or are hosting), from eight hours out until a quarter of an hour in
         let next = parties.filter { ($0.mine == true || $0.host == me) && $0.at.timeIntervalSince(now) < 8 * 3600 && $0.at.timeIntervalSince(now) > -900 }.min { $0.at < $1.at }

@@ -1,5 +1,5 @@
 // Reviews on a title's page: everyone's, the most liked first. Anyone can
-// read; writing and liking need an account (Apple or Discord). Every review
+// read; writing and liking need an account (Apple or Google). Every review
 // can be reported, and its writer blocked.
 
 import SwiftUI
@@ -182,7 +182,7 @@ struct ReviewsSection: View {
         .alert("Sign in first", isPresented: $needAccount) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Reviews and likes need a couch account. Settings → Sign in with Apple (or Discord).")
+            Text("Reviews and likes need a couch account. Settings → Sign in with Apple or Google.")
         }
     }
 

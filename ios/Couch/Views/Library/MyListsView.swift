@@ -213,6 +213,7 @@ private struct Bubbles: View {
     private var rows: Int { max(1, Int((Double(items.count) / Double(per)).rounded(.up))) }
 
     private func item(_ c: Int, _ r: Int) -> MetaPreview? {
+        guard !items.isEmpty else { return nil }
         if endless {
             let i = ((r % rows) + rows) % rows * per + ((c % per) + per) % per
             return items[i % items.count]
