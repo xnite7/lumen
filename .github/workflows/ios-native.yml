@@ -33,6 +33,8 @@ jobs:
     # Xcode 27.1+ (iOS 27.1 SDK): without it the app runs on iPhone Duo's inner
     # display in an iPhone-shaped box instead of filling it
     runs-on: xcode-27
+    # (a Mac that stops answering is let go, so the next run can have it)
+    timeout-minutes: 75
     permissions:
       contents: write
     steps:
