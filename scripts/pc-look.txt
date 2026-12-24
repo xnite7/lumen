@@ -9,19 +9,27 @@ shot me
 click 0.18 0.35
 wait 4
 shot lists
-click 0.35 0.137
+click 0.265 0.117
 wait 3
 shot your-lists
-click 0.33 0.25
+click 0.38 0.2
 wait 4
 shot a-list
 key Escape
 wait 2
 key D4
 wait 3
-click 0.81 0.35
+click 0.62 0.3
 wait 5
 shot game
+click 0.17 0.42
+wait 5
+shot round
+key D2
+wait 4
+shot answered
+key Escape
+wait 3
 key D1
 wait 3
 key D4
@@ -58,7 +66,7 @@ wait 10
 key C
 wait 3
 shot clip
-drag 0.62 0.72 0.55 0.72
+drag 0.8 0.79 0.78 0.79
 wait 3
 shot clip-moved
 key C

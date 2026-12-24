@@ -141,7 +141,7 @@ impl PlayerView {
                 // (a pointer left lying at the bottom of the screen kept them up)
                 let idle = v.last_move.elapsed();
                 // an open menu counts as busy (scrolling it keeps it up)
-                let held = (on_bar || busy || v.menu.is_some()) && idle < Duration::from_secs(5);
+                let held = (on_bar || busy || v.menu.is_some()) && idle < Duration::from_secs(5) || v.menu == Some(Menu::Clip);
                 // paused and left alone a while: the controls go too (the title stays)
                 let paused_fresh = paused && (idle < Duration::from_secs(3) || held);
                 // (an open menu doesn't hold them up: when they go, it goes too)
@@ -1224,6 +1224,8 @@ impl PlayerView {
         let a = (pos - 20.).max(lo);
         self.cut = Some(Cut { back: pos, lo, hi: hi.max(lo + 4.), a, b: pos.max(a + CUT.0), end: None, moved: false });
         self.toggle_menu(Menu::Clip, cx);
+        // (from the keyboard the controls may be away: they come back with it)
+        self.poke(cx);
     }
     /// One end of the clip, dragged to `t`: the picture shows it (on your own couch).
     fn cut_to(&mut self, start: bool, t: f64, cx: &mut Context<Self>) {
@@ -1259,7 +1261,7 @@ impl PlayerView {
         self.toggle_menu(Menu::Clip, cx);
     }
     fn cut_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        const W: f32 = 420.;
+        const W: f32 = 404.;
         let Some(c) = self.cut else { return div().into_any_element() };
         let span = (c.hi - c.lo).max(1.);
         let x = |t: f64| ((t - c.lo) / span) as f32 * W;
@@ -2733,7 +2735,7 @@ impl Render for PlayerView {
         let hosting = crate::together::get(cx).read(cx).hosting.is_some();
         let near_end = st.duration > 300. && st.duration - st.pos < 45. && next.is_some();
         // another stream to switch to (not counting AIOStreams' 🦆 ones)
-        let has_streams = p
+        let _has_streams = p
             .all
             .iter()
             .filter(|s| {

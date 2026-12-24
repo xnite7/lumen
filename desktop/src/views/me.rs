@@ -164,7 +164,7 @@ impl Render for Me {
         let s = |k: &str| self.who[k].as_str().or(kept[k].as_str()).filter(|x| !x.is_empty()).map(String::from);
         let name = s("name").or(s("username")).unwrap_or_else(|| "You".into());
         let handle = self.account["handle"].as_str().or(self.account["me"]["handle"].as_str()).map(|h| format!("@{h}"));
-        let pro = self.account["pro"].as_bool() == Some(true) || self.account["me"]["pro"].as_bool() == Some(true);
+        let pro = kept["pro"] == true || self.account["pro"].as_bool() == Some(true) || self.account["me"]["pro"].as_bool() == Some(true);
         let id = s("id");
         let tile = |n: String, l: &'static str| {
             div().px(px(18.)).py(px(11.)).min_w(px(116.)).rounded(px(14.)).bg(gpui::rgb(0x1c1c1c)).child(div().text_size(px(21.)).line_height(px(26.)).font_weight(FontWeight::BOLD).child(n)).child(div().text_size(px(12.5)).line_height(px(17.)).text_color(theme::label2()).child(l))

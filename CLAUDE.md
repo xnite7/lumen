@@ -36,10 +36,15 @@ TestFlight, **"roll out"** = Windows and Mac. One yes covers one push.
 `main` holds different history: copy only the changed `worker/` files onto it,
 never merge `next` into it.
 
-**Signing in on a computer** needs `GOOGLE_WEB_CLIENT_ID` and `APPLE_SERVICES_ID` on the server.
-Until they're there, nobody new can sign in on Windows or Mac. Computers signed in from before
+**Signing in on a computer** needs `GOOGLE_WEB_CLIENT_ID` (`worker/wrangler.toml`, public) and/or
+`APPLE_SERVICES_ID` on the server; `/config` says which are ready and only those show. With neither,
+nobody new can sign in on Windows or Mac. Computers signed in from before
 (`couch_auth::earlier`) stay in as they are; when those people sign in with Apple or Google, the old
 sign-in moves into their account.
+
+**What follows people between devices** (`/v1/me/lib`): one record per title, plus `list:`, `clip:` and
+`hist:` records. The iPhone's side is `LibrarySync.swift` and `SyncExtras.swift`, the computer's
+`crew::sync_library` and `src-tauri/src/extras.rs`. Same shapes on both sides: change them together.
 
 ## Run and check
 
