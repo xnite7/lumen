@@ -8,9 +8,15 @@ wait 7
 click 0.41 0.60
 wait 2.5
 shot trailer-start
-wait 1.5
+wait 2
 shot trailer
-wait 1.2
-shot trailer-later
 wait 9
 shot after
+key Escape
+wait 3
+click 0.468 0.032
+wait 8
+shot clips
+click 0.592 0.032
+wait 4
+shot me

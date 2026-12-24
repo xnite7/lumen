@@ -713,6 +713,12 @@ impl Render for Detail {
         let y = -f32::from(self.scroll.offset().y);
         let slip = spring::snap((y * 0.3).clamp(0., art_h));
 
+        // the trailer waits until the card has the whole window (on Windows it plays under this one, and anything
+        // still behind the card would show as black), then comes up over the picture
+        let clear = if th > 0.999 || crate::ui::card().is_none() { 1. } else { 0. };
+        let up = spring::cl(spring::to(&format!("trailer~{id}"), clear, 0.5, 1.));
+        let tframe = tframe.filter(|_| clear > 0.).map(|(p, a)| (p, a.min(up)));
+
         // ------------------------------------------------- the picture (the trailer over it once it's playing)
         let picture = div()
             .relative()
