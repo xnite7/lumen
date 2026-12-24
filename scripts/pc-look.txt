@@ -1,41 +1,15 @@
-from home
-wait 30
-shot ticket
-move 0.25 0.3
-wait 2
-shot ticket-light
-click 0.46 0.715
-wait 0.3
-shot torn
-wait 5
-shot after
-wheel 0.5 0.6 -4
-wait 3
-hold 0.2 0.3 0.45 0.3
-wait 1
-shot row-held
-let
-wait 3
-key Oem2
-wait 3
-key W
-key H
-key I
-key P
-key L
-key A
-key S
-key H
-wait 7
-click 0.07 0.29
-wait 8
-wheel 0.5 0.7 -4
-wait 3
-shot reviews
+from door
+wait 45
 key Escape
-wait 3
+wait 9
+shot lobby
 key Escape
 wait 2
-key D3
-wait 7
-shot my-couch
+shot menu
+from seat
+wait 55
+key E
+wait 36
+key Space
+wait 12
+shot film

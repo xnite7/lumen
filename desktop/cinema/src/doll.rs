@@ -468,12 +468,12 @@ impl Wardrobe {
         [(i % 2) as f32 * 0.5, (i / 2) as f32 * 0.5, 0.5, 0.5]
     }
 
-    /// `best`: 0 no fluff, 1 half of it, 2 all
+    /// `best`: 0 no fluff, 1 half of it, 2 all. `ground`: how far round them the floor's in shadow
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, gl: &Gl, who: &[(&Guest, Light)], view: Mat4, proj: Mat4, eye: Vec3, best: u8, smooth: bool, ground: bool) -> u32 {
+    pub fn draw(&self, gl: &Gl, who: &[(&Guest, Light)], view: Mat4, proj: Mat4, eye: Vec3, best: u8, smooth: bool, ground: f32) -> u32 {
         let mut tris = 0;
         unsafe {
-            if ground {
+            if ground > 0. {
                 gl.enable(glow::BLEND);
                 gl.blend_func(glow::ZERO, glow::SRC_COLOR);
                 gl.depth_mask(false);
@@ -486,7 +486,7 @@ impl Wardrobe {
                 gl.bind_vertex_array(Some(self.quad));
                 for (i, (d, l)) in who.iter().enumerate() {
                     let up = l.on(Vec3::Y).dot(Vec3::ONE).max(1e-3);
-                    p.set(gl, "at", &[d.at.x, d.floor + 0.004, d.at.z, 1.25]);
+                    p.set(gl, "at", &[d.at.x, d.floor + 0.004, d.at.z, ground]);
                     p.set(gl, "sm", &self.sun(d, l).to_cols_array());
                     p.set(gl, "tileAt", &Self::tile(i));
                     p.set(gl, "lit", &[(i < 4) as u8 as f32]);
@@ -556,7 +556,7 @@ impl Wardrobe {
                         p.set(gl, "gloss", &[(*c == Cloth::Shiny) as u8 as f32]);
                         p.set(gl, "talks", &[(part.cloth == "mouth") as u8 as f32]);
                         // hair tucks in under a beanie
-                        let brim = part.cloth == "yarn" && d.wear.picks.get("hat").is_some_and(|h| h == "beanie");
+                        let brim = part.slot == "hair" && d.wear.picks.get("hat").is_some_and(|h| h == "beanie");
                         p.set(gl, "brim", &[brim as u8 as f32]);
                         let dec = d.wear.decal.filter(|_| part.cloth == "shirt");
                         p.set(gl, "dec", &dec.map_or([0.; 4], |v| v.1));

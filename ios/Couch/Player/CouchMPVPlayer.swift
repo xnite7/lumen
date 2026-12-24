@@ -80,7 +80,7 @@ private final class MPVMetalLayer: CAMetalLayer {
 /// finished, however the player goes away.
 private final class MPVHold {
     let ctx: OpaquePointer
-    private let layer: CALayer?
+    private let layer: CALayer
     private let queue: DispatchQueue
     private let pipQueue: DispatchQueue
     /// what draws the floating picture, while there is one
@@ -88,7 +88,7 @@ private final class MPVHold {
 
     init(_ ctx: OpaquePointer, layer: CALayer, queue: DispatchQueue, pipQueue: DispatchQueue) {
         self.ctx = ctx
-        self.layer = ProcessInfo.processInfo.arguments.contains("-noHold") ? nil : layer
+        self.layer = layer
         self.queue = queue
         self.pipQueue = pipQueue
     }

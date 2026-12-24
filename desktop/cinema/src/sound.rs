@@ -32,13 +32,25 @@ pub enum Fx {
     Scribble,
     Dice,
     Snip,
+    /// not words: a question, air let out crossly, something under the breath, nearly crying, winded
+    Huh,
+    Huff,
+    Mutter,
+    Whimper,
+    Oof,
+    /// a fist in the stuffing, a flat hand on a felt cheek
+    Thump,
+    Slap,
+    /// a hand going about in a tub of popcorn
+    Rustle,
 }
 /// name in the pack, how many takes there are
-const TAKES: [(Fx, &str, usize); 24] = [
+const TAKES: [(Fx, &str, usize); 32] = [
+    (Fx::Huh, "huh", 4), (Fx::Huff, "huff", 5), (Fx::Mutter, "mutter", 7), (Fx::Whimper, "whimper", 4), (Fx::Oof, "oof", 5), (Fx::Thump, "thump", 3), (Fx::Slap, "slap", 3), (Fx::Rustle, "rustle", 4),
     (Fx::Peg, "peg", 5), (Fx::Zip, "zip", 8), (Fx::Scribble, "scribble", 6), (Fx::Dice, "dice", 3), (Fx::Snip, "snip", 3),
     (Fx::Rub, "rub", 10), (Fx::Pat, "pat", 7), (Fx::Flop, "flop", 4), (Fx::Squash, "squash", 5),
     (Fx::StepSoft, "step_soft", 6), (Fx::StepHard, "step_hard", 6), (Fx::DoorOpen, "door_open", 0), (Fx::DoorShut, "door_shut", 0), (Fx::DoorStuck, "door_stuck", 0), (Fx::Beep, "beep", 0), (Fx::Print, "print", 0), (Fx::Paper, "paper", 0),
-    (Fx::Bucket, "bucket", 0), (Fx::Munch, "munch", 4), (Fx::Pop, "pop", 6), (Fx::SeatDown, "seat_down", 0), (Fx::SeatUp, "seat_up", 0), (Fx::Curtain, "curtain", 0), (Fx::Projector, "projector", 0),
+    (Fx::Bucket, "bucket", 0), (Fx::Munch, "munch", 5), (Fx::Pop, "pop", 8), (Fx::SeatDown, "seat_down", 0), (Fx::SeatUp, "seat_up", 0), (Fx::Curtain, "curtain", 0), (Fx::Projector, "projector", 0),
 ];
 const SR: f32 = 44100.;
 
@@ -112,7 +124,11 @@ impl Mixer {
     pub fn new(p: &Pack) -> Result<Self, String> {
         let mut clips = std::collections::HashMap::new();
         for (f, n, k) in TAKES {
-            let v = if k == 0 { vec![clip(p, n)?] } else { (0..k).map(|i| clip(p, &format!("{n}{i}"))).collect::<Result<_, _>>()? };
+            // (an older pack, without the newest sounds: quiet, not broken)
+            if !p.has(&format!("x_snd_{n}{}", if k == 0 { "" } else { "0" })) {
+                continue;
+            }
+            let v = if k == 0 { vec![clip(p, n)?] } else { (0..k).filter(|i| p.has(&format!("x_snd_{n}{i}"))).map(|i| clip(p, &format!("{n}{i}"))).collect::<Result<_, _>>()? };
             clips.insert(f, v);
         }
         let l = |n: &str| clip(p, n).map(|clip| Loop { clip, at: 0., vol: 0., to: 0. });
@@ -126,7 +142,7 @@ impl Mixer {
             i = (i + 1) % c.len();
         }
         self.last.insert(f, i);
-        let vary = matches!(f, Fx::Rub | Fx::Pat | Fx::Flop | Fx::Squash | Fx::StepSoft | Fx::StepHard | Fx::Munch | Fx::Pop);
+        let vary = matches!(f, Fx::Rub | Fx::Pat | Fx::Flop | Fx::Squash | Fx::StepSoft | Fx::StepHard | Fx::Munch | Fx::Pop | Fx::Huh | Fx::Huff | Fx::Mutter | Fx::Whimper | Fx::Oof | Fx::Thump | Fx::Slap | Fx::Rustle);
         let speed = if vary { 0.93 + self.rng.f64() * 0.14 } else { 1. };
         let a = (pan.clamp(-1., 1.) + 1.) * std::f32::consts::FRAC_PI_4;
         if self.voices.len() > 40 {

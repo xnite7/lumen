@@ -96,11 +96,16 @@ jobs:
           gh release edit $R --notes "drop couch-vphone.ipa on the vphone-windows window (or Phone > Install app). this one: $COUCH_VERSION from ${GITHUB_REF_NAME}"
       - name: Simulator screenshots (test branch only)
         if: github.ref == 'refs/heads/ios-native'
+        # (a simulator that never wakes up once held this for an hour)
+        timeout-minutes: 35
         working-directory: ios
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
+          soon() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          at() { echo "COUCH-NOTE: $(date +%H:%M:%S) $*"; }
+          at "building for the simulator"
           xcodebuild -project Couch.xcodeproj -scheme Couch -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1
@@ -109,10 +114,12 @@ jobs:
           ls "$APP" | grep -i "beam" || echo "COUCH-NOTE: beam.mp4 is not in the app"
           DEV=$(xcrun simctl list devices available | grep -E "iPhone 1[6-9]|iPhone Air" | grep -v -i "plus\|max\|e)" | head -1 | grep -oE "[0-9A-F-]{36}")
           echo "simulator: $DEV"
-          xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
-          xcrun simctl install "$DEV" "$APP"
           # (the simulator sometimes stops answering: nothing waits for it longer than this)
-          soon() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          at "waking the simulator"
+          soon 60 xcrun simctl boot "$DEV"; soon 300 xcrun simctl bootstatus "$DEV" -b | tail -3
+          at "installing"
+          soon 180 xcrun simctl install "$DEV" "$APP" || { at "again, from a clean one"; soon 60 xcrun simctl shutdown "$DEV"; soon 120 xcrun simctl erase "$DEV"; soon 60 xcrun simctl boot "$DEV"; soon 300 xcrun simctl bootstatus "$DEV" -b | tail -3; soon 180 xcrun simctl install "$DEV" "$APP"; }
+          at "in"
           shot() {
             soon 40 xcrun simctl io "$DEV" screenshot "$1.png" >/dev/null 2>&1
             sips -Z 900 -s format jpeg -s formatOptions 45 "$1.png" --out "$1.jpg" >/dev/null 2>&1
@@ -143,6 +150,7 @@ jobs:
           fi
           # the books on a title's page, and nothing else ([books] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[books\]"; then
+            at "the books"
             go -open couch://title/movie/tt1160419; sleep 22; shot film-first
             go -open couch://title/movie/tt1160419 -book; sleep 26; shot book
             go -open couch://title/series/tt0944947 -book; sleep 26; shot books
@@ -280,4 +288,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798144734
+# sent 1798148295

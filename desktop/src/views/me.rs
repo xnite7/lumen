@@ -1,7 +1,7 @@
 //! Me: who you are here, what you've watched, and the way to everything of yours.
 use crate::api::{self, Meta};
 use crate::theme;
-use crate::ui::{bits, poster};
+use crate::ui::{bits, poster, spring};
 use crate::{Nav, Route};
 use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, ScrollHandle, Window};
 use serde_json::{json, Value};
@@ -10,8 +10,10 @@ pub struct Me {
     who: Value,
     account: Value,
     friends: usize,
-    plan: usize,
-    going: usize,
+    plan: Vec<Meta>,
+    /// the next thing that comes out: (its title, when and which one)
+    next: Option<(Meta, String)>,
+    going: Vec<Meta>,
     done: Vec<Meta>,
     /// watched this year: how many titles, and about how many hours
     year: (usize, i64),
@@ -25,7 +27,7 @@ pub struct Me {
 
 impl Me {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let me = Self { who: Value::Null, account: Value::Null, friends: 0, plan: 0, going: 0, done: vec![], year: (0, 0), lately: vec![], clips: vec![], pic_busy: false, lib_seen: u64::MAX, scroll: ScrollHandle::new() };
+        let me = Self { who: Value::Null, account: Value::Null, friends: 0, plan: vec![], next: None, going: vec![], done: vec![], year: (0, 0), lately: vec![], clips: vec![], pic_busy: false, lib_seen: u64::MAX, scroll: ScrollHandle::new() };
         Self::load(cx);
         me
     }
@@ -34,8 +36,8 @@ impl Me {
         cx.spawn(async move |this, cx| {
             let (plan, going, done) = super::library::three().await;
             let _ = this.update(cx, |m, cx| {
-                m.plan = plan.len();
-                m.going = going.len();
+                m.plan = plan;
+                m.going = going;
                 m.done = done;
                 cx.notify();
             });
@@ -44,6 +46,11 @@ impl Me {
                 m.year = (rows.len(), super::month::minutes(&rows) / 60);
                 m.lately = lately(&rows);
                 m.clips = clips;
+                cx.notify();
+            });
+            let coming = api::call::<Vec<Value>>("calendar_get", json!({ "hits": false })).await.unwrap_or_default();
+            let _ = this.update(cx, |m, cx| {
+                m.next = super::calendar::first(&coming);
                 cx.notify();
             });
             let get = |p: &'static str| api::call::<Value>("crew_social", json!({ "method": "GET", "path": p, "body": Value::Null }));
@@ -122,6 +129,75 @@ fn clip_card(c: &Value) -> AnyElement {
     )
 }
 
+/// what's on a door
+enum Look {
+    /// a few posters, one behind the other
+    Fan(Vec<String>),
+    Art(Option<String>),
+    Guess(Option<String>),
+    Lobby,
+}
+
+/// A way in to somewhere, with a picture of it: its name and a few words at the foot
+fn door(id: &'static str, name: &'static str, words: String, look: Look, go: bits::Go) -> AnyElement {
+    const H: f32 = 168.;
+    let (up, _) = spring::feel(id);
+    let l = spring::cl(up);
+    let cover = |u: String| gpui::img(crate::net::fit(&u, 760.)).absolute().size_full().rounded(px(17.)).object_fit(gpui::ObjectFit::Cover);
+    let shade = |a: f32| div().absolute().size_full().rounded(px(17.)).bg(gpui::linear_gradient(0., gpui::linear_color_stop(theme::black(0.86), 0.02), gpui::linear_color_stop(theme::black(a), 0.72)));
+    let inside = match look {
+        Look::Fan(p) => {
+            // the first one's in front, at the right; the others look out from behind it, a little more as you come near
+            div().absolute().size_full().children(p.into_iter().enumerate().rev().map(move |(i, u)| {
+                let w = 88. - 9. * i as f32;
+                let x = 18. + i as f32 * (45. + 5. * l);
+                div().absolute().right(px(x)).top(px(18. + 7. * i as f32)).w(px(w)).h(px(w * 1.5)).rounded(px(7.)).shadow(vec![bits::drop(5., 14., 0.5)]).child(gpui::img(crate::net::fit(&u, w * 2.)).size_full().rounded(px(7.)).object_fit(gpui::ObjectFit::Cover)).child(div().absolute().size_full().rounded(px(7.)).bg(theme::black(0.24 * i as f32)))
+            }))
+        }
+        Look::Art(u) => div().absolute().size_full().children(u.map(cover)).child(shade(0.05)),
+        Look::Guess(u) => div().absolute().size_full().children(u.map(cover)).child(shade(0.45)).child(div().absolute().right(px(24.)).top(px(2.)).text_size(px(104.)).line_height(px(124.)).font_weight(FontWeight::BOLD).text_color(theme::white(0.92)).child("?")),
+        Look::Lobby => div().absolute().size_full().child(gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded("cinema/lobby.jpg".into()))).absolute().size_full().rounded(px(17.)).object_fit(gpui::ObjectFit::Cover)).child(shade(0.0)),
+    };
+    let d = div().id(id).relative().h(px(H)).cursor_pointer().on_click(move |_, _, cx| go(cx)).child(
+        div().absolute().top(px(bits::card_y(id))).left_0().size_full().rounded(px(18.)).bg(bits::edge(l)).child(
+            bits::rimmed(18.)
+                .bg(gpui::rgb(0x1c1c1c))
+                .child(inside)
+                .children(bits::shine(l, 18.))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(18.))
+                        .right(px(18.))
+                        .bottom(px(14.))
+                        .child(div().truncate().text_size(px(19.)).line_height(px(25.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(div().truncate().text_size(px(13.5)).line_height(px(19.)).text_color(theme::label2()).child(words)),
+                ),
+        ),
+    );
+    spring::hot(d, id).into_any_element()
+}
+
+/// Somewhere you go now and then: just its name
+fn word(id: &'static str, icon: &'static str, name: impl Into<gpui::SharedString>, go: bits::Go) -> AnyElement {
+    let l = spring::cl(spring::feel(id).0);
+    let ink = theme::white(0.60 + 0.40 * l);
+    let d = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .py(px(4.))
+        .cursor_pointer()
+        .text_size(px(15.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink)
+        .on_click(move |_, _, cx| go(cx))
+        .child(crate::ui::icon(icon, 17.).text_color(ink))
+        .child(name.into());
+    spring::hot(d, id).into_any_element()
+}
+
 impl Me {
     fn new_picture(&mut self, cx: &mut Context<Self>) {
         if self.pic_busy {
@@ -160,41 +236,50 @@ impl Render for Me {
         }
         let g = theme::GUTTER;
         let vw = f32::from(window.viewport_size().width);
-        let cols = if vw > 1500. { 4 } else if vw > 1050. { 3 } else { 2 };
         let kept: Value = couch::state::get().core.db.get("couch_user").unwrap_or_default();
         let s = |k: &str| self.who[k].as_str().or(kept[k].as_str()).filter(|x| !x.is_empty()).map(String::from);
         let name = s("name").or(s("username")).unwrap_or_else(|| "You".into());
         let handle = self.account["handle"].as_str().or(self.account["me"]["handle"].as_str()).map(|h| format!("@{h}"));
         let pro = kept["pro"] == true || self.account["pro"].as_bool() == Some(true) || self.account["me"]["pro"].as_bool() == Some(true);
         let id = s("id");
-        let tile = |n: String, l: &'static str| {
-            div().px(px(18.)).py(px(11.)).min_w(px(116.)).rounded(px(14.)).bg(gpui::rgb(0x1c1c1c)).child(div().text_size(px(21.)).line_height(px(26.)).font_weight(FontWeight::BOLD).child(n)).child(div().text_size(px(12.5)).line_height(px(17.)).text_color(theme::label2()).child(l))
-        };
         let go = |r: Route| -> bits::Go { Box::new(move |cx: &mut App| Nav::go(r.clone(), cx)) };
-        let mut places: Vec<AnyElement> = vec![
-            bits::place("me-lists", "bookmark-fill", None, "My Lists", if self.plan > 0 { format!("{} saved to watch", self.plan) } else { "what you save, and lists of your own".to_string() }, go(Route::Lists)),
-            bits::place("me-next", "calendar-fill", None, "Up Next", "when new episodes come out", go(Route::Calendar)),
+        // you in one line
+        let mut facts = vec![];
+        if let Some(h) = &handle {
+            facts.push(h.clone());
+        }
+        if self.year.0 > 0 {
+            facts.push(format!("{} watched this year{}", self.year.0, if self.year.1 > 0 { format!(", about {} hours", crate::ui::commas(self.year.1)) } else { String::new() }));
+        }
+        if self.friends > 0 {
+            facts.push(format!("{} friend{}", self.friends, if self.friends == 1 { "" } else { "s" }));
+        }
+        let small = |m: &Meta| poster::art_url(m);
+        // the few places worth a picture
+        let mut doors: Vec<AnyElement> = vec![
+            door("me-lists", "My Lists", if self.plan.is_empty() { "Save something to watch later".into() } else { format!("{} saved to watch", self.plan.len()) }, Look::Fan(self.plan.iter().filter_map(|m| m.poster.clone()).take(3).collect()), go(Route::Lists)),
+            door("me-next", "Up Next", self.next.as_ref().map_or("When new episodes come out".into(), |n| n.1.clone()), Look::Art(self.next.as_ref().map(|n| &n.0).into_iter().chain(&self.going).find_map(small)), go(Route::Calendar)),
         ];
         if super::scenes::on() {
-            places.push(bits::place("me-game", "film-fill", None, "Guess the Scene", "today's five, and the scores", go(Route::Scenes)));
+            // (something you've seen, so you ought to know it)
+            let known = self.lately.iter().map(|l| &l.0).chain(&self.done).skip(1).find_map(small);
+            doors.push(door("me-game", "Guess the Scene", "Today's five, and the scores".into(), Look::Guess(known), go(Route::Scenes)));
         }
-        places.extend([
-            bits::place("me-live", "tv-fill", None, "Live TV", "channels, and what's on them", go(Route::Live)),
-            bits::place("me-follow", "person-fill", None, "Following", "new from people and studios", go(Route::Following)),
-            bits::place("me-smart", "sparkles-fill", None, "Smart Bar", "say what you're in the mood for", go(Route::Vibe)),
-            bits::place("me-month", "star-fill", None, "Your Month", "what you watched, as a card", Box::new(|cx| Nav::month(cx))),
-        ]);
+        for (label, r) in crate::trial::TAB {
+            doors.push(door("me-cinema", label, "Walk in, get some popcorn, sit down".into(), Look::Lobby, go(r())));
+        }
+        // the rest, quietly
+        let quiet: Vec<AnyElement> = vec![
+            word("me-follow", "person-fill", "Following", go(Route::Following)),
+            word("me-smart", "sparkles-fill", "Smart Bar", go(Route::Vibe)),
+            word("me-tv", "fullscreen", "TV Mode", Box::new(|cx| Nav::tv_on(cx))),
+        ];
+        let mut looks: Vec<AnyElement> = vec![word("me-month", "calendar-fill", "Your Month", Box::new(|cx| Nav::month(cx)))];
         // (the end of the year, once there's a year to tell)
         if let Some(y) = super::wrapped::season_year().filter(|_| self.year.0.max(self.done.len()) >= 5) {
-            places.push(bits::place("me-wrapped", "sparkles-fill", Some((0x8f7bff, 0x5b3fd6, 0xffffff)), format!("Your {y}"), "the whole year, as a story", Box::new(|cx| Nav::wrapped(cx))));
+            looks.push(word("me-wrapped", "sparkles-fill", format!("Your {y}"), Box::new(|cx| Nav::wrapped(cx))));
         }
-        places.extend([
-            bits::place("me-tv", "fullscreen", None, "TV Mode", "big, for across the room", Box::new(|cx| Nav::tv_on(cx))),
-        ]);
-        for (label, r) in crate::trial::TAB {
-            places.push(bits::place("me-cinema", "couch-fill", None, *label, "the cinema, to walk around in", go(r())));
-        }
-        places.push(bits::place("me-settings", "settings-fill", None, "Settings", "sources, playback, how it looks", go(Route::Settings)));
+        let cols = doors.len().min(if vw > 1050. { 4 } else { 2 });
         let w = (vw - g * 2. - (cols as f32 - 1.) * 14.) / cols as f32;
         // what you watched last (with when), or what you've finished, when nobody kept when
         let recent: Vec<AnyElement> = if self.lately.is_empty() {
@@ -206,13 +291,13 @@ impl Render for Me {
                 .collect()
         };
         let clips: Vec<AnyElement> = self.clips.iter().take(40).map(clip_card).collect();
-        let row = |id: &'static str, t: &'static str, cards: Vec<AnyElement>| {
+        let row = |id: &'static str, t: &'static str, side: Vec<AnyElement>, cards: Vec<AnyElement>| {
             div()
                 .mt(px(34.))
                 .flex()
                 .flex_col()
                 .gap(px(11.))
-                .child(div().px(px(g)).child(bits::heading(t)))
+                .child(div().px(px(g)).flex().items_center().gap(px(26.)).child(bits::heading(t)).child(div().flex_1()).children(side))
                 .child(crate::ui::rows::scroller(id, div().id(id).overflow_x_scroll().flex().gap(px(9.)).px(px(g)).children(cards)))
         };
         div()
@@ -230,7 +315,7 @@ impl Render for Me {
                     .px(px(g))
                     .flex()
                     .items_center()
-                    .gap(px(24.))
+                    .gap(px(22.))
                     .child({
                         // you: click it for a new picture
                         let up = crate::ui::spring::cl(crate::ui::spring::feel("me-pic").0);
@@ -240,44 +325,37 @@ impl Render for Me {
                             .flex_none()
                             .cursor_pointer()
                             .on_click(cx.listener(|m, _, _, cx| m.new_picture(cx)))
-                            .child(bits::avatar(self.who["avatar"].as_str().or(kept["avatar"].as_str()), &name, 128.))
+                            .child(bits::avatar(self.who["avatar"].as_str().or(kept["avatar"].as_str()), &name, 108.))
                             .child(
-                                div().absolute().top_0().left_0().size(px(128.)).rounded_full().bg(theme::black(0.55)).opacity(if self.pic_busy { 1. } else { up }).flex().items_center().justify_center().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(if self.pic_busy { "Uploading…" } else { "Change" }),
+                                div().absolute().top_0().left_0().size(px(108.)).rounded_full().bg(theme::black(0.55)).opacity(if self.pic_busy { 1. } else { up }).flex().items_center().justify_center().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(if self.pic_busy { "Uploading…" } else { "Change" }),
                             );
                         crate::ui::spring::hot(pic, "me-pic")
                     })
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(10.))
-                                    .text_size(px(30.))
-                                    .line_height(px(36.))
+                                    .text_size(px(32.))
+                                    .line_height(px(40.))
                                     .font_weight(FontWeight::BOLD)
                                     .child(crate::ui::emoji::text(&name, 30.))
                                     .when(pro, |d| d.child(div().flex().items_center().gap(px(6.)).child(crate::ui::rank::star(20.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).text_color(theme::gold()).child("Pro"))))
                                     // the endless champion
                                     .when(id.as_deref().is_some_and(crate::ui::rank::champ), |d| d.child(crate::ui::rank::crown(22.))),
                             )
-                            .children(handle.map(|h| div().text_size(px(15.)).text_color(theme::label2()).child(h)))
-                            .child(
-                                div()
-                                    .mt(px(14.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(tile(self.year.0.to_string(), "watched this year"))
-                                    .when(self.year.1 > 0, |d| d.child(tile(format!("~{}", self.year.1), "hours")))
-                                    .child(tile(self.going.to_string(), "in progress"))
-                                    .child(tile(self.friends.to_string(), "friends"))
-                                    .children(id.map(|i| div().ml(px(10.)).child(bits::pill("me-page", None, "See Your Page", bits::Look::Card, 40.).on_click(move |_, _, cx| Nav::go(Route::Member(i.clone()), cx))))),
-                            ),
-                    ),
+                            .child(div().mt(px(3.)).text_size(px(15.)).line_height(px(21.)).text_color(theme::label2()).truncate().child(facts.join("  ·  "))),
+                    )
+                    .children(id.map(|i| bits::pill("me-page", None, "Your Page", bits::Look::Card, 40.).on_click(move |_, _, cx| Nav::go(Route::Member(i.clone()), cx))))
+                    .child(bits::round("me-settings", "settings-fill", 40., Some(bits::Look::Card)).ml(px(-10.)).tooltip(crate::ui::tip("Settings")).on_click(|_, _, cx| Nav::go(Route::Settings, cx))),
             )
-            .child(div().mt(px(32.)).px(px(g)).flex().flex_wrap().gap(px(14.)).children(places.into_iter().map(|p| div().w(px(w)).child(p))))
-            .when(!recent.is_empty(), |d| d.child(row("me-recent", "Recently Watched", recent)))
-            .when(!clips.is_empty(), |d| d.child(row("me-clips", "Your Clips", clips)))
+            .child(div().mt(px(30.)).px(px(g)).flex().flex_wrap().gap(px(14.)).children(doors.into_iter().map(|p| div().w(px(w - 0.5)).child(p))))
+            .when(!recent.is_empty(), |d| d.child(row("me-recent", "Recently Watched", looks, recent)))
+            .when(!clips.is_empty(), |d| d.child(row("me-clips", "Your Clips", vec![], clips)))
+            .child(div().mt(px(44.)).px(px(g)).flex().flex_wrap().gap_x(px(34.)).gap_y(px(14.)).children(quiet))
     }
 }

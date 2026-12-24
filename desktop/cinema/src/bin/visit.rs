@@ -33,7 +33,7 @@ fn main() {
     // stands in for couch's own player: starts out drawing elsewhere, is moved over
     let m = unsafe {
         let m = sys::mpv_create();
-        for (k, v) in [("vo", "null"), ("ao", "null"), ("idle", "yes"), ("keep-open", "yes"), ("pause", "yes"), ("terminal", "no")] {
+        for (k, v) in [("vo", "null"), ("ao", "null"), ("idle", "yes"), ("keep-open", "yes"), ("pause", "yes"), ("terminal", if std::env::var("LOUD").is_ok() { "yes" } else { "no" }), ("msg-level", "all=v")] {
             sys::mpv_set_option_string(m, CString::new(k).unwrap().as_ptr(), CString::new(v).unwrap().as_ptr());
         }
         sys::mpv_initialize(m);
@@ -54,6 +54,11 @@ fn main() {
         hall.poster(i, im.width(), im.height(), im.as_raw());
     }
     hall.settle();
+    // STILL: a picture that stands in for the film
+    if let Ok(f) = std::env::var("STILL") {
+        let m = image::open(f).unwrap().flipv().into_rgba8();
+        hall.still = Some(gpu::picture(&hall.g, m.as_raw(), m.width(), m.height(), gpu::Kind::Data, false, true));
+    }
     let out = gpu::Canvas::new(&hall.g, w, h, glow::RGBA8, 0, false);
     let steps: serde_json::Value = serde_json::from_slice(&std::fs::read(&a[8]).unwrap()).unwrap();
     let mut pics = std::io::BufWriter::new(std::fs::File::create(&a[2]).unwrap());
@@ -71,6 +76,9 @@ fn main() {
                 run(&["loadfile", &a[7], "replace"]);
             }
             hall.visit.place(v[0] > 0., glam::vec3(v[1], v[2], v[3]), v[4], v[5]);
+        }
+        if let (Some(i), Some(p), Some(c)) = (s["guest"].as_u64(), &hall.scene.people, &mut hall.crowd) {
+            c.put(i as usize, &p.joints, &hall.scene.info);
         }
         let n = (f("t", 1.) * fps) as usize;
         let every = f("skip", 1.).max(1.) as usize;
@@ -95,6 +103,9 @@ fn main() {
                 hand.point = Some((r.x / -r.z / t / (w as f32 / h as f32), r.y / -r.z / t));
                 hand.click = s["do"] == "click" && i == n / 2;
             }
+            hand.jump = first && s["do"] == "jump";
+            // (what won't be looked at isn't drawn)
+            hall.blind = i % every != 0 && i + 1 != n;
             let said = hall.frame(dt, &hand, Some(&mix), Some(&out), false);
             for t in said {
                 println!("{clock:6.2} {t:?}");
