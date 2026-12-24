@@ -9,12 +9,17 @@ shot pointing
 click 0.19 0.60
 wait 7
 shot title
-click 0.445 0.625
+click 0.41 0.60
 wait 9
 shot trailer
 key Escape
 wait 3
 shot trailer-closed
+click 0.374 0.60
+wait 1.5
+shot saved
+wait 7
+shot saved-after
 wheel 0.5 0.6 -4
 wait 5
 shot episodes

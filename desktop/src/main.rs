@@ -1877,7 +1877,9 @@ impl Root {
         use ui::spring::cl;
         let t = self.toast.as_ref()?;
         let gone = t.gone;
-        ui::spring::enter("note", 1.);
+        if ui::spring::now("note").is_none() {
+            ui::spring::set("note", 0.);
+        }
         let k = if gone { ui::spring::to("note", 0., 0.3, 1.) } else { ui::spring::to("note", 1., 0.42, 0.74) };
         if gone && k <= 0.01 {
             ui::spring::set("note", 0.);
