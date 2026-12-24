@@ -26,6 +26,7 @@ Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion | Form
 # a stand-in ad (the real ones aren't in the repo)
 if (-not (Test-Path "$dir/cinema/reel-1.mp4")) { Copy-Item scripts/pc-look.mp4 "$dir/cinema/reel-1.mp4" }
 $exe = Join-Path (Resolve-Path $dir) "midnite couch test.exe"
+$env:COUCH_CINEMA_CRAWL = "1"
 $p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
 for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
 $h = $p.MainWindowHandle

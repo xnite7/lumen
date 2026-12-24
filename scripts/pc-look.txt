@@ -1,13 +1,14 @@
-wait 14
+wait 10
+shot table
 click 0.07 0.80
-wait 32
+wait 16
 shot lobby
 look -816 0
-wait 5
+wait 2
 shot turned
-key W 11
-wait 4
+key W 3
+wait 1
 shot walked
 key E
-wait 12
+wait 5
 shot machine

@@ -453,7 +453,9 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let sound = Speaker::new(mixer);
     sound.mix.lock().volume = (s.volume / 100.).clamp(0., 1.) as f32;
 
-    let (mut quality, mut size) = (s.quality, (0, 0));
+    // (looked at on a computer with no graphics card: small and rough, but nearly at walking pace)
+    let crawl = std::env::var_os("COUCH_CINEMA_CRAWL").is_some();
+    let (mut quality, mut size) = (if crawl { 0 } else { s.quality }, (0, 0));
     let (mut hint, mut skip, mut pointer, mut seated) = (None, false, None, None);
     let (mut last, mut hold, mut open) = (Instant::now(), false, false);
     let (mut slow, mut counted) = (0u32, 0u32);
@@ -506,7 +508,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             last = Instant::now();
             continue;
         }
-        let k = ([1500., 2000., 2800.][quality as usize] / w as f32).min(1.);
+        let k = (if crawl { 560. } else { [1500., 2000., 2800.][quality as usize] } / w as f32).min(1.);
         let want = ((w as f32 * k) as i32, (hh as f32 * k) as i32);
         if want != size {
             size = want;
@@ -516,7 +518,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         let now = Instant::now();
         let took = now - last;
         last = now;
-        let dt = took.as_secs_f32().min(0.05);
+        let dt = took.as_secs_f32().min(if crawl { 0.12 } else { 0.05 });
         let mut hand = {
             let mut l = hands.lock();
             let c = l.clone();
