@@ -23,7 +23,7 @@ const outside = (q) => {
   if (u.startsWith("https://api.clip.cafe/")) return asked.push(u), clipcafe(new URL(u).searchParams);
   if (u.startsWith("https://clip.cafe/videos/")) return new Response(new Uint8Array(4000).fill(u.includes("southerly") ? 7 : 1), { headers: { "content-type": "video/mp4" } });
   if (u.startsWith("https://v3-cinemeta.strem.io/meta/movie/")) { const id = u.match(/tt\d+/)[0]; return Response.json({ meta: { name: `Film ${id}`, releaseInfo: "1999" } }); }
-  if (u.endsWith("/lumen/main/worker/src/books.txt")) return new Response(readFileSync("src/books.txt"));
+  if (/\/lumen\/main\/worker\/src\/(books|light-novels)\.txt$/.test(u)) return new Response(readFileSync(`src/${u.split("/").pop()}`));
   if (u.startsWith("https://openlibrary.org/")) return library.push(u), openLibrary(new URL(u));
   return new Response("no", { status: 404 });
 };
@@ -299,6 +299,9 @@ test("the novel a title comes from: its book, the series in order, and asked for
   const n = library.length;
   await call(null, "GET", "/book?id=tt15239678");
   assert.equal(library.length, n);
+  const ln = (await call(null, "GET", "/book?id=tt5607616")).v.book; // (AniList says no here, as it does live)
+  assert.deepEqual([ln.kind, ln.books[0].title, ln.books[0].author], ["light novel", "Re:ZERO -Starting Life in Another World-", "Tappei Nagatsuki"]);
+  assert.match(ln.books[0].cover, /^https:\/\/s4\.anilist\.co\/.+\.jpg$/);
   assert.equal((await call(null, "GET", "/book?id=tt2582802")).v.book, null, "Whiplash isn't from one");
   assert.equal((await call(null, "GET", "/book?id=../x")).status, 400);
 });

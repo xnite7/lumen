@@ -1,0 +1,484 @@
+
+tt0112166	Slayers	Hajime Kanzaka	1990		38876	bx38876-5dButi7yaXs3.jpg
+tt0161979	Slayers	Hajime Kanzaka	1990		38876	bx38876-5dButi7yaXs3.jpg
+tt0161981	Slayers	Hajime Kanzaka	1990		38876	bx38876-5dButi7yaXs3.jpg
+tt0236450	Lost Universe	Hajime Kanzaka	1992	5	95148	bx95148-z9DToe5G83Tf.png
+tt0251816	Sorcerous Stabber Orphen: The Wayward Journey	Yoshinobu Akita	1994	20	69745	bx69745-NNIsBqIUHMcY.png
+tt0284127	Fortune Quest	Mishio Fukazawa	1989	8	72353	bx72353-LiuxaV6yjfat.png
+tt0292846	Souryuuden	Yoshiki Tanaka	1987	15	55713	bx55713-TojcVbDb3cEb.jpg
+tt0327386	The Twelve Kingdoms: Sea of Shadow	Fuyumi Ono	1992	2	33807	bx33807-61dhqFAp23nL.png
+tt0328739	Full Metal Panic!	Shouji Gatou	1998	12	40892	bx40892-83c8Gi4C1qN7.png
+tt0377962	Byston Well Monogatari: Garzey no Tsubasa	Yoshiyuki Tomino	1995	5	214530	bx214530-NS8R1nmLHwU9.jpg
+tt0399990	Maburaho	Toshihiko Tsukiji	2000	33	30120	nx30120-tpLx7a1SISMh.jpg
+tt0409612	Scrapped Princess	Ichirou Sakaki	1999	13	33864	bx33864-b7uwZ1pQPfzF.jpg
+tt0433498	Kino's Journey: The Beautiful World	Keiichi Shigusawa	2000		30399	bx30399-ePRU1jgaOBCG.jpg
+tt0447590	Mirage of Blaze	Mizuna Kuwabara	1990	40	35654	bx35654-RztOoQhJHui7.jpg
+tt0464769	Bokusatsu Tenshi Dokuro-chan	Masaki Okayu	2003	10	51646	bx51646-UFGF32ZfjIOB.jpg
+tt0471767	Kino's Journey: The Beautiful World	Keiichi Shigusawa	2000		30399	bx30399-ePRU1jgaOBCG.jpg
+tt0791163	Trinity Blood	Sunao Yoshida	2001	12	30557	bx30557-XPckMzikrKVi.jpg
+tt0816407	The Melancholy of Haruhi Suzumiya	Nagaru Tanigawa	2003	1	33083	bx33083-tlDz3pkPz1Mc.jpg
+tt0857297	Welcome to the N.H.K.	Tatsuhiko Takimoto	2002	1	35249	bx35249-OT11Qb5h1Si4.jpg
+tt0875155	Kaze no Tairiku	Sei Takekawa	1988	28	39823	bx39823-DzaIbKngiwbu.png
+tt0876247	Shounen Onmyouji	Mitsuru Yuuki	2001		42664	bx42664-SMrjJwYZGtNP.jpg
+tt0878230	BLACK BLOOD BROTHERS	Kouhei Azano	2004	11	53566	bx53566-dKM0AGzhX5Az.png
+tt0978553	The Familiar of Zero	Noboru Yamaguchi	2004	22	35450	bx35450-DwSrsZgHZNgw.jpg
+tt0983969	Kage kara Mamoru!	Tarou Achi	2003	12	89675	bx89675-54h8KNLkWZzh.jpg
+tt0988925	The Good Witch of the West	Noriko Ogiwara	1997	5	51387	bx51387-RxAuSzPqntKr.png
+tt0994793	Kino's Journey: The Beautiful World	Keiichi Shigusawa	2000		30399	bx30399-ePRU1jgaOBCG.jpg
+tt1158671	Spice & Wolf	Isuna Hasekura	2006		39115	bx39115-2uLgBuM30i1b.jpg
+tt1163560	Maria-sama ga Miteru	Oyuki Konno	1998	37	34177	bx34177-ScH1uQPt3Hv1.jpg
+tt1179815	Sister Princess	Sakurako Kimino	1999	12	38414	bx38414-ZzZFSnCe96pr.jpg
+tt1266617	Nogizaka Haruka's Secret	Yuusaku Igarashi	2004	16	39072	bx39072-64gsofrePMn4.jpg
+tt1279024	Toradora!	Yuyuko Takemiya	2006	10	37149	bx37149-DNawemQUcuu9.jpg
+tt1300172	Earl and Fairy: The Elegance of a Villain	Mizue Tani	2004	1	38418	bx38418-6TtPq55dEwCJ.png
+tt1305638	Rental Magica	Makoto Sanda	2004	23	34652	bx34652-8ksITyPLLthh.png
+tt1308089	A Certain Magical Index	Kazuma Kamachi	2004	22	42854	bx42854-IOa3uoHblsCB.png
+tt1334722	Baccano!	Ryougo Narita	2003		31342	bx31342-El9tjsUPir9s.jpg
+tt1409053	Asura Cryin'	Gakuto Mikumo	2005	14	43631	bx43631-O5wAXwRMcbBp.jpg
+tt1480925	Bakemonogatari: Monster Tale	NISIOISIN	2006	2	44893	bx44893-aV0XRP0OfWf7.jpg
+tt1515986	Mushi-Uta	Kyouhei Iwai	2003	15	46724	nx46724-aMjDnxE5T7Ed.jpg
+tt1515993	Seiken no Blacksmith	Isao Miura	2007	16	42239	bx42239-uWscNbKM36wC.jpg
+tt1546649	Book Girl and the Suicidal Mime	Mizuki Nomura	2006	1	40000	bx40000-keoh55oPXhko.jpg
+tt1572781	The Disappearance of Haruhi Suzumiya	Nagaru Tanigawa	2004	1	145592	bx145592-irNg07taJU5j.jpg
+tt1584000	Durarara!!	Ryougo Narita	2004	13	46816	bx46816-D2DhHjjCu2ow.png
+tt1584003	Ladies versus Butlers!	Tsukasa Kouzuki	2006	13	45937	bx45937-baZsEXfIq9wW.jpg
+tt1679436	Mayoi Neko Overrun!	Tomohiro Matsu	2008	12	50550	bx50550-MkEaCpP0vvD3.jpg
+tt1685410	Ookami-san to Shichinin no Nakama-tachi	Masashi Okita	2006	13	49348	bx49348-fA4T9sMA3xu5.png
+tt1687093	Saiunkoku Monogatari	Sai Yukino	2003	23	43495	bx43495-SQGLNP0qIZlc.png
+tt1706644	Tatakau Shisho	Ishio Yamagata	2005	10	49108	bx49108-UGe5yvQr0QbI.jpg
+tt1751305	Ore no Imouto ga Konna ni Kawaii Wake ga Nai	Tsukasa Fushimi	2008	12	43667	bx43667-GB6leA3WTeAK.jpg
+tt1757694	Book Girl and the Suicidal Mime	Mizuki Nomura	2006	1	40000	bx40000-keoh55oPXhko.jpg
+tt1780262	Kore wa Zombie desu ka?	Shinichi Kimura	2009	19	53067	bx53067-DHb8vsBuhDGn.jpg
+tt1799631	Ao no Exorcist: Weekend Hero	Aya Yajima	2011	1	58103	bx58103-Rurqp658YPJh.jpg
+tt1868402	Dragon Crisis!	Kaya Kizaki	2007	13	52644	bx52644-kGThkqSRh931.jpg
+tt1872328	Gosick	Kazuki Sakuraba	2003	9	31313	bx31313-1jUxo8FTL7xZ.jpg
+tt1907374	Sekaiichi Hatsukoi: Yokozawa Takafumi no Baai	Shungiku Nakamura	2011	6	61105	bx61105-p550qON985bT.jpg
+tt1936037	Hidan no Aria	Chuugaku Akamatsu	2008		42297	bx42297-cLGo2Mk2rgvT.png
+tt1945730	KATANAGATARI	NISIOISIN	2007	12	48161	bx48161-yPfgZdYwCU8O.jpg
+tt1967120	Kamisama no Memochou	Hikaru Sugii	2007	9	54563	bx54563-VL2UoIvWl7xF.jpg
+tt2008252	Mayo Chiki!	Hajime Asano	2009	12	53192	bx53192-0F0LI8OX3b9Z.jpg
+tt2073864	C³	Hazuki Minase	2007	17	55197	bx55197-xHkCw7a8BaCR.jpg
+tt2074035	Kyoukaisenjou no Horizon	Minoru Kawakami	2008	29	54464	bx54464-2FVY0mZ3O2nx.jpg
+tt2075073	R-15	Hiroyuki Fushimi	2009	11	53465	bx53465-acXMiIVckMd9.jpg
+tt2113091	Toaru Hikuushi e no Tsuioku	Koroku Inumura	2008	1	47285	bx47285-TuA510iqXAZY.jpg
+tt2131768	Dantalian no Shoka	Gakuto Mikumo	2008	8	50147	nx50147-6fhpLfmaHxUo.jpg
+tt2176165	Another	Yukito Ayatsuji	2012	2	59699	bx59699-PaLgEovLey99.jpg
+tt2176669	Miniskirt Uchuu Kaizoku	Yuuichi Sasamoto	2008	12	62711	bx62711-2Q3S7l5gqhN9.jpg
+tt2189661	Papa no Iukoto wo Kikinasai!	Tomohiro Matsu	2009	18	52634	bx52634-qmXiHNaSLpff.jpg
+tt2230051	High School DxD	Ichiei Ishibumi	2008	25	55409	bx55409-4WnmVLkRhSVS.jpg
+tt2250034	Kokoro Connect	Sadanatsu Anda	2010	11	54380	bx54380-J4ayyutGfRXr.jpg
+tt2250064	Dakara Boku wa, H ga Dekinai	Pan Tachibana	2010	11	55597	bx55597-F07y7Uf3Tk9Z.jpg
+tt2250092	Humanity has Declined	Romeo Tanaka	2007	9	54562	bx54562-tIsfbx6YzsG4.jpg
+tt2250192	Sword Art Online	Reki Kawahara	2009		51479	nx51479-ufMREP6e1UkT.jpg
+tt2269368	Hagure Yuusha no Estetica	Tetsuto Uesu	2010		62445	bx62445-3a3VYb0RlWr2.jpg
+tt2293824	Muv-Luv Alternative: Total Eclipse	Kouki Yoshimune	2007	6	67419	bx67419-X3Xbi4nPXG2f.jpg
+tt2293988	Kono Naka ni Hitori, Imouto ga Iru!	Hajime Taguchi	2010	11	56622	bx56622-fK3aexqX3jzE.jpg
+tt2296348	Sakurasou no Pet na Kanojo	Hajime Kamoshida	2010	13	60051	bx60051-sZivpALwv7Zn.jpg
+tt2321542	Chuunibyou demo Koi ga Shitai!	Torako	2011	4	70099	bx70099-9CWUpOCci9hu.jpg
+tt2339875	Accel World	Reki Kawahara	2009		53116	bx53116-gCcQtqrCNOGD.jpg
+tt2340841	Hyouka	Honobu Yonezawa	2001	1	65513	bx65513-XhhDwKxsNsxZ.png
+tt2342748	Sasami-san@Ganbaranai	Akira	2009	11	69349	bx69349-2OAmjaok11D6.jpg
+tt2390038	Onii-chan Dakedo Ai Sae Areba Kankeinai yo ne	Daisuke Suzuki	2010	12	56533	bx56533-3JHxkFzwaDk5.jpg
+tt2487126	Aura: Maryuuinkouga Saigo no Tatakai	Romeo Tanaka	2008	1	69821	bx69821-K4QtzCE5WS3b.jpg
+tt2552230	Maoyuu Maou Yuusha	Mamare Touno	2010	5	58125	bx58125-8KyozjBb12to.jpg
+tt2552240	Ore no Kanojo to Osananajimi ga Shuraba Sugiru	Yuuji Yuuji	2011	19	56613	bx56613-teN0Jiy82HrV.jpg
+tt2564106	Haiyore! Nyaruko-san	Manta Aisora	2009	12	53485	bx53485-ktMOJG522MfA.jpg
+tt2575684	Date A Live	Koushi Tachibana	2011	22	67523	bx67523-mzbSAv4NHsvY.jpg
+tt2575690	Mondaiji-tachi ga Isekai kara Kuru Sou Desu yo?	Tarou Tatsunoko	2011	12	75855	bx75855-FmdPqvUF7EF1.jpg
+tt2622982	The Devil is a Part-Timer!	Satoshi Wagahara	2011	21	66719	bx66719-AYvqrGoLhpK8.png
+tt2636966	Denpa Teki na Kanojo	Kentarou Katayama	2004	3	47992	bx47992-7gFZ0zXoMhpV.png
+tt2645500	Boku wa Tomodachi ga Sukunai	Yomi Hirasaka	2009	11	51621	bx51621-MjGZui4c73Bu.jpg
+tt2697872	Denpa Onna to Seishun Otoko	Hitoma Iruma	2009	9	51555	bx51555-H64A9BrbTHaM.jpg
+tt2703720	My Youth Romantic Comedy Is Wrong, As I Expected	Wataru Watari	2011	18	70171	bx70171-SjwD5wlgUpJV.jpg
+tt2789238	Strike the Blood	Gakuto Mikumo	2011	22	71021	bx71021-TDuV51qcZj1m.jpg
+tt2904550	Kamisama no Inai Nichiyoubi	Kimihito Irie	2010	9	66567	bx66567-SNv24efUg2aW.jpg
+tt2904656	BROTHERS CONFLICT	Atsuko Kanase	2010	7	54373	bx54373-HdkssLmojNA5.jpg
+tt2923542	Baby Princess	Sakurako Kimino	2009	7	38676	bx38676-09JlJ2Cxk1Ex.png
+tt2942202	Machine-Doll wa Kizutsukanai	Reiji Kaitou	2009	17	55952	bx55952-4NUJJnBw3CP1.jpg
+tt2942218	Log Horizon	Mamare Touno	2010		76024	bx76024-asSsUMwFm5O8.jpg
+tt2983564	Kara no Kyoukai: Mirai Fukuin - The Garden of Sinners/Recalled Out Summer	Type-Moon	2008	1	40429	bx40429-FONdII9NCxCX.jpg
+tt3104072	Tokyo Ravens	Kouhei Azano	2010	18	53898	bx53898-uYizmJuTzh72.jpg
+tt3105434	Ore no Nounai Sentakushi ga, Gakuen LoveCome wo Zenryoku de Jama Shiteiru	Takeru Kasukabe	2012	13	84431	bx84431-E0e3ZPru4YTu.png
+tt3196310	Outbreak Company	Ichirou Sakaki	2011	18	84983	bx84983-GAqO0l2OSwJQ.jpg
+tt3196524	Yuusha ni Narenakatta Ore wa Shibushibu Shuushoku wo Ketsui Shimashita.	Jun Sakyou	2012	10	78961	bx78961-YJBBQFf4z0sH.jpg
+tt3257166	Black Bullet	Shiden Kanzaki	2011	7	75597	bx75597-yXEwj6sFtU6u.jpg
+tt3294136	Mahou Sensou	Hisashi Suzuki	2011	12	85272	bx85272-mKuTBCV8mOJc.png
+tt3367698	Ballad of a Shinigami	Keisuke Hasegawa	2003	12	33711	bx33711-04b0ZHgsPHbB.jpg
+tt3431758	No Game No Life	Yuu Kamiya	2012		78399	bx78399-ohUhCDKw0CJs.jpg
+tt3432310	Kanojo ga Flag wo Oraretara	Touka Takei	2011	16	75970	bx75970-mz5dkRYPVN0p.jpg
+tt3432596	Seikoku no Dragonar	Shiki Mizuchi	2010	20	56742	bx56742-Q8sFZt2vL6BR.jpg
+tt3517016	Hitsugi no Chaika	Ichirou Sakaki	2010	12	62831	bx62831-YnWZFapyIDnA.jpg
+tt3519238	Ryuugajou Nanana no Maizoukin	Kazuma Ootorino	2012	12	66733	bx66733-tEyd7O64wbLR.jpg
+tt3612626	Saenai Heroine no Sodatekata	Fumiaki Maruto	2012	13	79567	bx79567-bWo5RGcG21RN.png
+tt3633800	Invaders of the Rokujouma!?	Takehaya	2009		85761	bx85761-01HlWxQQq2sg.jpg
+tt3741446	Seirei Tsukai no Blade Dance	Yuu Shimizu	2010	20	64553	nx64553-aLTcQy8gA4ZV.jpg
+tt3786608	Rail Wars!: Nihon Kokuyuu Tetsudou Kouantai	Takumi Toyoda	2012	20	86553	bx86553-OT9j0AH7QVua.jpg
+tt3815928	Jinsei	Ougyo Kawashigi	2012	10	85167	bx85167-jRXHyHhJ43Yy.jpg
+tt3874528	The Irregular at Magic High School	Tsutomu Satou	2011	32	64127	bx64127-alvevQgBLhF3.jpg
+tt3888026	Madan no Ou to Vanadis	Tsukasa Kawaguchi	2011	18	73393	nx73393-QMCBbovtsOy5.jpg
+tt3950084	Amagi Brilliant Park	Shouji Gatou	2013		85200	bx85200-NX9hr7HRdh6R.jpg
+tt3952100	When Supernatural Battles Became Commonplace	Kouta Nozomi	2012	13	85340	bx85340-NQQlM0KiIcYj.jpg
+tt3981902	Washio Sumi wa Yuusha de Aru	Takahiro	2014	1	86519	nx86519-Yi0aMMLVhZXo.jpg
+tt3985216	Gonna Be the Twin-Tail!!	Yume Mizusawa	2012	22	88187	bx88187-z4JsQcrIbzCT.jpg
+tt4216878	Absolute Duo	Takumi Hiiragiboshi	2012		81025	nx81025-R06WYKxsFjru.jpg
+tt4219158	Unlimited Fafnir	Tsukasa	2013	15	86202	bx86202-19vdPmPY1YDM.jpg
+tt4219244	Seiken Tsukai no World Break	Akamitsu Awamura	2012	22	86014	bx86014-gDkvstv7f1yN.jpg
+tt4219258	Shinmai Maou no Testament	Tetsuto Uesu	2012	13	79305	bx79305-ZS2VcIJ1RLeO.jpg
+tt4576408	Ninja Slayer Series	Bradley Bond	2012		94652	nx94652-oF2kVrOVVV8R.jpg
+tt4728568	Is It Wrong to Try to Pick Up Girls in a Dungeon?	Fujino Oomori	2013		85162	bx85162-Fpd3ejAlFWP8.jpg
+tt4869896	Overlord	Kugane Maruyama	2012	18	85976	bx85976-hVr99G1kD1M5.png
+tt4872210	High☆Speed!	Kouji Ooji	2013	2	85302	bx85302-U1S2Zx6XnFGy.png
+tt4958580	GATE: Thus The JSDF Fought There!	Takumi Yanai	2010	5	86473	bx86473-82Ted4sVgcYp.jpg
+tt4958610	Rokka: Braves of the Six Flowers	Ishio Yamagata	2011		86037	bx86037-GRyrAnEZJR7E.jpg
+tt4967674	SHIMONETA: A Boring World Where the Concept of Dirty Jokes Doesn’t Exist	Hirotaka Akagi	2012	11	86319	bx86319-3lrt0dBFAjBs.jpg
+tt5095466	The Asterisk War	Yuu Miyazaki	2012	17	81459	bx81459-zCdQBuf9bLHp.jpg
+tt5100366	Chivalry of a Failed Knight	Riku Misora 	2013	19	85465	nx85465-hktQpYUMQhHz.jpg
+tt5194246	Sakurako-san no Ashimoto ni wa Shitai ga Umatteiru	Shiori Ota	2013	17	86293	bx86293-M4duayE9F23q.jpg
+tt5236254	Taimadou Gakuen 35 Shiken Shoutai	Touki Yanagimi	2012	13	81227	bx81227-mzYU8tPGWlxf.jpg
+tt5236260	Heavy Object	Kazuma Kamachi	2009	20	53382	bx53382-3aQsUJKg7MDP.jpg
+tt5271506	Hundred	Jun Misaki	2012	16	88159	bx88159-lGwd0byoozH2.jpg
+tt5321046	Musaigen no Phantom World	Souichirou Shinno	2013	3	86401	bx86401-SQrdZvQTwHLI.jpg
+tt5334364	Saijaku Muhai no Bahamut	Senri Akatsuki	2013	20	86118	bx86118-3noN91wztc4V.jpg
+tt5341430	Grimgar of Fantasy and Ash	Ao Juumonji	2013		86365	bx86365-1H3Lp87JUnxr.jpg
+tt5370118	Konosuba: God's Blessing on This Wonderful World!	Natsume Akatsuki	2013	17	86238	nx86238-PvTZXUWWg2gd.jpg
+tt5375996	Schwarzesmarken	Kouki Yoshimune	2011	7	67335	bx67335-ptb8aQwVHsWc.png
+tt5607616	Re:ZERO -Starting Life in Another World-	Tappei Nagatsuki	2014		85737	bx85737-WkWOr5EgwPyo.jpg
+tt5643030	Netoge no Yome wa Onnanoko ja Nai to Omotta?	Shibai Kineko	2013	23	86009	bx86009-goebI0zM4kGD.jpg
+tt5867902	Masou Gakuen HxH	Masamune Kuji	2014	14	85949	bx85949-LTyCOJ4WE5Vw.jpg
+tt5905350	Nejimaki Seirei Senki: Tenkyou no Alderamin	Bokuto Uno	2012	14	87042	bx87042-YmoExgrw2dKn.jpg
+tt5914996	No Game No Life	Yuu Kamiya	2012		78399	bx78399-ohUhCDKw0CJs.jpg
+tt6096648	Ai no Kusabi	Rieko Yoshihara	1986	8	31401	bx31401-kcbzCQ7zL0MA.jpg
+tt6135350	Occultic;Nine	Chiyomaru Shikura	2014		77048	nx77048-tXpQ75HaZDbf.jpg
+tt6135388	Magical Girl Raising Project	Asari Endou	2012	1	91588	bx91588-l0YFXRYVnmKa.jpg
+tt6455986	The Saga of Tanya the Evil	Carlo Zen	2013		94846	bx94846-qN2CTFtRRo4h.jpg
+tt6477270	Zero kara Hajimeru Mahou no Sho	Kakeru Kobashiri	2014	11	86135	bx86135-Gg01MJWSm5Fz.jpg
+tt6477282	Tenshi no 3P!	Sagu Aoyama	2012	11	87932	bx87932-6NKXUK0Igxbe.png
+tt6638842	Kino's Journey: The Beautiful World	Keiichi Shigusawa	2000		30399	bx30399-ePRU1jgaOBCG.jpg
+tt6768600	Is It Wrong to Try to Pick Up Girls in a Dungeon? On the Side: Sword Oratoria	Fujino Oomori	2014		85635	bx85635-tNvSyakRn57y.jpg
+tt6783056	Eromanga Sensei	Tsukasa Fushimi	2013	13	85166	bx85166-t8UWhf0MfpGs.jpg
+tt6819736	WorldEnd: What Do You Do at the End of the World? Are You Busy? Will You Save Us?	Akira Kareno	2014	5	87284	bx87284-Drq2dMfE67cf.jpg
+tt6845846	Rokudenashi Majutsu Koushi to Akashic Records	Tarou Hitsuji	2014	24	86646	bx86646-sbVRzOZ2OJ32.jpg
+tt6856790	Mikagura School Suite	Last Note.	2013	8	86104	bx86104-y6Hz6GmRuT7P.jpg
+tt6915208	Chuunibyou demo Koi ga Shitai!	Torako	2011	4	70099	bx70099-9CWUpOCci9hu.jpg
+tt6994700	Vatican Kiseki Chousakan	Rin Fujiki	2007		99887	bx99887-BXZZ9yGKLhYc.jpg
+tt7078180	Violet Evergarden	Kana Akatsuki	2015	2	97298	bx97298-2KETOAaDaTw7.jpg
+tt7120888	Clockwork Planet	Yuu Kamiya	2013		85342	bx85342-p9NShep9sQHM.jpg
+tt7124066	Knight's & Magic	Amazake no Hisago	2013		85810	bx85810-q3MyWU0zT2l4.jpg
+tt7163698	Gamers!	Sekina Aoi	2015	12	94309	bx94309-uRQDclv09vBo.jpg
+tt7224994	Restaurant to Another World	Junpei Inuzuka	2015		98910	nx98910-f1MRgJqVURE4.jpg
+tt7263328	Classroom of the Elite	Shougo Kinugasa	2015	14	94970	bx94970-q77X5sfRIKvU.jpg
+tt7537488	Sagrada Reset	Yutaka Kouno	2009	7	89234	bx89234-hzab4bZKk7Qc.jpg
+tt7694276	Juni Taisen: Zodiac War	NISIOISIN	2015	1	99044	bx99044-I0Zdy6U3j0gG.jpg
+tt7712706	Death March to the Parallel World Rhapsody	Hiro Ainana	2014		86345	bx86345-2uPISO7yicOb.jpg
+tt7814540	Märchen Mädchen	Tomohiro Matsu	2017		101065	bx101065-SNrBsU85c4bN.jpg
+tt7897050	Grancrest Senki	Ryou Mizuno	2013	10	88547	bx88547-CHP2qLAmuyCe.jpg
+tt7900936	BEATLESS	Satoshi Hase	2011	2	89836	bx89836-CnNYeMZyiWfI.jpg
+tt7978710	Sword Art Online Alternative Gun Gale Online	Keiichi Shigusawa	2014		100858	bx100858-xFmBTXObc95c.jpg
+tt8228732	Kakuriyo no Yadomeshi	Midori Yuuma	2015		116778	bx116778-7JnZzLBFRWLu.jpg
+tt8271972	The Ryuo’s Work is Never Done!	Shirow Shiratori	2015	21	87425	bx87425-wKhDR9n1WSXj.jpg
+tt8278998	Isekai Izakaya "Nobu"	Natsuya Semikawa	2014		98975	bx98975-jdHjNVoueZQK.jpg
+tt8286670	Aru Zombie Shoujo no Sainan	Ryou Ikehata	2012	2	69595	bx69595-CkD2O3pxObWG.jpg
+tt8343748	Seven Senses of the Re'Union	Noritake Tao	2015	8	100086	nx100086-tZbNPUm8vC8b.jpg
+tt8438524	How NOT to Summon a Demon Lord	Yukiya Murasaki	2014		93368	bx93368-4dPK7cVo1DYR.jpg
+tt8652818	Violet Evergarden	Kana Akatsuki	2015	2	97298	bx97298-2KETOAaDaTw7.jpg
+tt8683066	Holmes of Kyoto	Mai Mochizuki	2015		121751	bx121751-5RL6G6xGiUPi.jpg
+tt8690728	Goblin Slayer!	Kumo Kagyuu	2016		87320	bx87320-Q7A3KfMPykcm.jpg
+tt8800144	Ulysses: Jeanne d'Arc to Renkin no Kishi	Mikage Kasuga	2015		107473	nx107473-HJJNOFnAbGDQ.jpg
+tt8993398	Rascal Does Not Dream of Bunny Girl Senpai	Hajime Kamoshida	2014	1	91170	bx91170-qHi5fD36nWks.jpg
+tt9042408	The Master of Ragnarok & Blesser of Einherjar	Seiichi Takayama	2013	24	90595	bx90595-MFmZ0SLwwPDH.jpg
+tt9044260	Mobile Suit Gundam Unicorn	Hajime Yatate	2006	11	35177	bx35177-v8kum09k9jnv.jpg
+tt9044262	Mobile Suit Gundam Unicorn	Hajime Yatate	2006	11	35177	bx35177-v8kum09k9jnv.jpg
+tt9044264	Mobile Suit Gundam Unicorn	Hajime Yatate	2006	11	35177	bx35177-v8kum09k9jnv.jpg
+tt9044266	Mobile Suit Gundam Unicorn	Hajime Yatate	2006	11	35177	bx35177-v8kum09k9jnv.jpg
+tt9044268	Mobile Suit Gundam Unicorn	Hajime Yatate	2006	11	35177	bx35177-v8kum09k9jnv.jpg
+tt9044270	Mobile Suit Gundam Unicorn	Hajime Yatate	2006	11	35177	bx35177-v8kum09k9jnv.jpg
+tt9044272	Mobile Suit Gundam Unicorn	Hajime Yatate	2006	11	35177	bx35177-v8kum09k9jnv.jpg
+tt9050410	Ore ga Suki nano wa Imouto dakedo Imouto ja Nai	Seiji Ebisu	2016	13	97549	nx97549-qP5182X39VAb.jpg
+tt9054364	That Time I Got Reincarnated as a Slime	Fuse	2014	23	86355	bx86355-pGwmLqVTwwE4.jpg
+tt9239552	Konosuba: God's Blessing on This Wonderful World!	Natsume Akatsuki	2013	17	86238	nx86238-PvTZXUWWg2gd.jpg
+tt9406726	Papa to♥Series	Ken Nanbara	1998	5	54748	bx54748-YEFW9oOollI3.jpg
+tt9458372	Boogiepop and Others	Kouhei Kadono	1998	1	31315	nx31315-KdFNOZlklUov.jpg
+tt9507276	The Saga of Tanya the Evil	Carlo Zen	2013		94846	bx94846-qN2CTFtRRo4h.jpg
+tt9526152	Is It Wrong to Try to Pick Up Girls in a Dungeon?	Fujino Oomori	2013		85162	bx85162-Fpd3ejAlFWP8.jpg
+tt9529546	The Rising of the Shield Hero	Aneko Yusagi	2013		85743	bx85743-CoWEORg0SS0B.png
+tt9573854	Lord El-Melloi II-sei no Jikenbo	Type-Moon	2014	10	87197	bx87197-Pn73IgSUIhbX.jpg
+tt9731082	A Sister's All You Need.	Yomi Hirasaka	2015	14	97894	nx97894-ZQmIZQsc5Wea.jpg
+tt10347516	Cop Craft: Dragnet Mirage Reloaded	Shouji Gatou	2009		53958	bx53958-QyDiqCAomxzC.jpg
+tt10347622	If It’s for My Daughter, I’d Even Defeat a Demon Lord	CHIROLU	2015	9	87376	nx87376-METRR7ALS0vn.jpg
+tt10431262	Isekai Cheat Magician	Takeru Uchida	2013		88505	bx88505-m1Mix1HFPvHy.jpg
+tt10431290	Arifureta: From Commonplace to World's Strongest	Ryou Shirakome	2015		86274	bx86274-nAItDrzi9fne.jpg
+tt10443344	Do You Love Your Mom and Her Two-Hit Multi-Target Attacks?	Dachima Inaka	2017	11	98280	nx98280-Hpht7KqjdXOw.jpg
+tt10443362	Demon Lord, Retry!	Kurone Kanzaki	2017		102592	nx102592-zu8R7elF7EKC.jpg
+tt10470356	Kawaikereba Hentai demo Suki ni Natte Kuremasu ka?	Tomo Hanama	2017	14	100828	bx100828-RSadjlKtHK6p.jpg
+tt10472884	Rascal Does Not Dream of a Dreaming Girl	Hajime Kamoshida	2016	1	145163	bx145163-84gshcr9NREV.jpg
+tt10477558	Violet Evergarden Gaiden	Kana Akatsuki	2018	1	109121	bx109121-10xZOnCHKbrs.png
+tt10671282	High School Prodigies Have It Easy Even in Another World!	Riku Misora 	2015	10	98044	bx98044-rK7FrWEzp6Yg.jpg
+tt10736506	Shinmai Maou no Testament	Tetsuto Uesu	2012	13	79305	bx79305-ZS2VcIJ1RLeO.jpg
+tt10882992	Didn't I Say to Make My Abilities Average in the Next Life?!	FUNA	2016		99102	nx99102-DGXEjeRwT5bi.jpg
+tt10883006	Ore wo Suki nano wa Omae dake ka yo	Rakuda	2016	17	96855	bx96855-05KE0yCcoTuE.jpg
+tt10885406	Ascendance of a Bookworm: Part 1	Miya Kazuki	2015	3	87383	bx87383-0pZpv5P19QsX.jpg
+tt10973152	Assassins Pride	Kei Amagi	2016		99350	nx99350-LbM5ZkZfdANN.jpg
+tt10974198	The Hero Is Overpowered but Overly Cautious	Light Tsuchihi	2017		105723	nx105723-dWT63dBGPTIP.jpg
+tt11151982	Goblin Slayer!	Kumo Kagyuu	2016		87320	bx87320-Q7A3KfMPykcm.jpg
+tt11295582	Infinite Dendrogram	Sakon Kaidou	2016		98724	nx98724-zjnMuvKvNvsy.jpg
+tt11349866	Sorcerous Stabber Orphen: The Wayward Journey	Yoshinobu Akita	1994	20	69745	bx69745-NNIsBqIUHMcY.png
+tt11428630	Bofuri: I Don't Want to Get Hurt, so I'll Max Out My Defense.	Yuumikan	2016	19	103852	nx103852-cz9qvunnh1Cm.jpg
+tt11455814	Hatena☆Illusion	Tomohiro Matsu	2014	4	93069	nx93069-Q2O0RTvR4HMV.jpg
+tt11480896	The Case Files of Jeweler Richard	Nanako Tsujimura	2015	15	113568	bx113568-jruMzdM1dqOR.jpg
+tt11821792	My Next Life as a Villainess: All Routes Lead to Doom!	Satoru Yamaguchi	2015		100559	bx100559-qMgoNhHw3PQO.jpg
+tt11886172	Hachi-nan tte, Sore wa Nai deshou!	Y.A	2014		86470	nx86470-w3PSKlWSCc2l.jpg
+tt12105596	Yes, No, or Maybe?	Michi Ichiho	2014	3	112949	bx112949-DZyrLFzH4rbM.jpg
+tt12285778	Super Cub	Tone Koken	2017	8	107319	nx107319-Rnr6tq7UDqQI.jpg
+tt12312004	Monster Girl Doctor	Yoshino Origuchi	2016	10	101285	nx101285-MAJXDwG5xFnC.jpg
+tt12331304	Our Last Crusade or the Rise of a New World	Kei Sazane	2017		100670	bx100670-mtj2ptnjoEFE.jpg
+tt12390384	Drugstore in Another World: The Slow Life of a Cheat Pharmacist	Kennoji	2018	8	106819	nx106819-JGl7Z7h2ZFTI.jpg
+tt12415504	Kuma Kuma Kuma Bear	Kumanano	2015		97929	bx97929-wAtDkT2OyfDg.jpg
+tt12432936	The Misfit of Demon King Academy	Shuu	2018	22	106599	nx106599-wM83WD4NV72p.jpg
+tt12457334	Wandering Witch: The Journey of Elaina	Jougi Shiraishi	2016		98741	nx98741-O0Xcc89Id03h.jpg
+tt12598008	So I'm a Spider, So What?	Okina Baba	2015	16	86406	bx86406-S22SQO8s6OOY.jpg
+tt12642654	By the Grace of the Gods	Roy	2017		101794	nx101794-fDzPJlN06jaP.jpg
+tt12728856	The Hidden Dungeon Only I Can Enter	Meguru Seto	2017		103851	nx103851-STiLTLricXiR.jpg
+tt12728882	Adachi and Shimamura	Hitoma Iruma	2012		92550	bx92550-gIC8HZR1cun2.jpg
+tt12898990	Suppose a Kid from the Last Dungeon Boonies Moved to a Starter Town	Toshio Satou	2017	15	100936	nx100936-7beWXEjmt3Io.jpg
+tt13049906	The Saint's Magic Power is Omnipotent	Yuka Tachibana	2017		101502	nx101502-ZuanGzblBgnO.jpg
+tt13103028	Bottom-Tier Character Tomozaki	Yuki Yaku	2016	14	99758	bx99758-nhiZdovgV9PN.jpg
+tt13198632	Higehiro: After Getting Rejected, I Shaved and Took in a High School Runaway	Shimesaba	2018	5	104505	nx104505-R5GadGxArOAe.jpg
+tt13211062	Osananajimi ga Zettai ni Makenai Love Kome	Shuuichi Nimaru	2019	13	110461	bx110461-NltBgZSCARfT.jpg
+tt13248062	I've Been Killing Slimes for 300 Years and Maxed Out My Level	Kisetsu Morita	2017	30	100068	nx100068-bdwtCjYaonIA.jpg
+tt13293588	Mushoku Tensei: Jobless Reincarnation	Rifujin na Magonote	2014	26	85470	nx85470-jt6BF9tDWB2X.jpg
+tt13311344	Tsukimichi: Moonlit Fantasy	Kei Azumi	2013		87224	bx87224-cXzygUtaRK8s.jpg
+tt13399402	How a Realist Hero Rebuilt the Kingdom	Dozeumaru	2016	20	97752	nx97752-MrIVhqaiQkSb.jpg
+tt13424422	Sword Art Online Progressive	Reki Kawahara	2012		73921	bx73921-HKvbNY03AzY0.jpg
+tt13483212	Banished from the Hero's Party, I Decided to Live a Quiet Life in the Countryside	Zappon	2017	15	104475	bx104475-srRu72heLuKh.png
+tt13528102	Bokutachi no Remake	Nachi Kio	2017	12	105819	nx105819-aNHkIqTn2QMR.jpg
+tt13544802	Seirei Gensouki: Spirit Chronicles	Yuri Kitayama	2015		86774	bx86774-4r21Jhr9u31e.png
+tt13593022	Kyuukyoku Shinka Shita Full Dive RPG ga Genjitsu yori mo Kusogee Dattara	Light Tsuchihi	2020		126792	bx126792-64NyBkHrElqC.jpg
+tt13718450	86―EIGHTY-SIX	Asato Asato	2017		98610	bx98610-TIf7R1gkU0vc.jpg
+tt13758670	Combatants Will Be Dispatched!	Natsume Akatsuki	2017		101809	nx101809-yuLkV95bScev.jpg
+tt13884052	The Detective is Already Dead	Nigojuu	2019		114202	bx114202-IQy0Pfe3ft9q.jpg
+tt13956452	The Executioner and Her Way of Life	Mato Satou	2019	11	110683	bx110683-dju73CzGFIFU.jpg
+tt13956466	The Genius Prince's Guide to Raising a Nation Out of Debt (Hey, How About Treason?)	Tooru Toba	2018		111631	bx111631-kdFLy8VlGzr1.png
+tt14061838	The World's Finest Assassin Gets Reincarnated in Another World as an Aristocrat	Rui Tsukiyo	2019		107604	bx107604-6b2J0cDgoTVg.jpg
+tt14115938	The Eminence in Shadow	Daisuke Aizawa	2018		108428	bx108428-wTg20rSpvkU9.jpg
+tt14187728	Sabikui Bisco	Shinji Cobkubo	2018	10	110567	bx110567-IPWfphrcOAak.jpg
+tt14264160	Irina: The Vampire Cosmonaut	Keisuke Makino	2016	7	111676	bx111676-QKm7EKYVmEPm.png
+tt14476236	Skeleton Knight in Another World	Enki Hakari	2015		87239	bx87239-SYX4tnwAzmhN.jpg
+tt14476244	The Faraway Paladin	Kanata Yanagino	2016		97450	nx97450-hEDlw0INs6lY.jpg
+tt14506186	In the Land of Leadale	Ceez	2019		119352	bx119352-B1GSoRVrFAA3.jpg
+tt14603848	Overlord	Kugane Maruyama	2012	18	85976	bx85976-hVr99G1kD1M5.png
+tt14960284	She Professed Herself Pupil of the Wise Man	Ryuusen Hirotsugu	2014		91885	bx91885-z9w8f3K2lkBX.jpg
+tt15026576	The Fruit of Evolution: Before I Knew It, My Life Had It Made!	Miku	2014	15	86333	bx86333-ahaswE7cMGTW.jpg
+tt15237152	The Wrong Way to Use Healing Magic	Kurokata	2016	12	96942	bx96942-QIyOmOcSRNAV.jpg
+tt15237164	Apparently, Disillusioned Adventurers Will Save the World	Shinta Fuji	2019	6	137910	bx137910-1uw7LV9oBTIC.png
+tt15441076	Tensei Kenja no Isekai Life: Daini no Shokugyou wo Ete, Sekai Saikyou ni Narimashita	Shotou Shinkou	2018		106145	nx106145-JiFDMRk19kCY.png
+tt15441424	Shikkakumon no Saikyou Kenja: Sekai Saikyou no Kenja ga Sarani Tsuyoku Naru Tame ni Tensei Shimashita	Shotou Shinkou	2016		99930	bx99930-KAXPMGtgnYRs.jpg
+tt15447084	My Next Life as a Villainess: All Routes Lead to Doom!	Satoru Yamaguchi	2015		100559	bx100559-qMgoNhHw3PQO.jpg
+tt15447890	The Greatest Demon Lord Is Reborn as a Typical Nobody	Myoujin Katou	2018	10	113484	bx113484-eerFVquJxCHe.jpg
+tt15483602	Reincarnated as a Sword	Yuu Tanaka	2016		97466	bx97466-W6l3O260srMZ.jpg
+tt15497404	The Irregular at Magic High School	Tsutomu Satou	2011	32	64127	bx64127-alvevQgBLhF3.jpg
+tt15533960	I'm the Villainess, So I'm Taming the Final Boss	Sarasa Nagase	2017		110779	bx110779-SzqdyI5Stxr2.jpg
+tt15538376	Sugar Apple Fairy Tale: The Silver Sugar Master and the Obsidian Fairy	Miri Mikawa	2010	1	75966	bx75966-oxDtoMcTCxHU.jpg
+tt15739134	The Demon Sword Master of Excalibur Academy	Yuu Shimizu	2019	16	113381	bx113381-ebyiqLFH7I1k.jpg
+tt15766292	The Dawn of the Witch	Kakeru Kobashiri	2018	6	114478	bx114478-Oo4V0MjfZaIr.jpg
+tt15830702	Sword Art Online Progressive	Reki Kawahara	2012		73921	bx73921-HKvbNY03AzY0.jpg
+tt16255458	Trapped in a Dating Sim: The World of Otome Games Is Tough for Mobs	Yomu Mishima	2018	13	104504	bx104504-eXm3LbytV5F8.jpg
+tt17382524	The Tunnel to Summer, the Exit of Goodbyes	Mei Hachimoku 	2019	1	117853	bx117853-xaXoWRQtAgyR.jpg
+tt17501150	Bibliophile Princess	Yui	2016		110505	bx110505-mnXlxEkfVkIR.jpg
+tt18574004	Isekai Yakkyoku	Liz Takayama	2016	10	97314	bx97314-5FAcoZooP4Hk.jpg
+tt19064770	The Angel Next Door Spoils Me Rotten	Saeki-san	2019		113533	bx113533-u3D4i0jHzt2z.jpg
+tt19223420	Isekai Nonbiri Nouka	Kinosuke Naitou	2017		100461	nx100461-M6ibvIsJbZeD.jpg
+tt19406880	Management of a Novice Alchemist	Mizuho Itsuki	2019		139370	bx139370-j9dkydJ5TuoI.png
+tt19848112	My Stepmom's Daughter Is My Ex	Kyousuke Kamishiro	2018		109422	bx109422-REovljxUf5JT.jpg
+tt19869172	My Happy Marriage	Akumi Agitogi	2019		125444	bx125444-2BhwYF044nrV.jpg
+tt20259190	Spy Classroom	Takemachi	2020		115935	bx115935-8KLFsuYlRlDR.jpg
+tt21197084	Raven of the Inner Palace	Kouko Shirakawa	2018	7	113567	bx113567-p4xK76oGh9yH.jpg
+tt21249100	Black Summoner	Doufu Mayoi	2016		101810	nx101810-51C1sPOI63US.jpg
+tt21342052	Kaiko sareta Ankoku Heishi (30-dai) no Slow na Second Life	Rokujuuyon Okazawa	2019		116839	bx116839-DefjAHTfyj5V.jpg
+tt21345944	Yuusha Party wo Tsuihou Sareta Beast Tamer, Saikyoushu no Nekomimi Shoujo to Deau	Suzu Miyama	2019		117640	bx117640-arXhWX3vePU6.jpg
+tt21345970	Noumin Kanren no Skill Bakka Agetetara Naze ka Tsuyoku Natta.	Shobonnu	2017	5	145758	bx145758-ZOU4XJE6OA0W.png
+tt21608762	Saving 80,000 Gold in Another World for my Retirement	FUNA	2017		101716	bx101716-faAVyILItbtC.jpg
+tt21975478	Days with My Stepsister	Ghost Mikawa	2021		126268	bx126268-c3BmsZ0LlJWr.png
+tt21996318	Tearmoon Empire	Nozomu Mochitsuki	2019		113399	bx113399-ar4LiUOEoxRn.jpg
+tt22017206	You Were Experienced, I Was Not: Our Dating Story	Makiko Nagaoka	2020	10	132264	bx132264-FilTiY7aeNPY.jpg
+tt22264336	Fate/strange Fake	Type-Moon	2015	10	50006	bx50006-SzwC3M73aM2X.jpg
+tt22889156	The Magical Revolution of the Reincarnated Princess and the Genius Young Lady	Piero Karasu	2020	13	114920	bx114920-aUJzJQuCq2FQ.jpg
+tt23132598	The Most Heretical Last Boss Queen: From Villainess to Savior	Tenichi	2019		125554	bx125554-Rrjx8vLJxXAM.png
+tt24229160	Campfire Cooking in Another World with My Absurd Skill	Ren Eguchi	2016		99049	bx99049-qzACezDyCucJ.jpg
+tt24326724	Unnamed Memory	Kuji Furumiya	2019	6	120040	bx120040-ncMTfR7xM18a.png
+tt25531288	Hyouken no Majutsushi ga Sekai wo Suberu: Sekai Saikyou no Majutsushi de Aru Shounen wa, Majutsu Gakuin ni Nyuugaku Suru	Nana Mikoshiba	2020	10	122680	bx122680-8XhKnd2fOjHf.png
+tt25721166	Endo and Kobayashi Live! The Latest on Tsundere Villainess Lieselotte	Suzu Enoshima	2019	2	117229	bx117229-QT2eNd6aHraK.jpg
+tt25809288	The Reincarnation of the Strongest Exorcist in Another World	Kosuzu Kiichi	2019		123085	bx123085-JboH9enZnnyX.jpg
+tt25971150	Reborn to Master the Blade: From Hero-King to Extraordinary Squire ♀	Hayaken	2019		122737	bx122737-IXSoXTRCG5aP.png
+tt26713948	Ishura	Keiso	2019		131745	bx131745-fiHM4pr5DWIb.png
+tt26743760	The Apothecary Diaries	Natsu Hyuuga	2014		99026	nx99026-5Eg650WAd9Rj.jpg
+tt27182605	3-nen Z-gumi Ginpachi-sensei	Hideaki Sorachi	2006	9	44022	bx44022-QpGyYnjCsJqk.jpg
+tt27329086	Konosuba: An Explosion on This Wonderful World!	Natsume Akatsuki	2014	3	100147	nx100147-DTfomWveFKJq.jpg
+tt27348312	Rascal Does Not Dream of a Sister Venturing Out	Hajime Kamoshida	2018	1	145165	bx145165-R0Jx1xRoYRve.jpg
+tt27391405	Isekai Shoukan wa Nidome desu	Kazuha Kishimoto	2015	5	99686	nx99686-QgWYGByXY7ka.jpg
+tt27404658	Chronicles of an Aristocrat Reborn in Another World	Yashu	2017		106944	nx106944-o9R7jc15FX6M.jpg
+tt27417996	I Got a Cheat Skill in Another World and Became Unrivaled in The Real World, Too	Miku	2018		116063	bx116063-T6Dlh5h8xNQd.jpg
+tt27524116	Sasaki and Peeps	Buncololi	2021		134500	bx134500-f5TnfjiPZdwa.jpg
+tt27548413	I'm Giving the Disgraced Noble Lady I Rescued a Crash Course in Naughtiness: I'll Spoil Her with Delicacies and Style to Make Her the Happiest Woman in the World!	Sametarou Fukada	2020		154218	bx154218-oJiVvb53zbq6.jpg
+tt27845099	Reign of the Seven Spellblades	Bokuto Uno	2018		107135	nx107135-sL9zyPp9GGQL.png
+tt27990591	My Unique Skill Makes Me OP even at Level 1	Nazuna Miki	2017		100646	bx100646-bkeriateWwfZ.jpg
+tt27990718	Okashi na Tensei	Nozomu Koryu	2015		123847	bx123847-5FwKh3XT3ogJ.jpg
+tt28036417	Rascal Does Not Dream of a Knapsack Kid	Hajime Kamoshida	2018	1	145166	bx145166-1gA8uqlH9V0g.jpg
+tt28100731	Reborn as a Vending Machine, I Now Wander the Dungeon	Kuma Hiru	2016	5	97406	nx97406-iKOEyJxxPHpV.jpg
+tt28100910	Liar, Liar	Haruki Kuou	2019	15	115906	bx115906-EZvldVED019c.jpg
+tt28101962	The Great Cleric	Broccoli Lion	2016		110380	bx110380-xO6Y8vrHkVOw.png
+tt28102247	My Daughter Left the Nest and Returned an S-Rank Adventurer	Mojikakiya	2018	11	102475	nx102475-GlxL1N3V5uv4.jpg
+tt28131643	The Banished Former Hero Lives as He Pleases	Shin Kouzuki	2018		131444	bx131444-x7TohW7QdrYB.jpg
+tt28254867	Am I Actually the Strongest?	Sai Sumimori	2019		110770	bx110770-KXlvbOCHMOc4.jpg
+tt28254942	Classroom for Heroes	Shin Araki	2015		86081	bx86081-jvNPH2qJg7BM.jpg
+tt28278738	The Dreaming Boy Is a Realist	Okemaru	2020		119137	bx119137-pCYzaprhpVht.jpg
+tt28534254	Spice & Wolf	Isuna Hasekura	2006		39115	bx39115-2uLgBuM30i1b.jpg
+tt28685497	Berserk of Gluttony	Ichika Isshiki	2017	8	100687	nx100687-P42ISaAwGVw7.jpg
+tt28685624	7th Time Loop: The Villainess Enjoys a Carefree Life Married to Her Worst Enemy!	Touko Amekawa	2020		129152	bx129152-YSmWEprDzkha.jpg
+tt28766864	Butareba -The Story of a Man Turned into a Pig-	Takuma Sakai	2020	9	123563	bx123563-ZLCIb2hP5CGB.png
+tt28769801	Toaru Ossan no VRMMO Katsudouki	Howahowa Shiina	2014		92134	bx92134-BRoLVFSCGxHG.jpg
+tt29171914	I’m in Love with the Villainess	Inori.	2019	5	109206	bx109206-cWwRKCPzJaCf.jpg
+tt29171919	The Vexations of a Shut-In Vampire Princess	Kotei Kobayashi	2020		119283	bx119283-iuhI6oQSEuSS.jpg
+tt29171927	I Shall Survive Using Potions!	FUNA	2017	14	99104	nx99104-Lwkm5EFxOp7T.jpg
+tt29521186	Chillin’ in Another World with Level 2 Super Cheat Powers	Miya Kinojo	2016		107121	nx107121-FGSBJTKR1qnX.jpg
+tt30146725	My Instant Death Ability is So Overpowered, No One in This Other World Stands a Chance Against Me!	Tsuyoshi Fujitaka	2016	14	101225	nx101225-PeBkhdesxU1P.jpg
+tt30177477	The Unwanted Undead Adventurer	Yuu Okano	2017		101770	nx101770-UkJB91sb83ul.jpg
+tt30495119	Villainess Level 99: I May Be the Hidden Boss but I'm Not the Demon Lord	Satori Tanabata	2019		122786	bx122786-VEhqnFrMgRKv.png
+tt30643971	Saikyou Tank no Meikyuu Kouryaku: Tairyoku 9999 no Rare Skill-mochi Tank, Yuusha Party wo Tsuihou Sareru	Ryuuta Kijima	2019		128797	bx128797-7f3anyLxlKVw.jpg
+tt30643982	Fluffy Paradise	Himawari	2016	21	124740	bx124740-LHz1CdL8s1Za.jpg
+tt30644010	The Weakest Tamer Began a Journey to Pick Up Trash	Honobonoru500	2019		118986	bx118986-B2MrvctgF5jE.jpg
+tt30644058	Meitou "Isekai no Yu" Kaitakuki: Arafou Onsen Mania no Tensei-saki wa, Nonbiri Onsen Tengoku deshita	Konao Menrui	2021		181207	bx181207-k2DYhjI60siF.jpg
+tt30689448	Welcome to Japan, Ms. Elf!	Suzuki Makishima	2018		106663	nx106663-YGPQuubbDL1a.jpg
+tt31077956	Decapitation: Kubikiri Cycle	NISIOISIN	2002	1	39726	bx39726-cEbU6ngfRuz4.jpg
+tt31131295	Alya Sometimes Hides Her Feelings in Russian	Sunsunsun	2021		130687	bx130687-yny5jDh62wbA.jpg
+tt31146105	THE NEW GATE	Shinogi Kazanami	2013		85943	bx85943-upbV6HwmxoQS.png
+tt31152166	Kizumonogatari: Wound Tale	NISIOISIN	2008	1	143701	bx143701-JltoJEa9GLAS.jpg
+tt31514720	Re:Monster	Kogitsune Kanekiru	2012	10	85494	bx85494-yDzxO2JZhXiE.jpg
+tt31596104	Shinmai Ossan Bouken-sha, Saikyou Party ni Shinu Hodo Kitaerarete Muteki ni Naru.	Kiraku Kishima	2018		130800	bx130800-zXSyPGRxVViA.jpg
+tt31624309	Tensei Shitara Dai Nana Ouji Datta node, Kimamani Majutsu wo Kiwamemasu	Kenkyo na Circle	2020		123265	bx123265-T0EoJsmqzWf9.jpg
+tt31844529	Naze Boku no Sekai wo Daremo Oboeteinai no ka?	Kei Sazane	2017	9	101763	bx101763-Zy3WqzFM9Sl8.jpg
+tt31860621	Gods’ Games We Play	Kei Sazane	2021	9	128508	bx128508-Qd49YcrOssMc.jpg
+tt31940008	An Archdemon's Dilemma: How to Love Your Elf Bride	Fuminori Teshima	2017		99605	nx99605-YR0SrpVasFGG.jpg
+tt31940035	Seiyuu Radio no Uraomote	Kou Nigatsu	2020	16	117637	bx117637-5p7Lef0XINDv.jpg
+tt31940099	Henjin no Salad Bowl	Yomi Hirasaka	2021	10	144545	bx144545-AprsqAD0qJYU.jpg
+tt31975847	As a Reincarnated Aristocrat, I'll Use My Appraisal Skill to Rise in the World	Miraijin A	2020		125198	bx125198-K8VX8dX7IkPu.jpg
+tt32034838	Iriya no Sora, UFO no Natsu	Mizuhito Akiyama	2001	4	36324	nx36324-yRjSDrC410iR.jpg
+tt32332792	VTuber Legend: How I Went Viral After Forgetting to Turn Off My Stream	Nana Nanato	2021	10	134421	bx134421-WD7Lb1uncVZ3.jpg
+tt32332831	Too Many Losing Heroines!	Takibi Amamori	2021		135276	bx135276-BGRuVuGlHIQY.jpg
+tt32332992	Mob kara Hajimaru Tansaku Eiyuutan	Kaishou	2021		159513	bx159513-hIWLtwdU6KIS.jpg
+tt32333026	Maou Gun Saikyou no Majutsushi wa Ningen datta	Ryousuke Hata	2016	5	121890	bx121890-WQKTVRUbxeVH.jpg
+tt32395862	I Parry Everything: What Do You Mean I’m the Strongest? I’m Not Even an Adventurer Yet!	Nabeshiki	2020		131049	bx131049-Cqb30yT6n3hM.jpg
+tt32469108	Failure Frame: I Became the Strongest and Annihilated Everything With Low-Level Spells	Kaoru Shinozaki	2018		110986	bx110986-xowMZC4CDHkP.jpg
+tt32485245	I Want to Escape from Princess Lessons	Izumi Sawano	2019	3	124127	bx124127-GJPr2dp7JYb9.jpg
+tt32501772	The Most Notorious "Talker" Runs the World's Greatest Clan	Jaki	2020		125252	bx125252-zIZRHwiRRRvc.jpg
+tt32508529	Let This Grieving Soul Retire! Woe is the Weakling Who Leads the Strongest Party	Tsukikage	2018		128841	bx128841-mUK4GlubdFB2.jpg
+tt32510166	Party kara Tsuihou sareta Sono Chiyushi, Jitsu wa Saikyou ni Tsuki	Kagekinoko	2019		127995	bx127995-24Bg0ZQ9kOfS.jpg
+tt32512773	Loner Life in Another World	Goji Shoji	2018		107541	bx107541-rDxqLMxDxZXs.jpg
+tt32513973	Your Forma	Mareho Kikuishi	2021		130733	bx130733-Iha4V9sFEay4.jpg
+tt32514593	Teogonia	Tsukasa Tanimai	2018		115432	bx115432-d0Vev8qPcdAa.jpg
+tt32524468	I'm a Noble on the Brink of Ruin, So I Might as Well Try Mastering Magic	Nazuna Miki	2020		138706	bx138706-9m4cqhtgpEtb.jpg
+tt32524709	The Brilliant Healer's New Life in the Shadows	Sakaku Hishikawa	2021		145950	bx145950-9Vbtj9XZK1pT.jpg
+tt32524882	The Do-Over Damsel Conquers the Dragon Emperor	Sarasa Nagase	2020		122315	bx122315-TprE045AHrb7.jpg
+tt32536168	Sentenced to Be a Hero	Rocket  Shoukai	2021		142687	bx142687-BFy2lofGgPKx.jpg
+tt32536624	Private Tutor to the Duke’s Daughter	Riku Nanano	2018		116864	bx116864-sB3nVf2p96qf.jpg
+tt32542096	Demon Lord 2099	Daigo Murasaki	2021		134924	bx134924-WSzj9okq1aOv.jpg
+tt32582999	Mushoku no Eiyuu: Betsu ni Skill nanka Ira Nakattan Daga	Shichio Kuzu	2018	4	105278	nx105278-3so4Imtm81Ci.jpg
+tt32592756	Tensui no Sakuna-hime: Kokorowa Inasaku Nisshi	Keiji  Andou	2021	1	137789	bx137789-C55iqdaMk6km.jpg
+tt32731400	Apocalypse Bringer Mynoghra: World Conquest Starts with the Civilization of Ruin	Fehu Kazuno	2019		122363	bx122363-muwc7vwQ4owZ.png
+tt32741637	I Got Married to the Girl I Hate Most in Class	Seiju Amano	2020	10	132233	bx132233-WRt3bCGSPGfo.png
+tt32742508	My Friend's Little Sister Has It In for Me!	Ghost Mikawa	2019		109253	bx109253-AzeaVQipztIv.jpg
+tt32777700	Chichi wa Eiyuu, Haha wa Seirei, Musume no Watashi wa Tenseisha.	Matsuura 	2018	9	107979	bx107979-RWoL422bwtT3.jpg
+tt32779862	Once Upon a Witch's Death	Saka	2021	4	170167	bx170167-gltdfeeDnoie.jpg
+tt32812118	I’ll Become a Villainess Who Goes Down in History	Izumi Ookido	2019		122780	bx122780-FSxAaizfwefi.png
+tt32832435	Good Bye, Dragon Life	Hiroaki Nagashima	2013		86337	bx86337-mVvgNmZiqmco.png
+tt32832439	Dahlia in Bloom: Crafting a Fresh Start with Magical Tools	Hisaya Amagishi	2018		114871	bx114871-6TYm7D0LEBid.jpg
+tt32856718	I'm a "Behemoth," an S-Ranked Monster, but Mistaken for a Cat, I Live as an Elf Girl's Pet	Nozomi Ginyoku	2017		104474	nx104474-93sHAhXoEGj6.jpg
+tt32862795	The Insipid Prince's Furtive Grab for The Throne	Tanba	2019		114450	bx114450-uSDrGJlVrN2H.jpg
+tt32864316	Fate/strange Fake	Type-Moon	2015	10	50006	bx50006-SzwC3M73aM2X.jpg
+tt32985844	Shirobuta Kizoku desu ga Zense no Kioku ga Haeta node Hiyoko na Otouto Sodatemasu	Yashiro	2020		125840	bx125840-h4q7a16iGCej.jpg
+tt33050376	Tsuyokute New Saga	Masayuki Abe	2013	10	86140	bx86140-hjZZpedwoOdh.png
+tt33059860	I May Be a Guild Receptionist, But I’ll Solo Any Boss to Clock Out on Time	Mato Kousaka	2021		131902	bx131902-flOJc0a7zWgX.jpg
+tt33258199	A Wild Last Boss Appeared!	Firehead	2016	9	101829	nx101829-g3qOBpJez310.jpg
+tt33309549	Playing Death Games to Put Food on the Table	Yuushi Ukai	2022		154060	bx154060-vFViZxxlVH9F.png
+tt33317800	Secrets of the Silent Witch	Matsuri Isora	2021		136833	bx136833-gbVDB7CgEUYT.jpg
+tt33384856	Saigo ni Hitotsu dake Onegai Shite mo Yoroshii Deshou ka	Nana Ootori	2018		116799	bx116799-rXEyyKtt46oQ.jpg
+tt33478787	Izure Saikyou no Renkinjutsushi?	Kogitsunemaru 	2017		119704	bx119704-A2ZZWBtsQKHS.jpg
+tt33615810	A-Rank Party wo Ridatsu Shita Ore wa, Moto Oshiegotachi to Meikyuu Shinbu wo Mezasu.	Kosuke Unagi	2021		139034	bx139034-O8PYxbHcrEVL.jpg
+tt34620612	Fuguushoku [Kanteishi] ga Jitsuwa Saikyou datta: Naraku de Kitaeta Saikyou no [Shingan] de Musou Suru	Ibarakino	2020		126051	bx126051-x3irjMIPkAuD.jpg
+tt34621291	Magic Maker: How to Create Magic in Another World	Kazuki Kaburagi	2020		155781	bx155781-MLKvEEfdT1b9.jpg
+tt34621652	Arafou Otoko no Isekai Tsuuhan Seikatsu	Hifumi Asakura	2018		126272	bx126272-HjLOmMWKBEtk.jpg
+tt34814625	I’m the Evil Lord of an Intergalactic Empire!	Yomu Mishima	2020		133484	bx133484-bWRiNkdBrnuv.jpg
+tt35014218	Kanchigai no Atelier Meister: Eiyuu Party no Moto Zatsuyougakari ga, Jitsu wa Sentou Igai ga SSS Rank Datta to Iu Yoku Aru Hanashi	Yousuke Tokino	2019		132301	bx132301-g4yzGzftcbks.png
+tt35346400	Danjo no Yuujou wa Seiritsu suru? (Iya, Shinai!!)	Nana Nanana	2021	13	131559	bx131559-SoXE3a0xflPo.jpg
+tt35346717	From Old Country Bumpkin to Master Swordsman: My Hotshot Disciples Are All Grown Up Now, and They Won't Leave Me Alone	Shigeru Sagasaki	2021		145614	bx145614-yEjDhNpsVIRA.jpg
+tt35437319	The Too-Perfect Saint: Tossed Aside by My Fiancé and Sold To Another Kingdom	Kouki Fuyutsuki	2021		149107	bx149107-fVgQ3xT4SKja.jpg
+tt35652469	Betrothed to My Sister’s Ex	Tobirano	2020	10	129100	bx129100-OoJHFLOoCYE9.jpg
+tt35769369	Chitose Is in the Ramune Bottle	Hiromu	2019		121795	bx121795-Gx4m291ylynn.jpg
+tt36148135	All You Need is Kill	Hiroshi Sakurazaka	2004	1	48511	bx48511-HJpsLXWtjHTz.jpg
+tt36230718	My Status as an Assassin Obviously Exceeds the Hero’s	Matsuri Akai	2017		104818	nx104818-o0nVFeVaDDgE.jpg
+tt36592708	There’s No Freaking Way I’ll be Your Lover! Unless…	Teren Mikami	2020		122462	bx122462-EJNDAOkUXkYP.jpg
+tt36592736	The Water Magician: The Central Provinces Arc	Tadashi Kubou	2021	7	142688	bx142688-ShdIyM8TGqO8.jpg
+tt36592820	Scooped Up by an S-Rank Adventurer! This White Mage Is One Heck of a Healer	Sora Suigetsu	2020		133025	bx133025-pjCYZO04nDLW.jpg
+tt36593026	Backstabbed in a Backwater Dungeon: My Trusted Companions Tried to Kill Me, But Thanks to the Gift of an Unlimited Gacha I Got LVL 9999 Friends	Shisui Meikyou	2021		137514	bx137514-jvMLgaxV2lGW.jpg
+tt36600399	Welcome to the Outcast’s Restaurant!	Yuuki Kimikawa	2019		123271	bx123271-esWrXDT3tqCR.jpg
+tt36631539	Mikata ga Yowasugite Hojo Mahou ni Tesshiteita Kyuutei Mahoushi, Tsuihou Sarete Saikyou wo Mezasu	Aruto	2021		139977	bx139977-nlEvbwkByFed.jpg
+tt36632066	Odayaka Kizoku no Kyuuka no Susume.	Misaki	2018		128799	bx128799-os3jbY68BDsG.jpg
+tt37532971	Class de 2-banme ni Kawaii Onnanoko to Tomodachi ni Natta	Takata	2021	11	145940	bx145940-BDFQdPSXusam.jpg
+tt37901124	ROLL OVER AND DIE: I Will Fight for an Ordinary Life with My Love and Cursed Sword!	kiki	2018	8	106997	nx106997-hl3Az5371own.jpg
+tt38037460	Akujiki Reijou to Kyouketsu Koushaku: Sono Mamono, Watashi ga Oishiku Itadakimasu!	Kanata Hoshi	2021		144073	bx144073-ezzxVwhBfYRu.jpg
+tt38037498	Yuusha Party ni Kawaii Ko ga Ita no de, Kokuhaku Shitemita.	Suisei	2014	3	86352	bx86352-lYTp6tQCiLjV.jpg
+tt38179614	Akuyaku Reijou wa Ringoku no Outaishi ni Dekiai Sareru	Puni-chan	2016	15	122783	bx122783-zzjz0Z7HgLsY.png
+tt38262097	LV999 no Murabito	Koneko Hoshitsuki	2016	8	86763	nx86763-8GncsdHKiN9R.jpg
+tt38646016	A Misanthrope Teaches a Class for Demi-Humans	Natsume Kurusu	2022		143135	bx143135-NltjBuvk4Sy9.jpg
+tt38646634	Hell Mode: The Hardcore Gamer Dominates in Another World with Garbage Balancing	Hamuo	2020		129883	bx129883-59lIhEZFQGrj.jpg
+tt38647635	The Holy Grail of Eris	Kujira Tokiwa	2019		117452	bx117452-OeDNWDhbASlI.jpg
+tt38648925	Yuusha Party wo Oidasareta Kiyou Binbou: Party Jijou de Fuyo Jutsushi wo Yatteita Kenshi, Bannou e to Itaru	Itsuki Togami	2021		146870	bx146870-VXSlJore670T.jpg
+tt38652027	The Irregular at Magic High School	Tsutomu Satou	2011	32	64127	bx64127-alvevQgBLhF3.jpg
+tt38652044	The Other World's Books Depend on the Bean Counter	Wakatsu Yatsuki	2019		128518	bx128518-SmSGS44SFQhS.jpg
+tt38840807	Saikyou no Shokugyou wa Yuusha demo Kenja demo Naku Kanteishi (Kari) Rashii desu yo?	Atekichi	2017		121904	bx121904-fBU69ZzQndYw.jpg
+tt38939446	Nijusseiki Denki Mokuroku	Hiro Yuuki	2018	1	219255	bx219255-alDXwkIelN4D.jpg
+tt38939893	A Tale of the Secret Saint	Touya	2019		128053	bx128053-e7C066UVF2Jn.jpg
+tt38940229	Reincarnated as a Dragon Hatchling	Nekoko	2015	17	97494	nx97494-9ueqQesIGfxl.jpg
+tt38977386	Easygoing Territory Defense by the Optimistic Lord: Production Magic Turns a Nameless Village into the Strongest Fortified City	Mitsuru Inoue	2021		137941	bx137941-zPbfqi1Gu0QJ.jpg
+tt38978132	Kizoku Tensei: Megumareta Umare kara Saikyou no Chikara wo Eru	Nazuna Miki	2019		127166	bx127166-K8JqQWhdqfsD.jpg
+tt39113208	Oni no Hanayome	Kureha	2020	5	172091	bx172091-bgC8YQmUNnUB.jpg
+tt39122552	Nigashita Sakana wa Ookikatta ga Tsuriageta Sakana ga Ookisugita Ken	Mayo Momoyo	2021		145180	bx145180-6iLOf3OZRmu2.jpg
+tt39122622	Haibara’s Teenage New Game+	Kazuki Amamiya	2021	11	143071	bx143071-1FRtRk64oI5L.jpg
+tt39122702	Mata Korosarete Shimatta no desu ne, Tantei-sama	Teniwoha	2021		137043	bx137043-IAtUvpNalAdJ.jpg
+tt39122739	Kusunoki's Garden of Gods	Enju	2021		147074	bx147074-TiJMffXQZuSi.jpg
+tt39240299	Magical Girl Raising Project: restart	Asari Endou	2012	2	146222	bx146222-DNezAPdxUO2B.jpg
+tt39254742	There’s No Freaking Way I’ll be Your Lover! Unless…	Teren Mikami	2020		122462	bx122462-EJNDAOkUXkYP.jpg
+tt39267868	Agents of the Four Seasons: Dance of Spring	Kana Akatsuki	2021	2	131534	bx131534-7P6nh7lrxccb.jpg
+tt39304754	Love Unseen Beneath the Clear Night Sky	Nanigashi Shima	2023	1	175916	bx175916-UH4p840mvvLk.png
+tt39443204	Koko wa Ore ni Makasete Saki ni Ike to Itte kara 10-nen ga Tattara Densetsu ni Natteita.	Gingitsune Ezo	2019		114036	bx114036-LMFi9kfcCguW.jpg
+tt39551287	A Livid Lady’s Guide to Getting Even: How I Crushed My Homeland with My Mighty Grimoires	Metabo Hagure	2022		147275	bx147275-aGF4WhPcFQCQ.jpg
+tt39673631	Mamonogurai no Boukensha	Renkinou	2023		199880	bx199880-qsODMmZXiFGX.png
+tt39927807	Rascal Does Not Dream of His Girlfriend	Hajime Kamoshida	2024	1	176708	bx176708-six5jH15M3EK.jpg
+tt40546935	Observation Records of My Fiancée: The Misadventures of a Self-Proclaimed Villainess	Shiki	2017	2	104752	nx104752-IWyxLVeVqJ1h.jpg
+tt40546998	Even a Replica Can Fall in Love	Don Haruna	2023	6	160044	bx160044-0UD1KSz5Qke4.jpg
+tt40547960	Megami “Isekai Tensei Nani ni Naritai desu ka” Ore “Yuusha no Rokkotsu de”	Antai	2021		206959	bx206959-2dfQDXhGMI1s.jpg
+tt41054228	Demons' Crest	Reki Kawahara	2022		154372	bx154372-w69wQgEL6w13.png
+tt41054252	The Frontier Lord Begins with Zero Subjects	Fuurou	2018		106767	nx106767-3SvzEtMGx5dX.jpg
+tt41095208	Suterare Seijo no Isekai Gohantabi: Kakure Skill de Camping Car wo Shoukan Shimashita	Yoneori 	2020		124109	bx124109-fKjxuzanoyE7.jpg
+tt41278600	Rich Girl Caretaker: I'm Secretly the Caregiver of the Most Popular Girl in This Rich Kid School	Yuusaku Sakaishi	2021		136332	bx136332-T9q3aH6gambd.jpg
+tt41278615	Oh Boy, Was I Wrong About Her	Yu Hibari	2021	11	130804	bx130804-jNHfVKt55eFL.jpg
+tt41278620	Neko to Ryuu	Amara	2016		125875	bx125875-tYR2UYiTPML9.jpg
+tt41278636	The Oblivious Saint Can't Contain Her Power: Forget My Sister! Turns Out I Was the Real Saint All Along!	Almond	2021	4	173167	bx173167-3XYn3KYexIg7.jpg
+tt41293112	The World's Strongest Rearguard: Labyrinth Country's Novice Seeker	Toowa Akatsuki	2017		101733	nx101733-ISmw1xftumMM.jpg
+tt41293157	Though I Am an Inept Villainess: Tale of the Butterfly-Rat Body Swap in the Maiden Court	Satsuki Nakamura	2020		126674	bx126674-pwMWhbJPge81.jpg
+tt41295042	One Piece: Heroines	Jun Esaka	2019	2	113686	bx113686-DyVNjetsbnQh.jpg
+tt41295083	Toaru Anbu no ITEM	Kazuma Kamachi	2023		159459	bx159459-wTOSTzcrdEFI.png
+tt41296506	Magical☆Explorer	Iris	2019		114050	bx114050-pnwJoggk7JxL.jpg
+tt41296544	Nia Liston: The Merciless Maiden	Umikaze Minamino	2022		154010	bx154010-kUX5Qcbg4jBE.png
+tt41298100	Reborn as a Space Mercenary: I Woke Up Piloting the Strongest Starship!	Ryuuto	2019		116552	bx116552-JbPItoiWK3cS.jpg
+tt42027051	Matsurika Kanriden	Rinne Ishida	2017		123166	bx123166-VWMmJyqqfyVQ.jpg
+tt42727894	Romelia War Chronicle	Ryou Ariyama	2020	6	146402	bx146402-Dydo2p6FiHeV.jpg
+tt43650265	Full Clearing Another World under a Goddess with Zero Believers	Isle Osaki	2019	14	117945	bx117945-LIjjgsdswFPN.jpg
+tt43650300	Hello, I am a Witch and my Crush Wants me to Make a Love Potion!	Eiko Mutsuhana	2019	2	122068	bx122068-ZL69Cmvu41Fs.jpg
+tt43691365	The Salty Koharu Has a Soft Spot for Me	Kazami Sawatari	2019		114783	bx114783-dZ1fQDxIoRQ4.jpg
+tt43691408	The World’s Strongest Witch	Mochimaru Sakaki	2022	6	187703	bx187703-a5GdHoE8D6Dg.jpg
+tt43691418	Yowaki MAX Reijou Nano ni, Ratsuwan Konyakusha-sama no Kake ni Notte Shimatta	Aji Murata	2020		151602	bx151602-WGKPHjFWYobX.jpg
+tt43691483	Yuukyuu no Gusha Asley no, Kenja no Susume	Hifumi	2015	14	95939	bx95939-QK44H6dqRgQk.jpg
+tt43691490	The Kept Man of the Princess Knight	Tooru Shirogane	2022		144223	bx144223-YCx9ZWCAxK2G.jpg
+tt48280888	The Diary of a Middle-Aged Sage's Carefree Life in Another World	Yasukiyo Kotobuki	2016		100138	nx100138-EbIsL5qI3gfz.jpg
+tt48883549	Saijaku na Boku wa "Kabenuke Bug" de Nariagaru: Kabe wo Surinuketara, Shokai Clear Houshuu wo Mugen Kaishuu Dekimashita!	Nikita Kitakawa	2022		155521	bx155521-PTQm3wmVhOTi.jpg
+tt49320202	Boukensha License wo Hakudatsu Sareta Ossan Dakedo, Manamusume ga Dekita no de Nonbiri Jinsei wo Ouka Suru	Manimani Ononata	2018		157102	bx157102-YwrX42CVp1k4.jpg
