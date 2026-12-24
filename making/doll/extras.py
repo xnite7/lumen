@@ -90,12 +90,32 @@ def hair(style='mop',seed=1,cloth='yarn'):
         if style=='mop':
             for i in range(16): a=g.uniform(-np.pi,np.pi); t=np.linspace(0,1,14); o.append(lay(np.stack([a+t*g.uniform(-.7,.7),1.5-t*g.uniform(.5,1.0)],1),.024,.050+g.uniform(0,.02),r*.95,.004,6))
     if style=='bun':
-        for ring,(num,l) in enumerate([(46,.010),(40,.016)]):
+        # swept back off the face, every strand from the hairline to one spot, and there it's wound up and tied
+        D=lambda th,ph:np.array([math.sin(th)*math.cos(ph),-math.cos(th)*math.cos(ph),math.sin(ph)]); K=D(np.pi,1.02)
+        def line(a):   # how low the hair starts, going round: high over the forehead, dips at the temples, down to the nape
+            q=abs(a); return np.interp(q,[0,.45,.85,1.15,1.45,1.75,2.3,np.pi],[.66,.64,.52,.22,.06,-.12,-.40,-.50])+.012*math.sin(a*7)
+        for ring,(num,lift) in enumerate([(66,.004),(60,.0125)]):
             for i in range(num):
-                a=(i+.5*ring)/num*TAU; t=np.linspace(0,1,18); s=np.array([math.sin(a),math.cos(a)]); # from the hairline round the face, back and up to a knot
-                th0=np.pi*(1-1.0)+a; e0=.62*np.exp(-(((a+np.pi)%TAU-np.pi)/1.0)**2)+(-.30)*(1-np.exp(-(((a+np.pi)%TAU-np.pi)/1.5)**2)); aa=((a+np.pi)%TAU)-np.pi; ph=e0+(1.18-e0)*t; th=aa+(np.sign(aa)*np.pi*.985-aa)*t**1.7; o.append(lay(np.stack([th,ph],1),.004+l*.4,l,r*.95))
-        c=headpt(np.array(np.pi),np.array(1.12))+np.array([0,.030,.045])
-        for k in range(13): t=np.linspace(0,TAU,30); a=k/13*np.pi; u=np.array([math.cos(a),0,math.sin(a)]); v=np.array([0,.94,.34]); w=np.cross(u,v); o.append(tubeline(c+(np.cos(t)[:,None]*(u*.9+w*.2)+np.sin(t)[:,None]*v)*(.050+.004*(k%3)),r,8,cloth,'head',False))
+                a=((i+.5*ring+g.uniform(-.22,.22))/num*TAU)-np.pi; e=line(a)+(.05 if ring else 0)+g.uniform(-.025,.025); p=D(a,e); w=math.acos(np.clip(p@K,-1,1)); t=np.linspace(0,1,24)[:,None]; q=(np.sin((1-t)*w)*p+np.sin(t*w)*K)/math.sin(w)
+                # (combed, not ruled: each one sags a little on its way)
+                s_=np.cross(p,K); s_/=np.linalg.norm(s_); q=q+s_*np.sin(t*np.pi)*g.normal(0,.030)-np.array([0,0,1.])*np.sin(t*np.pi)*.05*abs(math.sin(a)); q/=np.linalg.norm(q,axis=1)[:,None]
+                th=np.arctan2(q[:,0],-q[:,1]); ph=np.arcsin(np.clip(q[:,2],-1,1)); tt=t[:,0]; l=lift*np.clip(tt/.10,-.6,1)+(.007*np.sin(tt*np.pi*.9))+.010*np.clip((tt-.80)/.2,0,1)-.006*np.clip(1-tt/.07,0,1)+g.normal(0,.0010)
+                o.append(tubeline(onhead(np.stack([th,ph],1),l),.0098*g.uniform(.90,1.10),8,cloth,'head',False))
+        c0=headpt(np.array(np.pi),np.array(1.02)); n=facenormal(np.pi,1.02); n=n+np.array([0,-.10,.55]); n/=np.linalg.norm(n); X=np.cross(n,[1.,0,0]); X/=np.linalg.norm(X); Y=np.cross(n,X); R_=.066; c=c0+n*.060
+        # the tie
+        for k in range(2): t=np.linspace(0,TAU,40); o.append(tubeline(c0+n*(.013+.010*k)+(np.cos(t)[:,None]*X+np.sin(t)[:,None]*Y)*(.0375+.003*k),.0075,9,'thread2','head',False))
+        # wound round and round on itself, each turn lying where the last one left room
+        for k in range(15):
+            z=-.80+1.62*k/14; rr=math.sqrt(max(0,1-(z*.93)**2)); t=np.linspace(0,TAU*1.10,46)+k*2.4; tilt=g.normal(0,.13,2); w=n+X*tilt[0]+Y*tilt[1]; w/=np.linalg.norm(w); u=np.cross(w,[.3,.2,.9]); u/=np.linalg.norm(u); v=np.cross(w,u); rad=R_*rr*(1+.05*np.sin(t*2+k)+.02*np.sin(t*5+k*3))+.004
+            o.append(tubeline(c+w*(R_*z*.86)[None] if False else c+w*R_*z*.86+(np.cos(t)[:,None]*u+np.sin(t)[:,None]*v)*rad[:,None],.0112*g.uniform(.92,1.10),9,cloth,'head',False))
+        for k in range(9):    # and a few thrown over the top of it all
+            a=g.uniform(0,TAU); u=np.cos(a)*X+np.sin(a)*Y; v=np.cross(n,u)*g.normal(0,.45)+n; v-=u*(v@u); v/=np.linalg.norm(v); t=np.linspace(-.35,np.pi+.35,26); o.append(tubeline(c+(np.cos(t)[:,None]*u+np.sin(t)[:,None]*v)*(R_*1.06+.004*(k%3)),.0104,9,cloth,'head',False))
+        fill=np.linspace(0,TAU,24)
+        for k in range(6): z=-.6+1.2*k/5; o.append(tubeline(c+n*R_*z*.7+(np.cos(fill)[:,None]*X+np.sin(fill)[:,None]*Y)*R_*.55*math.sqrt(1-z*z*.8),.020,8,cloth,'head',False))
+        # what got away: two by the ears, some at the nape, one or two off the bun
+        for a,e,L in((1.32,.16,.115),(-1.30,.18,.10),(1.40,.12,.075),(-1.40,.10,.070),(2.75,-.46,.05),(-2.9,-.48,.045)):
+            p=headpt(np.array(a),np.array(e),np.array(.006)); m=facenormal(a,e); t=np.linspace(0,1,18)[:,None]; P=p+m*(.012*np.sin(t*2.6)+.006*t)+np.array([0,0,-1.])*L*t**1.15+np.array([0,-1.,0])*.014*np.sin(t*np.pi*1.2)+np.cumsum(g.normal(0,.0010,(18,3)),0); o.append(tubeline(P,.0066,8,cloth,'head')); fray(P,.0066,cloth)
+        for k in range(5): a=g.uniform(0,TAU); u=np.cos(a)*X+np.sin(a)*Y; P0=c+u*R_*.8+n*R_*g.uniform(.1,.7); d=u*.8+n*.7+g.normal(0,.3,3); d/=np.linalg.norm(d); t=np.linspace(0,1,10)[:,None]; o.append(tubeline(P0+d*t*g.uniform(.035,.060)+np.array([0,0,-1.])*.018*t**2,.0060,7,cloth,'head'))
     if style=='curls':
         pts=[]; tries=0
         while len(pts)<190 and tries<16000:
