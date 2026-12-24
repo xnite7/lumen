@@ -161,7 +161,10 @@ struct Themed: Identifiable {
         return (0..<3).map { all[(day + $0 * 2) % all.count] }
     }
 
-    private static var file: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("themed-1.json") }
+    private static var file: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("themed-2.json") }
+
+    /// names more than one show has: the one we mean (the anime, not the live-action One Piece or the Dahmer one)
+    private static let meant: [String: String] = ["One Piece": "tt0388629", "Monster": "tt0434706"]
 
     /// The titles of a row (from the kept copy, else looked up now, a few at a time).
     @MainActor func items() async -> [MetaPreview] { await Self.resolve(key: title, names: names) }
@@ -173,8 +176,10 @@ struct Themed: Identifiable {
         var found: [Int: MetaPreview] = [:]
         await withTaskGroup(of: (Int, MetaPreview?).self) { g in
             for (i, n) in names.enumerated() {
+                let id = meant[n.0]
                 g.addTask {
                     let hits = await Cinemeta.shared.search(n.0).filter { $0.type == n.1 }
+                    if let id, let m = hits.first(where: { $0.id == id }) { return (i, m) }
                     let same = hits.first { $0.name.compare(n.0, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
                     return (i, same ?? hits.first { $0.name.localizedCaseInsensitiveContains(n.0) })
                 }
