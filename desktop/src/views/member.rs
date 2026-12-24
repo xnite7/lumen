@@ -172,10 +172,13 @@ impl Render for Member {
                     "fan" => ("i-heart-on", gpui::rgb(0xff6482)),
                     _ => ("i-check", gpui::rgb(0xffffff)),
                 };
-                Some(div().flex().items_center().gap(px(7.)).child(icon(ic, 16.).text_color(c)).child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(crate::ui::cap(b["label"].as_str()?))).into_any_element())
+                let ic = if b["key"] == "crown" { crate::ui::rank::crown(17.).into_any_element() } else { icon(ic, 16.).text_color(c).into_any_element() };
+                Some(div().flex().items_center().gap(px(7.)).child(ic).child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(crate::ui::cap(b["label"].as_str()?))).into_any_element())
             })
             .collect();
         let streak = if mine { 0 } else { crate::views::crewx::together_streak(&self.id) };
+        let pro = d["pro"].as_bool().unwrap_or_else(|| crate::ui::rank::pro(&self.id));
+        let champ = d["badges"].as_array().is_some_and(|b| b.iter().any(|b| b["key"] == "crown"));
         let head = div()
             .relative()
             .flex_none()
@@ -199,7 +202,16 @@ impl Render for Member {
                             .flex_1()
                             .min_w_0()
                             .pb(px(8.))
-                            .child(div().truncate().text_size(px(38.)).line_height(px(46.)).font_weight(FontWeight::BOLD).child(crate::ui::emoji::text(&name, 38.)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(12.))
+                                    .child(div().min_w_0().truncate().text_size(px(38.)).line_height(px(46.)).font_weight(FontWeight::BOLD).child(crate::ui::emoji::text(&name, 38.)))
+                                    // Pro, and the endless champion
+                                    .when(pro, |e| e.child(crate::ui::rank::star(26.)))
+                                    .when(champ, |e| e.child(crate::ui::rank::crown(26.))),
+                            )
                             .when(!stats.is_empty(), |e| e.child(div().mt(px(2.)).text_size(px(15.)).text_color(theme::label2()).child(bits::dots(stats))))
                             .when(!badges.is_empty() || streak >= 2, |e| {
                                 e.child(div().mt(px(11.)).flex().flex_wrap().gap_x(px(20.)).gap_y(px(6.)).children(badges).when(streak >= 2, |e| {
