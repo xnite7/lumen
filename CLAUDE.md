@@ -27,6 +27,7 @@ the branch rules below.
 | `testflight` | Sends an iPhone build to TestFlight |
 | `ios-native` | iPhone compile check only (uses paid Mac minutes) |
 | `pc-test` | Makes a test copy for Windows, as a download on the run's page. Sends it to nobody |
+| `mac-test` | Builds and opens the Mac app on GitHub's Mac, keeps pictures on the run's page. Sends it to nobody |
 | `cinema-files` | Nothing. Holds `cinema.pack` and the scripts that made it. Never merge it |
 
 Never push to `main`, `gpui`, `mac` or `testflight` unless Sultan says so in

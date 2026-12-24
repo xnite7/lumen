@@ -1,0 +1,64 @@
+# Does the Mac app build and open? Builds the test copy on a Mac, opens it with made-up friends and
+# lists, and keeps pictures of it on the run's page. Sends nothing to anyone.
+# (Real updates go out from the mac branch: mac.yml.)
+name: Test copy for Mac
+
+on:
+  push:
+    branches: [mac-test]
+
+concurrency:
+  group: mac-test
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    env:
+      COUCH_TMDB_KEY: ${{ secrets.COUCH_TMDB_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          cache-workspace-crates: "true"
+          cache-all-crates: "true"
+      - name: Fetch GPUI
+        run: ./scripts/fetch-zed.sh
+      - name: libmpv
+        run: |
+          brew install mpv cliclick
+          echo "MPV_INCLUDE_DIR=$(brew --prefix)/include" >> $GITHUB_ENV
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> $GITHUB_ENV
+      - name: Build
+        working-directory: desktop
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
+        run: cargo build --release --features trial
+      - name: Open it and look
+        run: |
+          mkdir -p looks
+          export COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA="$PWD/scripts/pc-look.json" COUCH_TEST_CLIP="$PWD/scripts/pc-look.mp4"
+          export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib"
+          ./desktop/target/release/couch > looks/log.txt 2>&1 &
+          P=$!
+          shot() { screencapture -x "looks/$1.png" || echo "no picture"; }
+          # (a point as a share of the screen)
+          S=$(osascript -e 'tell application "Finder" to get bounds of window of desktop' || echo "0, 0, 1920, 1080")
+          W=$(echo "$S" | cut -d, -f3 | tr -d ' '); H=$(echo "$S" | cut -d, -f4 | tr -d ' ')
+          echo "screen $W x $H"
+          at() { echo "$(awk "BEGIN{print int($W*$1)}"),$(awk "BEGIN{print int($H*$2)}")"; }
+          sleep 25; shot "1 home"
+          cliclick "c:$(at 0.5 0.6)" || true; sleep 6; shot "2 clicked"
+          cliclick kp:esc || true; sleep 3; shot "3 closed"
+          kill -0 $P && echo "still running" || { echo "::error::it closed by itself"; cat looks/log.txt; exit 1; }
+          cp desktop/target/release/"test log.txt" looks/ 2>/dev/null || true
+          kill $P
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: looks
+          path: looks/
