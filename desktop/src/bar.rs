@@ -281,7 +281,7 @@ impl Root {
                 let (up, down) = spring::feel(&id);
                 let a = spring::to(&format!("tab~{i}~on"), if on { 1. } else { 0. }, 0.3, 1.);
                 let a = (0.62 + 0.38 * a + 0.2 * spring::cl(up)).min(1.);
-                let k = 1. - 0.06 * down;
+                let y = spring::rise(0., down, 0.);
                 let d = div()
                     .id(id.clone())
                     .relative()
@@ -312,9 +312,9 @@ impl Root {
                     .when(label == &"Me", |d| d.child(tour::spot("me")))
                     .on_click(move |_, _, cx| Nav::tab(i, cx))
                     .child(match i {
-                        2 => div().w(px(25.)).h(px(20.)).flex().items_center().justify_center().child(img("brand/nav-mark.png").flex_none().w(px(35. * k)).h(px(20. * k)).object_fit(gpui::ObjectFit::Contain).opacity(a)).into_any_element(),
+                        2 => div().relative().top(px(y)).w(px(25.)).h(px(20.)).flex().items_center().justify_center().child(img("brand/nav-couch.png").flex_none().w(px(35.)).h(px(20.)).object_fit(gpui::ObjectFit::Contain).opacity(a)).into_any_element(),
                         3 => bits::avatar(self.me["avatar"].as_str(), self.me["name"].as_str().or(self.me["username"].as_str()).unwrap_or("You"), 22.).into_any_element(),
-                        _ => div().size(px(20.)).flex().items_center().justify_center().child(icon(ic, 20. * k).text_color(gpui::white().opacity(a))).into_any_element(),
+                        _ => div().relative().top(px(y)).size(px(20.)).flex().items_center().justify_center().child(icon(ic, 20.).text_color(gpui::white().opacity(a))).into_any_element(),
                     })
                     .when(!small || on, |d| d.child(*label));
                 spring::hot(d, &id)

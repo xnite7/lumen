@@ -275,7 +275,7 @@ impl Library {
             .on_click(cx.listener(move |l, _, _, cx| l.show(Some(id.clone()), cx)))
             .child(bits::card(&key, 18.))
             .child(
-                div().relative().size_full().px(px(14.)).flex().items_center().gap(px(16.)).child(fan).child(
+                div().relative().top(px(bits::card_y(&key))).size_full().px(px(14.)).flex().items_center().gap(px(16.)).child(fan).child(
                     div()
                         .flex_1()
                         .min_w_0()
@@ -491,6 +491,7 @@ impl Library {
                     .child(
                         div()
                             .relative()
+                            .top(px(bits::card_y(&key)))
                             .flex()
                             .items_center()
                             .gap(px(16.))

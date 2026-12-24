@@ -124,6 +124,12 @@ pub fn feel(key: &str) -> (f32, f32) {
     (h, p)
 }
 
+/// Where a thing stands, in pixels (less is higher): it comes up off the page under the pointer and
+/// drops back onto it when pressed. Nothing changes size.
+pub fn rise(up: f32, down: f32, by: f32) -> f32 {
+    snap(-by * up + (by + 1.) * down)
+}
+
 pub fn is_over(key: &str) -> bool {
     OVER.with(|o| o.borrow().contains_key(key))
 }

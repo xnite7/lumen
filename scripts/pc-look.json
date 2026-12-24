@@ -2,6 +2,51 @@
  "/v1/activity": {
   "feed": [
    {
+    "id": "g1",
+    "kind": "game",
+    "mode": "endless",
+    "crown": "stole",
+    "title": {
+     "id": "game",
+     "type": "game",
+     "name": "Endless"
+    },
+    "who": "12",
+    "name": "Kai",
+    "score": 29999,
+    "at": "@-1h"
+   },
+   {
+    "id": "r1",
+    "kind": "rating",
+    "title": {
+     "id": "tt0245429",
+     "type": "movie",
+     "name": "Spirited Away",
+     "poster": "https://images.metahub.space/poster/medium/tt0245429/img",
+     "background": "https://images.metahub.space/background/medium/tt0245429/img",
+     "logo": "https://images.metahub.space/logo/medium/tt0245429/img"
+    },
+    "who": "13",
+    "name": "Rae",
+    "rating": 10,
+    "at": "@-2h"
+   },
+   {
+    "id": "g3",
+    "kind": "game",
+    "mode": "daily",
+    "title": {
+     "id": "game",
+     "type": "game",
+     "name": "Today's five"
+    },
+    "who": "11",
+    "name": "Noor",
+    "score": 2100,
+    "at": "@-2h"
+   },
+   {
     "id": "1",
     "kind": "review",
     "title": {
@@ -49,19 +94,6 @@
     "name": "Rae",
     "rating": 9,
     "text": "cried again. every single year",
-    "at": 1798083634529.0
-   },
-   {
-    "id": "4",
-    "kind": "game",
-    "title": {
-     "id": "game",
-     "type": "movie",
-     "name": "Today's five"
-    },
-    "who": "12",
-    "name": "Kai",
-    "score": 4210,
     "at": 1798083634529.0
    },
    {
@@ -1720,5 +1752,90 @@
    "13"
   ],
   "ready": true
+ },
+ "/book?id=tt1160419": {
+  "book": {
+   "kind": "novel",
+   "series": "Dune",
+   "books": [
+    {
+     "title": "Dune",
+     "author": "Frank Herbert",
+     "year": 1965,
+     "pages": 604,
+     "cover": "https://covers.openlibrary.org/b/id/11481354-L.jpg",
+     "about": "A boy from a great house comes to a desert planet that everyone wants, for the one thing that only grows there.",
+     "link": "https://openlibrary.org/works/OL893414W",
+     "n": 1
+    },
+    {
+     "title": "Dune Messiah",
+     "author": "Frank Herbert",
+     "year": 1969,
+     "pages": 279,
+     "cover": "https://covers.openlibrary.org/b/id/980253-L.jpg",
+     "about": "He rules it now, and everyone who loves him pays for it.",
+     "link": "https://openlibrary.org/works/OL893461W",
+     "n": 2
+    },
+    {
+     "title": "Children of Dune",
+     "author": "Frank Herbert",
+     "year": 1976,
+     "pages": 504,
+     "cover": "https://covers.openlibrary.org/b/id/6976407-L.jpg",
+     "about": "His children, and the sand turning green.",
+     "link": "https://openlibrary.org/works/OL893516W",
+     "n": 3
+    },
+    {
+     "title": "God Emperor of Dune",
+     "author": "Frank Herbert",
+     "year": 1981,
+     "pages": 475,
+     "cover": "https://covers.openlibrary.org/b/id/6711531-L.jpg",
+     "about": "Three and a half thousand years later, his son is something else.",
+     "link": "https://openlibrary.org/works/OL893515W",
+     "n": 4
+    },
+    {
+     "title": "Heretics of Dune",
+     "author": "Frank Herbert",
+     "year": 1984,
+     "pages": 512,
+     "cover": "https://covers.openlibrary.org/b/id/284530-L.jpg",
+     "about": "The old schools come back to what's left of the desert.",
+     "link": "https://openlibrary.org/works/OL893502W",
+     "n": 5
+    },
+    {
+     "title": "Chapterhouse Dune",
+     "author": "Frank Herbert",
+     "year": 1985,
+     "pages": 495,
+     "cover": "https://covers.openlibrary.org/b/id/5536140-L.jpg",
+     "about": "The last of them, with nowhere left to hide.",
+     "link": "https://openlibrary.org/works/OL893508W",
+     "n": 6
+    }
+   ]
+  }
+ },
+ "/v1/game/feed": {
+  "ids": [
+   "tt0111161",
+   "tt0068646",
+   "tt0468569",
+   "tt0110912",
+   "tt0109830",
+   "tt0137523",
+   "tt1375666",
+   "tt0133093"
+  ],
+  "kept": [
+   "tt0903747",
+   "tt0944947",
+   "tt0816692"
+  ]
  }
 }

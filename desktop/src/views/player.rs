@@ -140,8 +140,8 @@ impl PlayerView {
                 // resting on the controls keeps them up a while longer, not forever
                 // (a pointer left lying at the bottom of the screen kept them up)
                 let idle = v.last_move.elapsed();
-                // an open menu counts as busy (scrolling it keeps it up)
-                let held = (on_bar || busy || v.menu.is_some()) && idle < Duration::from_secs(5) || v.menu == Some(Menu::Clip);
+                // an open menu counts as busy, and for longer: there's something to read in it
+                let held = v.menu.is_some() && idle < Duration::from_secs(12) || (on_bar || busy) && idle < Duration::from_secs(6) || v.menu == Some(Menu::Clip);
                 // paused and left alone a while: the controls go too (the title stays)
                 let paused_fresh = paused && (idle < Duration::from_secs(3) || held);
                 // (an open menu doesn't hold them up: when they go, it goes too)
@@ -1119,27 +1119,25 @@ fn fx(id: &'static str, s: gpui::Svg, kind: Fx, window: &mut Window) -> gpui::Sv
             }
         }
         Fx::Pop => {
-            sc = 1. + 0.1 * h;
             if t < 0.45 {
                 let p = t / 0.45;
                 sc += -0.22 * (std::f32::consts::PI * p * 2.).sin() * (1. - p);
             }
         }
         Fx::Wobble => {
-            sc = 1. + 0.08 * h;
             if t < 0.6 {
                 let p = t / 0.6;
                 rot = 0.35 * (p * 18.).sin() * (1. - p);
             }
         }
         Fx::Grow => {
-            sc = 1. + 0.16 * h;
             if t < 0.4 {
                 sc += 0.15 * (std::f32::consts::PI * t / 0.4).sin();
             }
         }
     }
-    s.with_transformation(gpui::Transformation::scale(gpui::size(sc, sc)).with_rotation(gpui::radians(rot)))
+    // (pointed at: up a touch. Pressed: its own little move)
+    s.with_transformation(gpui::Transformation::scale(gpui::size(sc, sc)).with_rotation(gpui::radians(rot)).with_translation(gpui::point(px(0.), px(-2. * h))))
 }
 
 /// play ⇄ pause: the old one shrinks and spins away while the new one
@@ -1162,12 +1160,11 @@ fn play_pause(paused: bool, size: f32, window: &mut Window) -> gpui::AnyElement 
         let e = 1. - (1. - x).powi(3);
         if over { e } else { 1. - e }
     });
-    let grow = 1. + 0.08 * h;
     let name = |pz: bool| if pz { "play" } else { "pause" };
     let incoming = icon_fill(name(paused), size)
         .absolute()
         .text_color(theme::white(p.min(1.)))
-        .with_transformation(gpui::Transformation::scale(gpui::size(grow * (0.35 + 0.65 * back_out(p)), grow * (0.35 + 0.65 * back_out(p)))).with_rotation(gpui::radians(-1.2 * (1. - p))));
+        .with_transformation(gpui::Transformation::scale(gpui::size(0.35 + 0.65 * back_out(p), 0.35 + 0.65 * back_out(p))).with_rotation(gpui::radians(-1.2 * (1. - p))).with_translation(gpui::point(px(0.), px(-2. * h))));
     let mut d = div().relative().size(px(size)).flex().items_center().justify_center().child(incoming);
     if p < 1. {
         let q = 1. - p;
@@ -2178,8 +2175,47 @@ impl Render for PlayerView {
             .id("player")
             .size_full()
             .relative()
+            // what you do anywhere in the window, over the controls and their menus too. Those keep the
+            // pointer to themselves (so a press there isn't a pause), and the picture under them never
+            // heard it move: they went away in your hand.
+            .child({
+                let me = cx.entity().downgrade();
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        let (a, b, c) = (me.clone(), me.clone(), me.clone());
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture {
+                                let _ = a.update(cx, |v, cx| {
+                                    v.mouse_now = f32::from(e.position.y);
+                                    v.poke_genuine(e, cx)
+                                });
+                            }
+                        });
+                        window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture {
+                                let _ = b.update(cx, |v, _| {
+                                    if v.shown {
+                                        v.last_move = Instant::now()
+                                    }
+                                });
+                            }
+                        });
+                        window.on_mouse_event(move |_: &gpui::ScrollWheelEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture {
+                                let _ = c.update(cx, |v, _| {
+                                    if v.shown {
+                                        v.last_move = Instant::now()
+                                    }
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0()
+            })
             .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _, cx| {
-                v.mouse_now = f32::from(e.position.y);
                 if v.drag {
                     if e.pressed_button == Some(gpui::MouseButton::Left) {
                         v.hover_x = Some(f32::from(e.position.x) - v.scrub_at.get().0);
@@ -2188,7 +2224,6 @@ impl Render for PlayerView {
                         v.finish_drag(cx);
                     }
                 }
-                v.poke_genuine(e, cx)
             }))
             // holding the picture down: 2× while held
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|v, e: &gpui::MouseDownEvent, _, cx| {

@@ -108,6 +108,7 @@ impl Couch {
                             .filter(|a| seen.insert(format!("{}|{}|{}", a["who"], a["title"]["id"], a["kind"])))
                             .collect();
                         said.sort_by(|a, b| b["at"].as_f64().unwrap_or(0.).total_cmp(&a["at"].as_f64().unwrap_or(0.)));
+                        let mut said = poster::news(said);
                         said.truncate(20);
                         c.said = said;
                         let mut lists = lists;
@@ -248,7 +249,8 @@ pub(super) fn live(p: &Value, w: f32, h: f32, asked: bool) -> AnyElement {
     let m = meta_of(wt);
     let key = format!("live-{id}");
     let (up, down) = spring::feel(&key);
-    let g = w * 0.009 * up - w * 0.012 * down;
+    let y = spring::rise(up, down, 5.);
+    let l = spring::cl(up - down);
     let pic = poster::art_url(&m).or_else(|| poster::poster_url(&m)).map(|u| crate::net::fit(&sized(&u, "w1280"), w));
     // Stranger Things · S2:E3 · 25m in
     let (se, _) = crate::ui::split_episode(text(wt, "episode"));
@@ -296,23 +298,27 @@ pub(super) fn live(p: &Value, w: f32, h: f32, asked: bool) -> AnyElement {
         .when(!away, |d| d.child(
             div()
                 .absolute()
-                .top(px(-g))
-                .bottom(px(-g))
-                .left(px(-g))
-                .right(px(-g))
+                .top(px(y))
+                .left_0()
+                .w_full()
+                .h_full()
                 .rounded(px(18.))
-                .bg(gpui::rgb(0x1c1c1c))
-                .shadow(vec![bits::drop(16. * up, 40. * up, 0.6 * up)])
-                .children(pic.map(|u| img(u).absolute().size_full().rounded(px(18.)).object_fit(ObjectFit::Cover)))
-                .child(div().absolute().size_full().rounded(px(18.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.))))
-                .child(div().absolute().size_full().rounded(px(18.)).border_1().border_color(gpui::white().opacity(0.07 + 0.24 * spring::cl(up)))),
+                .bg(bits::edge(l))
+                .shadow(vec![bits::drop(16. * l, 40. * l, 0.6 * l)])
+                .child(
+                    bits::rimmed(18.)
+                        .bg(gpui::rgb(0x1c1c1c))
+                        .children(pic.map(|u| img(u).absolute().size_full().rounded(px(17.)).object_fit(ObjectFit::Cover)))
+                        .child(div().absolute().size_full().rounded(px(17.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.))))
+                        .children(bits::shine(l, 18.)),
+                ),
         ))
         .child(
             div()
                 .absolute()
                 .left(px(18.))
                 .right(px(18.))
-                .bottom(px(16.))
+                .bottom(px(16. - y))
                 .flex()
                 .items_center()
                 .gap(px(12.))
@@ -448,7 +454,7 @@ impl Couch {
         let (id, name) = (text(p, "id").to_string(), text(p, "name").to_string());
         let key = format!("pal-{id}");
         let (up, down) = spring::feel(&key);
-        let k = S * (1. + 0.06 * up - 0.05 * down);
+        let (k, y) = (S, spring::rise(up, down, 5.));
         let streak = crate::views::crewx::together_streak(&id);
         let d = div()
             .id(SharedString::from(key.clone()))
@@ -467,6 +473,7 @@ impl Couch {
             .child(
                 div()
                     .relative()
+                    .top(px(y))
                     .size(px(S + 10.))
                     .flex()
                     .items_center()
@@ -583,7 +590,7 @@ impl Couch {
         let mut faces: Vec<AnyElement> = everyone.iter().map(|p| self.face(p, ids.contains(p["id"].as_str().unwrap_or("")))).collect();
         faces.push({
             let (up, down) = spring::feel("pal-add");
-            let k = 72. * (1. + 0.06 * up - 0.05 * down);
+            let y = spring::rise(up, down, 5.);
             let d = div()
                 .id("pal-add")
                 .flex_none()
@@ -594,8 +601,8 @@ impl Couch {
                 .gap(px(9.))
                 .cursor_pointer()
                 .on_click(|_, _, cx| Nav::go(Route::Friends, cx))
-                .child(div().size(px(82.)).flex().items_center().justify_center().child(
-                    div().relative().size(px(k)).rounded_full().bg(gpui::rgb(0x1c1c1c)).flex().items_center().justify_center().child(icon("i-plus", 26.)).when(asks > 0, |d| {
+                .child(div().relative().top(px(y)).size(px(82.)).flex().items_center().justify_center().child(
+                    div().relative().size(px(72.)).rounded_full().bg(gpui::rgb(0x1c1c1c)).flex().items_center().justify_center().child(icon("i-plus", 26.)).when(asks > 0, |d| {
                         d.child(div().absolute().right(px(0.)).top(px(0.)).min_w(px(20.)).h(px(20.)).px(px(5.)).rounded_full().bg(gpui::rgb(0xff453a)).flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::BOLD).child(asks.to_string()))
                     }),
                 ))
@@ -626,23 +633,7 @@ impl Couch {
                 .said
                 .iter()
                 .enumerate()
-                .map(|(i, a)| {
-                    let game = a["kind"] == "game";
-                    poster::said(
-                        &meta_of(&a["title"]),
-                        poster::Said {
-                            key: format!("couch-said-{i}"),
-                            who: text(a, "who").to_string(),
-                            title: None,
-                            name: a["name"].as_str().unwrap_or("Someone").to_string(),
-                            pic: a["avatar"].as_str().map(String::from),
-                            rating: a["rating"].as_i64().filter(|r| *r > 0),
-                            words: a["text"].as_str().filter(|x| !x.is_empty()).map(String::from),
-                            did: if game { format!("scored {} in {}", a["score"].as_i64().unwrap_or(0), if a["mode"] == "endless" { "Endless" } else { "Today's Five" }) } else { ago(a["at"].as_f64().unwrap_or(0.)) },
-                            game,
-                        },
-                    )
-                })
+                .filter_map(|(i, a)| poster::told(format!("couch-said-{i}"), a, &meta_of(&a["title"]), ago(a["at"].as_f64().unwrap_or(0.))))
                 .collect();
             page = page.child(run("What They Said", "couch-said", 14., cards));
         }
@@ -697,7 +688,7 @@ impl Couch {
             .child(bits::card(&key, 18.))
             .child(
                 div()
-                    .relative()
+                    .relative().top(px(bits::card_y(&key)))
                     .size_full()
                     .px(px(15.))
                     .flex()
@@ -998,7 +989,7 @@ pub(super) fn list_card(l: &Value) -> AnyElement {
         })
         .child(bits::card(&key, 18.))
         .child(
-            div().relative().size_full().px(px(14.)).flex().items_center().gap(px(16.)).child(fan).child(
+            div().relative().top(px(bits::card_y(&key))).size_full().px(px(14.)).flex().items_center().gap(px(16.)).child(fan).child(
                 div()
                     .flex_1()
                     .min_w_0()

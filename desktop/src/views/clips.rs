@@ -15,6 +15,9 @@ pub struct Clips {
     items: Vec<Meta>,
     urls: HashMap<String, String>,
     tried: usize,
+    /// how many times more titles were fetched, and whether the last time brought nothing new
+    round: usize,
+    dry: bool,
     looking: bool,
     loaded: bool,
     at: usize,
@@ -22,47 +25,118 @@ pub struct Clips {
     /// a wheel turn moves one clip (then a short rest)
     wheel_at: Option<Instant>,
     focus: FocusHandle,
+    /// (the arrow keys work without a click first)
+    focused: bool,
 }
 
 fn owner(id: &str) -> String {
     format!("clips:{id}")
 }
 
+fn shuffle(v: &mut [Meta]) {
+    let mut x = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7) | 1;
+    for i in (1..v.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        v.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+}
+
+/// what's popular, from the `skip`th on (Cinemeta's catalogue: the same one the iPhone's Clips go through)
+async fn popular(kind: &'static str, skip: usize) -> Vec<Meta> {
+    let http = couch::state::get().core.http.client().clone();
+    let page = if skip == 0 { String::new() } else { format!("/skip={skip}") };
+    let url = format!("https://v3-cinemeta.strem.io/catalog/{kind}/top{page}.json");
+    let v = couch::rt::spawn(async move { http.get(url).timeout(std::time::Duration::from_secs(12)).send().await.ok()?.json::<Value>().await.ok() }).await.ok().flatten().unwrap_or_default();
+    v["metas"].as_array().into_iter().flatten().filter_map(|m| serde_json::from_value(m.clone()).ok()).collect()
+}
+
+/// a title from its id alone: a film, or else a series
+async fn named(id: &str) -> Option<Meta> {
+    for kind in ["movie", "series"] {
+        if let Ok(m) = api::call::<Meta>("meta_get", json!({ "kind": kind, "id": id, "hint": Value::Null })).await {
+            if !m.name.is_empty() {
+                return Some(m);
+            }
+        }
+    }
+    None
+}
+
 impl Clips {
     pub fn new(cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::ui::video::get(cx), |_, _, cx| cx.notify()).detach();
-        let me = Clips { pool: vec![], items: vec![], urls: HashMap::new(), tried: 0, looking: false, loaded: false, at: 0, muted: false, wheel_at: None, focus: cx.focus_handle() };
+        let mut me = Clips { round: 0, dry: false, pool: vec![], items: vec![], urls: HashMap::new(), tried: 0, looking: false, loaded: false, at: 0, muted: false, wheel_at: None, focus: cx.focus_handle(), focused: false };
+        me.supply(cx);
+        me
+    }
+
+    /// More titles to look through. First: scenes couch already keeps and the famous ones (nothing to ask
+    /// ClipCafe for), what's hot, your own list. After that, further and further down what's popular.
+    fn supply(&mut self, cx: &mut Context<Self>) {
+        let round = self.round;
+        self.round += 1;
+        self.loaded = false;
         cx.spawn(async move |this, cx| {
-            let list = api::call::<Vec<Meta>>("hero_items", json!({})).await.unwrap_or_default();
-            // the crew's latest and your own list, mixed in (more to choose from)
-            let mut pool: Vec<Meta> = list.into_iter().filter(|m| m.id.starts_with("tt")).collect();
-            let mine = api::call::<Vec<Value>>("library_list", json!({})).await.unwrap_or_default();
-            for v in mine.into_iter().rev().take(40) {
-                if let Ok(m) = serde_json::from_value::<Meta>(v.clone()) {
-                    if m.id.starts_with("tt") && !pool.iter().any(|p| p.id == m.id) {
-                        pool.push(m);
-                    }
+            let bare = |id: &str| Meta { id: id.to_string(), ..Default::default() };
+            let mut sure: Vec<Meta> = vec![];
+            let mut hot: Vec<Meta> = vec![];
+            if round == 0 {
+                let get = |path: &'static str| api::call::<Value>("crew_social", json!({ "method": "GET", "path": path, "body": Value::Null }));
+                let (feed, rows, hero, mine) = futures::join!(get("/v1/game/feed"), get("/rows"), api::call::<Vec<Meta>>("hero_items", json!({})), api::call::<Vec<Value>>("library_list", json!({})));
+                let feed = feed.unwrap_or_default();
+                for k in ["kept", "ids"] {
+                    sure.extend(feed[k].as_array().into_iter().flatten().filter_map(|i| i.as_str()).map(bare));
                 }
+                for r in rows.unwrap_or_default()["rows"].as_array().into_iter().flatten() {
+                    hot.extend(r["items"].as_array().into_iter().flatten().filter_map(|m| serde_json::from_value::<Meta>(m.clone()).ok()));
+                }
+                hot.extend(hero.unwrap_or_default());
+                hot.extend(mine.unwrap_or_default().into_iter().rev().take(40).filter_map(|v| serde_json::from_value::<Meta>(v).ok()));
             }
-            // shuffled, so it isn't the same order every time
-            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as usize).unwrap_or(7);
-            for i in (1..pool.len()).rev() {
-                let j = (seed.wrapping_mul(2654435761).wrapping_add(i * 40503)) % (i + 1);
-                pool.swap(i, j);
+            let skip = if round == 0 { 0 } else { round * 100 };
+            let asks = ["movie", "series"].into_iter().map(|k| popular(k, skip));
+            for l in futures::future::join_all(asks).await {
+                hot.extend(l);
+            }
+            shuffle(&mut sure);
+            shuffle(&mut hot);
+            // two that couch has for sure, then one new
+            let (mut sure, mut hot, mut pool) = (sure.into_iter(), hot.into_iter(), Vec::<Meta>::new());
+            loop {
+                let next = [sure.next(), sure.next(), hot.next()];
+                if next.iter().all(|x| x.is_none()) {
+                    break;
+                }
+                pool.extend(next.into_iter().flatten());
             }
             let _ = this.update(cx, |c, cx| {
-                c.pool = pool;
+                let mut seen: std::collections::HashSet<String> = c.pool.iter().map(|m| m.id.clone()).collect();
+                pool.retain(|m| m.id.starts_with("tt") && seen.insert(m.id.clone()));
+                // (what you saw lately goes to the back)
+                let lately: Vec<String> = couch::state::get().core.db.get("clips_lately").unwrap_or_default();
+                let (again, new): (Vec<Meta>, Vec<Meta>) = pool.into_iter().partition(|m| lately.contains(&m.id));
+                c.dry = again.is_empty() && new.is_empty();
+                c.pool.extend(new);
+                c.pool.extend(again);
                 c.loaded = true;
                 c.fill(cx);
+                cx.notify();
             });
         })
         .detach();
-        me
     }
 
     /// look for scenes until a few are ready past the one showing
     fn fill(&mut self, cx: &mut Context<Self>) {
-        if self.looking || self.items.len() > self.at + 4 || self.tried >= self.pool.len() {
+        if self.looking || self.items.len() > self.at + 4 {
+            return;
+        }
+        if self.tried >= self.pool.len() {
+            if self.loaded && !self.dry && self.round < 40 {
+                self.supply(cx);
+            }
             return;
         }
         self.looking = true;
@@ -70,13 +144,13 @@ impl Clips {
         self.tried += batch.len();
         cx.spawn(async move |this, cx| {
             let mut found = vec![];
-            let asks = batch.iter().map(|m| api::call::<Option<String>>("clip_url", json!({ "id": m.id, "title": m.name, "year": m.year() })));
-            let res = futures::future::join_all(asks).await;
-            for (m, r) in batch.into_iter().zip(res) {
-                if let Ok(Some(u)) = r {
-                    found.push((m, u));
-                }
-            }
+            let asks = batch.into_iter().map(|m| async move {
+                // (only its id so far: what it's called, what it's about)
+                let m = if m.name.is_empty() { named(&m.id).await? } else { m };
+                let u = api::call::<Option<String>>("clip_url", json!({ "id": m.id, "title": m.name, "year": m.year() })).await.ok()??;
+                Some((m, u))
+            });
+            found.extend(futures::future::join_all(asks).await.into_iter().flatten());
             let _ = this.update(cx, |c, cx| {
                 c.looking = false;
                 let first = c.items.is_empty();
@@ -97,6 +171,12 @@ impl Clips {
     fn show(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(m) = self.items.get(i).cloned() else { return };
         self.at = i;
+        let db = &couch::state::get().core.db;
+        let mut lately: Vec<String> = db.get("clips_lately").unwrap_or_default();
+        lately.retain(|x| *x != m.id);
+        lately.push(m.id.clone());
+        let n = lately.len().saturating_sub(150);
+        let _ = db.set("clips_lately", &lately[n..].to_vec());
         if let Some(u) = self.urls.get(&m.id).cloned() {
             let o = owner(&m.id);
             let muted = self.muted;
@@ -122,6 +202,10 @@ impl Clips {
 
 impl Render for Clips {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focused {
+            self.focused = true;
+            window.focus(&self.focus, cx);
+        }
         let g = theme::GUTTER;
         let vh = f32::from(window.viewport_size().height);
         let root = div()
@@ -149,7 +233,7 @@ impl Render for Clips {
             .relative()
             .overflow_hidden();
         if self.items.is_empty() {
-            let done = self.loaded && !self.looking && self.tried >= self.pool.len();
+            let done = self.loaded && self.dry && !self.looking && self.tried >= self.pool.len();
             let (a, b) = if done { ("No scenes right now", "Clips are part of Pro, and some days they run out.") } else { ("Finding scenes…", "") };
             return root.child(
                 div().size_full().flex().flex_col().items_center().justify_center().gap(px(6.)).child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(a)).child(div().text_size(px(15.)).text_color(theme::label2()).child(b)),

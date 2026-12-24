@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { createHmac, createSign, generateKeyPairSync } from "node:crypto";
 import { after, before, test } from "node:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Script } from "node:vm";
 import { Miniflare, Response } from "miniflare";
 
 const CODE = "test-secret";
@@ -21,7 +22,21 @@ const outside = (q) => {
   if (u.startsWith("https://www.googleapis.com/oauth2/")) return Response.json({ keys: [{ ...google.publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }] });
   if (u.startsWith("https://api.clip.cafe/")) return asked.push(u), clipcafe(new URL(u).searchParams);
   if (u.startsWith("https://clip.cafe/videos/")) return new Response(new Uint8Array(4000).fill(u.includes("southerly") ? 7 : 1), { headers: { "content-type": "video/mp4" } });
+  if (u.startsWith("https://v3-cinemeta.strem.io/meta/movie/")) { const id = u.match(/tt\d+/)[0]; return Response.json({ meta: { name: `Film ${id}`, releaseInfo: "1999" } }); }
+  if (u.endsWith("/lumen/main/worker/src/books.txt")) return new Response(readFileSync("src/books.txt"));
+  if (u.startsWith("https://openlibrary.org/")) return library.push(u), openLibrary(new URL(u));
   return new Response("no", { status: 404 });
+};
+/** Open Library, with Dune in it (and a box of all three, which isn't a book of its own) */
+const library = [];
+const openLibrary = (u) => {
+  const d = (n, title, o = {}) => ({ key: `/works/OL${n}W`, title, author_name: ["Frank Herbert"], first_publish_year: 1970 + n, cover_i: n, edition_count: 100 - n, series_name: ["Dune"], series_position: [String(n)], ...o });
+  const all = [d(1, "Dune", { number_of_pages_median: 604 }), d(2, "Dune messiah"), d(9, "Dune (1-3)", { series_position: ["1-3"], edition_count: 500 }), d(5, "Heretics of Dune")];
+  if (u.pathname === "/search.json") {
+    const [t, q] = [u.searchParams.get("title"), u.searchParams.get("q")];
+    return Response.json({ docs: q ? (q.includes('"Dune"') ? all : []) : all.filter((x) => x.title.toLowerCase().includes(t.toLowerCase())) });
+  }
+  return Response.json({ description: { value: "Set on the desert planet Arrakis, Dune is the story of the boy Paul Atreides.\r\n\r\n----------\r\nAlso contained in: [a box](x)" } });
 };
 /** Google's sign-in, as its button hands it to the page */
 const google = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -247,6 +262,72 @@ test("The Odyssey plays its hand-picked scene: out of requests, and never the wr
   assert.equal(r.status, 206);
   assert.deepEqual([...new Set(r.bytes)], [7]);
   assert.equal(asked.length, 0, "no ClipCafe request spent");
+});
+
+test("every page's own script can be read by a browser", async () => {
+  let n = 0;
+  for (const path of ["/", "/download", "/privacy", "/terms", "/add", "/login?n=" + "a".repeat(32), "/admin"]) {
+    const { status, v } = await call(null, "GET", path);
+    assert.equal(status, 200, path);
+    for (const [, attrs, code] of String(v).matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)) {
+      if (/src=|json|module/.test(attrs)) continue;
+      // (one wrong quote and nothing on the page works: the Google button never showed up)
+      assert.doesNotThrow(() => new Script(code), `a script on ${path}`);
+      n++;
+    }
+  }
+  assert.ok(n >= 6, `only ${n} scripts found`);
+});
+
+test("the novel a title comes from: its book, the series in order, and asked for only once", async () => {
+  const { book } = (await call(null, "GET", "/book?id=tt15239678")).v; // Dune: Part Two
+  assert.equal(book.series, "Dune");
+  assert.equal(book.at, 0);
+  // (no boxes, and nothing after a gap: book 5 without 3 and 4 is no order)
+  assert.deepEqual(book.books.map((b) => [b.n, b.title]), [[1, "Dune"], [2, "Dune messiah"]]);
+  assert.equal(book.books[0].year, 1965, "the year it came out, not some edition's");
+  assert.equal(book.books[0].about, "Set on the desert planet Arrakis, Dune is the story of the boy Paul Atreides.");
+  const n = library.length;
+  await call(null, "GET", "/book?id=tt15239678");
+  assert.equal(library.length, n);
+  assert.equal((await call(null, "GET", "/book?id=tt2582802")).v.book, null, "Whiplash isn't from one");
+  assert.equal((await call(null, "GET", "/book?id=../x")).status, 400);
+});
+
+test("Guess the Scene starts even while ClipCafe is out of requests, without asking about every film", async () => {
+  clipcafe = spent;
+  asked.length = 0;
+  const none = await call("go-gamer", "POST", "/v1/game/start", { mode: "endless" });
+  assert.equal(none.status, 503, "nothing known yet: says so");
+  assert.ok(asked.length <= 4, `${asked.length} requests`);
+  // three films have a scene
+  const good = ["tt0111161", "tt0068646", "tt0468569"];
+  const scene = (q) => Response.json({ hits: { hits: good.includes(q.get("imdb")) ? [{ _source: { slug: `s-${q.get("imdb")}`, duration: 30, views: 1, imdb: q.get("imdb") } }] : [] } });
+  const play = async (id, reveal) => {
+    clipcafe = scene;
+    let r = (await call(id, "POST", "/v1/game/start", { mode: "endless" })).v;
+    for (let i = 0; i < 9 && r; i++) {
+      if (reveal && i === 0) await call(id, "POST", "/v1/game/reveal", { game: r.game });
+      const a = (await call(id, "POST", "/v1/game/answer", { game: r.game, pick: r.options.findIndex((o) => good.some((g) => o.title === `Film ${g}`)) })).v;
+      if (a.done) return a.done;
+      r = a.next;
+    }
+  };
+  await befriend("go-gamer", "go-rival");
+  await call("go-gamer", "PUT", "/v1/me/account", { handle: "gamerx", name: "Gamer" });
+  const games = async (who) => (await call(who, "GET", "/v1/activity")).v.feed.filter((a) => a.kind === "game");
+  const one = await play("go-gamer", true);
+  assert.ok(one.score > 0, "scored");
+  assert.deepEqual((await games("go-gamer")).map((g) => [g.who, g.score, g.crown]), [["go-gamer", one.score, "took"]]);
+  // out of requests again: a known film, straight away
+  clipcafe = spent;
+  asked.length = 0;
+  assert.equal((await call("go-gamer", "POST", "/v1/game/start", { mode: "endless" })).status, 200);
+  assert.ok(asked.length <= 4, `${asked.length} requests`);
+  const two = await play("go-rival", false);
+  if (two.score > one.score) assert.equal((await games("go-rival"))[0].crown, "stole");
+  assert.equal((await games("go-rival")).length <= 1, true, "only the latest game is told");
+  clipcafe = spent;
 });
 
 test("signing in on a computer with Google: the waiting app picks the account up, once", async () => {

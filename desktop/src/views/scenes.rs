@@ -8,7 +8,7 @@
 //!   endless   starts easy, gets nicher; three misses end the run
 use crate::api;
 use crate::theme;
-use crate::ui::{bits, icon, spring, video};
+use crate::ui::{commas, bits, icon, spring, video};
 use gpui::{div, prelude::*, px, Context, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window};
 use std::sync::Arc;
 use serde_json::{json, Value};
@@ -55,17 +55,6 @@ fn nice_day(day: &str) -> String {
     format!("{} {} {}", p.get(2).map(|d| d.trim_start_matches('0')).unwrap_or(""), ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1], p.first().unwrap_or(&""))
 }
 
-fn commas(n: i64) -> String {
-    let s = n.abs().to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
 
 /// The finished game as a card (1200 x 630, good for Discord).
 fn card_svg(d: &Value, name: &str, day: &str) -> String {
@@ -748,7 +737,7 @@ impl Scenes {
             let is_wrong = answered && picked == Some(i) && !is_right;
             let key = format!("sc-opt-{i}");
             let (up, down) = if answered { (0., 0.) } else { spring::feel(&key) };
-            let g = 1.5 * up - 2.5 * down;
+            let y = spring::rise(up, down, 3.);
             let ink: gpui::Hsla = if is_right { gpui::black() } else if is_wrong { gpui::rgb(RED).into() } else { theme::text().into() };
             let d = div()
                 .id(SharedString::from(key.clone()))
@@ -760,10 +749,10 @@ impl Scenes {
                 .child(
                     div()
                         .absolute()
-                        .top(px(-g))
-                        .bottom(px(-g))
-                        .left(px(-g))
-                        .right(px(-g))
+                        .top(px(y))
+                        .left_0()
+                        .w_full()
+                        .h_full()
                         .rounded(px(16.))
                         .bg(if is_right { gpui::Hsla::from(gpui::rgb(GREEN)) } else if picked == Some(i) { theme::white(0.18) } else { gpui::Hsla::from(gpui::rgb(0x1c1c1c)) })
                         .when(is_wrong, |d| d.border_2().border_color(gpui::rgb(RED)))
@@ -772,6 +761,7 @@ impl Scenes {
                 .child(
                     div()
                         .relative()
+                        .top(px(y))
                         .size_full()
                         .px(px(20.))
                         .flex()

@@ -62,7 +62,30 @@ wait 2
 key Right
 wait 2
 key Right
-wait 10
+wait 4
+move 0.30 0.945
+wait 1
+move 0.34 0.945
+wait 1
+move 0.38 0.945
+wait 1
+move 0.42 0.945
+wait 1
+move 0.46 0.945
+wait 1
+move 0.50 0.945
+wait 1
+move 0.54 0.945
+wait 1
+move 0.58 0.945
+wait 1
+move 0.62 0.945
+wait 1
+move 0.66 0.945
+wait 1
+shot bar-while-used
+wait 9
+shot bar-left-alone
 key C
 wait 3
 shot clip
@@ -80,3 +103,40 @@ key C
 key Escape
 wait 5
 shot small
+from home
+wait 14
+key Escape
+wait 1
+wheel 0.5 0.6 -5
+wait 3
+shot activities
+move 0.36 0.7
+wait 1
+shot poster-up
+key Oem2
+wait 3
+key D
+key U
+key N
+key E
+wait 7
+click 0.07 0.29
+wait 8
+wheel 0.5 0.7 -6
+wait 3
+shot the-book
+key Escape
+wait 3
+key Escape
+wait 3
+click 0.232 0.034
+wait 9
+key Down
+wait 3
+key Down
+wait 3
+key Down
+wait 3
+key Down
+wait 3
+shot fifth-clip

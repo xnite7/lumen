@@ -390,7 +390,6 @@ impl Render for Member {
                         rating: a["rating"].as_i64().filter(|r| *r > 0),
                         words: a["text"].as_str().filter(|t| !t.is_empty()).map(String::from),
                         did: String::new(),
-                        game: false,
                     },
                 )
             })

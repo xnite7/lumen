@@ -17,6 +17,9 @@ pub struct Detail {
     season: Option<i64>,
     rating: Option<u8>,
     hover_star: u8,
+    /// the novel it comes from (or novels), and which of them is open
+    book: Option<Value>,
+    book_at: usize,
     /// where the rating bar is on screen (left, width), for the mouse
     rate_box: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     /// the library change this page has caught up with
@@ -206,7 +209,7 @@ impl Detail {
         }
         let review_text = cx.new(|cx| crate::ui::input::TextInput::new("What did you think? (emoji welcome)", cx));
         cx.subscribe(&review_text, |d: &mut Self, _, _: &crate::ui::input::Submitted, cx| d.post_review(cx)).detach();
-        let mut me = Self { part: None, theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
+        let mut me = Self { book: None, book_at: 0, part: None, theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
         if let Some(l) = ready {
             me.fill(l);
             // fresh copy in the background (your progress, ratings, reviews may have moved)
@@ -223,7 +226,33 @@ impl Detail {
             })
             .detach();
         }
+        me.find_book(cx);
         me
+    }
+
+    /// the novel it comes from: couch's server knows
+    fn find_book(&mut self, cx: &mut Context<Self>) {
+        let id = self.base.id.clone();
+        if !id.starts_with("tt") {
+            return;
+        }
+        if let Some(b) = BOOKS.with(|b| b.borrow().get(&id).cloned()) {
+            self.book_at = b.as_ref().and_then(|b| b["at"].as_u64()).unwrap_or(0) as usize;
+            self.book = b;
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let r = api::call::<Value>("crew_social", json!({ "method": "GET", "path": format!("/book?id={id}"), "body": Value::Null })).await;
+            let Ok(r) = r else { return };
+            let book = r["book"]["books"].as_array().is_some_and(|b| !b.is_empty()).then(|| r["book"].clone());
+            BOOKS.with(|b| b.borrow_mut().insert(id, book.clone()));
+            let _ = this.update(cx, |d, cx| {
+                d.book_at = book.as_ref().and_then(|b| b["at"].as_u64()).unwrap_or(0) as usize;
+                d.book = book;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn fill(&mut self, l: Loaded) {
@@ -418,9 +447,10 @@ fn seasons(f: &Value) -> Vec<i64> {
 }
 
 impl Detail {
-    /// your score: one bar you slide (or click) along, 1–10
+    /// your score: five stars you slide (or click) along, a half at a time (1 to 10)
     fn stars(&self, m: &Meta, cx: &mut Context<Self>) -> impl IntoElement {
-        const W: f32 = 250.;
+        const S: f32 = 38.;
+        const W: f32 = 5. * S + 4. * S / 5.;
         let shown = if self.hover_star > 0 { self.hover_star } else { self.rating.unwrap_or(0) };
         let at = self.rate_box.clone();
         let at2 = at.clone();
@@ -437,7 +467,15 @@ impl Detail {
             _ => "masterpiece",
         };
         let previewing = self.hover_star > 0 && Some(self.hover_star) != self.rating;
-        let accent: gpui::Hsla = self.tint.unwrap_or(theme::lamp().into());
+        // the light in them runs after the pointer; the one you've reached stands up a little
+        let lit = spring::to("rate~lit", shown as f32, 0.22, 0.86).clamp(0., 10.);
+        // (ten: a glint goes over them, once)
+        let ten = shown == 10;
+        if !ten {
+            spring::set("rate~ten", 0.);
+        }
+        let glint = if ten { spring::to("rate~ten", 1., 1.1, 1.) } else { 0. };
+        let accent: gpui::Hsla = if ten { gpui::rgb(0xffb52e).into() } else { gpui::white() };
         let (kind, id, name) = (m.kind.clone(), self.lid(), m.name.clone());
         let title = json!({ "id": m.id, "type": m.kind, "name": m.name, "poster": m.poster, "background": m.background, "logo": m.logo });
         div()
@@ -450,19 +488,12 @@ impl Detail {
                     .id("rate-bar")
                     .relative()
                     .w(px(W))
-                    .h(px(26.))
+                    .h(px(S + 8.))
                     .flex_none()
                     .cursor_pointer()
                     .child(gpui::canvas(move |b, _, _| at3.set((f32::from(b.origin.x), f32::from(b.size.width))), |_, _, _, _| {}).absolute().size_full())
-                    // ten steps, lit up to the score (dimmer while you're only pointing)
-                    .child(
-                        div().absolute().top_0().left_0().size_full().flex().gap(px(3.)).children((1..=10u8).map(|i| {
-                            let lit = i <= shown;
-                            div().flex_1().h_full().rounded(px(6.)).bg(if lit { accent } else { theme::white(0.09) })
-                            .when(lit && previewing, |d| d.opacity(0.6))
-                        })),
-                    )
-                    .when(shown == 0, |d| d.child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child("Slide to rate")))
+                    // (a touch dimmer while you're only pointing)
+                    .child(div().absolute().top(px(4.)).left_0().when(previewing, |d| d.opacity(0.92)).child(poster::stars_lit(if ten && lit > 9.9 { 10. } else { lit.min(9.99) }, S, Some(glint))))
                     .on_hover(cx.listener(|d, on: &bool, _, cx| {
                         if !*on {
                             d.hover_star = 0;
@@ -579,11 +610,6 @@ impl Render for Detail {
         let m = self.meta();
         let art = crate::ui::zoom::big(&m);
         let corner = if crate::ui::card().is_some() { crate::ui::card_corner() } else { 0. };
-        // the same picture blurring gradually towards the bottom (fades in once made)
-        let soft = m.background.clone().and_then(|u| crate::ui::pblur::get(&sized(&u, "original"), cx));
-        if soft.as_ref().map_or(false, |x| x.1 < 1.) {
-            window.request_animation_frame();
-        }
         let logo = poster::logo_url(&m).map(|u| crate::net::logo_in(&sized(&u, "large"), 430., 132.));
         let ex = self.extra.clone().unwrap_or(Value::Null);
         let full = self.full.clone();
@@ -730,13 +756,7 @@ impl Render for Detail {
             .when(landed, |d| {
                 d.child(div().absolute().left_0().top(px(slip)).w_full().h(px(art_h)).children(match &tframe {
                     Some((p, a)) => crate::ui::video::layers(art.clone(), p, *a, 0.),
-                    None => crate::ui::zoom::flight(&id)
-                        .and_then(|f| f.small)
-                        .into_iter()
-                        .chain(art.clone())
-                        .map(|u| img(u).absolute().top_0().left_0().size_full().rounded_t(px(corner)).object_fit(ObjectFit::Cover).into_any_element())
-                        .chain(soft.clone().map(|(im, a)| img(im).rounded_t(px(corner)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover).opacity(a).into_any_element()))
-                        .collect(),
+                    None => crate::ui::zoom::layers(&crate::ui::zoom::flight(&id).unwrap_or(crate::ui::zoom::Flight { id: id.clone(), ..Default::default() }), &m, art.clone(), 1., corner, 0., window, cx),
                 }))
             })
             // the foot runs into the page
@@ -1126,6 +1146,32 @@ impl Render for Detail {
                     .children(line("Cast", cast))
                     .children(line(if m.kind == "series" { "Creator" } else { "Director" }, made))
                     .children(studio)
+                    .children(self.book.as_ref().map(|b| {
+                        let one = &b["books"][0];
+                        let name = b["series"].as_str().or(one["title"].as_str()).unwrap_or("").to_string();
+                        div()
+                            .flex()
+                            .text_size(px(14.))
+                            .line_height(px(21.))
+                            .child(div().flex_none().w(px(76.)).font_weight(FontWeight::SEMIBOLD).child("Based on"))
+                            .child(
+                                div()
+                                    .id("d-based")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .cursor_pointer()
+                                    .text_color(theme::label2())
+                                    .hover(|s| s.text_color(theme::text()))
+                                    .on_click(cx.listener(|d, _, _, cx| {
+                                        d.part = Some(Part::Novel);
+                                        cx.notify();
+                                    }))
+                                    .child(match one["author"].as_str() {
+                                        Some(a) => format!("{name} by {a}"),
+                                        None => name,
+                                    }),
+                            )
+                    }))
                     .when(!kw.is_empty(), |d| {
                         d.child(div().mt(px(9.)).flex().flex_wrap().gap(px(7.)).children(kw.iter().take(6).map(|k| {
                             let mut c = k.split(" (").next().unwrap_or(k).chars();
@@ -1212,6 +1258,9 @@ impl Render for Detail {
         if m.kind == "series" && !eps.is_empty() {
             tabs.push(Part::Episodes);
         }
+        if self.book.is_some() {
+            tabs.push(Part::Novel);
+        }
         if !recs.is_empty() {
             tabs.push(Part::More);
         }
@@ -1274,6 +1323,11 @@ impl Render for Detail {
                         })
                         .child(match t {
                             Part::Episodes => "Episodes",
+                            Part::Novel => match self.book.as_ref() {
+                                Some(b) if b["books"].as_array().map_or(0, |x| x.len()) > 1 => "The Books",
+                                Some(b) if b["kind"] == "light novel" => "The Light Novel",
+                                _ => "The Book",
+                            },
                             Part::More => "More Like This",
                             Part::Cast => "Cast",
                         })
@@ -1283,6 +1337,7 @@ impl Render for Detail {
         let under = on.map(|o| {
             div().relative().opacity(spring::cl(arrive)).top(px((1. - arrive) * 12.)).child(match o {
                 Part::Episodes => self.episodes(&m, &eps, inner, window, cx),
+                Part::Novel => self.novel(inner, cx).unwrap_or(div().into_any_element()),
                 Part::More => {
                     // as many as fit across, the same size as on every other page
                     let gap = 10.;
@@ -1308,7 +1363,7 @@ impl Render for Detail {
                         let (pn, pid) = (nm.clone(), c["id"].as_u64());
                         let id = SharedString::from(format!("cast-{nm}"));
                         let (up, down) = spring::feel(&id);
-                        let s = spring::snap(92. * (1. + 0.05 * up - 0.05 * down));
+                        let (s, y) = (92., spring::rise(up, down, 5.));
                         let d = div()
                             .id(id.clone())
                             .cursor_pointer()
@@ -1318,7 +1373,7 @@ impl Render for Detail {
                             .flex()
                             .flex_col()
                             .items_center()
-                            .child(div().h(px(98.)).flex().items_center().child(match c["profile"].as_str() {
+                            .child(div().relative().top(px(y)).h(px(98.)).flex().items_center().child(match c["profile"].as_str() {
                                 Some(u) => img(crate::net::face(u, 98.)).size(px(s)).into_any_element(),
                                 None => bits::avatar(None, &nm, s).into_any_element(),
                             }))
@@ -1361,13 +1416,16 @@ impl Render for Detail {
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Episodes,
+    Novel,
     More,
     Cast,
 }
 
 thread_local! {
+    /// which novel each title comes from (None: none), for as long as couch is open
+    static BOOKS: std::cell::RefCell<std::collections::HashMap<String, Option<Value>>> = Default::default();
     /// where the words Episodes / More Like This / Cast sit (their left edge in the line, their width)
-    static PARTS_AT: std::cell::RefCell<[(f32, f32); 3]> = const { std::cell::RefCell::new([(0., 0.); 3]) };
+    static PARTS_AT: std::cell::RefCell<[(f32, f32); 4]> = const { std::cell::RefCell::new([(0., 0.); 4]) };
     static PARTS_X: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
 }
 
@@ -1377,6 +1435,120 @@ pub fn art_height(w: f32, window_h: f32, theater: f32) -> f32 {
 }
 
 impl Detail {
+    /// The novel it comes from: the book, what it's about, and where to read it. A series stands in a row
+    /// under it, in order; pick one and it opens.
+    fn novel(&self, inner: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        const W: f32 = 136.;
+        const H: f32 = 206.;
+        let b = self.book.as_ref()?;
+        let books = b["books"].as_array()?;
+        let at = self.book_at.min(books.len().checked_sub(1)?);
+        let n = &books[at];
+        let title = n["title"].as_str()?.to_string();
+        let url = n["read"].as_str().or(n["link"].as_str()).unwrap_or("").to_string();
+        let free = n["read"].is_string();
+        let light = b["kind"] == "light novel";
+        let many = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let line = [n["author"].as_str().map(String::from), n["year"].as_u64().map(|y| y.to_string()), n["pages"].as_u64().map(|p| many(p, "page")), n["volumes"].as_u64().map(|v| many(v, "volume"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let says = match (b["series"].as_str(), books.len()) {
+            (Some(s), k) if k > 1 => format!("{s}, book {} of {k}", n["n"].as_u64().unwrap_or(at as u64 + 1)),
+            _ => if light { "The light novel" } else { "The book" }.to_string(),
+        };
+        // a book standing there: its cover, the fold by the spine, the pages behind
+        let stand = |key: String, cover: &str, w: f32, h: f32, by: f32| {
+            let (up, down) = spring::feel(&key);
+            let (y, l) = (spring::rise(up, down, by), spring::cl(up - down));
+            let page = w * 0.03;
+            div()
+                .absolute()
+                .top(px(y))
+                .left_0()
+                .w(px(w))
+                .h(px(h))
+                .child(div().absolute().top(px(page * 0.7)).bottom(px(page * 0.7)).left(px(4.)).right(px(-page)).rounded(px(2.)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(gpui::rgb(0x8d877a), 0.9), gpui::linear_color_stop(gpui::rgb(0xe9e3d3), 1.))).shadow(vec![bits::drop(8. + 8. * l, 20. + 16. * l, 0.55)]))
+                .child(
+                    div().absolute().size_full().rounded(px(4.)).bg(bits::edge(l)).child(
+                        bits::rimmed(4.)
+                            .bg(theme::surface2())
+                            // (covers come a little narrower or wider: better a hair stretched than the author cut off)
+                            .child(img(crate::net::fit(cover, w)).absolute().size_full().rounded(px(3.)).object_fit(ObjectFit::Fill))
+                            .child(div().absolute().top_0().left_0().h_full().w(px(w * 0.035)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::white(0.16), 0.), gpui::linear_color_stop(theme::white(0.02), 1.))))
+                            .child(div().absolute().top_0().left(px(w * 0.035)).h_full().w(px(w * 0.045)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.42), 0.), gpui::linear_color_stop(theme::black(0.), 1.))))
+                            .children(bits::shine(l, 4.)),
+                    ),
+                )
+        };
+        let arrive = spring::enter(&format!("book-{}-{at}", self.base.id), 0.34);
+        let u1 = url.clone();
+        let main = spring::hot(
+            div().id("book-main").relative().flex_none().w(px(W)).h(px(H)).cursor_pointer().on_click(move |_, _, cx| cx.open_url(&u1)).child(stand("book-main".into(), n["cover"].as_str().unwrap_or(""), W, H, 6.)),
+            "book-main",
+        );
+        let row = (books.len() > 1).then(|| {
+            div()
+                .id("book-row")
+                .mt(px(22.))
+                .pt(px(8.))
+                .flex()
+                .flex_wrap()
+                .gap(px(15.))
+                .children(books.iter().enumerate().map(|(i, x)| {
+                    let key = format!("book-{i}");
+                    let on = spring::to(&format!("{key}~on"), if i == at { 1. } else { 0. }, 0.3, 1.);
+                    let up = spring::cl(spring::feel(&key).0);
+                    let d = div()
+                        .id(SharedString::from(key.clone()))
+                        .relative()
+                        .flex_none()
+                        .w(px(62.))
+                        .h(px(94.))
+                        .cursor_pointer()
+                        .opacity(0.45 + 0.55 * on.max(up).clamp(0., 1.))
+                        .tooltip(crate::ui::tip(x["title"].as_str().unwrap_or("").to_string()))
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            d.book_at = i;
+                            cx.notify();
+                        }))
+                        .child(stand(key.clone(), x["cover"].as_str().unwrap_or(""), 62., 94., 5.))
+                        // (the one that's open)
+                        .child(div().absolute().bottom(px(-11.)).left(px(25.)).w(px(12.)).h(px(3.)).rounded_full().bg(gpui::white()).opacity(spring::cl(on)));
+                    spring::hot(d, &key)
+                }))
+        });
+        Some(
+            div()
+                .w(px(inner))
+                .rounded(px(18.))
+                .bg(gpui::rgb(0x141414))
+                .p(px(24.))
+                .flex()
+                .gap(px(28.))
+                .child(main)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .opacity(spring::cl(arrive))
+                                .child(div().text_size(px(13.5)).line_height(px(18.)).font_weight(FontWeight::MEDIUM).text_color(theme::label2()).child(says))
+                                .child(div().mt(px(3.)).text_size(px(24.)).line_height(px(30.)).font_weight(FontWeight::BOLD).line_clamp(2).text_ellipsis().child(title))
+                                .child(div().mt(px(3.)).text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(line))
+                                .children(n["about"].as_str().map(|a| div().mt(px(11.)).max_w(px(720.)).text_size(px(15.)).line_height(px(23.)).line_clamp(4).text_ellipsis().text_color(theme::white(0.86)).child(a.to_string())))
+                                .child(
+                                    div().mt(px(15.)).flex().child(
+                                        bits::pill("book-go", None, if free { "Read It Free" } else { "Find the Book" }, if free { bits::Look::White } else { bits::Look::Glass }, 38.)
+                                            .tooltip(crate::ui::tip(if free { "All of it, on Project Gutenberg" } else if light { "On AniList" } else { "On Open Library: borrow it, or where to buy it" }))
+                                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                                    ),
+                                ),
+                        )
+                        .children(row),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The season you're in, three across; seasons to pick from when there's more than one.
     fn episodes(&self, m: &Meta, eps: &[Value], inner: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         const GAP: f32 = 16.;
@@ -1423,9 +1595,8 @@ impl Detail {
             let is_next = next_up.as_deref() == Some(vid.as_str());
             let key = SharedString::from(format!("ep-{vid}"));
             let (up, down) = if future { (0., 0.) } else { spring::feel(&key) };
-            let k = 0.03 * up - 0.03 * down;
-            let (gx, gy) = (spring::snap(w * k / 2.), spring::snap(h * k / 2.));
-            let l = spring::cl(up);
+            let y = spring::rise(up, down, 6.);
+            let (l, off) = (spring::cl(up), spring::cl(up - down));
             let show = seen || is_next || l > 0.01;
             let pic = div()
                 .id(key.clone())
@@ -1441,24 +1612,28 @@ impl Detail {
                 .child(
                     div()
                         .absolute()
-                        .top(px(-gy))
-                        .bottom(px(-gy))
-                        .left(px(-gx))
-                        .right(px(-gx))
+                        .top(px(y))
+                        .left_0()
+                        .w_full()
+                        .h_full()
                         .rounded(px(8.))
-                        .overflow_hidden()
-                        .bg(theme::surface2())
-                        .when(l > 0.01, |d| d.shadow(vec![bits::drop(12. * l, 30. * l, 0.6 * l), gpui::BoxShadow { color: gpui::white().opacity(0.28 * l), offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5 * l), inset: false }]))
-                        .children(thumb.map(|u| {
-                            let alt = alt.clone().filter(|a| a != &u);
-                            img(u).absolute().top_0().left_0().size_full().rounded(px(8.)).object_fit(ObjectFit::Cover).with_fallback(move || match alt.clone() {
-                                Some(a) => img(a).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-                                None => div().into_any_element(),
-                            })
-                        }))
-                        .when(seen, |d| d.child(div().absolute().size_full().rounded(px(8.)).bg(theme::black(0.42))))
-                        .children(left.map(|t| bits::glass(div()).absolute().left(px(10.)).bottom(px(12.)).h(px(24.)).px(px(9.)).rounded_full().flex().items_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t)))
-                        .when(p > 0.01, |d| d.child(div().absolute().left_0().bottom_0().w_full().h(px(3.)).bg(theme::white(0.25)).child(div().h_full().w(gpui::relative(p as f32)).bg(gpui::white()))))
+                        .bg(bits::edge(off))
+                        .when(off > 0.01, |d| d.shadow(vec![bits::drop(12. * off, 30. * off, 0.6 * off)]))
+                        .child(
+                            bits::rimmed(8.)
+                                .bg(theme::surface2())
+                                .children(thumb.map(|u| {
+                                    let alt = alt.clone().filter(|a| a != &u);
+                                    img(u).absolute().top_0().left_0().size_full().rounded(px(7.)).object_fit(ObjectFit::Cover).with_fallback(move || match alt.clone() {
+                                        Some(a) => img(a).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                                        None => div().into_any_element(),
+                                    })
+                                }))
+                                .when(seen, |d| d.child(div().absolute().size_full().rounded(px(7.)).bg(theme::black(0.42))))
+                                .children(left.map(|t| bits::glass(div()).absolute().left(px(10.)).bottom(px(12.)).h(px(24.)).px(px(9.)).rounded_full().flex().items_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t)))
+                                .when(p > 0.01, |d| d.child(div().absolute().left_0().bottom_0().w_full().h(px(3.)).bg(theme::white(0.25)).child(div().h_full().w(gpui::relative(p as f32)).bg(gpui::white()))))
+                                .children(bits::shine(off, 8.))
+                        )
                         // a play button comes up with the picture
                         .when(l > 0.01 && !future, |d| {
                             d.child(

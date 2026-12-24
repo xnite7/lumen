@@ -106,6 +106,9 @@ Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
   pills, no gradient-for-no-reason.
 - **Show a preview and wait for a yes before committing a visual change.**
 - Animations: smooth, eased, no pop or size jump at the end.
+- **Nothing grows under the pointer** (it jitters). Things come up a few pixels and drop when pressed (`spring::rise`);
+  pictures get a light on their edge that slides to the other shoulder, like a fridge magnet (`bits::edge`, `bits::shine`).
+  No grey outline.
 - No Apple emoji artwork, and don't redraw brand logos. Keep `/couch.png`.
 - Words are short, plain and friendly. The apps use normal capital letters; couch's
   web pages use lowercase.
@@ -117,6 +120,9 @@ Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
   1,000 downloads a month), and the Creator plan doesn't change that. Never add a call without need;
   don't filter clips by views; `CLIP_HAND` in
   `worker/src/index.ts` is for titles whose scenes were picked by hand.
+- Guess the Scene in activities: only a new best in Endless or a perfect Daily 5, and only the latest one.
+- The book a title comes from (`worker/src/book.ts`): `books.txt` is the list (IMDb id, book, author, year or `+` for a
+  series). A wrong or missing one is fixed by editing its line, and raising `bk1:` in `book()` so what's kept is asked again.
 - Always prefetch the next thing (clips, art, the next episode).
 
 ## Talking to Sultan
