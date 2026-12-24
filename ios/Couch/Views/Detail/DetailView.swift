@@ -46,10 +46,14 @@ struct DetailView: View {
         let mood: [String]?
         let collection: Collection?
     }
-    enum Section: String { case episodes = "Episodes", collection = "Collection", more = "More Like This" }
+    enum Section: String { case episodes = "Episodes", book = "Book", collection = "Collection", more = "More Like This" }
     @State private var section: Section?
     @State private var lit: String?
     @State private var extras: Extras?
+    /// the novel it comes from
+    @State private var book: BookInfo?
+    /// "Based on" was tapped: down to the book
+    @State private var toBook = 0
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.dismiss) private var dismiss
     @Environment(TitleCard.self) private var card: TitleCard?
@@ -92,6 +96,12 @@ struct DetailView: View {
         }
         // back from the player: to the episode (once the page has loaded)
         .task(id: focusKey) { await focusIfAsked(proxy) }
+        .onChange(of: toBook) {
+            withAnimation(.snappy(duration: 0.45)) {
+                section = .book
+                proxy.scrollTo("sections", anchor: .top)
+            }
+        }
         }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
@@ -259,14 +269,14 @@ struct DetailView: View {
 
         // Episodes · Collection · More Like This: one at a time, picked along the top
         let col = extras?.collection?.items.filter { $0.id != m.id } ?? []
-        let tabs: [Section] = (m.type == .series && !m.seasons.isEmpty ? [.episodes] : []) + (col.isEmpty ? [] : [.collection]) + (similar.isEmpty ? [] : [.more])
+        let tabs = sections(m, col)
         if !tabs.isEmpty {
             let on = section.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs[0]
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 24) {
                     ForEach(tabs, id: \.self) { t in
                         Button { withAnimation(.snappy(duration: 0.25)) { section = t } } label: {
-                            Text(t.rawValue)
+                            Text(t == .book ? (book?.label ?? t.rawValue) : t.rawValue)
                                 .font(.headline)
                                 .foregroundStyle(t == on ? .white : Theme.faint)
                                 .padding(.top, 10)
@@ -279,6 +289,7 @@ struct DetailView: View {
                 .padding(.horizontal, Theme.pad)
             }
             .padding(.top, 28)
+            .id("sections")
             .sensoryFeedback(.selection, trigger: section)
 
             switch on {
@@ -289,12 +300,24 @@ struct DetailView: View {
                     pickDownload = StreamTarget(meta: m, episode: e)
                 })
                 .padding(.top, 16)
+            case .book:
+                if let book { BookSection(info: book).padding(.top, 16) }
             case .collection:
                 grid(col).padding(.top, 16)
             case .more:
                 grid(similar).padding(.top, 16)
             }
         }
+    }
+
+    /// what there is to pick from (a film opens on its book, a series on its episodes)
+    private func sections(_ m: MetaDetail, _ col: [MetaPreview]) -> [Section] {
+        var s: [Section] = []
+        if m.type == .series, !m.seasons.isEmpty { s.append(.episodes) }
+        if book != nil { s.append(.book) }
+        if !col.isEmpty { s.append(.collection) }
+        if !similar.isEmpty { s.append(.more) }
+        return s
     }
 
     private func grid(_ items: [MetaPreview]) -> some View {
@@ -446,6 +469,18 @@ struct DetailView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let c = m.cast, !c.isEmpty { names("Cast", Array(c.prefix(6))) }
             if let d = m.director, !d.isEmpty { names("Creator", d) }
+            if let book {
+                Button { toBook += 1 } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Based on").foregroundStyle(Theme.dim)
+                        Text(book.line).foregroundStyle(Theme.dim).multilineTextAlignment(.leading)
+                    }
+                    .font(.footnote)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+            }
         }
     }
 
@@ -509,6 +544,15 @@ struct DetailView: View {
             }
             if m.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(m.id)&type=\(m.type.rawValue)") {
                 Task { extras = await TitleExtras.shared.get(m.preview); _ = u }
+            }
+            Task {
+                let b = await Books.shared.get(m.id)
+                withAnimation(.easeOut(duration: 0.3)) { book = b }
+                // (the simulator's picture of it)
+                if b != nil, ProcessInfo.processInfo.arguments.contains("-book") {
+                    try? await Task.sleep(for: .seconds(3))
+                    toBook += 1
+                }
             }
             similar = Sources.shared.openEnded ? await Cinemeta.shared.similar(m) : []
         } catch {

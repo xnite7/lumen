@@ -132,6 +132,9 @@ jobs:
           go -demo; sleep 25; shot home
           go -open couch://title/series/tt0903747; sleep 16; shot title
           go -open couch://title/movie/tt1727587; sleep 14; shot movie
+          go -open couch://title/movie/tt1160419 -book; sleep 20; shot book
+          go -open couch://title/series/tt0944947 -book; sleep 20; shot books
+          go -open couch://title/series/tt5607616 -book; sleep 20; shot light-novel
           go -open couch://pro; sleep 6; shot pro
           go -open couch://tab/search; sleep 12; shot search
           go -open couch://tab/settings; sleep 5; shot settings
