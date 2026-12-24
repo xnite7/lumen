@@ -1,6 +1,6 @@
 // The real server (bundled, on Cloudflare's own runtime), talked to as the apps do.
 import assert from "node:assert/strict";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, createSign, generateKeyPairSync } from "node:crypto";
 import { after, before, test } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,9 +18,17 @@ const outside = (q) => {
   if (u === `${REAL}/manifest.json`) return Response.json({ name: "midnite", logo: `${REAL}/logo.png`, conf: `https://x.test/?u=${encodeURIComponent(REAL)}` });
   if (u === `${REAL}/go`) return new Response(null, { status: 302, headers: { location: "https://files.test/film.mkv" } });
   if (u === `${REAL}/film`) return new Response("film", { status: 206, headers: { "content-type": "video/mp4", "content-range": `bytes 0-3/10`, "x-asked": q.headers.get("range") ?? "" } });
+  if (u.startsWith("https://www.googleapis.com/oauth2/")) return Response.json({ keys: [{ ...google.publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }] });
   if (u.startsWith("https://api.clip.cafe/")) return asked.push(u), clipcafe(new URL(u).searchParams);
   if (u.startsWith("https://clip.cafe/videos/")) return new Response(new Uint8Array(4000).fill(u.includes("southerly") ? 7 : 1), { headers: { "content-type": "video/mp4" } });
   return new Response("no", { status: 404 });
+};
+/** Google's sign-in, as its button hands it to the page */
+const google = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const googleSays = (sub, o = {}) => {
+  const now = Math.floor(Date.now() / 1000);
+  const part = [{ alg: "RS256", kid: "k1", typ: "JWT" }, { iss: "https://accounts.google.com", aud: "web-client", sub, name: "Sam", email: "s@x.test", email_verified: true, iat: now, exp: now + 3600, ...o }].map((x) => Buffer.from(JSON.stringify(x)).toString("base64url")).join(".");
+  return `${part}.${createSign("RSA-SHA256").update(part).sign(google.privateKey, "base64url")}`;
 };
 /** ClipCafe's API: what it was asked, and its answer (out of requests, unless a test says otherwise) */
 const asked = [];
@@ -40,7 +48,7 @@ const options = () => ({
   durableObjectsPersist: join(dir, "do"),
   r2Buckets: ["CLIPS"],
   outboundService: outside,
-  bindings: { CREW_CODE: CODE, OWNER_IDS: "go-owner", REVIEW_CODE: "let-apple-in", CLIPS_PAUSED: "", CLIPCAFE_KEY: "k" },
+  bindings: { CREW_CODE: CODE, OWNER_IDS: "go-owner", REVIEW_CODE: "let-apple-in", CLIPS_PAUSED: "", CLIPCAFE_KEY: "k", GOOGLE_WEB_CLIENT_ID: "web-client", APPLE_SERVICES_ID: "" },
 });
 
 const b64u = (s) => Buffer.from(s).toString("base64url");
@@ -248,4 +256,59 @@ test("/pdfdll: the page, and a zip that matches the hash it shows", async () => 
   assert.equal(zip.headers.get("content-type"), "application/zip");
   const hash = createHash("sha256").update(Buffer.from(await zip.arrayBuffer())).digest("hex");
   assert.ok((await page.text()).includes(hash));
+});
+
+test("signing in on a computer with Google: the waiting app picks the account up, once", async () => {
+  const page = await call(null, "GET", "/login?n=" + "a".repeat(32));
+  assert.match(page.v, /G="web-client",A=""/);
+  // (Google's button refuses a page that doesn't say which site it is; the code in the address stays here)
+  assert.equal(page.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+  assert.deepEqual((await call(null, "GET", "/config")).v.signin, { google: true, apple: false });
+
+  const n = "b".repeat(32);
+  assert.equal((await call(null, "GET", `/v1/weblogin/poll?n=${n}`)).v.waiting, true);
+  assert.equal((await call(null, "POST", "/v1/weblogin", { google: googleSays("1077000077", { aud: "someone-else" }), n })).status, 401);
+  assert.equal((await call(null, "POST", "/v1/weblogin", { google: googleSays("1077000077", { exp: 1 }), n })).status, 401);
+  assert.equal((await call(null, "GET", `/v1/weblogin/poll?n=${n}`)).v.waiting, true, "a sign-in that didn't work leaves nothing");
+  const r = await call(null, "POST", "/v1/weblogin", { google: googleSays("1077000077"), n });
+  assert.equal(r.status, 200);
+  assert.ok(!r.v.account, "the account goes to the app, not the page");
+  const { account } = (await call(null, "GET", `/v1/weblogin/poll?n=${n}`)).v;
+  assert.match(account, /^[0-9a-f]{64}$/);
+  assert.equal((await call(null, "GET", `/v1/weblogin/poll?n=${n}`)).v.waiting, true, "once");
+  const me = (await call(null, "POST", "/v1/auth", { account })).v;
+  assert.equal(me.name, "Sam");
+  assert.equal(me.access, "none", "signed in isn't let in");
+  // the same Google person again: the same account
+  await call(null, "POST", "/v1/weblogin", { google: googleSays("1077000077"), n });
+  const again = (await call(null, "GET", `/v1/weblogin/poll?n=${n}`)).v.account;
+  assert.equal((await call(null, "POST", "/v1/auth", { account: again })).v.id, me.id);
+
+  // someone who was here before joins it: friends come along, and either way in is the same person
+  assert.equal((await call("204", "PUT", "/v1/me/account", { handle: "samx", name: "Sam" })).status, 200);
+  await call("204", "POST", "/v1/me/friends/add", { id: "go-mari", handle: "marix" });
+  await call("go-mari", "POST", "/v1/me/friends/add", { id: "204", handle: "samx" });
+  assert.equal((await call("204", "POST", "/v1/me/account/link", { account: again })).status, 200);
+  const now = (await call(null, "POST", "/v1/auth", { account: again })).v;
+  assert.equal(now.id, "204");
+  assert.ok((await call("204", "GET", "/v1/me/friends")).v.friends.some((f) => f.id === "go-mari"));
+});
+
+test("someone who signed in with Apple or Google has a page, for friends only, and can be invited", async () => {
+  await call("go-alia", "PUT", "/v1/profile", { watching: [{ id: "tt1", type: "movie", name: "One" }], recent: [], plan: [], stats: { movies: 3 }, source: "couch" });
+  assert.equal((await call("go-sultan", "GET", "/v1/profile/go-alia")).v.profile.stats.movies, 3);
+  assert.equal((await call("go-mom", "GET", "/v1/profile/go-alia")).status, 404);
+  const p = await call("go-sultan", "POST", "/v1/party", { title: { id: "tt1", type: "movie", name: "One" }, at: Date.now() + 3600_000, invite: ["go-alia"] });
+  assert.equal(p.status, 200, JSON.stringify(p.v));
+  assert.ok((await call("go-alia", "GET", "/v1/parties")).v.parties.some((x) => x.host === "go-sultan"), "she's asked");
+  assert.ok(!(await call("go-mom", "GET", "/v1/parties")).v.parties.some((x) => x.host === "go-sultan"), "nobody else is");
+});
+
+test("a long list of yours follows you; a title's record stays small", async () => {
+  const items = Array.from({ length: 180 }, (_, i) => ({ id: `tt${1000000 + i}`, type: "movie", name: `A film with quite a long name, number ${i}`, poster: `https://images.metahub.space/poster/medium/tt${1000000 + i}/img` }));
+  const lib = (id, body) => call(id, "POST", "/v1/me/lib", body);
+  await lib("go-lena", { since: 0, items: [{ id: "list:L1", m: 5, d: { kind: "list", list: { id: "L1", name: "long", items } } }, { id: "tt1", m: 5, d: { _id: "tt1", pad: "x".repeat(20_000) } }] });
+  const got = (await lib("go-lena", { since: 0, items: [] })).v.items;
+  assert.deepEqual(got.map((x) => x.id), ["list:L1"]);
+  assert.equal(got[0].d.list.items.length, 180);
 });
