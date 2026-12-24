@@ -128,8 +128,8 @@ shot the-book
 key Escape
 wait 3
 key Escape
-wait 2
-click 0.441 0.034
+wait 3
+click 0.232 0.034
 wait 9
 key Down
 wait 3

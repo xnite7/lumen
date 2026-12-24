@@ -154,15 +154,16 @@ pub fn rise(id: &str, i: usize) -> (f32, f32) {
     (q, (1. - q) * 22.)
 }
 
-/// Is this picture here, ready to draw? (Asked for if not; the page is drawn again when it comes.)
-fn here(url: &str, window: &mut gpui::Window, cx: &mut gpui::App) -> bool {
-    matches!(window.use_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Uri(gpui::SharedUri::from(url.to_string())), cx), Some(Ok(_)))
+/// Is this picture here, ready to draw? (None: on its way, and the page is drawn again when it comes.
+/// false: it isn't coming.)
+fn here(url: &str, window: &mut gpui::Window, cx: &mut gpui::App) -> Option<bool> {
+    window.use_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Uri(gpui::SharedUri::from(url.to_string())), cx).map(|r| r.is_ok())
 }
 
 /// A title's picture, `c` of the way open (0: the poster in its row, 1: the page): the poster goes out of
 /// focus as it grows, the title's own picture fades in over it once it's really there, and the blur at its
 /// foot comes with that. The window draws it while the card moves and the page after that, both from here,
-/// so nothing changes when one takes over. `art`: the picture the page knows by now, if it found a better one.
+/// so nothing changes when one takes over. `art`: the picture the page knows by now.
 pub fn layers(f: &Flight, m: &crate::api::Meta, art: Option<String>, c: f32, r_top: f32, r_foot: f32, window: &mut gpui::Window, cx: &mut gpui::App) -> Vec<gpui::AnyElement> {
     use gpui::{img, px, ImageSource, ObjectFit};
     let mut out = vec![];
@@ -177,10 +178,8 @@ pub fn layers(f: &Flight, m: &crate::api::Meta, art: Option<String>, c: f32, r_t
     };
     let big = f.big.clone().or(art.clone());
     // how much of the real picture there is: once it's come, and as the card opens
-    let come = big.as_ref().map_or(0., |u| {
-        let ok = here(u, window, cx);
-        spring::cl(spring::to(&format!("art~{}", f.id), if ok { 1. } else { 0. }, 0.42, 1.))
-    });
+    let got = big.as_ref().and_then(|u| here(u, window, cx));
+    let come = spring::cl(spring::to(&format!("art~{}", f.id), if got == Some(true) { 1. } else { 0. }, 0.42, 1.));
     let over = come * if f.small.is_some() && f.from.is_some() { ease((c - 0.1) / 0.55) } else { 1. };
     if over < 0.999 {
         if let Some(s) = &f.small {
@@ -199,20 +198,25 @@ pub fn layers(f: &Flight, m: &crate::api::Meta, art: Option<String>, c: f32, r_t
             }
         }
     }
-    if let Some(u) = big.clone() {
-        put(u.into(), over);
-    }
-    if let Some(u) = art.filter(|u| Some(u) != big.as_ref()) {
-        let ok = here(&u, window, cx);
-        let a = spring::cl(spring::to(&format!("art2~{}", f.id), if ok { 1. } else { 0. }, 0.42, 1.));
-        put(u.into(), a * ease((c - 0.1) / 0.55));
-    }
-    // softer and softer towards the foot
-    if let Some((im, a)) = f.soft.clone().or_else(|| soft(m)).and_then(|u| crate::ui::pblur::get(&u, cx)) {
-        if a < 1. {
-            window.request_animation_frame();
+    // each picture, and itself softer and softer towards the foot
+    let foot = ease((c - 0.3) / 0.65);
+    let mut both = |u: String, soft: Option<String>, a: f32, window: &mut gpui::Window, cx: &mut gpui::App| {
+        put(u.into(), a);
+        if let Some((im, s)) = soft.and_then(|u| crate::ui::pblur::get(&u, cx)) {
+            if s < 1. {
+                window.request_animation_frame();
+            }
+            put(ImageSource::Render(im), s * a * foot);
         }
-        put(ImageSource::Render(im), a * over * ease((c - 0.3) / 0.65));
+    };
+    if let Some(u) = big.clone() {
+        both(u, f.soft.clone().or_else(|| soft(m)), over, window, cx);
+    }
+    // (the one it opened with stays. If that one isn't coming, the page may know another)
+    if let Some(u) = art.filter(|u| Some(u) != big.as_ref() && got == Some(false)) {
+        let ok = here(&u, window, cx) == Some(true);
+        let a = spring::cl(spring::to(&format!("art2~{}", f.id), if ok { 1. } else { 0. }, 0.5, 1.));
+        both(u, soft(m), a, window, cx);
     }
     out
 }
