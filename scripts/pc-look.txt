@@ -1,10 +1,20 @@
-wait 4
-shot start
-wait 12
-shot opening
-wait 20
+wait 14
 shot table
-wait 30
-shot table-later
-wait 30
-shot table-even-later
+click 0.645 0.36
+wait 9
+shot jumper
+click 0.37 0.15
+wait 9
+shot face
+click 0.07 0.80
+wait 12
+shot lobby
+look -816 0
+wait 3
+shot turned
+key W 9
+wait 2
+shot walked
+key E
+wait 7
+shot machine

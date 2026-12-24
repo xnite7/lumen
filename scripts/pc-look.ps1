@@ -1,5 +1,5 @@
 # Opens the test copy on this Windows computer, does what scripts/pc-look.txt says and saves pictures to looks/.
-# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2   (X, Y: 0 to 1 across the window)
+# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | look DX DY (pixels)   (X, Y: 0 to 1 across the window)
 param([string]$dir)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -12,6 +12,7 @@ public static class U {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref P p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out P p);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint c, uint t);
@@ -22,9 +23,11 @@ public static class U {
 New-Item -ItemType Directory -Force looks | Out-Null
 $out = (Resolve-Path looks).Path
 Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion | Format-Table | Out-String | Write-Host
+# a stand-in ad (the real ones aren't in the repo)
+if (-not (Test-Path "$dir/cinema/reel-1.mp4")) { Copy-Item scripts/pc-look.mp4 "$dir/cinema/reel-1.mp4" }
 $exe = Join-Path (Resolve-Path $dir) "midnite couch test.exe"
 $p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
-for ($i = 0; $i -lt 60 -and -not $p.MainWindowHandle; $i++) { Start-Sleep 1; $p.Refresh() }
+for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
 $h = $p.MainWindowHandle
 "window after $i s: $h"
 if ($h) { [U]::ShowWindow($h, 3) | Out-Null; [U]::SetForegroundWindow($h) | Out-Null }
@@ -50,6 +53,8 @@ foreach ($l in Get-Content scripts/pc-look.txt) {
     "key"   { $k = [byte][int][System.Windows.Forms.Keys]($a[1]); $s = [byte][U]::MapVirtualKey($k, 0)
               [U]::keybd_event($k, $s, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds ([int](1000 * [double]($a[2] ?? 0.15))); [U]::keybd_event($k, $s, 2, [UIntPtr]::Zero) }
     "move"  { Go $a[1] $a[2] }
+    "look"  { $k = [Math]::Max([Math]::Abs([int]$a[1]), [Math]::Abs([int]$a[2])) / 120; $k = [Math]::Ceiling($k)
+              1..$k | ForEach-Object { $c = New-Object U+P; [U]::GetCursorPos([ref]$c) | Out-Null; [U]::SetCursorPos($c.x + [int]([int]$a[1] / $k), $c.y + [int]([int]$a[2] / $k)) | Out-Null; Start-Sleep -Milliseconds 700 } }
     "click" { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
     "drag"  { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); 1..12 | ForEach-Object { Start-Sleep -Milliseconds 250; Go ([double]$a[1] + ([double]$a[3] - [double]$a[1]) * $_ / 12) ([double]$a[2] + ([double]$a[4] - [double]$a[2]) * $_ / 12) }; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
   }

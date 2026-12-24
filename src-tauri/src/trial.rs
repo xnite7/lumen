@@ -52,7 +52,8 @@ pub async fn membership(core: &Core) -> &'static str {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let good = core.db.get::<Value>("discord_expires").and_then(|v| v.as_u64()).unwrap_or(0) > now;
     let Some(tok) = core.db.secret("discord_access").filter(|_| good) else {
-        log::warn!("test copy: nobody's signed in to couch on this computer (open couch once, then this)");
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| log::warn!("test copy: nobody's signed in to couch on this computer (open couch once, then this)"));
         return "unknown";
     };
     let ask = core.http.client().post(format!("{}/v1/auth", crate::crew::CREW_URL.trim_end_matches('/'))).json(&json!({ "token": tok })).timeout(Duration::from_secs(12));
