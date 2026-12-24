@@ -32,9 +32,10 @@ import { couchOf, isOver, party, roomFor, roomNow } from "./rooms";
 import { LOGIN_PAGE, ADMIN_PAGE } from "./admin";
 import { appleExchange, appleRevoke } from "./applesiwa";
 import { Rows } from "./rows";
+import { book } from "./book";
 import { extras } from "./extras";
 import { livePush, alertPush, appleDate, pushReady } from "./apns";
-import { Game, POOL_IDS } from "./game";
+import { Game, POINTS, POOL_IDS } from "./game";
 import { youtubeSource } from "./youtube";
 import { DOWNLOAD_HTML } from "./download";
 import { INSTALL_HTML } from "./install";
@@ -489,7 +490,9 @@ type Room = { host: string; metaId: string; type: string; videoId: string; title
 type Cmd = { from: string; name: string; action: "pause" | "play" | "seek"; pos?: number; at: number };
 type React = { n: number; who: string; name: string; avatar?: string; emoji: string; text?: string; at: number };
 /** one line of the crew's activity: a review, a rating, or "finished X" */
-type Act = { id: string; who: string; name: string; avatar?: string; kind: "review" | "rating" | "finished" | "game"; /** a game: what they scored, and at what */ score?: number; mode?: string; title: { id: string; type: string; name: string; poster?: string; background?: string; logo?: string }; rating?: number; text?: string; at: number };
+type Act = { id: string; who: string; name: string; avatar?: string; kind: "review" | "rating" | "finished" | "game"; /** a game: what they scored, at what, and whether the crown came with it */ score?: number; mode?: string; crown?: "stole" | "took" | "kept"; title: { id: string; type: string; name: string; poster?: string; background?: string; logo?: string }; rating?: number; text?: string; at: number };
+/** a game worth telling the couch about: a new best in Endless, or a perfect Daily 5 */
+const gameNews = (a: Act) => a.kind === "game" && (a.mode === "endless" || (a.score ?? 0) >= 5 * POINTS[0]);
 type Fav = { id: string; type: string; name: string; poster?: string; at: number };
 /** one title on someone's profile */
 type PItem = { id: string; type: string; name: string; poster?: string; background?: string; logo?: string; rating?: number; at?: number; eps?: [number, number]; /** where they are: "S2 · E5" */ spot?: string; /** how much of a film is watched, 0-100 */ pct?: number };
@@ -736,6 +739,14 @@ export default {
     // an actor's or creator's page: who they are and what they're in (public)
     if (url.pathname === "/person") return person(env.TMDB_KEY, url.searchParams.get("name") ?? "", ctx);
     // a title's one-liner and mood, for its page (public)
+    // the novel a title comes from, if it does (public)
+    if (url.pathname === "/book") {
+      const id = url.searchParams.get("id") ?? "";
+      if (!/^tt\d{5,10}$/.test(id)) return json({ book: null }, 400);
+      const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/book?id=${id}`));
+      const v: any = await r.json().catch(() => ({ book: null }));
+      return json({ book: v?.book ?? null }, 200, { "cache-control": `public, max-age=${v?.book ? 86400 : 1800}` });
+    }
     if (url.pathname === "/extras") {
       const id = url.searchParams.get("id") ?? "";
       if (!/^tt\d{5,10}$/.test(id)) return json({ mood: [] });
@@ -870,7 +881,8 @@ const CLIP_DAYS = 30;
 // that die after 5 minutes, so only the clip's slug is remembered and a
 // fresh key is fetched right before the (one-time, then cached) download.
 async function clipSearch(env: Env, q: string): Promise<{ status: number; error?: string; clips: any[] }> {
-  const r = await fetch(`https://api.clip.cafe/?api_key=${encodeURIComponent(env.CLIPCAFE_KEY ?? "")}&${q}`);
+  // (it can be slow to answer: not worth keeping someone waiting for)
+  const r = await fetch(`https://api.clip.cafe/?api_key=${encodeURIComponent(env.CLIPCAFE_KEY ?? "")}&${q}`, { signal: AbortSignal.timeout(6000) }).catch(() => new Response("", { status: 504 }));
   const d: any = await r.json().catch(() => null);
   const clips = (d?.hits?.hits ?? []).map((h: any) => h?._source).filter((c: any) => c?.slug);
   const error = d?.error ? String(d.error).slice(0, 200) : undefined;
@@ -1974,16 +1986,43 @@ export class Crew {
     this.game.onFinish = (r) => void this.gameDone(r);
   }
 
+  /** titles whose scene is in the bucket (looked up again after an hour), in a new order each time */
+  kept: { ids: string[]; at: number } | null = null;
+  async keptClips(): Promise<string[]> {
+    if (this.env.CLIPS && (!this.kept || Date.now() - this.kept.at > 3600_000)) {
+      const ids: string[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < 5; i++) {
+        const l = await this.env.CLIPS.list({ prefix: "tt", cursor }).catch(() => null);
+        if (!l) break;
+        for (const o of l.objects) {
+          const m = o.key.match(/^(tt\d{5,10})\.mp4$/);
+          if (m && !CLIP_NOT.has(m[1])) ids.push(m[1]);
+        }
+        if (!l.truncated) break;
+        cursor = l.cursor;
+      }
+      this.kept = { ids, at: Date.now() };
+    }
+    const a = [...(this.kept?.ids ?? [])];
+    for (let i = a.length - 1; i > 0; i--) {
+      const k = Math.floor(Math.random() * (i + 1));
+      [a[i], a[k]] = [a[k], a[i]];
+    }
+    return a.slice(0, 600);
+  }
+
   /** A game ended: it goes in the activity feed, and the people who'd care are dared to beat it. */
-  async gameDone(r: { user: string; name: string; avatar?: string; mode: "daily" | "endless"; score: number; best: boolean; rank: number | null }) {
+  async gameDone(r: { user: string; name: string; avatar?: string; mode: "daily" | "endless"; score: number; best: boolean; rank: number | null; crown?: "stole" | "took" | "kept" }) {
     if (r.score <= 0) return;
     // an endless run only makes news when it's their best yet
     if (r.mode === "endless" && !r.best) return;
     const feed = (await this.storage.get<Act[]>("feed")) ?? [];
     const day = new Date().toISOString().slice(0, 10);
     const id = `game:${r.user}:${r.mode}:${r.mode === "daily" ? day : "best"}`;
-    const act: Act = { id, who: r.user, name: r.name, avatar: r.avatar, kind: "game", score: r.score, mode: r.mode, title: { id: "game", type: "game", name: r.mode === "daily" ? "Today's five" : "Endless" }, at: Date.now() };
-    await this.storage.put("feed", [act, ...feed.filter((x) => x.id !== id)].slice(0, FEED_MAX));
+    const act: Act = { id, who: r.user, name: r.name, avatar: r.avatar, kind: "game", score: r.score, mode: r.mode, crown: r.crown, title: { id: "game", type: "game", name: r.mode === "daily" ? "Today's five" : "Endless" }, at: Date.now() };
+    // (in the feed: a new best in Endless, or all five of the day at the first blink. The rest is only a nudge)
+    if (gameNews(act)) await this.storage.put("feed", [act, ...feed.filter((x) => x.id !== id)].slice(0, FEED_MAX));
     // who hears: the people they've added, nobody else
     const to = new Set<string>(await this.accounts.friendIds(r.user));
     to.delete(r.user);
@@ -2435,7 +2474,9 @@ export class Crew {
       if (req.method === "GET") {
         // (only what you and the people you've added did)
         const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
-        const feed = ((await this.storage.get<Act[]>("feed")) ?? []).filter((a) => mine.has(a.who)).slice(0, 60);
+        // (and of the games, only the last one worth telling: they crowded everything else out)
+        let game = false;
+        const feed = ((await this.storage.get<Act[]>("feed")) ?? []).filter((a) => mine.has(a.who) && (a.kind !== "game" || (gameNews(a) && !game && (game = true)))).slice(0, 60);
         // names as they are now; one that came through garbled ("â¿ mari â¿"
         // for "✿ mari ✿") is asked of Discord again
         const people = (await this.storage.get<Record<string, Person>>("people")) ?? {};
@@ -2865,6 +2906,7 @@ export class Crew {
       const link = await this.storage.get<string>(`src:${url.searchParams.get("id") ?? ""}`);
       return link ? json({ link }) : json({ error: "gone" }, 404);
     }
+    if (url.pathname === "/internal/book") return json({ book: await book(this.storage, this.env.TMDB_KEY, url.searchParams.get("id") ?? "", this.env.CLIPS) });
     if (url.pathname === "/internal/extras") return json(await extras(this.storage, this.env.TMDB_KEY, url.searchParams.get("type") ?? "movie", url.searchParams.get("id") ?? ""));
     if (url.pathname === "/internal/arabic") return json(await new Rows(this.storage, this.env.TMDB_KEY).arabic());
     if (url.pathname === "/internal/rows") return json(await new Rows(this.storage, this.env.TMDB_KEY).get(url.searchParams.get("cc") ?? "US"));
@@ -2886,6 +2928,11 @@ export class Crew {
     if (ownPic) who.avatar = ownPic;
     if (url.pathname === "/v1/me/avatar" && (req.method === "PUT" || req.method === "DELETE")) return this.setPicture(req, who, ownPic, signInPic);
     // the scenes game; people with an account (Discord or couch) go on the leaderboards
+    // (with the scenes couch already keeps: those play without asking ClipCafe for anything)
+    if (url.pathname === "/v1/game/feed" && req.method === "GET" && !this.env.CLIPS_PAUSED) {
+      const r: any = await (await this.game.handle(req, url, who, false, who.pro !== false, false)).json();
+      return json({ ...r, kept: who.pro === false ? [] : await this.keptClips() }, 200, { "cache-control": "no-store" });
+    }
     if (url.pathname.startsWith("/v1/game/")) return this.game.handle(req, url, who, /^\d+$/.test(who.id) || (who.id.startsWith("ap-") || who.id.startsWith("go-")), who.pro !== false, !!this.env.CLIPS_PAUSED);
     // ---- access: asking to come in, couch's source, and the owner's dashboard
     if (url.pathname === "/v1/me/access") {

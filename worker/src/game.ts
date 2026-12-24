@@ -107,7 +107,7 @@ export class Game {
   /** told when a game ends (so friends can be dared to beat it) */
   /** whose names may be shown to this person (themselves and their friends): nobody else is */
   friendsOf?: (id: string) => Promise<string[]>;
-  onFinish?: (r: { user: string; name: string; avatar?: string; mode: "daily" | "endless"; score: number; best: boolean; rank: number | null }) => void;
+  onFinish?: (r: { user: string; name: string; avatar?: string; mode: "daily" | "endless"; score: number; best: boolean; rank: number | null; crown?: "stole" | "took" | "kept" }) => void;
 
   // ---- runs: in memory while this object is awake, and in storage so a
   // game survives it going to sleep (it does after a minute or two of quiet)
@@ -137,7 +137,7 @@ export class Game {
     const have = await this.storage.get<Title | false>(k);
     if (have !== undefined) return have || null;
     try {
-      const r = await fetch(`https://v3-cinemeta.strem.io/meta/movie/${id}.json`);
+      const r = await fetch(`https://v3-cinemeta.strem.io/meta/movie/${id}.json`, { signal: AbortSignal.timeout(4000) });
       const m = ((await r.json()) as any)?.meta;
       if (!m?.name) throw 0;
       const t: Title = { n: String(m.name), y: String(m.releaseInfo ?? m.year ?? "").slice(0, 4), p: m.poster };
@@ -150,16 +150,27 @@ export class Game {
 
   /** a film on this shelf that has a scene; ones without are remembered */
   private async pick(order: string[], used: string[]): Promise<string | null> {
+    const good = (await this.storage.get<string[]>("gok")) ?? [];
+    let quiet = 0;
     for (const id of order) {
       if (used.includes(id)) continue;
+      // ClipCafe isn't telling (out of requests for now): the films known to have a scene, without asking.
+      // (It used to ask about every film on the shelf, one after the other, and the app gave up waiting)
+      if (quiet >= 2 && !good.includes(id)) continue;
       if ((await this.storage.get(`gx2:${id}`)) === true) continue;
       const t = await this.title(id);
       if (!t) continue;
+      if (quiet >= 2) return id;
       const has = await this.hasClip(id, t.n, t.y);
-      if (has) return id;
+      if (has) {
+        if (!good.includes(id)) await this.storage.put("gok", [...good, id]);
+        return id;
+      }
       if (has === false) await this.storage.put(`gx2:${id}`, true);
+      else quiet++;
     }
-    return null;
+    // (none after those two: any known one from the start of the shelf)
+    return quiet >= 2 ? (order.find((x) => good.includes(x) && !used.includes(x)) ?? null) : null;
   }
 
   /** today's five and tomorrow's (so their scenes can be fetched ahead) */
@@ -194,8 +205,11 @@ export class Game {
       names.add(t.n);
       out.push(x);
     };
+    const others = shuffled(POOL[tier], r);
+    // (their names, all at once: the first time each has to be fetched)
+    await Promise.all([id, ...others.slice(0, 5)].map((x) => this.title(x)));
     await add(id);
-    for (const x of shuffled(POOL[tier], r)) {
+    for (const x of others) {
       if (out.length >= 4) break;
       if (x !== id) await add(x);
     }
@@ -297,6 +311,7 @@ export class Game {
     const row: Row = { id: run.user, name: run.name, avatar: run.avatar, score: run.score };
     s.played++;
     let best = false;
+    const king = run.mode === "endless" ? await this.champion() : null;
     if (run.mode === "daily") {
       await this.storage.put(`gd:${run.day}:${run.user}`, { score: run.score, results: run.results });
       if (s.last !== run.day) {
@@ -313,7 +328,7 @@ export class Game {
     await this.storage.put(`gs:${run.user}`, s);
     const b = await this.board(run.mode === "daily" ? `gl:${run.day}` : "gl:run");
     const i = b.findIndex((x) => x.id === run.user);
-    try { this.onFinish?.({ user: run.user, name: run.name, avatar: run.avatar, mode: run.mode, score: run.score, best, rank: i < 0 ? null : i + 1 }); } catch {}
+    try { this.onFinish?.({ user: run.user, name: run.name, avatar: run.avatar, mode: run.mode, score: run.score, best, rank: i < 0 ? null : i + 1, crown: run.mode === "endless" && best && i === 0 ? (!king ? "took" : king === run.user ? "kept" : "stole") : undefined }); } catch {}
     return { mode: run.mode, score: run.score, right: run.right, rounds: run.rounds.length, results: run.results, streak: s.streak, bestRun: s.run, rank: i < 0 ? null : i + 1 };
   }
 
