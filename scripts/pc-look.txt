@@ -9,12 +9,23 @@ shot title
 wheel 0.5 0.6 -4
 wait 4
 shot title-scrolled
-wheel 0.5 0.6 -6
-wait 4
-shot title-further
 key Escape
 wait 4
 shot back-home
-wheel 0.5 0.6 -3
-wait 4
-shot home-scrolled
+
+from door
+wait 10
+click 0.07 0.80
+wait 16
+look -920 0
+wait 2
+shot turned
+key W 1.4
+wait 1
+shot near
+key E
+wait 6
+shot machine
+click 0.5 0.45
+wait 3
+shot picked

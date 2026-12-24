@@ -228,6 +228,7 @@ impl Nav {
     }
     fn go_now(route: Route, cx: &mut App) {
         ui::ambient::follow(&route, cx);
+        ui::card::let_go();
         let v = crate::ui::video::get(cx);
         v.update(cx, |v, cx| v.stop_prefix("trailer:", cx));
         // leaving Live TV: the channel stops
