@@ -116,7 +116,7 @@ impl Home {
                 let all: Vec<Value> = feed["feed"].as_array().cloned().unwrap_or_default();
                 let ok = this.update(cx, |v, cx| {
                     v.live = crew["members"].as_array().into_iter().flatten().filter(|m| m["watching"]["title"].is_string()).cloned().collect();
-                    v.feed = all.iter().take(24).cloned().collect();
+                    v.feed = poster::news(all.clone()).into_iter().take(24).collect();
                     cx.notify();
                 });
                 if ok.is_err() {
@@ -461,7 +461,7 @@ fn year_and_genres(m: &Meta) -> Option<String> {
 /// A sign between two rows, for Clips and for the scenes game.
 fn promo(id: &'static str, pic: &'static str, title: [&'static str; 2], words: &'static str, button: &'static str, go: crate::Route) -> gpui::AnyElement {
     let (up, down) = spring::feel(id);
-    let g = 3. * up - 4. * down;
+    let y = spring::rise(up, down, 5.);
     let go2 = go.clone();
     let d = div()
         .id(id)
@@ -473,10 +473,10 @@ fn promo(id: &'static str, pic: &'static str, title: [&'static str; 2], words: &
         .child(
             div()
                 .absolute()
-                .top(px(-g))
-                .bottom(px(-g))
-                .left(px(-g))
-                .right(px(-g))
+                .top(px(y))
+                .left_0()
+                .w_full()
+                .h_full()
                 .rounded(px(18.))
                 .overflow_hidden()
                 .bg(theme::surface2())
@@ -487,7 +487,7 @@ fn promo(id: &'static str, pic: &'static str, title: [&'static str; 2], words: &
             div()
                 .absolute()
                 .left(px(32.))
-                .bottom(px(30.))
+                .bottom(px(30. - y))
                 .flex()
                 .flex_col()
                 .items_start()
@@ -504,7 +504,6 @@ fn promo(id: &'static str, pic: &'static str, title: [&'static str; 2], words: &
 /// What a friend said or did, as its card.
 fn said_card(scope: &str, i: usize, a: &Value) -> Option<gpui::AnyElement> {
     let t = &a["title"];
-    let game = a["kind"].as_str() == Some("game") || t["id"].as_str() == Some("game");
     let m = Meta {
         id: t["id"].as_str().unwrap_or("").into(),
         kind: t["type"].as_str().unwrap_or("").into(),
@@ -514,37 +513,8 @@ fn said_card(scope: &str, i: usize, a: &Value) -> Option<gpui::AnyElement> {
         logo: t["logo"].as_str().map(|s| s.into()),
         ..Default::default()
     };
-    if m.id.is_empty() {
-        return None;
-    }
-    let words = a["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
-    let rating = a["rating"].as_i64();
-    let did = if game {
-        match a["score"].as_i64() {
-            Some(n) => format!("got {n} in today's five scenes"),
-            None => "played today's five scenes".into(),
-        }
-    } else if rating.is_some() {
-        String::new()
-    } else if a["kind"].as_str() == Some("finished") {
-        format!("finished {}", m.name)
-    } else {
-        format!("watched {}", m.name)
-    };
-    Some(poster::said(
-        &m,
-        poster::Said {
-            key: format!("{scope}/said/{i}/{}", m.id),
-            who: a["who"].as_str().unwrap_or("").into(),
-            title: None,
-                            name: a["name"].as_str().unwrap_or("Someone").into(),
-            pic: a["avatar"].as_str().map(String::from),
-            rating,
-            words,
-            did,
-            game,
-        },
-    ))
+    let did = format!("{} {}", if a["kind"].as_str() == Some("finished") { "finished" } else { "watched" }, m.name);
+    poster::told(format!("{scope}/said/{i}/{}", m.id), a, &m, did)
 }
 
 impl Home {

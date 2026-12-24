@@ -73,7 +73,7 @@ pub async fn code_login(core: &Core, code: &str) -> AppResult<Value> {
         .timeout(Duration::from_secs(12))
         .send()
         .await
-        .map_err(|e| AppError::msg(format!("the crew server didn't answer: {e}")))?;
+        .map_err(quiet)?;
     let ok = r.status().is_success();
     let v: Value = r.json().await.unwrap_or(Value::Null);
     if !ok {
@@ -277,7 +277,7 @@ pub async fn list(core: &Core) -> AppResult<Value> {
         .timeout(Duration::from_secs(8))
         .send()
         .await
-        .map_err(|e| AppError::msg(format!("the crew server didn't answer: {e}")))?;
+        .map_err(quiet)?;
     if r.status().as_u16() == 401 {
         let _ = core.db.set_secret("crew_session", None);
         return Err(AppError::msg("your couch session ran out, trying again shortly"));
@@ -343,13 +343,21 @@ fn send(core: &Core, method: reqwest::Method, path: &str, body: Option<Value>) -
     Some(())
 }
 
+/// nothing came back: said the way you'd say it (the technical half goes in the log)
+fn quiet(e: reqwest::Error) -> AppError {
+    eprintln!("couch's server: {}", e.without_url());
+    AppError::msg("couch didn't answer. Check your internet, then try again")
+}
+
 async fn call(core: &Core, method: reqwest::Method, path: &str, body: Option<Value>) -> AppResult<Value> {
     let (url, code) = server(core).ok_or_else(|| AppError::msg("the crew isn't set up"))?;
-    let mut r = core.http.client().request(method, format!("{url}{path}")).header("authorization", code).timeout(Duration::from_secs(8));
+    // (a round of Guess the Scene has to find a scene first: that can take a while)
+    let wait = Duration::from_secs(if path.starts_with("/v1/game/") { 30 } else { 10 });
+    let mut r = core.http.client().request(method, format!("{url}{path}")).header("authorization", code).timeout(wait);
     if let Some(b) = body {
         r = r.json(&b);
     }
-    let res = r.send().await.map_err(|e| AppError::msg(format!("the crew server didn't answer: {e}")))?;
+    let res = r.send().await.map_err(quiet)?;
     let st = res.status();
     let v: Value = res.json().await.unwrap_or(Value::Null);
     if !st.is_success() {
@@ -478,9 +486,9 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path == "/arabic";
     // the rows everyone gets (what's trending, the Top 10s, what's on each service) and a title's tagline:
     // no sign-in needed
-    if path == "/rows" || path.starts_with("/extras?") {
+    if path == "/rows" || path.starts_with("/extras?") || path.starts_with("/book?") {
         let base = server(core).map(|s| s.0).unwrap_or_else(|| "https://midnite.club".into());
-        let res = core.http.client().get(format!("{base}{path}")).timeout(Duration::from_secs(12)).send().await.map_err(|e| AppError::msg(format!("the couch server didn't answer: {e}")))?;
+        let res = core.http.client().get(format!("{base}{path}")).timeout(Duration::from_secs(if path.starts_with("/book?") { 40 } else { 12 })).send().await.map_err(quiet)?;
         return res.json().await.map_err(|e| AppError::msg(e.to_string()));
     }
     if !ok || path.contains("..") {

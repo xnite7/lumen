@@ -58,6 +58,19 @@ pub fn icon_fill(name: &str, size: f32) -> Svg {
     svg().path(p).size(px(size)).flex_none().text_color(theme::text())
 }
 
+/// 29,999
+pub fn commas(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Follow an actor, director or studio: their new releases land on Home.
 pub fn follow_btn(kind: &'static str, id: u64, name: String, img: Option<String>) -> gpui::Stateful<gpui::Div> {
     let on = couch::state::get()
