@@ -2217,6 +2217,7 @@ fn main() {
     let (host, mut events) = host::GpuiHost::new();
     let host = Arc::new(host);
     let st = couch::engine::boot(host.clone(), data_dir, cache_dir).expect("couch engine");
+    trial::keep();
 
     let app = gpui_platform::application().with_assets(assets::Assets);
     // a Mac: couch: links (Discord sign-in, shared titles) arrive here, and go
