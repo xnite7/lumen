@@ -465,6 +465,8 @@ async function auth(req: Request, env: Env): Promise<Response> {
   }
 }
 
+/** someone's id: a number (from Discord), or "ap-…" / "go-…" (Apple, Google) */
+const PERSON = /^[A-Za-z0-9-]{3,40}$/;
 const STALE_MS = 120_000;
 const MAX_MEMBERS = 64;
 
@@ -595,7 +597,7 @@ export default {
       return new Response(INSTALL_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
     }
     if (url.pathname === "/join") return joinPage(url);
-    if (/^\/w\/\d{5,25}$/.test(url.pathname)) return togetherPage(url);
+    if (/^\/w\/[A-Za-z0-9-]{3,40}$/.test(url.pathname)) return togetherPage(url);
     if (/^\/watch\/(movie|series)\/tt\d{3,12}(\/\d{1,4}\/\d{1,5})?$/.test(url.pathname)) return watchPage(url);
     // a demo source for the App Store app: open movies anyone may stream
     // (Blender Foundation, Creative Commons). Shows how "Add a source" works.
@@ -634,7 +636,9 @@ export default {
     // the sign-in page for the PC and Mac apps (and the dashboard's)
     if (url.pathname === "/login" || url.pathname === "/admin") {
       const page = (url.pathname === "/admin" ? ADMIN_PAGE : LOGIN_PAGE).replace("%GOOGLE%", env.GOOGLE_WEB_CLIENT_ID ?? "").replace("%APPLE%", env.APPLE_SERVICES_ID ?? "");
-      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY" } });
+      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+        // (Google checks which site its button is on, from the referrer: with none it refuses. Only "midnite.club" is sent, never the code in the address)
+        "referrer-policy": "strict-origin-when-cross-origin", "x-frame-options": "DENY" } });
     }
     // Apple's web sign-in posts its answer back here (form_post): handed to the page, which finishes the sign-in
     if (url.pathname === "/login/apple" && req.method === "POST") {
@@ -707,7 +711,7 @@ export default {
       return json(await r.json().catch(() => ({})), r.status);
     }
     // what's switched on (the apps hide what isn't)
-    if (url.pathname === "/config") return json({ scenes: !env.CLIPS_PAUSED, clips: !env.CLIPS_PAUSED }, 200, { "cache-control": "public, max-age=300" });
+    if (url.pathname === "/config") return json({ scenes: !env.CLIPS_PAUSED, clips: !env.CLIPS_PAUSED, signin: { google: !!env.GOOGLE_WEB_CLIENT_ID, apple: !!env.APPLE_SERVICES_ID } }, 200, { "cache-control": "public, max-age=300" });
     // Home's rows for where the asker is (public, the same for everyone in a country)
     if (url.pathname === "/rows") {
       const cc = url.searchParams.get("country") || String((req as any).cf?.country ?? "US");
@@ -1436,7 +1440,8 @@ export class Crew {
       const id = typeof it?.id === "string" && it.id.length <= 120 && /^[\w:.\-]+$/.test(it.id) ? it.id : null;
       const m = Math.floor(num(it?.m));
       if (!id || m <= 0 || !it.d || typeof it.d !== "object") continue;
-      if (JSON.stringify(it.d).length > 16_000) continue;
+      // (a list of yours can be a long one; a title's record is always small)
+      if (JSON.stringify(it.d).length > (id.startsWith("list:") ? 100_000 : 16_000)) continue;
       // (an edit stamped in the future would win forever: no later than now)
       sent.push({ id, m: Math.min(m, Date.now() + 60_000), d: it.d });
     }
@@ -2217,7 +2222,7 @@ export class Crew {
       const t = title(b?.title);
       const at = num(b?.at);
       if (!t || at < Date.now() - 5 * 60_000 || at > Date.now() + 90 * 86400_000) return json({ error: "pick a title and a time" }, 400);
-      const invited = b?.invite === "all" ? "all" : (Array.isArray(b?.invite) ? b.invite : []).filter((x: unknown) => typeof x === "string" && /^[0-9]{5,25}$/.test(x)).slice(0, 50);
+      const invited = b?.invite === "all" ? "all" : (Array.isArray(b?.invite) ? b.invite : []).filter((x: unknown) => typeof x === "string" && PERSON.test(x)).slice(0, 50);
       const party: Party = {
         id: Math.random().toString(36).slice(2, 10),
         host: who.id,
@@ -2370,7 +2375,7 @@ export class Crew {
       await Promise.all(ids.map(async (id) => { looks[id] = (await this.discordLook(id))?.nameStyle ?? null; }));
       return json({ looks });
     }
-    const pm = p.match(/^\/v1\/profile\/([0-9]{5,25})$/);
+    const pm = p.match(/^\/v1\/profile\/([A-Za-z0-9-]{3,40})$/);
     if (pm && req.method === "GET") {
       const id = pm[1];
       // (someone's page is for them and the people they've added)

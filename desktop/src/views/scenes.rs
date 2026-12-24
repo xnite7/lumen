@@ -8,8 +8,8 @@
 //!   endless   starts easy, gets nicher; three misses end the run
 use crate::api;
 use crate::theme;
-use crate::ui::{icon, video};
-use gpui::{div, img, prelude::*, px, AnimationExt, Context, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window};
+use crate::ui::{bits, icon, spring, video};
+use gpui::{div, prelude::*, px, Context, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window};
 use std::sync::Arc;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -138,44 +138,24 @@ async fn game(method: &str, path: &str, body: Value) -> Result<Value, String> {
     api::call::<Value>("crew_social", json!({ "method": method, "path": format!("/v1/game{path}"), "body": body })).await
 }
 
-fn pill(id: &'static str, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .w_full()
-        .h(px(48.))
-        .px(px(26.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .rounded(px(12.))
-        .font_weight(FontWeight::BOLD)
-        .cursor_pointer()
-        .when(primary, |d| d.bg(gpui::white()).text_color(gpui::black()).hover(|s| s.opacity(0.85)))
-        .when(!primary, |d| d.bg(theme::white(0.1)).hover(|s| s.bg(theme::white(0.16))))
-        .child(label.into())
+fn pill(id: &'static str, ic: Option<&str>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+    bits::pill(id, ic, label, if primary { bits::Look::White } else { bits::Look::Card }, 48.)
 }
-
-fn card() -> Div {
-    div().w_full().p(px(22.)).rounded(px(18.)).bg(theme::white(0.05)).flex().flex_col().gap(px(12.))
-}
-
-// the game's colours
 const GOLD: u32 = 0xffc75c;
-const GREEN: u32 = 0x5cd68f;
-const RED: u32 = 0xfa6e69;
-const VIOLET: u32 = 0xab96fa;
-const FLAME: u32 = 0xff9442;
+const GREEN: u32 = 0x30d158;
+const RED: u32 = 0xff5a52;
 
 /// one square per scene: gold = in a blink, then cooler; hollow = missed
-fn dots(results: &Value) -> Div {
-    div().flex().gap(px(6.)).children(results.as_array().into_iter().flatten().map(|r| {
-        let r = r.as_i64().unwrap_or(-1);
-        let d = div().size(px(24.)).rounded(px(6.));
-        if r < 0 {
-            d.border_2().border_color(theme::white(0.3))
-        } else {
-            d.bg(gpui::rgb([GOLD, GREEN, 0x4fae78, 0x8b7bd0, 0x777777][(r as usize).min(4)]))
+/// Today's five as five squares: how much of each you needed, a cross for a miss, a ring on the one you're at.
+fn squares(results: &Value, at: Option<usize>, n: usize, size: f32) -> Div {
+    div().flex().gap(px(size * 0.15)).children((0..n).map(|i| {
+        let r = results[i].as_i64();
+        let k = spring::enter(&format!("sq-{size}-{i}-{}", r.is_some()), 0.35 + i as f32 * 0.05);
+        let d = div().flex_none().size(px(size)).rounded(px(size * 0.2)).flex().items_center().justify_center().text_size(px(size * 0.28)).font_weight(FontWeight::SEMIBOLD).opacity(spring::cl(0.3 + k * 0.7));
+        match r {
+            Some(r) if r < 0 => d.bg(theme::white(0.07)).child(icon("i-x", size * 0.3).text_color(theme::label3())),
+            Some(r) => d.bg(gpui::white().opacity(1. - r.min(4) as f32 * 0.17)).text_color(gpui::black()).child(["Blink", "1 s", "3 s", "5 s", "All"][r.min(4) as usize]),
+            None => d.bg(theme::white(0.07)).text_color(theme::label3()).when(at == Some(i), |d| d.border_2().border_color(theme::white(0.7)).text_color(theme::text())).child((i + 1).to_string()),
         }
     }))
 }
@@ -479,157 +459,151 @@ impl Scenes {
     }
 
     // ------------------------------------------------------------ pages
-    // One centred column, like the iPhone app: cards in the lobby, then the
-    // screen, the titles stacked under it, one big button at the bottom.
+    // The lobby is two columns (today's five and endless; the board). A round is one, with a big screen.
 
-    fn lobby(&self, cx: &mut Context<Self>) -> Div {
-        let mut col = div().w(px(COL)).flex().flex_col().gap(px(14.));
-        col = col.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .pb(px(6.))
-                .child(div().text_size(px(26.)).line_height(px(33.)).font_weight(FontWeight::BOLD).child("Guess the movie from its most famous scene"))
-                .child(div().text_size(px(15.)).text_color(theme::label2()).child("The less you watch, the more you score.")),
-        );
+    fn lobby(&self, vw: f32, cx: &mut Context<Self>) -> Div {
+        let room = (vw - theme::GUTTER * 2.).min(1180.);
         let Some(h) = &self.home else {
-            return col.child(div().text_color(theme::label2()).child(if self.error.is_empty() { "Loading…".to_string() } else { self.error.clone() }));
+            let words = if self.error.is_empty() { "Getting today's five…".to_string() } else { crate::ui::cap(&self.error) };
+            return div().w(px(room)).child(super::couch::quiet("Guess the Scene", words));
         };
-        if h["paused"].as_bool() == Some(true) {
-            return col.child(card().child(div().text_color(theme::label2()).child("Scenes is taking a break while we sort out where the clips come from. back soon.")));
-        }
-        let streak = h["streak"].as_i64().unwrap_or(0);
-        let mut daily = card().child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(div().flex().items_center().gap(px(10.)).child(icon("calendar", 20.)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Daily 5")))
-                .child(
+        let me = couch::crew::member_id(&couch::state::get().core);
+        let played = h["daily"]["played"] == true;
+        let paused = h["paused"] == true;
+        let score = h["daily"]["score"].as_i64().unwrap_or(0);
+        let today: Vec<Value> = h["boards"]["daily"].as_array().cloned().unwrap_or_default();
+        let rival = today.iter().find(|r| r["id"].as_str() != Some(me.as_str()));
+        let theirs = rival.and_then(|r| r["score"].as_i64()).unwrap_or(0);
+        let who = rival.and_then(|r| r["name"].as_str()).unwrap_or("").to_string();
+        let line = if paused {
+            "Taking a break while we sort out where the clips come from. Back soon.".to_string()
+        } else if played {
+            if rival.is_some() && theirs > score { format!("{who} is ahead by {}.", commas(theirs - score)) } else if h["ranks"]["daily"].as_i64() == Some(1) { "Top of the board today.".into() } else { "Done for today.".into() }
+        } else if rival.is_some() {
+            format!("{who} scored {}. Beat it.", commas(theirs))
+        } else {
+            "Name the movie from a few seconds of its most famous scene.".into()
+        };
+        let resume = h["daily"]["resume"]["n"].as_i64();
+        let at = if played { None } else { Some(resume.map_or(0, |n| (n - 1).max(0)) as usize) };
+        let left = h["nextIn"].as_i64().unwrap_or(0);
+        let stat = |n: String, l: &'static str| div().flex_1().child(div().text_size(px(25.)).line_height(px(31.)).font_weight(FontWeight::BOLD).child(n)).child(div().text_size(px(13.5)).text_color(theme::label2()).child(l));
+
+        let mut five = div()
+            .rounded(px(22.))
+            .bg(gpui::rgb(0x1c1c1c))
+            .p(px(28.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(20.))
+            .child(div().w_full().flex().items_baseline().justify_between().child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Today's Five")).when(played, |d| d.child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(format!("{} points", commas(score))))))
+            .child(squares(&h["daily"]["results"], at, 5, 74.));
+        if !paused {
+            five = if played {
+                five.child(div().text_size(px(15.)).text_color(theme::label2()).child(format!("Next five in {} h {} min", left / 3600, (left % 3600) / 60)))
+            } else {
+                five.child(
                     div()
-                        .px(px(12.))
-                        .h(px(30.))
                         .flex()
                         .items_center()
-                        .rounded_full()
-                        .bg(theme::white(if streak > 0 { 0.14 } else { 0.06 }))
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(14.))
-                        .text_color(if streak > 0 { theme::white(1.) } else { theme::white(0.4) })
-                        .child(format!("{streak} day streak")),
-                ),
-        );
-        if h["daily"]["played"].as_bool() == Some(true) {
-            let left = h["nextIn"].as_i64().unwrap_or(0);
-            daily = daily
-                .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(10.))
-                        .child(div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(commas(h["daily"]["score"].as_i64().unwrap_or(0))))
-                        .child(div().text_color(theme::label2()).child("Points"))
-                        .children(h["ranks"]["daily"].as_i64().map(|r| div().ml_auto().font_weight(FontWeight::BOLD).child(format!("#{r} today")))),
+                        .gap(px(16.))
+                        .child(pill("sc-daily", Some("i-play"), if self.busy { "Starting…".to_string() } else if let Some(n) = resume { format!("Carry On from Scene {n}") } else { "Play".into() }, true).on_click(cx.listener(|s, _, _, cx| s.start(true, cx))))
+                        .child(div().text_size(px(14.)).text_color(theme::label2()).child(if resume.is_some() { "On this or any device" } else { "The same five for everyone, once a day" })),
                 )
-                .child(dots(&h["daily"]["results"]))
-                .child(div().text_size(px(13.)).text_color(theme::label2()).child(format!("next five in {}h {}m", left / 3600, (left % 3600) / 60)));
-        } else if let Some(n) = h["daily"]["resume"]["n"].as_i64() {
-            daily = daily
-                .child(div().text_color(theme::label2()).child(format!(
-                    "you're on scene {n} of {} with {} points. carry on here, or on any of your devices.",
-                    h["daily"]["resume"]["total"].as_i64().unwrap_or(5),
-                    commas(h["daily"]["resume"]["score"].as_i64().unwrap_or(0))
-                )))
-                .child(pill("sc-daily", "continue today's five", true).on_click(cx.listener(|s, _, _, cx| s.start(true, cx))));
-        } else {
-            daily = daily
-                .child(div().text_color(theme::label2()).child("Five scenes, the same for everyone. easy first, then nicher. one go a day."))
-                .child(pill("sc-daily", "play today's five", true).on_click(cx.listener(|s, _, _, cx| s.start(true, cx))));
+            };
         }
         let best = h["bestRun"].as_i64().unwrap_or(0);
-        let endless = card()
+        let endless = div()
+            .rounded(px(22.))
+            .bg(gpui::rgb(0x1c1c1c))
+            .px(px(28.))
+            .py(px(22.))
+            .flex()
+            .items_center()
+            .gap(px(20.))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().flex().items_center().gap(px(10.)).child(icon("refresh", 20.)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Endless")))
-                    .children((best > 0).then(|| div().text_color(theme::label2()).child(format!("best {}", commas(best))))),
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(19.)).line_height(px(25.)).font_weight(FontWeight::BOLD).child("Endless"))
+                    .child(div().text_size(px(14.5)).line_height(px(20.)).text_color(theme::label2()).child("Easy first, then deep cuts. Three misses and it's over.")),
             )
-            .child(div().text_color(theme::label2()).child("Play whenever. it starts easy and gets nicher. three misses and the run is over."))
-            .child(pill("sc-endless", "start a run", false).on_click(cx.listener(|s, _, _, cx| s.start(false, cx))));
-        col = col.child(daily).child(endless);
-        if !self.error.is_empty() {
-            col = col.child(div().text_color(gpui::rgb(0xff8a8a)).child(self.error.clone()));
-        }
+            .when(!paused, |d| d.child(bits::pill("sc-endless", Some("i-play"), "Play", bits::Look::Glass, 48.).on_click(cx.listener(|s, _, _, cx| s.start(false, cx)))));
+        let main = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(five)
+            .child(
+                div()
+                    .px(px(28.))
+                    .py(px(18.))
+                    .rounded(px(22.))
+                    .bg(gpui::rgb(0x1c1c1c))
+                    .flex()
+                    .child(stat(h["streak"].as_i64().unwrap_or(0).to_string(), "day streak"))
+                    .child(stat(commas(best), "best endless run"))
+                    .child(stat(h["ranks"]["daily"].as_i64().map(|r| format!("#{r}")).unwrap_or_else(|| "–".into()), "today")),
+            )
+            .child(endless)
+            .when(!self.error.is_empty(), |d| d.child(div().text_color(gpui::rgb(0xff8a8a)).child(crate::ui::cap(&self.error))));
 
-        // the boards: a segmented switch, then rows
-        let seg = |i: usize, label: &'static str, on: bool| {
-            div()
-                .id(("sc-tab", i))
-                .flex_1()
-                .h(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(9.))
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .when(on, |d| d.bg(theme::white(0.18)))
-                .when(!on, |d| d.text_color(theme::label2()).hover(|s| s.text_color(theme::text())))
-                .child(label)
-        };
-        let rows: Vec<Value> = h["boards"][if self.board == 0 { "daily" } else { "runs" }].as_array().cloned().unwrap_or_default();
-        let me = couch::crew::member_id(&couch::state::get().core);
-        col = col.child(div().mt(px(12.)).text_size(px(22.)).font_weight(FontWeight::BOLD).child("Leaderboard")).child(
-            div()
-                .p(px(3.))
-                .flex()
-                .gap(px(3.))
-                .rounded(px(12.))
-                .bg(theme::white(0.07))
-                .child(seg(0, "today", self.board == 0).on_click(cx.listener(|s, _, _, cx| {
-                    s.board = 0;
-                    cx.notify();
-                })))
-                .child(seg(1, "best runs", self.board == 1).on_click(cx.listener(|s, _, _, cx| {
-                    s.board = 1;
-                    cx.notify();
-                }))),
-        );
-        if rows.is_empty() {
-            col = col.child(div().py(px(8.)).text_color(theme::label2()).child(if self.board == 0 { "nobody has played today yet. be first." } else { "no runs yet." }));
-        }
-        col.children(rows.into_iter().enumerate().map(|(i, r)| {
-            let mine = r["id"].as_str() == Some(me.as_str());
-            div()
-                .w_full()
-                .h(px(46.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .rounded(px(12.))
-                .when(mine, |d| d.bg(theme::white(0.08)))
-                .child(div().w(px(26.)).text_color(if i < 3 { theme::white(1.) } else { theme::white(0.5) }).font_weight(FontWeight::BOLD).child((i + 1).to_string()))
-                .child(match r["avatar"].as_str() {
-                    Some(a) => img(a.to_string()).size(px(30.)).rounded_full().into_any_element(),
-                    None => div().size(px(30.)).rounded_full().bg(theme::surface2()).into_any_element(),
-                })
-                .child(div().flex_1().min_w_0().truncate().when(mine, |d| d.font_weight(FontWeight::BOLD)).child(r["name"].as_str().unwrap_or("someone").to_string()))
-                .child(div().font_weight(FontWeight::BOLD).child(commas(r["score"].as_i64().unwrap_or(0))))
-        }))
+        // the board
+        let rows: Vec<Value> = if self.board == 0 { today.clone() } else { h["boards"]["runs"].as_array().cloned().unwrap_or_default() };
+        let tab = |i: usize, t: &'static str| bits::chip(format!("sc-board-{i}"), t, self.board == i, false).on_click(cx.listener(move |s, _, _, cx| {
+            s.board = i;
+            spring::set("sc-rows", 0.);
+            cx.notify();
+        }));
+        let k = spring::to("sc-rows", 1., 0.3, 1.);
+        let board = div()
+            .w(px((room * 0.37).max(330.)))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(div().mb(px(10.)).flex().items_center().justify_between().child(bits::heading("Leaderboard")).child(div().flex().gap(px(6.)).child(tab(0, "Today")).child(tab(1, "Best Runs"))))
+            .child(if rows.is_empty() {
+                div().py(px(14.)).text_size(px(15.)).text_color(theme::label2()).child(if self.board == 0 { "Nobody has played today yet. Be the first." } else { "No runs yet." }).into_any_element()
+            } else {
+                div()
+                    .opacity(k)
+                    .children(rows.into_iter().enumerate().map(|(i, r)| {
+                        let mine = r["id"].as_str() == Some(me.as_str());
+                        let name = r["name"].as_str().unwrap_or("Someone").to_string();
+                        div()
+                            .h(px(56.))
+                            .px(px(14.))
+                            .rounded(px(14.))
+                            .when(mine, |d| d.bg(theme::white(0.09)))
+                            .flex()
+                            .items_center()
+                            .gap(px(13.))
+                            .child(div().w(px(24.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(if i == 0 { gpui::rgb(GOLD).into() } else { theme::label2() }).child((i + 1).to_string()))
+                            .child(bits::avatar(r["avatar"].as_str(), &name, 34.))
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(15.5)).when(mine, |d| d.font_weight(FontWeight::SEMIBOLD)).child(crate::ui::emoji::text(&name, 15.5)))
+                            .child(div().text_size(px(15.5)).font_weight(FontWeight::SEMIBOLD).child(commas(r["score"].as_i64().unwrap_or(0))))
+                    }))
+                    .into_any_element()
+            });
+        div()
+            .w(px(room))
+            .flex()
+            .flex_col()
+            .gap(px(26.))
+            .child(div().text_size(px(30.)).line_height(px(38.)).font_weight(FontWeight::BOLD).child(line))
+            .child(div().flex().gap(px(40.)).child(main).child(board))
     }
 
-    fn table(&mut self, r: &Value, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn table(&mut self, r: &Value, col_w: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let n = r["n"].as_i64().unwrap_or(1);
         let total = r["total"].as_i64().unwrap_or(0);
         let res = self.result.clone();
         let score = res.as_ref().map_or(&r["score"], |x| &x["score"]).as_i64().unwrap_or(0);
         let lives = res.as_ref().map_or(&r["lives"], |x| &x["lives"]).as_i64();
-        let level = ["", "easy", "film fan", "deep cut"][r["level"].as_u64().unwrap_or(1).min(3) as usize];
+        let level = ["", "Easy", "Film Fan", "Deep Cut"][r["level"].as_u64().unwrap_or(1).min(3) as usize];
         let stages: Vec<f64> = r["stages"].as_array().into_iter().flatten().filter_map(|s| s.as_f64()).collect();
         let points: Vec<i64> = r["points"].as_array().into_iter().flatten().filter_map(|s| s.as_i64()).collect();
         let worth = points.get(self.stage).copied().unwrap_or(0);
@@ -641,7 +615,7 @@ impl Scenes {
         if self.on && self.held && frame.is_some() {
             self.frames = self.frames.saturating_add(1);
         }
-        let (sw, sh) = (COL, COL * 9. / 16.);
+        let (sw, sh) = (col_w, (col_w * 9. / 16.).round());
         let mut screen = div().relative().w(px(sw)).h(px(sh)).rounded(px(16.)).overflow_hidden().flex().items_center().justify_center();
         let waiting = || div().text_size(px(14.)).text_color(theme::label2()).child("Loading the scene…");
         screen = match &frame {
@@ -663,7 +637,7 @@ impl Scenes {
                             .items_center()
                             .gap(px(10.))
                             .child(div().text_color(theme::label2()).child("Couldn't load this scene"))
-                            .child(pill("sc-retry", "try again", false).on_click(cx.listener(|s, _, _, cx| s.replay(cx)))),
+                            .child(pill("sc-retry", None, "Try Again", false).on_click(cx.listener(|s, _, _, cx| s.replay(cx)))),
                     )
                 } else if self.on || self.clip.is_empty() {
                     s.child(waiting())
@@ -678,52 +652,41 @@ impl Scenes {
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.8))
                             .on_click(cx.listener(|s, _, _, cx| s.replay(cx)))
-                            .child(div().size(px(64.)).rounded_full().bg(theme::white(0.14)).flex().items_center().justify_center().child(icon("play", 26.)))
-                            .child(div().text_size(px(13.)).text_color(theme::label2()).child(if res.is_some() { "watch the scene" } else { "play it again" })),
+                            .child(div().size(px(76.)).rounded_full().bg(theme::white(0.14)).flex().items_center().justify_center().child(icon("i-play", 30.)))
+                            .child(div().text_size(px(14.)).text_color(theme::label2()).child(if res.is_some() { "Watch the Scene" } else { "Play It Again" })),
                     )
                 }
             }
         };
 
         let hearts = lives.map(|l| div().flex().gap(px(3.)).children((0..3).map(move |i| if i < l { crate::ui::icon_fill("heart", 12.) } else { icon("heart", 12.).text_color(theme::white(0.35)) })));
-        let mut col = div()
-            .w(px(COL))
+        // how much you need to see: a bar for each step, and what naming it now is worth
+        let clue = div()
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .items_end()
+            .gap(px(7.))
+            .child(div().flex().items_baseline().gap(px(10.)).children(hearts).child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(commas(score))))
+            .child(div().text_size(px(13.)).text_color(theme::label2()).child("points"));
+        let mut col = div()
+            .w(px(col_w))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
             .child(
                 div()
-                    .relative()
-                    .h(px(44.))
+                    .h(px(50.))
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .gap(px(16.))
+                    .child(bits::round("sc-quit", "i-x", 44., Some(bits::Look::Glass)).on_click(cx.listener(|s, _, _, cx| s.quit(cx))))
                     .child(
                         div()
-                            .id("sc-quit")
-                            .size(px(40.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(theme::white(0.1))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme::white(0.18)))
-                            .on_click(cx.listener(|s, _, _, cx| s.quit(cx)))
-                            .child(icon("close", 16.)),
+                            .flex_1()
+                            .child(div().text_size(px(19.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(if total > 0 { format!("Scene {n} of {total}") } else { format!("Scene {n}") }))
+                            .child(div().text_size(px(13.5)).line_height(px(18.)).text_color(theme::label2()).child(level)),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .child(div().font_weight(FontWeight::BOLD).child(if total > 0 { format!("scene {n} of {total}") } else { format!("scene {n}") }))
-                            .child(div().text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(match r["level"].as_i64().unwrap_or(1) { 2 => GOLD, 3 => VIOLET, _ => GREEN })).child(level)),
-                    )
-                    .child(div().flex().flex_col().items_end().gap(px(3.)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(GOLD)).child(commas(score))).children(hearts)),
+                    .child(clue),
             )
             .child(screen);
 
@@ -731,44 +694,47 @@ impl Scenes {
         if let Some(x) = &res {
             let ok = x["correct"].as_bool().unwrap_or(false);
             let got = x["gained"].as_i64().unwrap_or(0);
-            let praise = ["in a blink!", "one second!", "three seconds", "five seconds", "got it"][self.stage.min(4)];
-            let line = if ok { if got > 0 { format!("{praise}   +{}", commas(got)) } else { praise.to_string() } } else { "not this time".to_string() };
+            let praise = ["In a blink!", "One second!", "Three seconds", "Five seconds", "Got it"][self.stage.min(4)];
+            let line = if ok { if got > 0 { format!("{praise}   +{}", commas(got)) } else { praise.to_string() } } else { "Not this time".to_string() };
+            let k = spring::enter(&format!("sc-verdict-{}-{n}", r["game"].as_str().unwrap_or("")), 0.42);
             col = col.child(
                 div()
-                    .w_full()
-                    .h(px(46.))
-                    .rounded(px(12.))
+                    .relative()
+                    .top(px(-8. * (1. - k)))
+                    .opacity(spring::cl(k))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .gap(px(10.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(17.))
-                    .text_color(gpui::black())
-                    .bg(gpui::rgb(if ok { GREEN } else { RED }))
-                    .child(icon(if ok { "check" } else { "close" }, 18.).text_color(gpui::black()))
-                    .child(line)
-                    .with_animation(("sc-verdict", n as usize), gpui::Animation::new(std::time::Duration::from_millis(420)).with_easing(gpui::ease_out_quint()), |d, t| {
-                        d.opacity(t).mt(px(-10. * (1. - t)))
-                    }),
+                    .gap(px(12.))
+                    .child(div().size(px(34.)).rounded_full().bg(gpui::rgb(if ok { GREEN } else { RED })).flex().items_center().justify_center().child(icon(if ok { "i-check" } else { "i-x" }, 17.).text_color(gpui::black())))
+                    .child(div().flex_1().text_size(px(21.)).font_weight(FontWeight::BOLD).child(line))
+                    .child(pill("sc-next", None, if x["next"].is_null() { "See How You Did" } else { "Next Scene" }, true).on_click(cx.listener(|s, _, _, cx| s.next(cx)))),
             );
         }
 
         if res.is_none() {
-            col = col
-                .child(div().flex().gap(px(6.)).children((0..stages.len()).map(|i| div().flex_1().h(px(4.)).rounded_full().bg(if i <= self.stage { gpui::rgb(GOLD).into() } else { theme::white(0.18) }))))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(px(13.))
-                        .child(div().text_color(theme::label2()).child(match stages.get(self.stage).copied().unwrap_or(0.) {
-                            s if s == 0. => "the whole scene".to_string(),
-                            s if s < 1. => "a blink".to_string(),
-                            s => format!("the first {} second{}", s as i64, if s == 1. { "" } else { "s" }),
-                        }))
-                        .child(div().font_weight(FontWeight::BOLD).text_color(gpui::rgb(GOLD)).child(format!("worth {}", commas(worth)))),
-                );
+            let seen = match stages.get(self.stage).copied().unwrap_or(0.) {
+                s if s == 0. => "The whole scene".to_string(),
+                s if s < 1. => "Only a blink".to_string(),
+                s => format!("The first {} second{}", s as i64, if s == 1. { "" } else { "s" }),
+            };
+            let more = self.stage + 1 < stages.len();
+            let cost = worth - points.get(self.stage + 1).copied().unwrap_or(0);
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(18.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(div().flex().gap(px(6.)).children((0..stages.len()).map(|i| {
+                                let f = spring::to(&format!("sc-step-{i}"), if i <= self.stage { 1. } else { 0. }, 0.4, 1.);
+                                div().flex_1().h(px(5.)).rounded_full().bg(theme::white(0.14)).child(div().h_full().rounded_full().bg(gpui::white()).w(gpui::relative(spring::cl(f))))
+                            })))
+                            .child(div().mt(px(9.)).flex().justify_between().text_size(px(14.)).child(div().text_color(theme::label2()).child(seen)).child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Worth {}", commas(worth))))),
+                    )
+                    .when(more, |d| d.child(pill("sc-more", Some("i-eye"), format!("Show More (−{cost})"), false).on_click(cx.listener(|s, _, _, cx| s.reveal(cx))))),
+            );
         }
 
         // four titles, one guess
@@ -776,106 +742,146 @@ impl Scenes {
         let gained = res.as_ref().and_then(|x| x["gained"].as_i64()).unwrap_or(0);
         let answered = res.is_some();
         let picked = self.picked;
-        col = col.child(div().flex().flex_col().gap(px(8.)).children(r["options"].as_array().into_iter().flatten().enumerate().map(|(i, o)| {
+        let half = ((col_w - 10.) / 2.).floor();
+        col = col.child(div().flex().flex_wrap().gap(px(10.)).children(r["options"].as_array().into_iter().flatten().enumerate().map(|(i, o)| {
             let is_right = right == Some(i);
             let is_wrong = answered && picked == Some(i) && !is_right;
-            div()
-                .id(("sc-opt", i))
-                .w_full()
-                .h(px(54.))
-                .px(px(18.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .rounded(px(12.))
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(16.))
-                .when(is_right, |d| d.bg(gpui::rgb(GREEN)).text_color(gpui::black()))
-                .when(!is_right, |d| d.bg(theme::white(if picked == Some(i) { 0.16 } else { 0.08 })))
-                .when(is_wrong, |d| d.border_2().border_color(gpui::rgb(RED)).text_color(gpui::rgb(RED)))
+            let key = format!("sc-opt-{i}");
+            let (up, down) = if answered { (0., 0.) } else { spring::feel(&key) };
+            let g = 1.5 * up - 2.5 * down;
+            let ink: gpui::Hsla = if is_right { gpui::black() } else if is_wrong { gpui::rgb(RED).into() } else { theme::text().into() };
+            let d = div()
+                .id(SharedString::from(key.clone()))
+                .relative()
+                .w(px(half))
+                .h(px(64.))
                 .when(answered && !is_right && !is_wrong, |d| d.opacity(0.4))
-                .when(!answered, |d| d.cursor_pointer().hover(|s| s.bg(theme::white(0.16))).on_click(cx.listener(move |s, _, _, cx| s.answer(i, cx))))
-                .child(div().min_w_0().truncate().child(o["title"].as_str().unwrap_or("").to_string()))
-                .child(div().flex_1().text_size(px(13.)).opacity(0.6).child(o["year"].as_str().unwrap_or("").to_string()))
-                .children((is_right && gained > 0).then(|| div().child(format!("+{}", commas(gained)))))
-                .children(is_right.then(|| icon("check", 18.).text_color(gpui::black())))
-                .children(is_wrong.then(|| icon("close", 16.)))
+                .when(!answered, |d| d.cursor_pointer().on_click(cx.listener(move |s, _, _, cx| s.answer(i, cx))))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-g))
+                        .bottom(px(-g))
+                        .left(px(-g))
+                        .right(px(-g))
+                        .rounded(px(16.))
+                        .bg(if is_right { gpui::Hsla::from(gpui::rgb(GREEN)) } else if picked == Some(i) { theme::white(0.18) } else { gpui::Hsla::from(gpui::rgb(0x1c1c1c)) })
+                        .when(is_wrong, |d| d.border_2().border_color(gpui::rgb(RED)))
+                        .child(div().absolute().size_full().rounded(px(16.)).bg(gpui::white().opacity(0.07 * spring::cl(up)))),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .px(px(20.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .text_color(ink)
+                        .child(div().flex_none().w(px(16.)).text_size(px(14.)).opacity(0.5).child((i + 1).to_string()))
+                        .child(div().min_w_0().truncate().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(o["title"].as_str().unwrap_or("").to_string()))
+                        .child(div().flex_1().text_size(px(14.)).opacity(0.55).child(o["year"].as_str().unwrap_or("").to_string()))
+                        .children((is_right && gained > 0).then(|| div().text_size(px(16.)).font_weight(FontWeight::BOLD).child(format!("+{}", commas(gained)))))
+                        .children(is_right.then(|| icon("i-check", 18.).text_color(gpui::black())))
+                        .children(is_wrong.then(|| icon("i-x", 16.).text_color(gpui::rgb(RED)))),
+                );
+            spring::hot(d, &key)
         })));
 
         if !self.error.is_empty() {
             col = col.child(div().text_color(gpui::rgb(0xff8a8a)).child(self.error.clone()));
         }
-        if let Some(x) = &res {
-            let last = x["next"].is_null();
-            col = col.child(div().pt(px(6.)).child(pill("sc-next", if last { "see how you did" } else { "next scene" }, true).on_click(cx.listener(|s, _, _, cx| s.next(cx)))));
-        } else if self.stage + 1 < stages.len() {
-            let cost = worth - points.get(self.stage + 1).copied().unwrap_or(0);
-            col = col.child(div().pt(px(6.)).child(pill("sc-more", format!("show more  (−{cost})"), false).on_click(cx.listener(|s, _, _, cx| s.reveal(cx)))));
-        }
         col
+    }
+
+    /// keys: 1 to 4 pick a title, space shows more (or goes on)
+    pub fn key(&mut self, k: &str, cx: &mut Context<Self>) -> bool {
+        if self.round.is_none() {
+            return false;
+        }
+        match k {
+            "1" | "2" | "3" | "4" => self.answer(k.parse::<usize>().unwrap_or(1) - 1, cx),
+            "space" | "enter" if self.result.is_some() => self.next(cx),
+            "space" => {
+                let n = self.round.as_ref().and_then(|r| r["stages"].as_array().map(|a| a.len())).unwrap_or(0);
+                if self.stage + 1 < n {
+                    self.reveal(cx)
+                }
+            }
+            "r" => self.replay(cx),
+            "escape" => self.quit(cx),
+            _ => return false,
+        }
+        true
     }
 
     fn summary(&self, d: &Value, cx: &mut Context<Self>) -> Div {
         let daily = d["mode"].as_str() == Some("daily");
         let score = d["score"].as_i64().unwrap_or(0);
-        let mut col = div().w(px(COL)).pt(px(10.)).flex().flex_col().items_center().gap(px(14.));
-        // (the card is only what gets shared: copy / save. It isn't shown here.)
-        col = col
-            .child(div().text_color(theme::label2()).font_weight(FontWeight::BOLD).child(if daily { "today's five" } else { "run over" }))
-            .child(div().text_size(px(92.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(GOLD)).child(commas(score)))
-            .child(div().text_color(theme::label2()).child(format!("points · {} of {} right", d["right"].as_i64().unwrap_or(0), d["rounds"].as_i64().unwrap_or(0))))
-            .child(dots(&d["results"]));
-        let chip = |text: String, c: u32| div().px(px(12.)).py(px(6.)).rounded_full().bg(gpui::rgba((c << 8) | 0x2a)).text_color(gpui::rgb(c)).font_weight(FontWeight::BOLD).text_size(px(13.)).child(text);
-        let mut chips = div().flex().gap(px(8.));
+        let k = spring::enter("sc-done-in", 0.9);
+        let n = d["results"].as_array().map_or(0, |a| a.len());
+        // (the card is only what gets shared: it isn't shown here)
+        let mut facts = vec![format!("{} of {} right", d["right"].as_i64().unwrap_or(0), d["rounds"].as_i64().unwrap_or(0))];
         if daily && d["streak"].as_i64().unwrap_or(0) > 0 {
-            chips = chips.child(chip(format!("{} day streak", d["streak"].as_i64().unwrap_or(0)), FLAME));
+            facts.push(format!("{} day streak", d["streak"].as_i64().unwrap_or(0)));
         }
         if let Some(r) = d["rank"].as_i64() {
-            chips = chips.child(chip(format!("#{r} {}", if daily { "today" } else { "all time" }), GOLD));
+            facts.push(format!("#{r} {}", if daily { "today" } else { "of all time" }));
         }
         if !daily && score > 0 && score >= d["bestRun"].as_i64().unwrap_or(0) {
-            chips = chips.child(chip("your best run".into(), VIOLET));
+            facts.push("Your best run".into());
         }
-        col = col.child(chips);
-        let mut row = div().w_full().mt(px(8.)).flex().gap(px(10.));
+        let facts: Vec<gpui::AnyElement> = facts.into_iter().map(|t| div().child(t).into_any_element()).collect();
+        let mut row = div().mt(px(26.)).flex().gap(px(10.));
+        if !daily {
+            row = row.child(pill("sc-again-run", Some("i-play"), "Go Again", true).on_click(cx.listener(|s, _, _, cx| s.start(false, cx))));
+        }
         if self.card.is_some() {
             row = row
-                .child(div().flex_1().child(pill("sc-copy", "copy card", false).on_click(cx.listener(|s, _, _, cx| {
+                .child(pill("sc-copy", Some("i-share"), "Copy as a Card", daily).on_click(cx.listener(|s, _, _, cx| {
                     if let Some((i, _)) = &s.card {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_image(i));
-                        crate::Nav::toast("copied. paste it anywhere".into(), cx);
+                        crate::Nav::toast("Copied. Paste it anywhere".into(), cx);
                     }
-                }))))
-                .child(div().flex_1().child(pill("sc-save", "save", false).on_click(cx.listener(|s, _, _, cx| {
+                })))
+                .child(pill("sc-save", None, "Save", false).on_click(cx.listener(|s, _, _, cx| {
                     let Some((_, b)) = s.card.clone() else { return };
                     let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("couch");
                     let name = format!("scenes-{}.png", chrono::Utc::now().format("%Y-%m-%d-%H%M"));
                     let ok = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&name), b)).is_ok();
-                    crate::Nav::toast(if ok { format!("saved to Pictures\\couch\\{name}") } else { "couldn't save it".into() }, cx);
-                }))));
+                    crate::Nav::toast(if ok { format!("In your Pictures, in couch: {name}") } else { "Couldn't save it".into() }, cx);
+                })));
         }
-        if !daily {
-            row = row.child(div().flex_1().child(pill("sc-again-run", "go again", false).on_click(cx.listener(|s, _, _, cx| s.start(false, cx)))));
-        }
-        col.child(row).child(pill("sc-done", "done", true).on_click(cx.listener(|s, _, _, cx| {
+        row = row.child(pill("sc-done", None, "Done", false).on_click(cx.listener(|s, _, _, cx| {
             s.done = None;
             s.card = None;
             cx.notify();
-        })))
+        })));
+        div()
+            .pt(px(60.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child(if daily { "Today's Five" } else { "That's the Run" }))
+            // (it counts up)
+            .child(div().text_size(px(120.)).line_height(px(136.)).font_weight(FontWeight::EXTRA_BOLD).child(commas((score as f32 * spring::cl(k)).round() as i64)))
+            .child(div().text_size(px(16.)).text_color(theme::label2()).child(bits::dots(facts)))
+            .when(n > 0, |c| c.child(div().mt(px(28.)).flex().justify_center().child(squares(&d["results"], None, n.min(12), if n > 6 { 46. } else { 64. }))))
+            .child(row)
     }
 }
 
-/// the width of the one column everything sits in
-const COL: f32 = 620.;
-
 impl Render for Scenes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (vw, vh) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
         let body = if let Some(r) = self.round.clone() {
-            self.table(&r, window, cx)
+            // (the screen as big as leaves room for the titles under it)
+            let w = ((vh - 430.) * 16. / 9.).clamp(560., 1100.).min(vw - theme::GUTTER * 2.);
+            self.table(&r, w, window, cx)
         } else if let Some(d) = self.done.clone() {
             self.summary(&d, cx)
         } else {
-            self.lobby(cx)
+            self.lobby(vw, cx)
         };
         div()
             .id("scenes")

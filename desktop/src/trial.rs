@@ -84,6 +84,21 @@ fn times(v: &mut serde_json::Value) {
     }
 }
 
+/// Made-up lists, clips and history ("kept" in the same file), for the pages that read them from here.
+pub fn keep() {
+    #[cfg(feature = "trial")]
+    if let Some(serde_json::Value::Object(all)) = pretend("kept", &serde_json::Value::Null) {
+        let db = &couch::state::get().core.db;
+        // (times come as ms: the records count seconds from 2001)
+        let secs = |v: &mut serde_json::Value, k: &str| if let Some(ms) = v[k].as_i64() { v[k] = serde_json::json!(ms as f64 / 1000. - 978_307_200.) };
+        for (k, mut v) in all {
+            v.as_array_mut().into_iter().flatten().for_each(|c| secs(c, "made"));
+            v.as_object_mut().into_iter().flat_map(|o| o.values_mut()).for_each(|w| secs(w, "at"));
+            let _ = db.set(&k, &v);
+        }
+    }
+}
+
 /// Made-up answers for looking at the pages (`COUCH_TEST_DATA`: a file of { "call or path": answer }).
 #[cfg(feature = "trial")]
 pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value> {

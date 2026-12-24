@@ -273,6 +273,12 @@ pub fn get(cx: &App) -> Entity<Together> {
     cx.global::<TogetherHandle>().0.clone()
 }
 
+/// someone else is watching along (you on theirs, them on yours, or a browser link)
+pub fn busy(cx: &App) -> bool {
+    let t = get(cx).read(cx);
+    t.following.is_some() || t.web.is_some() || !t.roster.is_empty()
+}
+
 pub fn init(cx: &mut App) {
     let t = cx.new(|cx: &mut Context<Together>| {
         // who's asking to join my couch

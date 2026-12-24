@@ -11,6 +11,7 @@ pub mod discord;
 pub mod discord_art;
 pub mod engine;
 pub mod error;
+pub mod extras;
 pub mod host;
 pub mod http;
 pub mod hue;

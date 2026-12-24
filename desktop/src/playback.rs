@@ -47,6 +47,8 @@ pub struct Playback {
     pub meta: Option<Meta>,
     pub full: Option<Value>,
     pub video_id: String,
+    /// (a clip being watched: this title stops here)
+    stop_at: Option<(String, f64)>,
     pub episode_title: String,
     pub stream: Option<Value>,
     pub queue: Vec<Value>,
@@ -85,6 +87,11 @@ pub struct Playback {
 
 pub struct PlaybackHandle(pub Entity<Playback>);
 impl Global for PlaybackHandle {}
+
+/// What was just started is a clip: it pauses at `t` seconds.
+pub fn until(id: &str, t: f64, cx: &mut App) {
+    get(cx).update(cx, |p, _| p.stop_at = Some((id.to_string(), t)));
+}
 
 /// This title is playing right now (full screen or in the corner)?
 pub fn playing_title(id: &str, cx: &App) -> bool {
@@ -128,13 +135,22 @@ pub fn init(cx: &mut App) {
                     }
                     // auto-skip intros / recaps when asked to
                     let pos = s.pos;
+                    // a clip: it stops where the clip does (unless you've gone somewhere else in it)
+                    if let Some((id, t)) = p.stop_at.clone().filter(|_| !p.loading) {
+                        if p.meta.as_ref().map_or(true, |m| m.id != id) || pos > t + 4. || pos < t - 95. {
+                            p.stop_at = None;
+                        } else if pos >= t {
+                            p.stop_at = None;
+                            p.cmd("pause", json!({ "value": true }));
+                        }
+                    }
                     if let Some((kind, end)) = p.segment_at(pos) {
                         let set = couch::state::get().core.settings();
                         // intros: never in films, never the first episode of a season
                         // (you hear it once), every episode after that to the season's end
                         let ep = p.video_id.rsplit(':').next().and_then(|e| e.parse::<i64>().ok());
                         let later_ep = p.meta.as_ref().map_or(false, |m| m.kind == "series") && p.video_id.split(':').count() >= 3 && ep.map_or(false, |e| e >= 2);
-                        let auto = (kind == "intro" && later_ep) || (kind == "recap" && set.playback.auto_skip_recap);
+                        let auto = (kind == "intro" && later_ep && set.playback.skip_intros) || (kind == "recap" && set.playback.auto_skip_recap);
                         let key = format!("{kind}{}", end as i64);
                         if auto && !p.skipped.contains(&key) {
                             p.skipped.push(key);
@@ -226,6 +242,11 @@ pub fn init(cx: &mut App) {
                         p.loading = false;
                         p.segments = Value::Null;
                         p.skipped.clear();
+                        // (your usual speed; on a couch with others everyone's at the same one)
+                        let usual = couch::state::get().core.settings().playback.start_speed;
+                        if (usual - 1.).abs() > 0.01 && crate::together::get(cx).read(cx).following.is_none() {
+                            p.cmd("speed", json!({ "value": usual }));
+                        }
                         cx.notify();
                         p.video_id.clone()
                     })
@@ -541,6 +562,14 @@ pub fn rank(streams: Vec<Value>, mbps: f64, rt: &Value) -> Vec<Value> {
     let num = |s: &Value, k: &str| s["_couch"][k].as_f64().unwrap_or(0.);
     let (extras, ok): (Vec<Value>, Vec<Value>) = ok.into_iter().partition(is_extra);
     let (cams, real): (Vec<Value>, Vec<Value>) = ok.into_iter().partition(|s| cam(s));
+    // sharper than you asked for (Settings): only when there's nothing else
+    let most = match couch::state::try_get().map_or(0, |s| s.core.settings().streams.max_height) {
+        0 => 9.,
+        h if h >= 1080 => 3.,
+        _ => 2.,
+    };
+    let (mut over, real): (Vec<Value>, Vec<Value>) = real.into_iter().partition(|s| num(s, "resRank") > most);
+    over.sort_by(|a, b| num(a, "resRank").total_cmp(&num(b, "resRank")).then(num(b, "score").total_cmp(&num(a, "score"))));
     let (mut fits, mut rest): (Vec<Value>, Vec<Value>) =
         real.into_iter().partition(|s| need_mbps(s, rt) <= budget && s["_couch"]["threeD"].as_bool() != Some(true));
     fits.sort_by(|a, b| {
@@ -555,12 +584,15 @@ pub fn rank(streams: Vec<Value>, mbps: f64, rt: &Value) -> Vec<Value> {
     });
     let mut cams = cams;
     cams.sort_by(|a, b| num(b, "score").partial_cmp(&num(a, "score")).unwrap_or(std::cmp::Ordering::Equal));
-    fits.into_iter().chain(rest).chain(cams).chain(extras).collect()
+    fits.into_iter().chain(rest).chain(over).chain(cams).chain(extras).collect()
 }
 
 /// Starting on a lower quality than what was found, because the connection
 /// measured slow right now: say so (and where the better ones are).
 fn why_lower(order: &[Value], first: &Value, mbps: f64, rt: &Value) -> Option<String> {
+    if couch::state::get().core.settings().streams.max_height > 0 {
+        return None;
+    }
     let r = |s: &Value| s["_couch"]["resRank"].as_f64().unwrap_or(0.);
     let best = order.iter().filter(|s| !is_extra(s) && s["_couch"]["cam"].as_bool() != Some(true)).max_by(|a, b| r(a).partial_cmp(&r(b)).unwrap_or(std::cmp::Ordering::Equal))?;
     if r(best) <= r(first) || r(first) == 0. || need_mbps(best, rt) <= mbps * 0.7 {

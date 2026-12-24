@@ -1,42 +1,82 @@
 from home
 wait 16
-shot invited
 key Escape
 click 0.03 0.97
+wait 4
+key D4
+wait 4
+shot me
+click 0.18 0.35
+wait 4
+shot lists
+click 0.265 0.117
+wait 3
+shot your-lists
+click 0.38 0.2
+wait 4
+shot a-list
+key Escape
+wait 2
+key D4
+wait 3
+click 0.62 0.3
 wait 5
-shot home
-click 0.19 0.72
-wait 7
-shot title
+shot game
+click 0.17 0.42
+wait 5
+shot round
+key D2
+wait 4
+shot answered
 key Escape
 wait 3
-wheel 0.5 0.6 -9
-wait 6
-shot rows
+key D1
+wait 3
+key D4
+wait 3
 key D3
 wait 7
-shot couch
 click 0.364 0.334
 wait 8
 shot person
+from home
+wait 14
 key Escape
+click 0.03 0.97
 wait 3
-wheel 0.5 0.6 -6
-wait 4
-shot couch-down
 key Oem2
-wait 5
-shot search
-key W
-key A
-key L
+wait 3
+key S
+key I
+key N
+key T
+key E
 key L
 wait 7
-shot found
+click 0.07 0.29
+wait 8
+click 0.284 0.622
+wait 16
+key Right
+wait 2
+key Right
+wait 2
+key Right
+wait 10
+key C
+wait 3
+shot clip
+drag 0.8 0.79 0.78 0.79
+wait 3
+shot clip-moved
+key C
+wait 2
+move 0.5 0.9
+wait 1
+shot playing-controls
+key C
+wait 2
+key C
 key Escape
-wait 3
-key D4
-wait 4
-click 0.38 0.494
-wait 3
-shot settings
+wait 5
+shot small

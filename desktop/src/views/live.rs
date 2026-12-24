@@ -2,7 +2,7 @@
 //! what's on now and next. Two ways to look: a channel list with a preview
 //! beside it, or a guide (channels down, time across). Full screen fills
 //! the window; Esc or the arrow comes back.
-use crate::{api, theme, ui::icon, ui::icon_fill};
+use crate::{api, theme, ui::bits, ui::icon, ui::icon_fill};
 use gpui::{div, img, prelude::*, px, Context, FocusHandle, FontWeight, ObjectFit, SharedString, Window};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -348,65 +348,25 @@ impl Live {
         }
         all.push(("all".into(), "All channels".into()));
         all.extend(groups.into_iter().map(|g| (g.clone(), short(&g))));
-        div()
-            .id("live-pills")
-            .flex_1()
-            .min_w_0()
-            .overflow_x_scroll()
-            .flex()
-            .gap(px(4.))
-            .p(px(4.))
-            .rounded_full()
-            .bg(theme::white(0.06))
-            .children(all.into_iter().map(|(k, label)| {
-                let on = self.tab == k;
-                let k2 = k.clone();
-                div()
-                    .id(SharedString::from(format!("lp-{k}")))
-                    .flex_none()
-                    .px(px(14.))
-                    .h(px(34.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                    .when(!on, |d| d.text_color(theme::label2()).hover(|s| s.text_color(theme::text())))
-                    .on_click(cx.listener(move |l, _, _, cx| {
-                        l.tab = k2.clone();
-                        l.list.set_offset(gpui::point(px(0.), px(0.)));
-                        cx.notify();
-                    }))
-                    .child(label)
+        div().id("live-pills").flex_1().min_w_0().overflow_x_scroll().flex().gap(px(8.)).py(px(3.)).children(all.into_iter().map(|(k, label)| {
+            let on = self.tab == k;
+            bits::chip(format!("lp-{k}"), label, on, false).on_click(cx.listener(move |l, _, _, cx| {
+                l.tab = k.clone();
+                l.list.set_offset(gpui::point(px(0.), px(0.)));
+                cx.notify();
             }))
-    }
-
-    fn mode_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex_none().flex().gap(px(4.)).p(px(4.)).rounded_full().bg(theme::white(0.06)).children([(Mode::Guide, "Guide"), (Mode::Channels, "Channels")].into_iter().map(|(m, label)| {
-            let on = self.mode == m;
-            div()
-                .id(SharedString::from(format!("lm-{label}")))
-                .px(px(14.))
-                .h(px(34.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .when(on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                .when(!on, |d| d.text_color(theme::label2()).hover(|s| s.text_color(theme::text())))
-                .on_click(cx.listener(move |l, _, _, cx| {
-                    l.mode = m;
-                    cx.notify();
-                }))
-                .child(label)
         }))
     }
 
-    /// a channel in the list: number, logo, name, what's on (with how far in), what's next
+    fn mode_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex_none().flex().gap(px(8.)).children([(Mode::Guide, "Guide"), (Mode::Channels, "Channels")].into_iter().map(|(m, label)| {
+            bits::chip(format!("lm-{label}"), label, self.mode == m, false).on_click(cx.listener(move |l, _, _, cx| {
+                l.mode = m;
+                cx.notify();
+            }))
+        }))
+    }
+
     fn row(&self, i: usize, c: &Ch, t: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let on = self.sel.as_deref() == Some(c.id.as_str());
         let fav = self.favs.contains(&c.id);
@@ -478,45 +438,20 @@ impl Live {
                 .flex()
                 .items_center()
                 .gap(px(10.))
+                .child(bits::pill("live-full", Some("fullscreen"), "Full Screen", bits::Look::White, 48.).on_click(cx.listener(|l, _, window, cx| l.set_full(true, window, cx))))
                 .child(
-                    div()
-                        .id("live-full")
-                        .h(px(50.))
-                        .px(px(22.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .rounded_full()
-                        .bg(theme::text())
-                        .text_color(gpui::rgb(0x000000))
-                        .text_size(px(17.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.88))
-                        .on_click(cx.listener(|l, _, window, cx| l.set_full(true, window, cx)))
-                        .child(icon("fullscreen", 20.).text_color(gpui::rgb(0x000000)))
-                        .child("Full screen"),
-                )
-                .child(
-                    div()
-                        .id("live-fav")
-                        .size(px(50.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(theme::white(0.12))
-                        .hover(|s| s.bg(theme::white(0.2)))
-                        .cursor_pointer()
-                        .tooltip(crate::ui::tip(if fav { "Remove from favourites" } else { "Add to favourites" }))
-                        .on_click(cx.listener(move |l, _, _, cx| l.toggle_fav(&id, cx)))
-                        .child(if fav { icon_fill("heart", 22.).text_color(gpui::rgb(0xff6b6b)) } else { icon("heart", 22.) }),
+                    div().id("live-fav-tip").tooltip(crate::ui::tip(if fav { "Remove from favourites" } else { "Add to favourites" })).child(
+                        bits::round("live-fav", if fav { "i-heart-on" } else { "i-heart" }, 48., Some(bits::Look::Glass)).on_click(cx.listener(move |l, _, _, cx| {
+                            bits::popped("live-fav");
+                            l.toggle_fav(&id, cx)
+                        })),
+                    ),
                 ),
         );
         if later {
             let rest: Vec<(i64, String)> = now.map(|(i, _, _)| c.p.iter().skip(i + 1).take(3).cloned().collect()).unwrap_or_default();
             if !rest.is_empty() {
-                d = d.child(div().mt(px(10.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(theme::label3()).child("LATER")).children(rest.into_iter().map(|(s, n)| {
+                d = d.child(div().mt(px(10.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(theme::label3()).child("Later")).children(rest.into_iter().map(|(s, n)| {
                     div().flex().gap(px(14.)).text_size(px(17.)).child(div().w(px(56.)).flex_none().text_color(theme::label3()).child(hm(s))).child(div().truncate().child(n))
                 }));
             }
@@ -722,27 +657,14 @@ impl Render for Live {
         if self.full {
             return root.child(self.full_view(t, window, cx));
         }
-        let mut page = div().size_full().pt(px(96.)).px(px(g)).flex().flex_col().gap(px(18.));
+        let mut page = div().size_full().pt(px(108.)).px(px(g)).flex().flex_col().gap(px(18.));
         if self.loading && self.chans.is_empty() {
             return root.child(page.child(div().text_size(px(16.)).text_color(theme::label2()).child("Finding channels…")));
         }
         if self.failed {
             return root.child(
-                page.child(div().text_size(px(16.)).text_color(theme::label2()).child("Couldn't get the channels right now.")).child(
-                    div()
-                        .id("live-retry")
-                        .self_start()
-                        .px(px(16.))
-                        .h(px(38.))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .bg(theme::white(0.1))
-                        .hover(|s| s.bg(theme::white(0.18)))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|l, _, _, cx| l.load(cx)))
-                        .child("Try again"),
-                ),
+                page.child(super::couch::quiet("Couldn't get the channels", "Check your connection and try again."))
+                    .child(div().flex().child(bits::pill("live-retry", Some("i-again"), "Try Again", bits::Look::White, 44.).on_click(cx.listener(|l, _, _, cx| l.load(cx))))),
             );
         }
         page = page.child(div().flex().items_center().gap(px(16.)).child(self.pills(cx)).child(self.mode_switch(cx)));
@@ -768,7 +690,7 @@ impl Render for Live {
                                 .flex_col()
                                 .gap(px(4.))
                                 .children(shown.iter().enumerate().map(|(i, c)| self.row(i, c, t, cx)).collect::<Vec<_>>())
-                                .when(shown.is_empty(), |d| d.child(div().text_size(px(15.)).text_color(theme::label3()).child("Nothing here yet. tap ♥ on a channel to keep it.")))
+                                .when(shown.is_empty(), |d| d.child(div().text_size(px(15.)).text_color(theme::label3()).child("Nothing here yet. Press the heart on a channel to keep it.")))
                                 .child(div().h(px(30.))),
                         )
                         .child(

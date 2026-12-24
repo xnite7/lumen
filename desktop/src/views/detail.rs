@@ -940,6 +940,17 @@ impl Render for Detail {
                     }
                 }))
             })
+            // a moment someone sent: straight to it
+            .children(crate::moment(&base_id).filter(|_| !unavailable).map(|(vid, at)| {
+                let m = m.clone();
+                let t = at as i64;
+                let clock = if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t % 3600 / 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) };
+                bits::act("d-moment", "i-play", format!("From {clock}"), None).on_click(move |_, _, cx| {
+                    if crate::views::player::may("title", None, cx) {
+                        crate::playback::quick_play(m.clone(), vid.contains(':').then(|| vid.clone()), Some(at), cx)
+                    }
+                })
+            }))
             .child(bits::act("d-save", if owned { "i-saved" } else { "i-save" }, if owned { "Saved" } else { "Save" }, None).on_click({
                 let m = m.clone();
                 move |_, _, cx| {

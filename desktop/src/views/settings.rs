@@ -14,6 +14,7 @@ enum Tab {
     Video,
     Subtitles,
     Couch,
+    Alerts,
     Simkl,
     Lights,
     Network,
@@ -21,11 +22,12 @@ enum Tab {
     About,
 }
 
-const TABS: [(Tab, &str, &str, &str); 9] = [
+const TABS: [(Tab, &str, &str, &str); 10] = [
     (Tab::Playing, "playing", "play", "what plays next, how loud, which files"),
     (Tab::Video, "picture", "tv", "the picture, the glow around it, the bar under it"),
     (Tab::Subtitles, "subtitles", "subtitles", "how they look"),
-    (Tab::Couch, "couch", "couch", "Home, alerts and what your friends see"),
+    (Tab::Couch, "couch", "couch", "Home, and what your friends see"),
+    (Tab::Alerts, "alerts", "bell", "what couch tells you about"),
     (Tab::Simkl, "Simkl", "checkCircle", "keep what you've watched, everywhere"),
     (Tab::Lights, "lights", "bulb", "Philips Hue: the room dims or follows the picture"),
     (Tab::Network, "network", "globe", "getting past blocks"),
@@ -45,6 +47,12 @@ fn rows(tab: Tab) -> Vec<R> {
     match tab {
         Tab::Playing => vec![
             Switch("next episode by itself", "at the credits, after a short countdown", "playback.autoplayNext"),
+            Switch("skip intros", "from a show's second episode on", "playback.skipIntros"),
+            Switch("skip recaps", "\"previously on…\"", "playback.autoSkipRecap"),
+            Choice("speed", "playback.startSpeed", vec![(json!(0.75), "0.75×"), (json!(1.0), "normal"), (json!(1.25), "1.25×"), (json!(1.5), "1.5×"), (json!(2.0), "2×")]),
+            Choice("skip buttons", "playback.seekSmall", vec![(json!(5), "5 s"), (json!(10), "10 s"), (json!(30), "30 s")]),
+            Choice("sound", "playback.audioLanguages", vec![(json!(["eng", "jpn"]), "English"), (json!(["ara", "eng"]), "Arabic"), (json!(["jpn", "eng"]), "Japanese"), (json!(["kor", "eng"]), "Korean"), (json!([]), "as made")]),
+            Choice("highest quality", "streams.maxHeight", vec![(json!(0), "best there is"), (json!(1080), "1080p"), (json!(720), "720p")]),
             Switch("even volume", "quiet films turned up, loud ones down, so you're not riding the remote", "playback.evenVolume"),
             Switch("volume up to 130%", "for quiet films on weak speakers", "playback.volumeBoost"),
             Switch("prefer HDR", "off for a screen without HDR: plain versions first", "streams.preferHdr"),
@@ -62,6 +70,7 @@ fn rows(tab: Tab) -> Vec<R> {
         ],
         Tab::Subtitles => vec![
             Switch("on by default", "", "subtitles.enabledByDefault"),
+            Choice("language", "subtitles.languages", vec![(json!(["eng", "ara"]), "English"), (json!(["ara", "eng"]), "Arabic"), (json!(["fre", "eng"]), "French"), (json!(["spa", "eng"]), "Spanish")]),
             Switch("hide [sound descriptions]", "", "subtitles.hideSdh"),
             Choice("font", "subtitles.font", vec![(json!("Figtree"), "Figtree"), (json!("Satoshi"), "Satoshi"), (json!("Segoe UI"), "Segoe"), (json!("Arial"), "Arial"), (json!("Georgia"), "Georgia"), (json!("Consolas"), "mono")]),
             Choice("style", "subtitles.background", vec![(json!("box"), "box"), (json!("glass"), "glass"), (json!("outline"), "outline"), (json!("shadow"), "shadow"), (json!("none"), "none")]),
@@ -74,12 +83,10 @@ fn rows(tab: Tab) -> Vec<R> {
         Tab::Couch => vec![
             Switch("billboard clips", "the big title on Home plays its trailer", "general.heroTrailers"),
             Switch("previews on hover", "posters play a clip when you rest on them", "general.hoverPreviews"),
-            Switch("new episode alerts", "a notification when something you watch is out", "general.episodeAlerts"),
             Switch("big releases on the calendar", "", "general.calendarHits"),
-            Switch("show what I'm watching on the couch", "your friends see it on their Home", "integrations.crewShare"),
-            Switch("gatekeeper", "friends see you're on the couch, not what you're watching (Discord still shows it)", "integrations.crewGatekeeper"),
             Switch("Discord status", "\"watching …\" on your Discord profile", "integrations.discordPresence"),
         ],
+        Tab::Alerts => vec![Switch("new episodes", "when something you watch is out", "general.episodeAlerts")],
         Tab::Simkl => vec![
             Switch("mark what I watch on Simkl", "as you finish things", "integrations.simklScrobble"),
             Switch("keep my watchlist in sync", "", "integrations.simklSyncWatchlist"),
@@ -97,9 +104,11 @@ fn rows(tab: Tab) -> Vec<R> {
 fn keywords(tab: Tab) -> &'static str {
     match tab {
         Tab::Simkl => "simkl connect account watch history watchlist sync ratings",
+        Tab::Couch => "friends see what i'm watching private gatekeeper my list page share",
+        Tab::Alerts => "alerts notifications friend requests watch parties friends watching guess the scene scores bell",
         Tab::Lights => "philips hue lights bridge room ambilight dim couch mode",
         Tab::Storage => "storage cache clear space",
-        Tab::About => "about version update text smooth sharp sign out account remove uninstall intro sound profile picture avatar pfp photo",
+        Tab::About => "about version update text smooth sharp sign out account remove uninstall intro sound profile picture avatar pfp photo google apple connect account",
         _ => "",
     }
 }
@@ -156,6 +165,12 @@ pub struct Settings {
     pic_busy: bool,
     /// the browser is open on Simkl's page
     simkl_waiting: bool,
+    /// which sign-ins are ready for computers: (Google, Apple)
+    ways: Option<(bool, bool)>,
+    /// signing in with one of them, to keep the account: the four characters its page shows
+    joining: Option<String>,
+    /// My List is on your page
+    list_open: Option<bool>,
 }
 
 impl Settings {
@@ -229,7 +244,44 @@ impl Settings {
             confirm_out: false,
             pic_busy: false,
             simkl_waiting: false,
+            ways: None,
+            joining: None,
+            list_open: None,
         };
+        // signed in with Google or Apple, from here: everything you had is on that account now
+        let mut signed = crate::host::listen("couch-auth");
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(v) = signed.next().await {
+                let ok = this.update(cx, |s, cx| {
+                    if s.joining.take().is_some() {
+                        Nav::toast(if v["ok"] == true { "Connected. Friends, lists and Pro came along".into() } else { crate::ui::cap(v["error"].as_str().unwrap_or("that didn't work. Try again")) }, cx);
+                        Self::load(cx);
+                    }
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let mut code = crate::host::listen("couch-auth-code");
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(v) = code.next().await {
+                let ok = this.update(cx, |s, cx| {
+                    if let Some(c) = s.joining.as_mut() {
+                        *c = v.as_str().unwrap_or("").to_string();
+                    }
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self::load(cx);
         me
     }
@@ -241,6 +293,14 @@ impl Settings {
             let _ = this.update(cx, |s, cx| {
                 s.secrets = secrets;
                 s.cache = cache;
+                cx.notify();
+            });
+            let ways = couch::rt::spawn(async { couch::integrations::couch_auth::ways(&couch::state::get().core).await }).await.ok().flatten();
+            let me = couch::crew::member_id(&couch::state::get().core);
+            let page = api::call::<Value>("crew_social", json!({ "method": "GET", "path": format!("/v1/profile/{me}"), "body": Value::Null })).await;
+            let _ = this.update(cx, |s, cx| {
+                s.ways = ways;
+                s.list_open = page.ok().map(|p| p["style"]["list"] == true);
                 cx.notify();
             });
             if paired {
@@ -409,6 +469,19 @@ fn label(t: &str, sub: &str) -> gpui::Div {
         .child(div().text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::MEDIUM).child(crate::ui::cap(t)))
         .children((!sub.is_empty()).then(|| div().text_size(px(13.5)).line_height(px(18.)).text_color(theme::label2()).child(crate::ui::cap(sub))))
 }
+/// A picture of your own from a file: square, 512 px, JPEG (small enough to send, sharp enough anywhere).
+/// Gives back its address.
+pub(super) async fn new_picture(path: std::path::PathBuf, cx: &mut gpui::AsyncApp) -> Result<String, String> {
+    let b64 = cx.background_executor().spawn(async move { square_jpeg(&path) }).await?;
+    let v = api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/me/avatar", "body": { "data": b64, "type": "image/jpeg" } })).await?;
+    let u = v["avatar"].as_str().unwrap_or("").to_string();
+    let _ = cx.update(|cx| {
+        let _ = couch::state::get().core.db.set("own_pic", &u);
+        Nav::my_avatar(Some(u.clone()), cx);
+    });
+    Ok(u)
+}
+
 fn small_btn(id: SharedString, t: &str, strong: bool) -> gpui::Stateful<gpui::Div> {
     bits::pill(id, None, crate::ui::cap(t), if strong { bits::Look::White } else { bits::Look::Glass }, 34.)
 }
@@ -843,21 +916,8 @@ impl Settings {
                                 s.pic_busy = true;
                                 cx.notify();
                             });
-                            // square, 512 px, JPEG: small enough to send, sharp enough anywhere
-                            let made = cx.background_executor().spawn(async move { square_jpeg(&path) }).await;
-                            let r = match made {
-                                Ok(b64) => api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/me/avatar", "body": { "data": b64, "type": "image/jpeg" } })).await.map_err(|e| e.to_string()),
-                                Err(e) => Err(e),
-                            };
-                            let _ = cx.update(|cx| match r {
-                                Ok(v) => {
-                                    let u = v["avatar"].as_str().unwrap_or("").to_string();
-                                    let _ = couch::state::get().core.db.set("own_pic", &u);
-                                    crate::Nav::my_avatar(Some(u), cx);
-                                    crate::Nav::toast("picture changed".into(), cx);
-                                }
-                                Err(e) => crate::Nav::toast(e, cx),
-                            });
+                            let r = new_picture(path, cx).await;
+                            let _ = cx.update(|cx| crate::Nav::toast(match r { Ok(_) => "picture changed".into(), Err(e) => e }, cx));
                             let _ = s.update(cx, |s, cx| {
                                 s.pic_busy = false;
                                 cx.notify();
@@ -867,6 +927,101 @@ impl Settings {
                     }))),
             )
             .into_any_element()
+    }
+
+    /// what your friends see of you
+    fn seen_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let i = couch::state::get().core.settings().integrations;
+        let now = if !i.crew_share { 2 } else if i.crew_gatekeeper { 1 } else { 0 };
+        let me = cx.entity();
+        let words = ["What you're watching, and they can ask to join", "Only that you're on the couch (Discord still shows what you watch)", "Nothing at all"][now];
+        let mut out = vec![line(0)
+            .child(label("Friends see", words))
+            .child(picker("friends-see", ["What I'm watching", "Just that I'm on", "Nothing"].map(String::from).to_vec(), Some(now), std::rc::Rc::new(move |i, _, cx| {
+                set_many(&[("integrations.crewShare", json!(i != 2)), ("integrations.crewGatekeeper", json!(i == 1))]);
+                me.update(cx, |_, cx| cx.notify());
+            })))
+            .into_any_element()];
+        if let Some(on) = self.list_open {
+            out.push(
+                tap("list-open")
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.list_open = Some(!on);
+                        cx.notify();
+                        cx.spawn(async move |this, cx| {
+                            let (plan, _, _) = super::library::three().await;
+                            let list: Vec<Value> = plan.iter().take(60).map(|m| json!({ "id": m.id, "type": m.kind, "name": m.name })).collect();
+                            let r = api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/profile/list", "body": { "open": !on, "list": list } })).await;
+                            let _ = this.update(cx, |s, cx| {
+                                match r {
+                                    Ok(v) => s.list_open = Some(v["open"] == true),
+                                    Err(e) => {
+                                        s.list_open = Some(on);
+                                        Nav::toast(e, cx);
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    }))
+                    .child(label("My List on your page", "Your friends can see what you've saved"))
+                    .child(toggle("list-open", on))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    /// what couch tells you about (the first four are the same on your phone)
+    fn alert_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        [("friends", "Friend requests", "When someone wants to add you, or says yes"), ("parties", "Watch parties", "When a friend plans one"), ("watching", "Friends watching", "Only the ones whose bell is on (it's on their page)"), ("game", "Guess the Scene", "When someone passes your score. On your phone")]
+            .into_iter()
+            .map(|(k, t, sub)| {
+                let on = crate::bar::wants(k);
+                let key = format!("want-{k}");
+                tap(&key)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        crate::bar::want(k, !on, cx);
+                        cx.notify();
+                    }))
+                    .child(label(t, sub))
+                    .child(toggle(&key, on))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Signed in from before Google and Apple: connect one, and everything stays yours on it.
+    fn join_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !couch::integrations::couch_auth::earlier(&couch::state::get().core) {
+            return None;
+        }
+        let ready = self.ways.map_or(false, |w| w.0 || w.1);
+        let which = match self.ways {
+            Some((true, false)) => "Google",
+            Some((false, true)) => "Apple",
+            _ => "Google or Apple",
+        };
+        let words = match &self.joining {
+            Some(c) if c.is_empty() => "Finish in your browser".to_string(),
+            Some(c) => format!("Finish in your browser. The page should show {c}"),
+            None if ready => "Use the one from your iPhone. Friends, lists and Pro come along".into(),
+            None => "Not switched on yet. You stay signed in as you are".into(),
+        };
+        let row = line(0).child(label(&format!("Connect {which}"), &words));
+        Some(if ready {
+            row.child(small_btn("join-go".into(), if self.joining.is_some() { "open again" } else { "connect" }, true).on_click(cx.listener(|s, _, _, cx| {
+                s.joining = Some(String::new());
+                cx.notify();
+                couch::rt::spawn(async {
+                    let _ = couch::dispatch::invoke("couch_sign_in", json!({})).await;
+                });
+            })))
+            .into_any_element()
+        } else {
+            row.into_any_element()
+        })
     }
 
     fn about(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -905,7 +1060,7 @@ impl Settings {
             ])
             .into_any_element(),
             caption("account").into_any_element(),
-            group(vec![self.picture_row(cx), line(0)
+            group([Some(self.picture_row(cx)), self.join_row(cx), Some(line(0)
                 .child(label(if name.is_empty() { "you" } else { &name }, if sure_out && couch::integrations::couch_auth::earlier(&couch::state::get().core) { "To come back in you'll need Apple or Google" } else if pro { "signed in · couch Pro" } else { "signed in" }))
                 .child(small_btn("sign-out".into(), if sure_out { "sure? Sign out" } else { "sign out" }, false).on_click(cx.listener(|s, _, _, cx| {
                     if !s.confirm_out {
@@ -920,7 +1075,7 @@ impl Settings {
                     })
                     .detach();
                 })))
-                .into_any_element()])
+                .into_any_element())].into_iter().flatten().collect())
             .into_any_element(),
             caption("this PC").into_any_element(),
             group(vec![line(0)
@@ -1013,6 +1168,16 @@ impl Render for Settings {
                 Tab::Lights => body.extend(self.lights(&cur, cx)),
                 Tab::Storage => body.extend(self.storage(cx)),
                 Tab::About => body.extend(self.about(cx)),
+                Tab::Couch => {
+                    body.push(group(self.seen_rows(cx)).into_any_element());
+                    body.push(caption("home").into_any_element());
+                    body.push(group(self.plain(Tab::Couch, "", &cur, cx)).into_any_element());
+                }
+                Tab::Alerts => {
+                    let mut rows = self.alert_rows(cx);
+                    rows.extend(self.plain(Tab::Alerts, "", &cur, cx));
+                    body.push(group(rows).into_any_element());
+                }
                 Tab::Subtitles => {
                     body.extend(self.sub_look(cx));
                     let mut rows = self.plain(Tab::Subtitles, "", &cur, cx);

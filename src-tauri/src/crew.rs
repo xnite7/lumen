@@ -464,7 +464,10 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path == "/v1/me/avatar"
         || path.starts_with("/v1/me/friends")
         || path == "/v1/parties/past"
-        || path.starts_with("/v1/me/lists/of/")
+        || path.starts_with("/v1/me/lists")
+        // (whose bell is on, and which kinds of news you want)
+        || path == "/v1/me/push"
+        || path == "/v1/me/bell"
         || path.starts_with("/v1/me/report")
         || path.starts_with("/v1/me/reviews/")
         || path.starts_with("/v1/reviews/")
@@ -555,6 +558,11 @@ pub async fn sync_library(core: &Core) -> AppResult<usize> {
         core.db.set("couch_lib_for", &me)?;
         core.db.set(k_cursor, &0i64)?;
     }
+    // (lists, clips and history went by unread before this app knew them: from the start, once)
+    if core.db.get::<bool>("couch_lib_extras") != Some(true) {
+        core.db.set(k_cursor, &0i64)?;
+        core.db.set("couch_lib_extras", &true)?;
+    }
     let mut sent: std::collections::HashMap<String, i64> = core.db.get(&k_sent).unwrap_or_default();
     let mut cursor: i64 = core.db.get(k_cursor).unwrap_or(0);
     let mut pulled = 0;
@@ -573,14 +581,21 @@ pub async fn sync_library(core: &Core) -> AppResult<usize> {
         changed.sort_by_key(|x| x.1);
         changed.truncate(200);
         let left = changed.len() == 200;
-        let items: Vec<Value> = changed.iter().map(|(id, m, d)| json!({ "id": id, "m": m, "d": d })).collect();
+        let more = if left { vec![] } else { crate::extras::outgoing(&core.db, &me, 40.min(200 - changed.len())) };
+        let items: Vec<Value> = changed.iter().chain(&more).map(|(id, m, d)| json!({ "id": id, "m": m, "d": d })).collect();
         let v = call(core, reqwest::Method::POST, "/v1/me/lib", Some(json!({ "since": cursor, "items": items }))).await?;
+        crate::extras::sent(&core.db, &more);
         for (id, m, _) in &changed {
             sent.insert(id.clone(), *m);
         }
+        let mut theirs = vec![];
         for it in v["items"].as_array().into_iter().flatten() {
             let (Some(id), Some(rm)) = (it["id"].as_str(), it["m"].as_i64()) else { continue };
-            // (only titles: the phone's other records, if any, aren't this app's)
+            // your lists, clips and history, or a title's record (and nothing else)
+            if crate::extras::handles(id) {
+                theirs.push((id.to_string(), rm, it["d"].clone()));
+                continue;
+            }
             if it["d"]["_id"].as_str() != Some(id) {
                 continue;
             }
@@ -595,10 +610,11 @@ pub async fn sync_library(core: &Core) -> AppResult<usize> {
                 sent.insert(id.to_string(), now);
             }
         }
+        pulled += crate::extras::take(&core.db, &me, &theirs);
         cursor = v["now"].as_i64().unwrap_or(cursor);
         core.db.set(&k_sent, &sent)?;
         core.db.set(k_cursor, &cursor)?;
-        if !left && !v["more"].as_bool().unwrap_or(false) {
+        if !left && more.len() < 40 && !v["more"].as_bool().unwrap_or(false) {
             break;
         }
     }

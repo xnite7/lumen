@@ -207,6 +207,20 @@ impl Render for Member {
                                 }))
                             }),
                     )
+                    // their bell: hear when they sit down to something
+                    .when(!mine && self.data.is_some(), |e| {
+                        let on = crate::bar::rings(&self.id);
+                        let (id, who) = (self.id.clone(), first.clone());
+                        e.child(
+                            div()
+                                .id("m-bell-tip")
+                                .tooltip(crate::ui::tip(if on { "You hear when they start watching" } else { "Hear when they start watching" }))
+                                .child(bits::round("m-bell", if on { "bell-fill" } else { "bell" }, 44., Some(if on { bits::Look::White } else { bits::Look::Glass })).on_click(move |_, _, cx| {
+                                    bits::popped("m-bell");
+                                    crate::bar::ring(id.clone(), who.clone(), !on, cx)
+                                })),
+                        )
+                    })
                     .when(mine, |e| e.child(bits::pill("m-settings", Some("settings-fill"), "Settings", bits::Look::Glass, 40.).on_click(|_, _, cx| Nav::go(Route::Settings, cx)))),
             );
 

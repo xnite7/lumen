@@ -7,7 +7,7 @@ use crate::db::now_ms;
 use crate::error::AppResult;
 use serde_json::{json, Value};
 
-fn iso(ms: i64) -> String {
+pub fn iso(ms: i64) -> String {
     // RFC3339 with millis, which is what api.strem.io writes.
     let secs = ms.div_euclid(1000);
     let millis = ms.rem_euclid(1000);
@@ -152,6 +152,7 @@ pub fn progress(core: &Core, meta: &Value, video_id: &str, time_ms: i64, duratio
     }
     let t = touch(&mut item);
     core.db.library_put(&id, &item, t, true)?;
+    crate::extras::note(core, meta, time_ms, duration_ms);
     Ok(item)
 }
 
