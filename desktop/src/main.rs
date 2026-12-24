@@ -1263,10 +1263,10 @@ impl Root {
         let st = me["access"].as_str().unwrap_or("none").to_string();
         let can_ask = st == "none" || st == "revoked";
         let (title, words) = match st.as_str() {
-            "pending" => ("you've asked", "you'll be let in soon. couch opens up by itself."),
-            "denied" => ("not this time", "your ask wasn't accepted."),
-            "revoked" => ("your access ended", "you can ask to come back in."),
-            _ => ("couch is invite-only", "ask to come in. you'll get in once you're let in."),
+            "pending" => ("You've asked", "You'll be let in soon. couch opens up by itself."),
+            "denied" => ("Not this time", "Your ask wasn't accepted."),
+            "revoked" => ("Your access ended", "You can ask to come back in."),
+            _ => ("couch is invite-only", "Ask to come in, and couch opens once you're let in."),
         };
         let btn = |id: &'static str, label: &'static str, strong: bool| {
             div()
@@ -1306,7 +1306,7 @@ impl Root {
                     .flex()
                     .gap(px(10.))
                     .when(can_ask, |d| {
-                        d.child(btn("lock-ask", if st == "revoked" { "ask again" } else { "ask to come in" }, true).on_click(cx.listener(|_, _, _, cx| {
+                        d.child(btn("lock-ask", if st == "revoked" { "Ask Again" } else { "Ask to Come In" }, true).on_click(cx.listener(|_, _, _, cx| {
                             cx.spawn(async move |this, cx| {
                                 let r = api::call::<String>("access_ask", json!({ "note": "" })).await;
                                 let _ = this.update(cx, |_, cx| {
@@ -1321,7 +1321,7 @@ impl Root {
                             .detach();
                         })))
                     })
-                    .child(btn("lock-again", "Check again", !can_ask).on_click(cx.listener(|_, _, _, cx| {
+                    .child(btn("lock-again", "Check Again", !can_ask).on_click(cx.listener(|_, _, _, cx| {
                         cx.spawn(async move |this, cx| {
                             let m = api::call::<String>("access_state", json!({})).await.unwrap_or_default();
                             let _ = this.update(cx, |r, cx| {
@@ -1335,7 +1335,7 @@ impl Root {
                         })
                         .detach();
                     })))
-                    .child(btn("lock-other", "Use another account", false).on_click(cx.listener(|r, _, _, cx| {
+                    .child(btn("lock-other", "Use Another Account", false).on_click(cx.listener(|r, _, _, cx| {
                         r.locked = false;
                         cx.spawn(async move |_, cx| {
                             let _ = api::call::<serde_json::Value>("sign_out", json!({})).await;
@@ -2267,7 +2267,13 @@ fn main() {
                                         let was = r.locked;
                                         match m.as_str() {
                                             "outsider" => r.locked = true,
-                                            "member" => r.locked = false,
+                                            "member" => {
+                                                r.locked = false;
+                                                // (it couldn't tell a moment ago, and now it can)
+                                                if r.route == Route::SignIn && couch::integrations::couch_auth::earlier(&couch::state::get().core) {
+                                                    Nav::go(Route::Home, cx);
+                                                }
+                                            }
                                             "signin" if r.route != Route::SignIn => {
                                                 r.locked = false;
                                                 Nav::go(Route::SignIn, cx);
@@ -2389,9 +2395,9 @@ fn main() {
                             crate::timer::after(std::time::Duration::from_secs(600)).await;
                         })
                         .detach();
-                        // not signed in yet: Discord first
+                        // not signed in yet: that first
                         let mut me: serde_json::Value = couch::state::get().core.db.get("couch_user").unwrap_or_default();
-                        // (a picture of your own wins over Discord's)
+                        // (a picture of your own wins over the account's)
                         if let Some(u) = couch::state::get().core.db.get::<String>("own_pic").filter(|u| !u.is_empty()) {
                             if !me.is_null() {
                                 me["avatar"] = serde_json::json!(u);

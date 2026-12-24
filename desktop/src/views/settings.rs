@@ -906,7 +906,7 @@ impl Settings {
             .into_any_element(),
             caption("account").into_any_element(),
             group(vec![self.picture_row(cx), line(0)
-                .child(label(if name.is_empty() { "you" } else { &name }, if pro { "signed in · couch Pro" } else { "signed in with Apple or Google" }))
+                .child(label(if name.is_empty() { "you" } else { &name }, if sure_out && couch::integrations::couch_auth::earlier(&couch::state::get().core) { "To come back in you'll need Apple or Google" } else if pro { "signed in · couch Pro" } else { "signed in" }))
                 .child(small_btn("sign-out".into(), if sure_out { "sure? Sign out" } else { "sign out" }, false).on_click(cx.listener(|s, _, _, cx| {
                     if !s.confirm_out {
                         s.confirm_out = true;

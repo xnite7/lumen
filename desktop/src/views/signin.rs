@@ -88,8 +88,8 @@ impl Render for SignIn {
                 .items_center()
                 .justify_center()
                 .gap(px(14.))
-                .child(div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(if name.is_empty() { "you're in".to_string() } else { format!("you're in, {name}") }))
-                .child(div().text_size(px(17.)).text_color(theme::label2()).child("One thing before the couch. you can skip it."))
+                .child(div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(if name.is_empty() { "You're in".to_string() } else { format!("You're in, {name}") }))
+                .child(div().text_size(px(17.)).text_color(theme::label2()).child("One thing before the couch. You can skip it."))
                 .child(
                     div()
                         .mt(px(14.))
@@ -109,13 +109,13 @@ impl Render for SignIn {
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).child(if on { "Simkl connected" } else { "connect Simkl" }))
+                                .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).child(if on { "Simkl connected" } else { "Connect Simkl" }))
                                 .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(if on {
-                                    "what you watch is saved to your account from now on."
+                                    "What you watch is saved to your account from now on."
                                 } else if waiting {
-                                    "say yes in your browser, then come back."
+                                    "Say yes in your browser, then come back."
                                 } else {
-                                    "a free account that remembers everything you've watched, your watchlist and your ratings, even on a new PC."
+                                    "A free account that remembers everything you've watched, your watchlist and your ratings, even on a new PC."
                                 })),
                         )
                         .children((!on).then(|| {
@@ -138,7 +138,7 @@ impl Render for SignIn {
                                         let _ = couch::dispatch::invoke("simkl_oauth_start", json!({})).await;
                                     });
                                 }))
-                                .child(if waiting { "open again" } else { "connect" })
+                                .child(if waiting { "Open Again" } else { "Connect" })
                         }))
                         .children(on.then(|| icon("checkCircle", 26.))),
                 )
@@ -162,7 +162,7 @@ impl Render for SignIn {
                             s.welcome = false;
                             cx.defer(|cx| Nav::go(Route::Home, cx));
                         }))
-                        .child(if on { "get on the couch" } else { "skip, get on the couch" }),
+                        .child(if on { "Get on the couch" } else { "Skip, get on the couch" }),
                 )
                 .into_any_element();
         }
@@ -175,7 +175,7 @@ impl Render for SignIn {
             .justify_center()
             .gap(px(18.))
             .child(div().text_size(px(56.)).font_weight(FontWeight::BOLD).child("midnite™ couch"))
-            .child(div().text_size(px(17.)).text_color(theme::label2()).child("Sign in with Apple or Google. use the same one as on your iPhone."))
+            .child(div().text_size(px(17.)).text_color(theme::label2()).child("Sign in with Apple or Google. Use the same one as on your iPhone."))
             .child(
                 div()
                     .id("signin-go")
@@ -200,9 +200,9 @@ impl Render for SignIn {
                             let _ = couch::dispatch::invoke("couch_sign_in", json!({})).await;
                         });
                     }))
-                    .child(if busy { "finish in your browser…" } else { "Sign in with Apple or Google" }),
+                    .child(if busy { "Finish in your browser…" } else { "Sign in with Apple or Google" }),
             )
-            .children((busy && !self.code.is_empty()).then(|| div().text_size(px(15.)).text_color(theme::label2()).child(format!("the page should show {}", self.code))))
+            .children((busy && !self.code.is_empty()).then(|| div().text_size(px(15.)).text_color(theme::label2()).child(format!("The page should show {}", self.code))))
             .children((!self.error.is_empty()).then(|| div().text_size(px(15.)).text_color(gpui::rgb(0xff8a8a)).child(self.error.clone())))
             .into_any_element()
     }

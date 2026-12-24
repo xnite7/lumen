@@ -36,9 +36,10 @@ TestFlight, **"roll out"** = Windows and Mac. One yes covers one push.
 `main` holds different history: copy only the changed `worker/` files onto it,
 never merge `next` into it.
 
-**On hold:** don't roll out Windows or Mac until the server has
-`GOOGLE_WEB_CLIENT_ID` and `APPLE_SERVICES_ID`. Without them nobody can sign in
-on a computer.
+**Signing in on a computer** needs `GOOGLE_WEB_CLIENT_ID` and `APPLE_SERVICES_ID` on the server.
+Until they're there, nobody new can sign in on Windows or Mac. Computers signed in from before
+(`couch_auth::earlier`) stay in as they are; when those people sign in with Apple or Google, the old
+sign-in moves into their account.
 
 ## Run and check
 

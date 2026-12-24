@@ -69,6 +69,8 @@ pub fn boot(host: Arc<dyn Host>, data_dir: PathBuf, cache_dir: PathBuf) -> anyho
         #[cfg(desktop)]
         tobii,
     };
+    // (signed in on this computer before Apple and Google: still you)
+    integrations::couch_auth::carry_over(&core);
     state::set(st.clone());
 
     // The library, kept the same as on your other devices (a few seconds behind at most).

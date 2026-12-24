@@ -6,8 +6,9 @@
 //! come from it. couch is invite-only: after signing in you ask to come in,
 //! and the owner lets you in from midnite.club/admin.
 //!
-//! An older Discord sign-in on this computer moves into the account the first
-//! time (friends, lists, Pro), then it's forgotten.
+//! A computer signed in before that (with Discord) stays signed in as it is: `earlier`.
+//! The first time it signs in with Apple or Google, the old sign-in moves into the
+//! account (friends, lists, Pro), then it's forgotten.
 
 use crate::core::Core;
 use crate::crew::CREW_URL;
@@ -29,10 +30,29 @@ fn code() -> String {
     (0..32).map(|_| format!("{:x}", r.random_range(0..16u8))).collect()
 }
 
+/// Signed in on this computer from before Apple and Google, and not the new way yet?
+/// It goes on working: nobody is signed out by an update.
+pub fn earlier(core: &Core) -> bool {
+    core.db.secret("couch_account").is_none()
+        && core.db.get::<Value>("discord_user").is_some()
+        && (core.db.secret("discord_refresh").is_some() || core.db.secret("discord_access").is_some())
+}
+
+/// At the start, before anything's drawn: someone signed in the earlier way is known by the same name,
+/// picture and id as before.
+pub fn carry_over(core: &Core) {
+    if !earlier(core) || core.db.get::<Value>("couch_user").is_some() {
+        return;
+    }
+    let Some(d) = core.db.get::<Value>("discord_user") else { return };
+    let access = (core.db.get::<bool>("discord_member") == Some(true)).then_some("ok");
+    let _ = core.db.set("couch_user", &json!({ "id": d["id"], "name": d["name"], "avatar": d["avatar"], "handle": null, "access": access, "pro": false, "owner": false }));
+}
+
 /// You on couch: { id, name, avatar, handle, access, pro, owner } (None: signed out).
 pub fn user(core: &Core) -> Option<Value> {
-    if !cfg!(feature = "trial") {
-        core.db.secret("couch_account")?;
+    if !cfg!(feature = "trial") && core.db.secret("couch_account").is_none() && !earlier(core) {
+        return None;
     }
     core.db.get::<Value>("couch_user")
 }
@@ -87,18 +107,38 @@ async fn move_discord(core: &Core, acct: &str) {
 
 /// A fresh session from the account token: who you are, and whether you're in.
 pub async fn refresh(core: &Core) -> AppResult<Value> {
-    let acct = core.db.secret("couch_account").ok_or_else(|| AppError::msg("sign in first"))?;
-    let r = core
-        .http
-        .client()
-        .post(format!("{}/v1/auth", base()))
-        .json(&json!({ "account": acct }))
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .map_err(|e| AppError::msg(format!("couch's server didn't answer: {e}")))?;
-    let st = r.status().as_u16();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let earlier = earlier(core);
+    let proof = if earlier {
+        match crate::integrations::discord_auth::access_token(core).await {
+            Some(t) => json!({ "token": t }),
+            None if crate::integrations::discord_auth::over(core) => return Err(AppError::msg("sign in again")),
+            None => return Err(AppError::msg("couldn't check your sign-in just now")),
+        }
+    } else {
+        json!({ "account": core.db.secret("couch_account").ok_or_else(|| AppError::msg("sign in first"))? })
+    };
+    let ask = |proof: Value| async move {
+        let r = core.http.client().post(format!("{}/v1/auth", base())).json(&proof).timeout(Duration::from_secs(12)).send().await;
+        let r = r.map_err(|e| AppError::msg(format!("couch's server didn't answer: {e}")))?;
+        Ok::<(u16, Value), AppError>((r.status().as_u16(), r.json().await.unwrap_or(Value::Null)))
+    };
+    let (mut st, mut v) = ask(proof).await?;
+    if st == 401 && earlier {
+        // (run out sooner than it said: a fresh one, now and then. Only a refusal to renew it is a no)
+        static RENEWED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if now() > RENEWED.swap(now(), std::sync::atomic::Ordering::Relaxed) + 600 {
+            core.db.set("discord_expires", &json!(0))?;
+            if let Some(t) = crate::integrations::discord_auth::access_token(core).await {
+                (st, v) = ask(json!({ "token": t })).await?;
+            }
+        }
+        if st == 401 && crate::integrations::discord_auth::over(core) {
+            return Err(AppError::msg("sign in again"));
+        }
+        if st == 401 {
+            return Err(AppError::msg("couldn't check your sign-in just now"));
+        }
+    }
     if st == 401 {
         // signed out elsewhere, or the account was deleted
         logout(core)?;
@@ -130,7 +170,17 @@ pub async fn membership(core: &Core) -> &'static str {
         return crate::trial::membership(core).await;
     }
     if core.db.secret("couch_account").is_none() {
-        return "signin";
+        if !earlier(core) {
+            return "signin";
+        }
+        // (asked every minute: a session that's still good, with you let in, is answer enough most times)
+        static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let at = ASKED.load(std::sync::atomic::Ordering::Relaxed);
+        let ok = core.db.get::<Value>("couch_user").is_some_and(|u| u["access"].as_str() == Some("ok"));
+        if ok && now() < at + 300 && crate::crew::server(core).is_some() {
+            return "member";
+        }
+        ASKED.store(now(), std::sync::atomic::Ordering::Relaxed);
     }
     match refresh(core).await {
         Ok(me) => {
