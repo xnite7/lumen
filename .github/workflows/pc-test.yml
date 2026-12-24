@@ -1,0 +1,105 @@
+# A copy of the PC app to try things in, never sent to anyone: it only makes a download
+# on the run's page. (Real updates go out from the gpui branch: gpui.yml.)
+#
+# [look] in the commit's message: skip the build, open the last one on a Windows computer and take pictures.
+name: Test copy for PC
+
+on:
+  push:
+    branches: [pc-test]
+
+concurrency:
+  group: pc-test
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ !contains(github.event.head_commit.message, '[look]') }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      COUCH_TMDB_KEY: ${{ secrets.COUCH_TMDB_KEY }}
+      COUCH_TIDB_KEY: ${{ secrets.COUCH_TIDB_KEY }}
+      COUCH_MOTN_KEY: ${{ secrets.COUCH_MOTN_KEY }}
+      COUCH_AI_KEY: ${{ secrets.COUCH_AI_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: cinema-files
+          path: cinema-files
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          cache-workspace-crates: "true"
+          cache-all-crates: "true"
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Fetch GPUI
+        shell: bash
+        run: ./scripts/fetch-zed.sh
+      - name: Fetch libmpv
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/fetch-mpv.ps1
+      - name: Fetch ANGLE (OpenGL on Direct3D), from Electron's official build
+        shell: pwsh
+        run: |
+          $v = "43.10.1"
+          Invoke-WebRequest "https://github.com/electron/electron/releases/download/v$v/electron-v$v-win32-x64.zip" -OutFile e.zip
+          if ((Get-FileHash e.zip).Hash -ne "ff9986831bf094c492caa2cfc34c0a8a769841f0973866f23f24388b8041c15a") { throw "not the file it should be" }
+          Expand-Archive e.zip -DestinationPath electron
+      - name: Build
+        working-directory: desktop
+        run: cargo build --release --features trial
+      - name: Package
+        shell: pwsh
+        run: |
+          $d = "midnite couch test"
+          New-Item -ItemType Directory -Force "$d/cinema", "$d/fonts" | Out-Null
+          Copy-Item desktop/target/release/couch.exe "$d/midnite couch test.exe"
+          Copy-Item src-tauri/mpv/libmpv-2.dll $d
+          Copy-Item desktop/assets/fonts/Figtree-*.ttf "$d/fonts"
+          Copy-Item src-tauri/src/player/assets/SADIE-NOTICE.txt, src-tauri/src/player/assets/SADIE-LICENSE.txt $d
+          Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll "$d/cinema"
+          Copy-Item electron/LICENSES.chromium.html "$d/cinema/ANGLE and Chromium licences.html"
+          Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile "$d/yt-dlp.exe"
+          Get-ChildItem $d -Recurse -File | Select-Object Length, FullName | Format-Table -AutoSize
+      - uses: actions/upload-artifact@v4
+        with:
+          name: midnite-couch-test
+          path: midnite couch test/
+      - name: Open it and look
+        shell: pwsh
+        run: ./scripts/pc-look.ps1 "midnite couch test"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: looks
+          path: looks/
+
+  look:
+    if: ${{ contains(github.event.head_commit.message, '[look]') }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: The last build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $id = gh api "repos/${{ github.repository }}/actions/artifacts?name=midnite-couch-test&per_page=1" --jq ".artifacts[0].workflow_run.id"
+          gh run download $id -R "${{ github.repository }}" -n midnite-couch-test -D "midnite couch test"
+      - name: Open it and look
+        shell: pwsh
+        run: ./scripts/pc-look.ps1 "midnite couch test"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: looks
+          path: looks/

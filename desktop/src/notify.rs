@@ -11,6 +11,9 @@ use serde_json::{json, Value};
 const SEEN_KEY: &str = "gpui_notified_eps2";
 
 pub fn start(cx: &mut App) {
+    if crate::trial::ON {
+        return;
+    }
     #[cfg(target_os = "windows")]
     {
         // (the installed couch declares its couch: links in its package)

@@ -8,6 +8,10 @@ description = "midnite™ couch — the native GPUI app for Windows"
 name = "couch"
 path = "src/main.rs"
 
+[features]
+# the test copy (src/trial.rs): its own folder, no updates, opens into the cinema
+trial = ["couch/trial"]
+
 [dependencies]
 couch = { package = "couch", path = "../src-tauri", default-features = false }
 # the midnite: the cinema you walk into

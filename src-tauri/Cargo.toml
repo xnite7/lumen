@@ -81,6 +81,8 @@ windows = { version = "0.61", features = [
 [features]
 default = ["custom-protocol", "tauri-app"]
 custom-protocol = ["tauri-app", "tauri/custom-protocol"]
+# the test copy of the PC app (src/trial.rs): its own folder, no updates, borrows the sign-in
+trial = []
 # the Tauri (webview) app; off for the engine on its own (the GPUI app)
 tauri-app = [
   "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-couch-native", "dep:tauri-plugin-opener", "dep:tauri-plugin-deep-link",

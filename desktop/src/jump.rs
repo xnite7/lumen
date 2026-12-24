@@ -7,7 +7,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
-const PORT: u16 = 53692;
+// (the test copy is its own couch: both can be open)
+const PORT: u16 = if crate::trial::ON { 53693 } else { 53692 };
 
 /// What a launch asked for: `--open detail:series:tt123` (or nothing: just show couch).
 pub fn requested() -> Option<String> {

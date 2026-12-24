@@ -31,7 +31,9 @@ fn code() -> String {
 
 /// You on couch: { id, name, avatar, handle, access, pro, owner } (None: signed out).
 pub fn user(core: &Core) -> Option<Value> {
-    core.db.secret("couch_account")?;
+    if !cfg!(feature = "trial") {
+        core.db.secret("couch_account")?;
+    }
     core.db.get::<Value>("couch_user")
 }
 
@@ -122,6 +124,10 @@ pub async fn refresh(core: &Core) -> AppResult<Value> {
 pub async fn membership(core: &Core) -> &'static str {
     if core.db.secret("access_code").is_some() {
         return "member";
+    }
+    #[cfg(feature = "trial")]
+    if core.db.secret("couch_account").is_none() {
+        return crate::trial::membership(core).await;
     }
     if core.db.secret("couch_account").is_none() {
         return "signin";

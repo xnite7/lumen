@@ -24,6 +24,7 @@ mod ui;
 mod views;
 mod seen;
 mod tour;
+mod trial;
 mod devices;
 mod voice;
 #[cfg(target_os = "macos")]
@@ -660,7 +661,7 @@ impl Root {
                     .with_priority(2),
                 )
         };
-        let tabs: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).cloned().collect();
+        let tabs: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).chain(trial::TAB).cloned().collect();
         div()
             .absolute()
             .top_0()
@@ -733,7 +734,7 @@ impl Root {
         let route = self.route.clone();
         // narrow window: the least needed tabs step aside into "more"
         let vw = f32::from(window.viewport_size().width);
-        let all: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).cloned().collect();
+        let all: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).chain(trial::TAB).cloned().collect();
         let tab_w = |l: &str| l.chars().count() as f32 * 8.8 + 32.;
         // room in the middle: the mark on the left, you + the window buttons on the right (kept even, it's centred)
         let room = vw - 2. * (theme::GUTTER + 108. + 44. + 24.);
@@ -2206,12 +2207,14 @@ fn main() {
         }
         eprintln!("{msg}");
     }));
+    trial::log();
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,librqbit=warn,tracing=warn,naga=warn,blade_graphics=warn,cosmic_text=warn")).try_init();
 
     // the same folders as the webview app: settings, addons, library and
     // sign-ins carry straight over
-    let data_dir = dirs::data_dir().unwrap_or_default().join("com.midnite.couch");
-    let cache_dir = dirs::cache_dir().unwrap_or_default().join("com.midnite.couch");
+    let data_dir = dirs::data_dir().unwrap_or_default().join(trial::ID);
+    let cache_dir = dirs::cache_dir().unwrap_or_default().join(trial::ID);
+    trial::borrow(&data_dir);
     let (host, mut events) = host::GpuiHost::new();
     let host = Arc::new(host);
     let st = couch::engine::boot(host.clone(), data_dir, cache_dir).expect("couch engine");
@@ -2292,13 +2295,13 @@ fn main() {
             .open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions { title: Some("midnite™ couch".into()), appears_transparent: true, traffic_light_position: None }),
+                    titlebar: Some(TitlebarOptions { title: Some(if trial::ON { "midnite™ couch (test)" } else { "midnite™ couch" }.into()), appears_transparent: true, traffic_light_position: None }),
                     // see-through: mpv (the film, clips) draws in windows under the UI, and
                     // the new GPUI fills an "opaque" window with white first
                     window_background: WindowBackgroundAppearance::Transparent,
                     window_min_size: Some(size(px(900.), px(560.))),
                     // (installed as a package, Windows names the window itself)
-                    app_id: (!packaged::is_packaged()).then(|| "com.midnite.couch".into()),
+                    app_id: (!packaged::is_packaged()).then(|| trial::ID.into()),
                     ..Default::default()
                 },
                 |window, cx| {
@@ -2462,8 +2465,19 @@ fn main() {
                             }
                         })
                         .detach();
+                        // the test copy: straight to what's being tested
+                        if trial::ON {
+                            cx.spawn(async move |_, cx| {
+                                crate::timer::after(std::time::Duration::from_millis(900)).await;
+                                let _ = cx.update(|cx| Nav::go(Route::Cinema, cx));
+                            })
+                            .detach();
+                        }
                         // the jump list: soon after start, then every 10 minutes
                         cx.spawn(async move |_, _| loop {
+                            if trial::ON {
+                                break;
+                            }
                             crate::timer::after(std::time::Duration::from_secs(8)).await;
                             refresh_jump_list().await;
                             crate::timer::after(std::time::Duration::from_secs(600)).await;
@@ -2477,7 +2491,7 @@ fn main() {
                                 me["avatar"] = serde_json::json!(u);
                             }
                         }
-                        let first = if me.is_null() { Route::SignIn } else { Route::Home };
+                        let first = if me.is_null() && !trial::ON { Route::SignIn } else { Route::Home };
                         Root {
                             route: start.unwrap_or(first),
                             back: vec![],
@@ -2517,7 +2531,7 @@ fn main() {
                             me: me.clone(),
                             focus,
                             last_size: gpui::Size::default(),
-                            splash: Some(std::time::Instant::now()),
+                            splash: (!trial::ON).then(std::time::Instant::now),
                             tour: None,
                             intro_play: None,
                             locked: false,

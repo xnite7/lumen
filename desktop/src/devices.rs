@@ -64,6 +64,9 @@ fn my_name() -> String {
 const KIND: &str = if cfg!(target_os = "macos") { "mac" } else { "pc" };
 
 pub fn start(cx: &mut App) {
+    if crate::trial::ON {
+        return;
+    }
     let (id, name) = (my_id(), my_name());
     cx.spawn(async move |cx| loop {
         let busy = OTHERS.lock().iter().any(|o| !o.playing.is_null());

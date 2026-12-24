@@ -1,0 +1,10 @@
+wait 4
+shot start
+wait 12
+shot opening
+wait 20
+shot table
+wait 30
+shot table-later
+wait 30
+shot table-even-later

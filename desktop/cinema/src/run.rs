@@ -457,6 +457,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let (mut hint, mut skip, mut pointer, mut seated) = (None, false, None, None);
     let (mut last, mut hold, mut open) = (Instant::now(), false, false);
     let (mut slow, mut counted) = (0u32, 0u32);
+    let (mut timed, mut frames, mut worst) = (Instant::now(), 0u32, Duration::ZERO);
     let (mut eyes, mut pad, mut dressing) = (crate::eyes::Eyes::default(), false, false);
     'on: loop {
         for t in orders.try_iter().collect::<Vec<_>>() {
@@ -582,6 +583,12 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         if seated != Some(st) {
             seated = Some(st);
             say(News::Seated(st));
+        }
+        // how it's going, now and then
+        (frames, worst) = (frames + 1, worst.max(took));
+        if timed.elapsed() > Duration::from_secs(20) {
+            log::info!("cinema: {:.0} a second, slowest {} ms, {}x{}, quality {quality}{}", frames as f32 / timed.elapsed().as_secs_f32(), worst.as_millis(), size.0, size.1, if h.dress.is_some() { ", at the table" } else { "" });
+            (timed, frames, worst) = (Instant::now(), 0, Duration::ZERO);
         }
         // can't keep up: draw a little less, by itself
         counted += 1;

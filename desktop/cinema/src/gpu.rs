@@ -53,17 +53,29 @@ impl Gpu {
     pub fn new() -> Result<Self, String> {
         let e = load_egl()?;
         #[allow(unused_mut)]
-        let mut dpy = None;
+        let mut dpy: Option<egl::Display> = None;
         // the newer way of asking for a display: Direct3D 11 on Windows, no window system in tests
         type GetPlat = unsafe extern "system" fn(u32, *mut std::ffi::c_void, *const i32) -> *mut std::ffi::c_void;
         if let Some(f) = e.get_proc_address("eglGetPlatformDisplayEXT") {
             let f: GetPlat = unsafe { std::mem::transmute(f) };
+            // the graphics card; with none, Windows' own drawing (slow, but it's a picture)
             #[cfg(target_os = "windows")]
-            let p = unsafe { f(0x3202, std::ptr::null_mut(), [0x3203, 0x3208, 0x320F, 1, egl::NONE].as_ptr()) };
+            for how in [&[0x3203, 0x3208, 0x320F, 1, egl::NONE][..], &[0x3203, 0x3208, 0x3209, 0x320B, egl::NONE][..]] {
+                let p = unsafe { f(0x3202, std::ptr::null_mut(), how.as_ptr()) };
+                if !p.is_null() {
+                    let d = unsafe { egl::Display::from_ptr(p) };
+                    dpy = Some(d);
+                    if e.initialize(d).is_ok() {
+                        break;
+                    }
+                }
+            }
             #[cfg(not(target_os = "windows"))]
-            let p = unsafe { f(0x31DD, std::ptr::null_mut(), [egl::NONE].as_ptr()) };
-            if !p.is_null() {
-                dpy = Some(unsafe { egl::Display::from_ptr(p) });
+            {
+                let p = unsafe { f(0x31DD, std::ptr::null_mut(), [egl::NONE].as_ptr()) };
+                if !p.is_null() {
+                    dpy = Some(unsafe { egl::Display::from_ptr(p) });
+                }
             }
         }
         let dpy = match dpy {

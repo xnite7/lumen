@@ -56,6 +56,10 @@ pub async fn login(core: &Core) -> AppResult<()> {
     if let Some(code) = core.db.secret("access_code") {
         return code_login(core, &code).await.map(|_| ());
     }
+    #[cfg(feature = "trial")]
+    if true {
+        return if crate::trial::membership(core).await == "member" { Ok(()) } else { Err(AppError::msg("sign in first")) };
+    }
     let tok = crate::integrations::discord_auth::access_token(core).await.ok_or_else(|| AppError::msg("sign in first"))?;
     let r = core
         .http
