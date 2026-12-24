@@ -1,5 +1,5 @@
 # Opens the test copy on this Windows computer, does what scripts/pc-look.txt says and saves pictures to looks/.
-# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | look DX DY (pixels) | wheel X Y NOTCHES (- is down)   (X, Y: 0 to 1 across the window)
+# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | hold X1 Y1 X2 Y2, then let (a drag, stopped before it lets go) | look DX DY (pixels) | wheel X Y NOTCHES (- is down)   (X, Y: 0 to 1 across the window)
 param([string]$dir)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -70,6 +70,8 @@ foreach ($x in $parts) {
       "look"  { $k = [Math]::Max([Math]::Abs([int]$a[1]), [Math]::Abs([int]$a[2])) / 120; $k = [Math]::Ceiling($k)
                 1..$k | ForEach-Object { $c = New-Object U+P; [U]::GetCursorPos([ref]$c) | Out-Null; [U]::SetCursorPos($c.x + [int]([int]$a[1] / $k), $c.y + [int]([int]$a[2] / $k)) | Out-Null; Start-Sleep -Milliseconds 700 } }
       "click" { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+      "hold"  { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); 1..12 | ForEach-Object { Start-Sleep -Milliseconds 60; Go ([double]$a[1] + ([double]$a[3] - [double]$a[1]) * $_ / 12) ([double]$a[2] + ([double]$a[4] - [double]$a[2]) * $_ / 12) } }
+      "let"   { [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
       "drag"  { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); 1..12 | ForEach-Object { Start-Sleep -Milliseconds 250; Go ([double]$a[1] + ([double]$a[3] - [double]$a[1]) * $_ / 12) ([double]$a[2] + ([double]$a[4] - [double]$a[2]) * $_ / 12) }; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
     }
   }
