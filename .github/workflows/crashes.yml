@@ -1,0 +1,27 @@
+name: Read crash reports
+
+# Reads what testers shared after a crash (App Store Connect, TestFlight). This repo is public, and so
+# are these logs: nothing from a report is printed. The reports come back as one file only the holder of
+# the key for scripts/crash-reader.pem can open.
+on:
+  push:
+    branches: [crashes]
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pyjwt cryptography requests
+      - env:
+          KID: ${{ secrets.ASC_KEY_ID }}
+          ISS: ${{ secrets.ASC_ISSUER_ID }}
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          python3 scripts/read-crashes.py /tmp/out.json
+          openssl cms -encrypt -aes256 -binary -outform DER -in /tmp/out.json -out crashes.cms scripts/crash-reader.pem
+          rm /tmp/out.json
+      - uses: actions/upload-artifact@v4
+        with: { name: crashes, path: crashes.cms, retention-days: 1 }
