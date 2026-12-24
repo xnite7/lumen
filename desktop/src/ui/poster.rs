@@ -35,7 +35,7 @@ fn face(key: &SharedString, m: &Meta, w: f32, h: f32, pic: Option<String>, over:
     let l = spring::cl(up - down);
     let away = zoom::hidden(key);
     let (zid, zkey, zpic) = (m.id.clone(), key.to_string(), pic.clone());
-    let (pre, menu, name) = (m.clone(), m.clone(), m.name.clone());
+    let (pre, menu, name, hazy) = (m.clone(), m.clone(), m.name.clone(), pic.clone());
     let d = div()
         .id(key.clone())
         .relative()
@@ -87,6 +87,9 @@ fn face(key: &SharedString, m: &Meta, w: f32, h: f32, pic: Option<String>, over:
         if *on {
             // its page is on the way before you click it
             crate::views::detail::prefetch(&pre, cx);
+            if let Some(p) = &hazy {
+                crate::ui::pblur::haze(p, cx);
+            }
         }
     })
     .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| {

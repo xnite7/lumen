@@ -1619,7 +1619,6 @@ impl Root {
         let landed = k > 0.999 && !self.closing && ui::spring::resting(ui::zoom::KEY);
         // the picture, from the poster's to the title's own (the page draws its own once it's landed)
         let art_h = lerp(h, views::detail::art_height(full.2, wh, th), cl(c * 1.05));
-        let small_a = if plain { 0. } else { 1. - cl((c - 0.12) / 0.5) };
         let art = (!landed).then(|| {
             let scrolled = self.closing && ui::smooth::scrolled() > 30.;
             div()
@@ -1631,9 +1630,7 @@ impl Root {
                 .overflow_hidden()
                 .rounded_t(px(r_top))
                 .when(scrolled, |d| d.opacity(cl((1. - c) * 5.)))
-                // (the poster stays under the big picture: that one may still be on its way)
-                .children(f.small.clone().map(|u| img(u).absolute().size_full().rounded_t(px(r_top)).when(c < 0.3, |d| d.rounded_b(px(r_foot))).object_fit(gpui::ObjectFit::Cover)))
-                .children(f.big.clone().map(|u| img(u).absolute().size_full().rounded_t(px(r_top)).when(c < 0.3, |d| d.rounded_b(px(r_foot))).object_fit(gpui::ObjectFit::Cover).opacity(1. - small_a)))
+                .children(ui::zoom::layers(&f, m, None, c, r_top, r_foot, window, cx))
                 .child(div().absolute().size_full().opacity(c * (1. - th)).children(ui::hero::foot_shade(art_h)))
         });
         // one title inside another: the one before stays where it is until this one covers it

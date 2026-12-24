@@ -85,6 +85,11 @@ pub fn face(url: &str, w: f32) -> String {
     tag(url, w, 'a')
 }
 
+/// the picture's own address, without what `fit` and the others add
+pub fn bare(url: &str) -> String {
+    split_fit(url).0
+}
+
 fn tag(url: &str, w: f32, k: char) -> String {
     let px = (w * crate::ui::scale()).ceil() as u32;
     if url.starts_with("data:") || url.ends_with(".svg") || px == 0 {

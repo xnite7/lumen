@@ -610,11 +610,6 @@ impl Render for Detail {
         let m = self.meta();
         let art = crate::ui::zoom::big(&m);
         let corner = if crate::ui::card().is_some() { crate::ui::card_corner() } else { 0. };
-        // the same picture blurring gradually towards the bottom (fades in once made)
-        let soft = m.background.clone().and_then(|u| crate::ui::pblur::get(&sized(&u, "original"), cx));
-        if soft.as_ref().map_or(false, |x| x.1 < 1.) {
-            window.request_animation_frame();
-        }
         let logo = poster::logo_url(&m).map(|u| crate::net::logo_in(&sized(&u, "large"), 430., 132.));
         let ex = self.extra.clone().unwrap_or(Value::Null);
         let full = self.full.clone();
@@ -761,13 +756,7 @@ impl Render for Detail {
             .when(landed, |d| {
                 d.child(div().absolute().left_0().top(px(slip)).w_full().h(px(art_h)).children(match &tframe {
                     Some((p, a)) => crate::ui::video::layers(art.clone(), p, *a, 0.),
-                    None => crate::ui::zoom::flight(&id)
-                        .and_then(|f| f.small)
-                        .into_iter()
-                        .chain(art.clone())
-                        .map(|u| img(u).absolute().top_0().left_0().size_full().rounded_t(px(corner)).object_fit(ObjectFit::Cover).into_any_element())
-                        .chain(soft.clone().map(|(im, a)| img(im).rounded_t(px(corner)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover).opacity(a).into_any_element()))
-                        .collect(),
+                    None => crate::ui::zoom::layers(&crate::ui::zoom::flight(&id).unwrap_or(crate::ui::zoom::Flight { id: id.clone(), ..Default::default() }), &m, art.clone(), 1., corner, 0., window, cx),
                 }))
             })
             // the foot runs into the page
