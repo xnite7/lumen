@@ -1,30 +1,20 @@
 from home
-wait 22
+wait 20
+click 0.565 0.51
+wait 3
 shot home
-click 0.25 0.85
+click 0.2 0.92
 wait 9
 shot title
-wheel 0.5 0.6 -6
+wheel 0.5 0.6 -4
 wait 4
 shot title-scrolled
+wheel 0.5 0.6 -6
+wait 4
+shot title-further
 key Escape
 wait 4
 shot back-home
-
-from seat
-wait 13
-shot room
-key E
-wait 10
-shot sat
-wait 14
-shot curtain
-wait 8
-shot ads
-key Space
-wait 8
-shot dark
-wait 8
-shot film
-wait 8
-shot film-later
+wheel 0.5 0.6 -3
+wait 4
+shot home-scrolled
