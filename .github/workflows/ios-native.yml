@@ -111,12 +111,14 @@ jobs:
           echo "simulator: $DEV"
           xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
           xcrun simctl install "$DEV" "$APP"
+          # (the simulator sometimes stops answering: nothing waits for it longer than this)
+          soon() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           shot() {
-            xcrun simctl io "$DEV" screenshot "$1.png" >/dev/null 2>&1
+            soon 40 xcrun simctl io "$DEV" screenshot "$1.png" >/dev/null 2>&1
             sips -Z 900 -s format jpeg -s formatOptions 45 "$1.png" --out "$1.jpg" >/dev/null 2>&1
             echo "COUCH-SHOT-BEGIN $1"; base64 -i "$1.jpg" | fold -w 200; echo "COUCH-SHOT-END $1"
           }
-          go() { xcrun simctl terminate "$DEV" com.midnite.couch >/dev/null 2>&1; xcrun simctl launch "$DEV" com.midnite.couch "$@" >/dev/null; }
+          go() { soon 30 xcrun simctl terminate "$DEV" com.midnite.couch >/dev/null 2>&1; soon 60 xcrun simctl launch "$DEV" com.midnite.couch "$@" >/dev/null; }
           grep -n "AppIcon" Couch.xcodeproj/project.pbxproj | head -5
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist" 2>&1 | head -12
           # downloads, put through it ([drill] in the commit message: only this, the pictures are skipped)
@@ -125,6 +127,14 @@ jobs:
             xcrun simctl spawn "$DEV" log show --last 3m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL|couch: " | cut -c1-260
             xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open after the drill" || echo "COUCH-NOTE: it CLOSED during the drill"
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
+            exit 0
+          fi
+          # the books on a title's page, and nothing else ([books] in the commit message)
+          if git log -1 --pretty=%B | grep -q "\[books\]"; then
+            go -open couch://title/movie/tt1160419; sleep 22; shot film-first
+            go -open couch://title/movie/tt1160419 -book; sleep 26; shot book
+            go -open couch://title/series/tt0944947 -book; sleep 26; shot books
+            go -open couch://title/series/tt5607616 -book; sleep 26; shot light-novel
             exit 0
           fi
           sleep 6; shot springboard
