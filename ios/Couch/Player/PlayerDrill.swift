@@ -13,12 +13,18 @@ extension Playback {
         guard let film = try? await Cinemeta.shared.meta(.movie, "tt1254207"),
               let r = try? await Net.json(URL(string: "https://midnite.club/demo/stream/movie/tt1254207.json")!, as: R.self, fresh: true), let s = r.streams.first
         else { say("nothing to try it with"); return }
+        // (nobody's signed in here: the demo's films, or nothing opens at all)
+        if !Sources.shared.any { _ = try? await Sources.shared.add("https://midnite.club/demo") }
+        say("sources: \(Sources.shared.active.count)")
         await rest(3)
+        var opened = 0, played = 0
         for i in 0..<36 {
             await play(film, stream: s, from: 40, asked: true)
             await rest(0.05 + Double(i % 18) * 0.14)
             guard let p = CouchMPVPlayer.current else { say("round \(i): no player"); await rest(1); continue }
             let on = p.moment.duration > 0
+            opened += 1
+            if on { played += 1 }
             if i >= 12 {
                 // (away and back, or a turn of the screen: its picture starts again)
                 _ = p.perform(NSSelectorFromString("didEnterBackground"))
@@ -29,7 +35,14 @@ extension Playback {
             say("round \(i): closed, \(on ? "playing" : "still opening")")
             await rest(1.1)
         }
-        say("all good")
+        // and once left alone, to see that it plays
+        await play(film, stream: s, from: 40, asked: true)
+        await rest(6)
+        let a = CouchMPVPlayer.current?.moment
+        await rest(6)
+        let b = CouchMPVPlayer.current?.moment
+        say("left alone: from \(Int(a?.pos ?? -1)) to \(Int(b?.pos ?? -1)) of \(Int(b?.duration ?? -1)) s")
+        say("\(opened) of 36 opened, \(played) were playing when they closed")
     }
 }
 #endif
