@@ -57,10 +57,8 @@ final class TitleCard: Identifiable {
             leaving = true
             // back to where the poster is right now (it may have moved since)
             if let r = source?.rect, r != .zero, !slide { from = r }
-            // the whole page shrinks, unsquashed, into the poster with a soft back-ease (a touch past it and
-            // settling), the poster coming up through it; the card goes only once it has fully settled,
-            // so the real poster takes over on the same frame, same size
-            withAnimation(.spring(duration: 0.46, bounce: 0.16)) {
+            // Stop exactly at the source. Only the landed poster compresses.
+            withAnimation(.timingCurve(0.3, 0, 0.2, 1, duration: 0.4)) {
                 grown = 0
                 drag = .zero
             } completion: {
@@ -122,22 +120,27 @@ struct TitleLink<Label: View>: View {
         self.label = label()
     }
 
-    private var out: Bool { Router.shared.titles.contains { $0.grew(from: box) } }
+    private var card: TitleCard? { Router.shared.titles.first { $0.grew(from: box) } }
+    private var out: Bool { card != nil }
+    // The real billboard includes gradients, controls and a different crop.
+    // Reveal it under the returning card before the transition completes.
+    private var hideSource: Bool { out && !(wide == true && card?.leaving == true) }
     /// counts the times its card came home (for the little squash as it lands)
     @State private var landed = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button { Router.shared.present(meta, from: box.rect == .zero ? nil : box.rect, source: box, wide: wide) } label: { label }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.rect = $0 }
             // (while its card is out, the poster it grew from is the card: it isn't also left behind here)
-            .opacity(out ? 0 : 1)
-            .animation(nil, value: out)
-            // landing back in its place: a small squash and a springy settle (a back ease)
-            .keyframeAnimator(initialValue: 1.0, trigger: landed) { v, s in v.scaleEffect(s) } keyframes: { _ in
-                CubicKeyframe(0.955, duration: 0.09)
-                SpringKeyframe(1.0, duration: 0.42, spring: .init(duration: 0.42, bounce: 0.45))
+            .opacity(hideSource ? 0 : 1)
+            .animation(nil, value: hideSource)
+            // Keep the bottom edge planted and the width fixed.
+            .keyframeAnimator(initialValue: CGFloat(1), trigger: landed) { v, s in v.scaleEffect(x: 1, y: s, anchor: .bottom) } keyframes: { _ in
+                CubicKeyframe(0.965, duration: 0.09, startVelocity: 0, endVelocity: 0)
+                CubicKeyframe(1, duration: 0.16, startVelocity: 0, endVelocity: 0)
             }
-            .onChange(of: out) { was, now in if was && !now { landed += 1 } }
+            .onChange(of: out) { was, now in if was && !now && !reduceMotion && wide != true && box.rect.height > box.rect.width { landed += 1 } }
     }
 }
 
@@ -199,7 +202,6 @@ private struct CardView: View {
 
     var body: some View {
         let start = card.slide ? full : (card.from ?? full.insetBy(dx: full.width * 0.18, dy: full.height * 0.18))
-        // (g can dip just under 0 as the way back overshoots the poster: shapes follow it, fades don't)
         let g = card.grown
         let gc = max(0, min(1, g))
         // The page is never squashed: it's scaled evenly, from the poster's width to the screen's,
@@ -213,7 +215,7 @@ private struct CardView: View {
         // opening: the poster softens into a dark card, then the page fades up; closing: the page shows until late, then the poster comes up through it
         let posterUp = card.slide ? 0 : card.leaving ? 1 - step(0.02, 0.4, gc) : 1 - step(0.15, 0.6, gc)
         let pageUp = card.slide ? 1 : card.leaving ? step(0.12, 0.55, gc) : step(0.42, 0.9, gc)
-        let soft = min(1, gc * 3.5)
+        let soft = card.leaving ? step(0.14, 0.42, gc) : min(1, gc * 3.5)
         let dragScale = 1 - min(0.22, card.lift * 0.32)
 
         ZStack(alignment: .top) {
@@ -254,7 +256,7 @@ private struct CardView: View {
         // under the finger: it follows, shrinking evenly the further it goes
         .scaleEffect(dragScale)
         .offset(card.drag)
-        .opacity(card.gone ? 0 : 1)
+        .opacity(card.gone ? 0 : (card.leaving && card.wideArt == true && card.source != nil ? Double(step(0, 0.28, gc)) : 1))
         .shadow(color: .black.opacity(card.lift > 0 ? 0.45 : 0), radius: 28)
         .allowsHitTesting(isTop && !card.leaving)
         .simultaneousGesture(lift, including: card.shown && card.path.isEmpty ? .all : .subviews)

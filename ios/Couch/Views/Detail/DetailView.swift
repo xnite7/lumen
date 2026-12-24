@@ -71,7 +71,11 @@ struct DetailView: View {
                 if let m = meta {
                     content(m).padding(.top, 0)
                 } else if failed {
-                    ContentUnavailableView("couldn't load this title", systemImage: "wifi.slash").padding(.top, 40)
+                    ContentUnavailableView {
+                        Label("couldn't load this title", systemImage: "wifi.slash")
+                    } actions: {
+                        Button("Try again") { Task { await load() } }.buttonStyle(.bordered)
+                    }.padding(.top, 40)
                 } else {
                     // (only if it's slow: a quick load never flashes a spinner)
                     CouchLoader().frame(maxWidth: .infinity).padding(.top, 40).appearsAfter(0.8)

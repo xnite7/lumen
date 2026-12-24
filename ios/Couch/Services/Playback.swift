@@ -120,7 +120,7 @@ final class Playback {
             "url": s.url ?? "",
             "title": m.name,
             "subtitle": ep.map { "\($0.code)  \($0.label)" } ?? m.preview.year,
-            "artwork": m.backdropURL?.absoluteString ?? "",
+            "artwork": (m.backdropURL ?? m.preview.posterURL)?.absoluteString ?? "",
             // (for "Clip": the link to this spot)
             "shareType": m.type.rawValue,
             "shareId": ep?.id ?? m.id,
@@ -177,7 +177,7 @@ final class Playback {
             "url": "",
             "title": m.name,
             "subtitle": ep.map { "\($0.code)  \($0.label)" } ?? m.preview.year,
-            "artwork": m.backdropURL?.absoluteString ?? "",
+            "artwork": (m.backdropURL ?? m.preview.posterURL)?.absoluteString ?? "",
             "pending": true,
         ] as NSDictionary
         vc.modalPresentationStyle = .fullScreen

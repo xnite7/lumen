@@ -1,6 +1,7 @@
 // Scene clips for the billboard and title pages (couch Pro): the couch
 // server picks a ClipCafe scene and caches it. Free users see the artwork.
 
+import AVFoundation
 import Foundation
 import Network
 
@@ -98,8 +99,16 @@ actor ClipFiles {
         let t = Task<URL?, Never> {
             guard let (tmp, res) = try? await Net.session.download(from: remote),
                   (res as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            // URLSession's temporary file has no reliable media extension.
+            let candidate = self.dir.appendingPathComponent(UUID().uuidString + ".mp4")
+            guard (try? FileManager.default.moveItem(at: tmp, to: candidate)) != nil else { return nil }
+            defer { try? FileManager.default.removeItem(at: candidate) }
+            let asset = AVURLAsset(url: candidate)
+            guard let duration = try? await asset.load(.duration), duration.seconds.isFinite,
+                  duration.seconds > 0, let tracks = try? await asset.loadTracks(withMediaType: .video),
+                  !tracks.isEmpty else { return nil }
             try? FileManager.default.removeItem(at: dest)
-            guard (try? FileManager.default.moveItem(at: tmp, to: dest)) != nil else { return nil }
+            guard (try? FileManager.default.moveItem(at: candidate, to: dest)) != nil else { return nil }
             return dest
         }
         running[id] = t
@@ -109,24 +118,17 @@ actor ClipFiles {
         return out
     }
 
-    /// What to play for a title's scene, as soon as possible and without fetching it twice: the kept file;
-    /// else the fetch (already running, or started now) given up to `wait` seconds to finish; only past that,
-    /// the link itself (the fetch carries on, for next time).
-    func best(_ m: MetaPreview, wait: Double = 2.5) async -> URL? {
+    /// Start range playback immediately on a miss. Only prefetch downloads
+    /// whole files. A cancelled task group would still wait on fetch.value.
+    func best(_ m: MetaPreview) async -> URL? {
         if let f = ready(m.id) { return f }
         guard let remote = await Clips.shared.url(for: m) else { return nil }
-        if Prefs.clipsWifi, NetPath.expensive { return remote }
-        let id = m.id
-        let fetch = Task { await self.fetch(id, remote) }
-        let first = await withTaskGroup(of: URL??.self) { g -> URL?? in
-            g.addTask { .some(await fetch.value) }
-            g.addTask { try? await Task.sleep(for: .seconds(wait)); return .none }
-            let r = await g.next() ?? .none
-            g.cancelAll()
-            return r
-        }
-        if case .some(let f?) = first { return f }
-        return remote
+        return ready(m.id) ?? remote
+    }
+
+    func discard(_ id: String, ifMatching url: URL) {
+        guard file(id) == url else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// every saved scene gone (Settings → Storage)

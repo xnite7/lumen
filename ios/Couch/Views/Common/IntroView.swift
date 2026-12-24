@@ -148,6 +148,7 @@ struct QuickIntro: View {
     var done: () -> Void
     @State private var lit: CGFloat = 0        // the logos: 0 out of focus, 1 sharp
     @State private var flash: Double = 0       // the projector's one flicker
+    @State private var wordmark = true
     @State private var leave: CGFloat = 0      // 0 the lock-up, 1 the mark home and the screen gone
     @State private var start: CGRect = .zero   // the mark, where it starts
 
@@ -182,7 +183,7 @@ struct QuickIntro: View {
                 }
                 .blur(radius: 12 * (1 - lit))
                 .scaleEffect(1.06 - 0.06 * lit)
-                .opacity(Double(lit))
+                .opacity(wordmark ? Double(lit) : 0)
                 Image("Mark").resizable().scaledToFit()
                     .frame(width: rect.width, height: rect.height)
                     .blur(radius: 12 * (1 - lit))
@@ -195,17 +196,20 @@ struct QuickIntro: View {
         .allowsHitTesting(leave < 1)
         .accessibilityHidden(true)
         .task {
+            if UserDefaults.standard.object(forKey: "pref.introSound") as? Bool ?? true { Intro.sound() }
             // the projector: one flicker, then the logos pull into focus through the grain
             withAnimation(.easeOut(duration: 0.09)) { flash = 1 }
             try? await Task.sleep(for: .milliseconds(90))
             withAnimation(.easeIn(duration: 0.22)) { flash = 0 }
             withAnimation(.timingCurve(0.2, 0.7, 0.2, 1, duration: 1.05)) { lit = 1 }
-            try? await Task.sleep(for: .seconds(1.75))
+            try? await Task.sleep(for: .seconds(1.66))
+            withAnimation(.easeOut(duration: 0.18)) { wordmark = false }
+            try? await Task.sleep(for: .milliseconds(180))
             // into the bar (one smooth move), Home building in under it
-            withAnimation(.timingCurve(0.65, 0, 0.2, 1, duration: 0.8)) { leave = 1 }
+            withAnimation(.timingCurve(0.65, 0, 0.2, 1, duration: 0.69)) { leave = 1 }
             try? await Task.sleep(for: .milliseconds(180))
             withAnimation(.spring(duration: 0.75, bounce: 0.08)) { LandingState.shared.landed = true }
-            try? await Task.sleep(for: .milliseconds(640))
+            try? await Task.sleep(for: .milliseconds(510))
             LandingState.shared.markIn = true
             done()
         }

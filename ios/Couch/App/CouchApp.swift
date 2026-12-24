@@ -64,21 +64,20 @@ enum AppTab: Hashable { case home, me, play, library, lists }
 @MainActor @Observable
 final class Router {
     static let shared = Router()
-    var tab: AppTab = .home
+    var tab: AppTab = .home {
+        willSet { if newValue != tab { previousTab = tab } }
+    }
+    var previousTab: AppTab = .home
     /// how deep a tab's stack is
     func count(_ t: AppTab) -> Int {
         switch t { case .home: home.count; case .play: clips.count; case .library: library.count; case .me: me.count; case .lists: lists.count }
     }
-    /// per tab: how deep its stack was when a title's page came up (the bar is away from there on down)
-    var detailAt: [AppTab: Int] = [:]
-    /// couch's tab bar steps away while a title's page is up
-    /// something has the screen to itself (Search over Home), or the keyboard is up: no tab bar
-    var hush = false
+    // Title cards cover the dock themselves. Only a live overlay can hide it.
+    var homeSearchOpen = false
+    var listOpen = false
     var keys = false
     var barHidden: Bool {
-        if searching || hush || keys { return true }
-        guard let l = detailAt[tab] else { return false }
-        return count(tab) >= l
+        searching || keys || (tab == .home && homeSearchOpen) || listOpen
     }
     func titleOpened() {
         let c = searching ? search.count : count(tab)
@@ -561,9 +560,9 @@ private struct WithCouchBar: ViewModifier {
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in router.keys = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in router.keys = false }
-            .onChange(of: router.depth) { _, _ in
-                // (a stack that's shorter than where its title page was: that page is gone)
-                for (t, l) in router.detailAt where router.count(t) < l { router.detailAt[t] = nil }
+            .onReceive(NotificationCenter.default.publisher(for: .init("couch.player.closed"))) { _ in
+                // A fullscreen dismissal can swallow keyboardWillHide.
+                router.keys = false
             }
     }
 }
@@ -697,8 +696,7 @@ struct CouchTabBar: View {
 /// right it slides in from the right, going left from the left.
 private struct TabArrive: ViewModifier {
     let tab: AppTab
-    @State private var shift: CGFloat = 0
-    @State private var haze: CGFloat = 0
+    @State private var arrival = 0
     @Environment(\.accessibilityReduceMotion) private var still
 
     private func place(_ t: AppTab) -> Int {
@@ -706,12 +704,16 @@ private struct TabArrive: ViewModifier {
     }
     func body(content: Content) -> some View {
         content
-            // (a tab comes up out of the dark, where it stands: no sliding)
-            .opacity(1 - haze)
-            .onChange(of: Router.shared.tab) { old, new in
-                guard new == tab, old != new, !still else { return }
-                haze = 1
-                withAnimation(.easeOut(duration: 0.3)) { haze = 0 }
+            .keyframeAnimator(initialValue: CGFloat.zero, trigger: arrival) { page, distance in
+                page.offset(x: distance)
+            } keyframes: { _ in
+                let direction: CGFloat = place(tab) > place(Router.shared.previousTab) ? 1 : -1
+                MoveKeyframe(still ? 0 : direction * Screen.bounds.width)
+                CubicKeyframe(0, duration: 0.32, endVelocity: 0)
+            }
+            .onChange(of: Router.shared.tab, initial: true) { _, new in
+                guard new == tab, Router.shared.previousTab != tab, !still else { return }
+                arrival += 1
             }
     }
 }

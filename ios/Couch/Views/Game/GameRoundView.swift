@@ -47,11 +47,6 @@ struct GameRoundView: View {
             guard bad, result == nil, let r = round else { return }
             Task { await skip(r) }
         }
-        // a scene too short to play the game with (Show more would show nothing new): swapped the same way
-        .onChange(of: snippet.length) { _, len in
-            guard len > 0, len < 8, result == nil, let r = round else { return }
-            Task { await skip(r) }
-        }
         .sensoryFeedback(.impact, trigger: stage)
         .sensoryFeedback(trigger: haptic) { _, _ in result?.correct == true ? .success : .error }
         .alert("Games", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -133,7 +128,7 @@ struct GameRoundView: View {
                 ForEach(Array(r.options.enumerated()), id: \.offset) { i, o in
                     Button { answer(r, i) } label: { option(o, i) }
                         .buttonStyle(PressScale())
-                        .disabled(result != nil || busy)
+                        .disabled(result != nil || busy || skipping)
                 }
             }
 
@@ -151,7 +146,7 @@ struct GameRoundView: View {
                     Label("Show more  (−\(r.points[stage] - r.points[stage + 1]))", systemImage: "eye")
                 }
                 .buttonStyle(PillButton(primary: false))
-                .disabled(busy)
+                .disabled(busy || skipping || !snippet.ready)
             }
         }
         .padding(.horizontal, Theme.pad)
@@ -305,7 +300,8 @@ struct GameRoundView: View {
         guard !skipping else { return }
         skipping = true
         defer { skipping = false }
-        if let n = try? await GameAPI.skip(r.game) { await show(n) }
+        do { await show(try await GameAPI.skip(r.game)) }
+        catch { self.error = error.localizedDescription }
     }
 
     /// the scene again from the server (a fresh link), at the stage you're on
@@ -324,8 +320,11 @@ struct GameRoundView: View {
         busy = true
         Task {
             do {
-                stage = try await GameAPI.reveal(r.game)
-                replay(r)
+                let next = try await GameAPI.reveal(r.game)
+                guard round?.clip == r.clip, r.stages.indices.contains(next) else { busy = false; return }
+                stage = next
+                let duration = r.stages[next]
+                snippet.play(duration == 0 ? nil : duration)
             } catch { self.error = error.localizedDescription }
             busy = false
         }

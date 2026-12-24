@@ -61,8 +61,8 @@ struct MyListsView: View {
         }
         .background(Theme.bg)
         // (the tab bar steps away here: it sat on top of the lists)
-        .onAppear { withAnimation(.snappy) { Router.shared.hush = true } }
-        .onDisappear { withAnimation(.snappy) { Router.shared.hush = false } }
+        .onAppear { withAnimation(.snappy) { Router.shared.listOpen = true } }
+        .onDisappear { withAnimation(.snappy) { Router.shared.listOpen = false } }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         // which list, how to look at it and its settings all live in the bar (where nothing on the page can get in their way)

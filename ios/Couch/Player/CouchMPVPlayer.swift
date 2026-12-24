@@ -207,18 +207,18 @@ final class CouchMPVPlayer: UIViewController {
         startAudioSession()
         setupMpv()
         setupRemoteCommands()
-        loadArtwork()
-        if let url = config["url"] as? String, !url.isEmpty { load(url) } else {
-            // opened before the stream is found: the title's picture, softly, under the spinner
-            pendingArt.contentMode = .scaleAspectFill
-            pendingArt.clipsToBounds = true
-            pendingArt.alpha = 0.45
-            pendingArt.frame = view.bounds
-            pendingArt.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            view.insertSubview(pendingArt, belowSubview: chrome)
-            buffering = true
-            updateSpinner()
+        pendingArt.contentMode = .scaleAspectFill
+        pendingArt.clipsToBounds = true
+        pendingArt.alpha = 0.45
+        pendingArt.frame = view.bounds
+        pendingArt.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(pendingArt, belowSubview: chrome)
+        if let raw = config["artwork"] as? String, let url = URL(string: raw) {
+            pendingArt.image = Pictures.ready(url, 1400) ?? Pictures.ready(url, 900)
         }
+        loadArtwork()
+        updateSpinner()
+        if let url = config["url"] as? String, !url.isEmpty { load(url) }
         scheduleHide()
 
         NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -539,17 +539,30 @@ final class CouchMPVPlayer: UIViewController {
         return Int(v)
     }
 
-    /// The title's picture shown while the stream was being found: gone for good once there's a stream
-    /// (and it can't come back if its download lands late).
+    // Keep the launch cover through source resolution and decoder setup.
     private var pendingDone = false
-    private func dropPendingArt() {
+    private var revealing = false
+    private func revealPlayback() {
+        guard !pendingDone, !closing, errorLabel.isHidden else { return }
         pendingDone = true
-        guard pendingArt.superview != nil else { return }
-        UIView.animate(withDuration: 0.4, animations: { self.pendingArt.alpha = 0 }) { _ in self.pendingArt.removeFromSuperview() }
+        revealing = true
+        buffering = false
+        let motion = !UIAccessibility.isReduceMotionEnabled
+        UIView.animate(withDuration: 0.36, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+            self.pendingArt.alpha = 0
+            self.spinner.alpha = 0
+            if motion { self.spinner.transform = CGAffineTransform(scaleX: 1.18, y: 1.18) }
+        } completion: { _ in
+            self.pendingArt.removeFromSuperview()
+            self.pendingArt.image = nil
+            self.revealing = false
+            self.updateSpinner()
+            self.spinner.alpha = 1
+            self.spinner.transform = .identity
+        }
     }
 
     private func load(_ url: String) {
-        if !url.isEmpty { dropPendingArt() }
         var opts: [String] = []
         if let s = config["startAt"] as? Double, s > 1 {
             opts.append("start=\(Int(s))")
@@ -585,11 +598,12 @@ final class CouchMPVPlayer: UIViewController {
                         let msg = String(cString: mpv_error_string(end.error))
                         DispatchQueue.main.async { self.versionFailed(msg) }
                     }
+                case MPV_EVENT_PLAYBACK_RESTART:
+                    DispatchQueue.main.async { self.revealPlayback() }
                 case MPV_EVENT_FILE_LOADED:
                     DispatchQueue.main.async {
-                        self.dropPendingArt()
                         self.hadVideo = true
-                        self.buffering = false
+                        if self.pendingDone { self.buffering = false }
                         self.updateSpinner()
                         self.rebuildMenus()
                         self.fixAudioLanguage()
@@ -685,9 +699,9 @@ final class CouchMPVPlayer: UIViewController {
     private func fail(_ message: String) {
         fallbackWait?.cancel()
         buffering = false
-        updateSpinner()
         errorLabel.text = message
         errorLabel.isHidden = false
+        updateSpinner()
         showChrome()
         NotificationCenter.default.post(name: Note.failed, object: nil, userInfo: ["message": message])
     }
@@ -811,7 +825,6 @@ final class CouchMPVPlayer: UIViewController {
         let data: [String: Any] = ["pos": pos, "duration": duration]
         teardown()
         lockedMask = nil
-        rotate(to: .portrait)
         let scene = view.window?.windowScene
         // In the background (stopped from another device while the phone is locked) the dismissal's animation
         // doesn't finish until the app is opened again: say it's closed now, so nothing thinks a film is still on here.
@@ -820,7 +833,8 @@ final class CouchMPVPlayer: UIViewController {
             dismiss(animated: false)
             return
         }
-        dismiss(animated: true) {
+        // One transition at a time. The presenting controller restores portrait below.
+        dismiss(animated: false) {
             NotificationCenter.default.post(name: Note.closed, object: nil, userInfo: data)
             // and once it's gone, the app itself turns upright (the player was the only sideways thing)
             if #available(iOS 16.0, *) {
@@ -1266,7 +1280,6 @@ final class CouchMPVPlayer: UIViewController {
         fallbackWait?.cancel()
         let wasPending = config["pending"] as? Bool == true
         config = cfg
-        dropPendingArt()
         if wasPending { loadArtwork() }
         titleLabel.text = Self.title(cfg)
         rating = cfg["rating"] as? Int ?? 0
@@ -2391,8 +2404,11 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private func updateSpinner() {
-        if buffering && errorLabel.isHidden { spinner.start() } else { spinner.stop() }
-        playButton.superview?.alpha = buffering ? 0 : 1
+        let waiting = (buffering || !pendingDone) && errorLabel.isHidden
+        if !revealing {
+            if waiting { spinner.start() } else { spinner.stop() }
+        }
+        playButton.superview?.alpha = waiting ? 0 : 1
     }
 
     private func updateTimes() {

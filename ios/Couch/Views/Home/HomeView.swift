@@ -301,7 +301,7 @@ struct HomeView: View {
             if Account.shared.pro { await ClipsFeedView.Kept.warm() }
         }
         // (the tab bar steps away while you search)
-        .onChange(of: floating) { _, f in Router.shared.hush = f }
+        .onChange(of: floating) { _, f in Router.shared.homeSearchOpen = f }
         .sensoryFeedback(.impact(weight: .medium), trigger: pullStage)
         // Search afloat: Home blurs behind, results come up under the same bar
         .overlay {
@@ -327,6 +327,8 @@ struct HomeView: View {
                 if !floating {
                     // (they fold up under the bar as it scrolls: sliding up, fading, the bar getting shorter with them)
                     FoldingChips(fold: fold) { chips }
+                        .opacity(landing.markIn ? 1 : 0)
+                        .animation(.easeOut(duration: 0.16), value: landing.markIn)
                 }
             }
             // (one sheet of blur behind the bar and the chips, there once the page has moved under them)
@@ -713,10 +715,10 @@ struct Billboard: View {
             ClipSoundButton()
                 .padding(.trailing, 14).padding(.bottom, 190)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-            VStack(spacing: 12) {
+            VStack(spacing: 18) {
                 VStack(spacing: 6) {
                     // (taps go through to the artwork's link)
-                    TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270)
+                    TitleLogo(meta: meta, maxHeight: size == .regular ? 130 : 100, maxWidth: size == .regular ? 380 : 270, billboard: true)
                         .allowsHitTesting(false)
                     // Movie or Series (bold), its mood, then what kind
                     (Text(meta.type == .movie ? "Movie" : "Series").fontWeight(.bold).foregroundStyle(.white)
@@ -751,7 +753,7 @@ struct Billboard: View {
                 .frame(maxWidth: 420)
                 .padding(.horizontal, Theme.pad)
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, 18)
         }
         .frame(height: h)
     }
