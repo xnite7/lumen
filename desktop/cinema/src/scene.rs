@@ -290,7 +290,7 @@ fn tuned(s: &str) -> String {
     };
     // a brighter lamp in the projector: dark and middling parts of the picture come up, whites stay where they are
     swap("(1.-dot(d,d)*.35)", "(1.-dot(d,d)*.16)");
-    swap("vec3 f=pow(clamp(raw/2.15*1.02+g*.006,0.,1.),vec3(1./2.2));", "vec3 q=clamp(raw/2.15*1.02-.0012,0.,1.);q=q*1.95/(1.+q*.95);q=mix(vec3(dot(q,vec3(.25,.65,.10))),q,1.10);vec3 f=pow(clamp(q+g*.004,0.,1.),vec3(1./2.2));");
+    swap("vec3 f=pow(clamp(raw/2.15*1.02+g*.006,0.,1.),vec3(1./2.2));", "vec3 q=clamp(raw/2.15*1.02-.0012,0.,1.);q=q*1.55/(1.+q*.55);q=mix(vec3(dot(q,vec3(.25,.65,.10))),q,1.05);vec3 f=pow(clamp(q+g*.004,0.,1.),vec3(1./2.2));");
     // and while you're watching, the room round it goes quieter, the sides most
     swap("uniform float t,fade,ex;", "uniform float t,fade,ex,focus;");
     swap("if(mk>.003){", "c*=1.-focus*(.20+.28*smoothstep(.22,.50,abs(d.x)));if(mk>.003){");

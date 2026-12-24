@@ -9,7 +9,7 @@ the branch rules below.
 | Folder | What |
 |---|---|
 | `desktop/` | Windows and Mac app: Rust + GPUI (Zed's official release only, the tag in `desktop/Cargo.toml`) |
-| `desktop/cinema/` | The midnite: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; only the test copy has a way in (Me page) |
+| `desktop/cinema/` | The Theatre: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; only the test copy has a way in (Me page) |
 | `src-tauri/` | The Rust engine the desktop app uses (playback, sign-in, sources, together). The Tauri/Svelte app around it (`src/`) is the old one |
 | `ios/Couch/` | iPhone app: SwiftUI, project made by XcodeGen (`ios/project.yml`) |
 | `worker/` | Server and website: Cloudflare Worker + one Durable Object (`Crew` in `src/index.ts`) |
@@ -59,16 +59,18 @@ target\release\couch.exe
 Quick check: `cargo check` in `desktop/`. The full packaging steps are in
 `.github/workflows/gpui.yml`.
 
-**The midnite** needs a `cinema` folder beside `couch.exe`: `cinema.pack` (from the `cinema-files`
+**The Theatre** (never "The midnite") needs a `cinema` folder beside `couch.exe`: `cinema.pack` (from the `cinema-files`
 branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from). What's in it:
-`scene` the building, `visit` walking about, `show` the programme, `crowd` everyone else, `doll` and
-`sack` the stuffed people and how they move, `dress` the craft table, `run` the thread it lives on.
+`scene` the building, `visit` walking about (you're the stuffed one, seen from behind; in a seat you look out of
+his eyes and the film holds the view), `show` the programme, `crowd` everyone in there, you too, `doll` and
+`sack` the stuffed people and how they move, `corn` the popcorn, `dress` the craft table, `run` the thread it lives on.
+Its words are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
 The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public.
 
 **Looking at the desktop app without Windows**: `cargo build --features trial` also runs on Linux
 (Xvfb, `libxkbcommon-x11`), with `COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA=scripts/pc-look.json` for
-made-up friends and lists. No video plays there.
+made-up friends and lists (`=menu` shows The Theatre's menu). No video plays there.
 
 **A test copy** is `--features trial`: own folder (`com.midnite.couch.test`), no updates, no sign-in
 page (it reads the installed couch's sign-in and never writes there), the cinema on the Me page, and keeps
