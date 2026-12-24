@@ -17,8 +17,9 @@ CLIPS_PAUSED = ""
 CLIPS_POOL_ONLY = ""
 # Sign in with Google on the iPhone: the app's OAuth client id (public, not a secret)
 GOOGLE_IOS_CLIENT_ID = "114950805136-db5q3kn7u0uho8vt1huvqbav9mfe9svo.apps.googleusercontent.com"
-# …and on computers, at midnite.club/login: its "Web application" client id (public too). Empty = the button isn't shown.
-GOOGLE_WEB_CLIENT_ID = ""
+# …and on computers, at midnite.club/login: its "Web application" client id (public too; "couch web" in the
+# same Google project, allowed for https://midnite.club). Empty = the button isn't shown.
+GOOGLE_WEB_CLIENT_ID = "114950805136-utlqhilf9vus2hq445d9tffbhut2nvl9.apps.googleusercontent.com"
 
 [[rules]]
 type = "Data"
