@@ -5,6 +5,7 @@
 use crate::api::sized;
 use crate::parties::{self, Parties};
 use crate::theme;
+use crate::ui::bits;
 use gpui::{
     div, img, prelude::*, px, Context, Entity, FontWeight, ImageSource, ObjectFit, Resource, SharedString, Window,
 };
@@ -357,21 +358,6 @@ impl Render for Invite {
 
         let parties = self.parties.clone();
         let _ = parties;
-        let btn = |id: &'static str, label: &'static str, primary: bool| {
-            div()
-                .id(id)
-                .h(px(48.))
-                .px(px(26.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .text_size(px(16.))
-                .font_weight(FontWeight::BOLD)
-                .cursor_pointer()
-                .when(primary, |d| d.bg(gpui::rgb(0xd9257f)).text_color(theme::text()).shadow_lg().hover(|s| s.bg(gpui::rgb(0xe8338f))))
-                .when(!primary, |d| d.bg(gpui::rgb(0xd8c9ad)).text_color(gpui::rgb(0x3b1029)).hover(|s| s.bg(gpui::rgb(0xe6d8bc))))
-                .child(label)
-        };
         div()
             .absolute()
             .top_0()
@@ -384,7 +370,7 @@ impl Render for Invite {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .bg(gpui::rgba(0x060308b8))
+                    .bg(gpui::rgba(0x000000c0))
                     .opacity(dim_a)
                     .on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Later, cx))),
             )
@@ -399,8 +385,8 @@ impl Render for Invite {
                     .justify_center()
                     .gap(px(12.))
                     .opacity(answers_a)
-                    .child(btn("inv-yes", "I'm in", true).on_click(cx.listener(|v, _, _, cx| v.leave(Leave::In, cx))))
-                    .child(btn("inv-no", "Can't make it", false).on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Out, cx))))
+                    .child(bits::pill("inv-yes", None, "I'm In", bits::Look::White, 48.).on_click(cx.listener(|v, _, _, cx| v.leave(Leave::In, cx))))
+                    .child(bits::pill("inv-no", None, "Can't Make It", bits::Look::Glass, 48.).on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Out, cx))))
                     .child(
                         div()
                             .id("inv-later")
@@ -413,7 +399,7 @@ impl Render for Invite {
                             .cursor_pointer()
                             .hover(|s| s.text_color(theme::text()))
                             .on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Later, cx)))
-                            .child("Decide later"),
+                            .child("Decide Later"),
                     ),
             )
             .into_any_element()

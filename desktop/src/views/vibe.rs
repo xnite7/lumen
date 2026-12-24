@@ -2,7 +2,7 @@
 //! rainy night"). Picks come with a line on why, from your own taste.
 use crate::api::{self, sized, Meta};
 use crate::theme;
-use crate::ui::{icon, input::{Submitted, TextInput}};
+use crate::ui::{bits, input::{Submitted, TextInput}};
 use crate::Nav;
 use gpui::{div, img, prelude::*, px, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
 use serde_json::{json, Value};
@@ -95,45 +95,27 @@ impl Render for Vibe {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(crate::ui::smooth::wheel(&self.scroll, "vibe"))
-            .pt(px(100.))
+            .pt(px(112.))
             .px(px(g))
-            .pb(px(80.))
+            .pb(px(90.))
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .child(div().flex().flex_col().child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child("Smart bar")).child(div().text_size(px(15.)).text_color(theme::label2()).child("Ask for a feeling, not a title.")))
+            .gap(px(22.))
             .child(
                 div()
-                    .max_w(px(820.))
-                    .h(px(60.))
-                    .px(px(20.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded_full()
-                    .bg(if self.busy { theme::white(0.14) } else { theme::white(0.08) })
-                    .child(icon("sparkles", 22.))
-                    .child(div().flex_1().text_size(px(18.)).child(self.input.clone())),
-            );
+                    .flex_none()
+                    .child(div().text_size(px(34.)).line_height(px(42.)).font_weight(FontWeight::BOLD).child("What are you in the mood for?"))
+                    .child(div().text_size(px(16.)).line_height(px(23.)).text_color(theme::label2()).child("Ask for a feeling, not a title.")),
+            )
+            .child(bits::solid(bits::field(&self.input, Some("sparkles-fill"), 58.)).flex_none().max_w(px(820.)).rounded_full().px(px(22.)).text_size(px(18.)));
         if !self.ready {
-            return page.child(div().text_color(theme::label2()).child("The smart bar isn't set up on this computer yet (it needs an AI key)."));
+            return page.child(div().text_color(theme::label2()).child("The Smart Bar isn't set up on this computer yet."));
         }
         if self.asked.is_empty() && !self.chips.is_empty() {
             page = page.child(div().flex().flex_wrap().gap(px(8.)).max_w(px(900.)).children(self.chips.iter().enumerate().map(|(i, (l, q))| {
                 let q = q.clone();
-                div()
-                    .id(("vchip", i))
-                    .px(px(16.))
-                    .h(px(38.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .bg(theme::white(0.08))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::white(0.14)))
+                bits::pill(format!("vchip-{i}"), None, l.clone(), bits::Look::Card, 40.)
                     .on_click(cx.listener(move |v, _, _, cx| v.ask(q.clone(), cx)))
-                    .child(l.clone())
             })));
         }
         if self.busy {

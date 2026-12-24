@@ -490,11 +490,11 @@ impl Scenes {
                 .flex_col()
                 .gap(px(4.))
                 .pb(px(6.))
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child("Scenes"))
-                .child(div().text_size(px(15.)).text_color(theme::label2()).child("Guess the movie from its most famous scene. the less you watch, the more you score.")),
+                .child(div().text_size(px(26.)).line_height(px(33.)).font_weight(FontWeight::BOLD).child("Guess the movie from its most famous scene"))
+                .child(div().text_size(px(15.)).text_color(theme::label2()).child("The less you watch, the more you score.")),
         );
         let Some(h) = &self.home else {
-            return col.child(div().text_color(theme::label2()).child(if self.error.is_empty() { "loading…".to_string() } else { self.error.clone() }));
+            return col.child(div().text_color(theme::label2()).child(if self.error.is_empty() { "Loading…".to_string() } else { self.error.clone() }));
         };
         if h["paused"].as_bool() == Some(true) {
             return col.child(card().child(div().text_color(theme::label2()).child("Scenes is taking a break while we sort out where the clips come from. back soon.")));

@@ -1,8 +1,12 @@
 from home
 wait 16
+shot invited
+key Escape
+click 0.03 0.97
+wait 5
 shot home
-click 0.19 0.60
-wait 6
+click 0.19 0.72
+wait 7
 shot title
 key Escape
 wait 3

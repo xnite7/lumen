@@ -21,9 +21,6 @@ static LISTS: parking_lot::Mutex<Option<Kept>> = parking_lot::Mutex::new(None);
 pub fn keep(key: &str, name: String, words: String, items: Vec<Meta>) {
     LISTS.lock().get_or_insert_default().insert(key.to_string(), (name, words, items));
 }
-pub fn kept_name(key: &str) -> Option<String> {
-    LISTS.lock().as_ref().and_then(|l| l.get(key)).map(|l| l.0.clone())
-}
 
 impl Sets {
     pub fn new(key: String, cx: &mut Context<Self>) -> Self {

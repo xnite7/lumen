@@ -104,7 +104,7 @@ impl Render for Following {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(crate::ui::smooth::wheel(&self.scroll, "following"))
-            .pt(px(100.))
+            .pt(px(112.))
             .pb(px(80.))
             .flex()
             .flex_col()
@@ -122,11 +122,7 @@ impl Render for Following {
             div()
                 .flex_none()
                 .px(px(g))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child("Following"))
-                .child(div().text_size(px(16.)).text_color(theme::label2()).child(if self.list.is_empty() { "their new films and shows land on Home".to_string() } else { format!("{count} · their new films and shows land on Home") })),
+                .child(div().text_size(px(16.)).text_color(theme::label2()).child(if self.list.is_empty() { "Their new films and series show up on Home".to_string() } else { format!("{count} · their new films and shows land on Home") })),
         );
 
         // nobody yet: say how
@@ -135,36 +131,17 @@ impl Render for Following {
                 div()
                     .flex_none()
                     .mx(px(g))
-                    .mt(px(30.))
-                    .max_w(px(560.))
-                    .p(px(28.))
-                    .rounded(px(22.))
-                    .bg(theme::white(0.045))
-                    .border_1()
-                    .border_color(theme::white(0.06))
+                    .max_w(px(620.))
+                    .p(px(26.))
+                    .rounded(px(18.))
+                    .bg(gpui::rgb(0x1c1c1c))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(icon("heart", 30.))
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Nobody yet"))
-                    .child(div().text_size(px(16.)).line_height(px(23.)).text_color(theme::label2()).child("Open an actor, a director or a studio from any title and press follow. when they have something new, it's waiting for you on Home."))
-                    .child(
-                        div()
-                            .id("fol-find")
-                            .mt(px(8.))
-                            .px(px(18.))
-                            .h(px(40.))
-                            .flex()
-                            .items_center()
-                            .rounded_full()
-                            .bg(theme::text())
-                            .text_color(gpui::rgb(0x000000))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.88))
-                            .on_click(|_, _, cx| Nav::go(crate::Route::Search, cx))
-                            .child("Find someone"),
-                    ),
+                    .items_start()
+                    .gap(px(6.))
+                    .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("You don't follow anyone yet"))
+                    .child(div().text_size(px(15.)).line_height(px(22.)).text_color(theme::label2()).child("Open an actor, a director or a studio from any title and press Follow. When they have something new, it's waiting for you on Home."))
+                    .child(div().mt(px(12.)).child(crate::ui::bits::pill("fol-find", Some("i-search"), "Find Someone", crate::ui::bits::Look::White, 42.).on_click(|_, _, cx| Nav::find(cx)))),
             );
         }
 

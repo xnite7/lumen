@@ -722,8 +722,7 @@ impl Render for Live {
         if self.full {
             return root.child(self.full_view(t, window, cx));
         }
-        let mut page = div().size_full().pt(px(100.)).px(px(g)).flex().flex_col().gap(px(18.));
-        page = page.child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child("Live TV"));
+        let mut page = div().size_full().pt(px(96.)).px(px(g)).flex().flex_col().gap(px(18.));
         if self.loading && self.chans.is_empty() {
             return root.child(page.child(div().text_size(px(16.)).text_color(theme::label2()).child("Finding channels…")));
         }

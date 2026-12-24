@@ -793,11 +793,11 @@ impl Root {
         // typing in a box (the couch chat, search, a review): no shortcuts,
         // except Esc to get out of it
         if !self.focus.is_focused(window) {
-            // Esc just leaves the box (not the page or the film); on Search the box is the page
+            // Esc just leaves the box (not the page or the film); on Search and the Smart Bar the box is the page
             if k == "escape" {
                 window.focus(&self.focus, cx);
                 cx.notify();
-                if self.route == Route::Search {
+                if matches!(self.route, Route::Search | Route::Vibe) {
                     cx.defer(|cx| Nav::back(cx));
                 }
             }

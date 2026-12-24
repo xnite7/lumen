@@ -25,8 +25,9 @@ pub fn tab_of(r: &Route, me: Option<&str>) -> usize {
     match r {
         Route::Clips => 1,
         Route::Couch | Route::Friends => 2,
+        Route::Set(k) if k.starts_with("list/") => 2,
         Route::Member(id) => if me == Some(id.as_str()) { 3 } else { 2 },
-        Route::Me | Route::Lists | Route::Calendar | Route::Settings | Route::Following | Route::Scenes | Route::Cinema => 3,
+        Route::Me | Route::Lists | Route::Calendar | Route::Settings | Route::Following | Route::Scenes | Route::Cinema | Route::Vibe => 3,
         _ => 0,
     }
 }
@@ -51,7 +52,8 @@ fn name_of(r: &Route) -> String {
         Route::Clips => "Clips".into(),
         Route::Me => "Me".into(),
         Route::Set(k) if k == views::sets::HOT => "New & Hot".into(),
-        Route::Set(k) if k.starts_with("list/") => views::sets::kept_name(k).unwrap_or_default(),
+        // (its name is large on the page already)
+        Route::Set(k) if k.starts_with("list/") => String::new(),
         Route::Set(k) => crate::shelves::set(k).map(|s| s.chip.clone()).unwrap_or_default(),
     }
 }
