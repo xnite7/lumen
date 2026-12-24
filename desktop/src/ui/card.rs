@@ -29,6 +29,12 @@ pub fn card_preview(
     card_with(id, m, None, None, Some(clip), on_click)
 }
 
+/// A page is opening: whatever was grown under the pointer goes back to its place at once (the pointer
+/// hasn't moved, so nothing would tell it to, and it'd be left on top of the title's card).
+pub fn let_go() {
+    GROW.with(|g| g.borrow_mut().clear());
+}
+
 /// A card with a progress bar and a line under it (Continue watching).
 pub fn card_with(
     id: SharedString,

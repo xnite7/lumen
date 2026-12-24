@@ -56,6 +56,11 @@ pub fn wheel(h: &ScrollHandle, key: &'static str) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |_, _, window, _| {
+            // a title's card is up: the page behind it holds still (it's drawn first, so it would
+            // hear the wheel first and keep it from the card)
+            if crate::ui::card().is_some() && key != "detail" {
+                return;
+            }
             // glide toward the target
             let cur = -f32::from(h.offset().y);
             let max = f32::from(h.max_offset().y).max(0.);
