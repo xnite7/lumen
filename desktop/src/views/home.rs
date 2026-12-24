@@ -50,6 +50,8 @@ pub struct Home {
     love: Vec<Meta>,
     /// films with a scene to sample
     scenes: Vec<Meta>,
+    /// who you watch with most (their picture, their name), and what the two of you would both like
+    duo: Option<(Option<String>, String, Vec<Meta>)>,
     /// the streaming service picked
     svc: String,
     lib_seen: u64,
@@ -104,7 +106,7 @@ impl Home {
     /// scope: "all" (Home), "series" (Shows) or "movie" (Movies)
     pub fn new(scope: &'static str, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::ui::video::get(cx), |_, _, cx| cx.notify()).detach();
-        let me = Self { server: vec![], mine: vec![], fresh: vec![], love: vec![], scenes: vec![], svc: String::new(), lib_seen: crate::views::detail::lib_gen(), arabic: vec![], scope, away: None, resumed: None, clip: None, hero: None, rows: vec![], services: vec![], browse: vec![], genres: (None, vec![]), live: vec![], feed: vec![], streaks: vec![], scroll: ScrollHandle::new() };
+        let me = Self { duo: None, server: vec![], mine: vec![], fresh: vec![], love: vec![], scenes: vec![], svc: String::new(), lib_seen: crate::views::detail::lib_gen(), arabic: vec![], scope, away: None, resumed: None, clip: None, hero: None, rows: vec![], services: vec![], browse: vec![], genres: (None, vec![]), live: vec![], feed: vec![], streaks: vec![], scroll: ScrollHandle::new() };
         if scope == "all" {
             cx.spawn(async move |this, cx| {
                 let mut n = 0u32;
@@ -389,6 +391,11 @@ impl Home {
                     v.love = love;
                     cx.notify();
                 });
+                let duo = for_two(None).await;
+                let _ = this.update(cx, |v, cx| {
+                    v.duo = duo;
+                    cx.notify();
+                });
             }
         })
         .detach();
@@ -398,6 +405,11 @@ impl Home {
 
 /// One row: its name (with somewhere to go, a › comes in beside it), and its cards.
 fn shelf(key: &str, title: &str, mark: Option<(&str, gpui::Hsla)>, spec: Option<views_catalog::Spec>, cards: Vec<gpui::AnyElement>) -> gpui::Div {
+    shelf_led(key, title, mark.map(|(i, c)| crate::ui::icon(i, 17.).text_color(c).into_any_element()), spec, cards)
+}
+
+/// a row with anything in front of its name
+fn shelf_led(key: &str, title: &str, lead: Option<gpui::AnyElement>, spec: Option<views_catalog::Spec>, cards: Vec<gpui::AnyElement>) -> gpui::Div {
     let id = SharedString::from(format!("head-{key}"));
     let (up, _) = if spec.is_some() { spring::feel(&id) } else { (0., 0.) };
     let head = div()
@@ -405,7 +417,7 @@ fn shelf(key: &str, title: &str, mark: Option<(&str, gpui::Hsla)>, spec: Option<
         .flex()
         .items_center()
         .gap(px(8.))
-        .children(mark.map(|(i, c)| crate::ui::icon(i, 17.).text_color(c)))
+        .children(lead)
         .child(bits::heading(title.to_string()))
         .when(spec.is_some(), |d| {
             d.child(div().relative().left(px(-6. + 4. * up)).opacity(spring::cl(up)).child(crate::ui::icon("i-right", 15.).text_color(theme::label2())))
@@ -524,7 +536,8 @@ fn said_card(scope: &str, i: usize, a: &Value) -> Option<gpui::AnyElement> {
         poster::Said {
             key: format!("{scope}/said/{i}/{}", m.id),
             who: a["who"].as_str().unwrap_or("").into(),
-            name: a["name"].as_str().unwrap_or("Someone").into(),
+            title: None,
+                            name: a["name"].as_str().unwrap_or("Someone").into(),
             pic: a["avatar"].as_str().map(String::from),
             rating,
             words,
@@ -705,7 +718,7 @@ impl Home {
                                 })
                                 .into_any_element(),
                         ),
-                        faces: Some(crate::ui::faces_below(&key, people, 30.).into_any_element()),
+                        faces: Some(bits::faces(&people, 30.).into_any_element()),
                         ..Default::default()
                     },
                 )
@@ -802,6 +815,16 @@ impl Render for Home {
         }
         for r in self.rows.iter().filter(|r| r.key == "crewpicks" || r.key == "follow") {
             below = put(below, r.key.clone(), &mut || shelf(&format!("{scope}-{}", r.key), &r.title, None, r.spec.clone(), posters(&format!("{scope}/{}", r.key), &r.items, poster::W)));
+        }
+        // for the two of you: what you and the person you watch with most would both like
+        if let Some((pic, name, items)) = self.duo.as_ref().filter(|_| scope == "all") {
+            below = put(below, "duo".into(), &mut || {
+                let title = format!("For You and {name}");
+                let me: Value = couch::state::get().core.db.get("couch_user").unwrap_or_default();
+                let own = couch::state::get().core.db.get::<String>("own_pic").filter(|u| !u.is_empty()).or(me["avatar"].as_str().map(String::from));
+                let us = [(own, me["name"].as_str().unwrap_or("You").to_string()), (pic.clone(), name.clone())];
+                shelf_led(&format!("{scope}-duo"), &title, Some(bits::faces(&us, 26.).into_any_element()), fixed(&title, items), posters(&format!("{scope}/duo"), items, poster::W))
+            });
         }
         let mine: Vec<Meta> = self.mine.iter().filter(|m| self.matches(m)).cloned().collect();
         if !mine.is_empty() {
@@ -1090,20 +1113,7 @@ async fn because_you_watched() -> Vec<Row> {
     }
     let mut rows = vec![];
     for (m, why) in picks {
-        let ex = api::call::<Value>("meta_enrich", json!({ "kind": m.kind, "id": m.id })).await.unwrap_or_default();
-        let recs: Vec<Meta> = ex["recommendations"].as_array().into_iter().flatten().filter_map(|r| serde_json::from_value::<Meta>(r.clone()).ok()).take(18).collect();
-        // TMDB's ids to the real ones (so they open, show logos, and can be checked against what you've seen)
-        let jobs = recs.into_iter().map(|r| async move {
-            if !r.id.starts_with("tmdb:") {
-                return Some(r);
-            }
-            let v = api::call::<Value>("tmdb_resolve", json!({ "kind": r.kind, "id": r.id })).await.ok()?;
-            let mut r = r;
-            r.id = v["id"].as_str()?.to_string();
-            r.kind = v["type"].as_str().unwrap_or(&r.kind).to_string();
-            Some(r)
-        });
-        let items: Vec<Meta> = futures::future::join_all(jobs).await.into_iter().flatten().filter(|r| !seen.contains(&r.id)).collect();
+        let items: Vec<Meta> = like(&m).await.into_iter().filter(|r| !seen.contains(&r.id)).collect();
         for r in &items {
             seen.insert(r.id.clone());
         }
@@ -1116,6 +1126,60 @@ async fn because_you_watched() -> Vec<Row> {
     rows
 }
 
+
+/// Titles like this one (TMDB's picks, with their real ids, so they open, show logos, and can be checked
+/// against what you've seen).
+async fn like(m: &Meta) -> Vec<Meta> {
+    let ex = api::call::<Value>("meta_enrich", json!({ "kind": m.kind, "id": m.id })).await.unwrap_or_default();
+    let recs: Vec<Meta> = ex["recommendations"].as_array().into_iter().flatten().filter_map(|r| serde_json::from_value::<Meta>(r.clone()).ok()).take(18).collect();
+    let jobs = recs.into_iter().map(|r| async move {
+        if !r.id.starts_with("tmdb:") {
+            return Some(r);
+        }
+        let v = api::call::<Value>("tmdb_resolve", json!({ "kind": r.kind, "id": r.id })).await.ok()?;
+        let mut r = r;
+        r.id = v["id"].as_str()?.to_string();
+        r.kind = v["type"].as_str().unwrap_or(&r.kind).to_string();
+        Some(r)
+    });
+    futures::future::join_all(jobs).await.into_iter().flatten().collect()
+}
+
+/// What you and someone (the person you watch with most, if nobody's named) would both like: more like what you watched together, what
+/// they love and what you've saved, less anything either of you has seen. (As the iPhone app picks them.)
+pub(super) async fn for_two(who: Option<&str>) -> Option<(Option<String>, String, Vec<Meta>)> {
+    let v = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/together", "body": Value::Null })).await.ok()?;
+    let b = v["with"].as_array()?.iter().find(|p| who.is_none() || p["id"].as_str() == who)?.clone();
+    let list = |v: &Value| -> Vec<Meta> { v.as_array().into_iter().flatten().filter_map(|t| serde_json::from_value::<Meta>(t.clone()).ok()).filter(|m| !m.id.is_empty()).collect() };
+    let (together, loved) = (list(&b["titles"]), list(&b["loved"]));
+    if together.is_empty() {
+        return None;
+    }
+    let (plan, going, done) = super::library::three().await;
+    let base = |id: &str| id.split(':').next().unwrap_or(id).to_string();
+    let mut seen: std::collections::HashSet<String> = b["seen"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(base)).collect();
+    seen.extend(plan.iter().chain(&going).chain(&done).chain(&together).map(|m| m.id.clone()));
+    // the seeds, turn about: together first (it's the taste you share), then theirs, then yours
+    let mine: Vec<Meta> = plan.into_iter().chain(going).take(2).collect();
+    let mut seeds: Vec<Meta> = vec![];
+    for i in 0..3 {
+        for lane in [&together[..together.len().min(3)], &loved[..loved.len().min(2)], &mine[..]] {
+            if let Some(m) = lane.get(i).filter(|m| !seeds.iter().any(|s| s.id == m.id)) {
+                seeds.push(m.clone());
+            }
+        }
+    }
+    let rows = futures::future::join_all(seeds.iter().take(6).map(like)).await;
+    let mut out: Vec<Meta> = vec![];
+    for i in 0..18 {
+        for r in rows.iter().filter_map(|r| r.get(i)) {
+            if out.len() < 16 && r.poster.is_some() && seen.insert(r.id.clone()) {
+                out.push(r.clone());
+            }
+        }
+    }
+    (out.len() >= 5).then(|| (b["avatar"].as_str().map(String::from), b["name"].as_str().unwrap_or("a friend").to_string(), out))
+}
 
 /// Continue watching, with "up next" added: for each show whose last episode
 /// you finished (recently), the next one that's out and unwatched, placed by

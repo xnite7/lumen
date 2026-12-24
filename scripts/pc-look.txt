@@ -1,22 +1,38 @@
 from home
 wait 16
 shot home
-wheel 0.5 0.6 -10
-wait 6
 click 0.19 0.60
-wait 7
-click 0.41 0.60
-wait 2.5
-shot trailer-start
-wait 2
-shot trailer
-wait 9
-shot after
+wait 6
+shot title
 key Escape
 wait 3
-click 0.468 0.032
+wheel 0.5 0.6 -9
+wait 6
+shot rows
+key D3
+wait 7
+shot couch
+click 0.364 0.334
 wait 8
-shot clips
-click 0.592 0.032
+shot person
+key Escape
+wait 3
+wheel 0.5 0.6 -6
 wait 4
-shot me
+shot couch-down
+key Oem2
+wait 5
+shot search
+key W
+key A
+key L
+key L
+wait 7
+shot found
+key Escape
+wait 3
+key D4
+wait 4
+click 0.38 0.494
+wait 3
+shot settings

@@ -50,6 +50,8 @@ impl Surface {
             i.set_property("loop-file", "inf")?;
             i.set_property("keep-open", "yes")?;
             i.set_property("osc", "no")?;
+            // fill the frame (crop the edges), like the clips on Windows
+            i.set_property("panscan", "1.0")?;
             i.set_property("ytdl", "yes")?;
             i.set_property("ytdl-format", "bestvideo[height<=720]+bestaudio/best[height<=720]/best")?;
             // trailers come from YouTube: yt-dlp ships next to couch

@@ -24,7 +24,7 @@ thread_local! {
 pub fn tab_of(r: &Route, me: Option<&str>) -> usize {
     match r {
         Route::Clips => 1,
-        Route::Couch => 2,
+        Route::Couch | Route::Friends => 2,
         Route::Member(id) => if me == Some(id.as_str()) { 3 } else { 2 },
         Route::Me | Route::Lists | Route::Calendar | Route::Settings | Route::Following | Route::Scenes | Route::Cinema => 3,
         _ => 0,
@@ -39,6 +39,7 @@ fn name_of(r: &Route) -> String {
         Route::Lists => "My Lists".into(),
         Route::Calendar => "Up Next".into(),
         Route::Couch => "My couch".into(),
+        Route::Friends => "Friends".into(),
         Route::Search => "Search".into(),
         Route::Settings => "Settings".into(),
         Route::Person(..) | Route::Studio(..) | Route::Catalog(_) => String::new(),
@@ -50,6 +51,7 @@ fn name_of(r: &Route) -> String {
         Route::Clips => "Clips".into(),
         Route::Me => "Me".into(),
         Route::Set(k) if k == views::sets::HOT => "New & Hot".into(),
+        Route::Set(k) if k.starts_with("list/") => views::sets::kept_name(k).unwrap_or_default(),
         Route::Set(k) => crate::shelves::set(k).map(|s| s.chip.clone()).unwrap_or_default(),
     }
 }
@@ -207,6 +209,44 @@ impl Root {
                 spring::hot(d, &id)
             }));
 
+        // ---- search: its button opens out into the field, over the tabs
+        let finding = route == Route::Search;
+        let find = spring::to("find", if finding { 1. } else { 0. }, 0.4, 0.84);
+        let clear = 1. - spring::cl(find * 2.4);
+        let field = (find > 0.02).then(|| self.search.clone()).flatten().map(|s| {
+            let input = s.read(cx).input.clone();
+            let typed = !input.read(cx).content.is_empty();
+            let w = (vw - 520.).clamp(300., 940.);
+            let x0 = vw - if mac { theme::GUTTER - 8. } else { 150. } - 88.;
+            let inside = spring::cl(find * 2. - 1.);
+            let size = spring::lerp(40., 48., find);
+            bits::solid(div())
+                .absolute()
+                .left(px(spring::lerp(x0, (vw - w) / 2., find)))
+                .top(px(spring::lerp(16., 12., find)))
+                .w(px(spring::lerp(40., w, find).max(40.)))
+                .h(px(size))
+                .rounded_full()
+                .overflow_hidden()
+                .opacity(spring::cl(find * 14.))
+                .occlude()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .pl(px(spring::lerp(9., 17., find)))
+                .pr(px(6.))
+                .text_size(px(16.5))
+                .font_weight(FontWeight::MEDIUM)
+                .child(icon("i-search", 20.).flex_none())
+                .child(div().flex_1().min_w_0().opacity(inside).child(input.clone()))
+                .when(inside > 0.01, |d| {
+                    d.child(div().flex_none().opacity(inside).child(bits::round("find-x", "i-x", 34., None).on_click(move |_, _, cx| {
+                        // (words in it: clear them; empty: close)
+                        if typed { input.update(cx, |i, cx| i.set_text("", cx)) } else { Nav::back(cx) }
+                    })))
+                })
+        });
+
         // ---- search, and what's waiting
         let bell = self.bell.read(cx);
         let waiting = bell.asks.len() + bell.parties.len();
@@ -218,7 +258,7 @@ impl Root {
             .flex()
             .gap(px(8.))
             .occlude()
-            .child(bits::round("bar-search", "i-search", 40., (route == Route::Search).then_some(bits::Look::Glass)).on_click(|_, _, cx| if Nav::route(cx) == Some(Route::Search) { Nav::back(cx) } else { Nav::go(Route::Search, cx) }))
+            .child(div().opacity(if find > 0.03 { 0. } else { 1. }).child(bits::round("bar-search", "i-search", 40., None).on_click(|_, _, cx| Nav::find(cx))))
             .child(
                 bits::round("bar-bell", "i-bell", 40., bell_open.then_some(bits::Look::Glass))
                     .on_click(cx.listener(|r, _, _, cx| {
@@ -313,8 +353,9 @@ impl Root {
                             .when(vw > 1080., |d| d.child(words(now, spring::cl(t * 1.6 - 0.6), 9. * (1. - t)))),
                     ),
             )
-            .child(div().absolute().top(px(12.)).left_0().w_full().flex().justify_center().child(capsule))
+            .when(clear > 0.01, |d| d.child(div().absolute().top(px(12.)).left_0().w_full().flex().justify_center().opacity(clear).child(capsule)))
             .child(right_side)
+            .children(field)
             .children(chip_row)
             .children(self.bell_sheet(cx))
             .when(!mac, |d| d.child(window_controls()))

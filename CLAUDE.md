@@ -9,7 +9,7 @@ the branch rules below.
 | Folder | What |
 |---|---|
 | `desktop/` | Windows and Mac app: Rust + GPUI (Zed's official release only, the tag in `desktop/Cargo.toml`) |
-| `desktop/cinema/` | The midnite: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; nothing links to it yet |
+| `desktop/cinema/` | The midnite: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; only the test copy has a way in (Me page) |
 | `src-tauri/` | The Rust engine the desktop app uses (playback, sign-in, sources, together). The Tauri/Svelte app around it (`src/`) is the old one |
 | `ios/Couch/` | iPhone app: SwiftUI, project made by XcodeGen (`ios/project.yml`) |
 | `worker/` | Server and website: Cloudflare Worker + one Durable Object (`Crew` in `src/index.ts`) |

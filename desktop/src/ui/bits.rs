@@ -165,6 +165,85 @@ pub fn act(id: impl Into<SharedString>, icon: &str, label: impl Into<SharedStrin
     spring::hot(d, &id)
 }
 
+/// The grey card things sit on: grows a touch under the pointer, gives when pressed.
+/// (goes first in a `relative()` parent; the parent needs `spring::hot` with the same key)
+pub fn card(key: &str, r: f32) -> Div {
+    let (up, down) = spring::feel(key);
+    let g = 2. * up - 3. * down;
+    div()
+        .absolute()
+        .top(px(-g))
+        .bottom(px(-g))
+        .left(px(-g))
+        .right(px(-g))
+        .rounded(px(r))
+        .bg(gpui::rgb(0x1c1c1c))
+        .child(div().absolute().size_full().rounded(px(r)).bg(gpui::white().opacity(0.05 * spring::cl(up))))
+}
+
+pub type Go = Box<dyn Fn(&mut gpui::App)>;
+
+/// A way in to somewhere: an icon on its tile, a name, a few words. `tile`: its colours, top and foot, and the icon's.
+pub fn place(id: &'static str, ic: &str, tile: Option<(u32, u32, u32)>, name: impl Into<SharedString>, words: impl Into<SharedString>, go: Go) -> AnyElement {
+    let (up, _) = spring::feel(id);
+    let sq = div().flex_none().size(px(52.)).rounded(px(14.)).flex().items_center().justify_center();
+    let d = div()
+        .id(id)
+        .relative()
+        .h(px(84.))
+        .cursor_pointer()
+        .on_click(move |_, _, cx| go(cx))
+        .child(card(id, 18.))
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .gap(px(15.))
+                .child(match tile {
+                    Some((a, b, ink)) => sq.bg(linear_gradient(180., linear_color_stop(gpui::rgb(a), 0.), linear_color_stop(gpui::rgb(b), 1.))).child(crate::ui::icon(ic, 24.).text_color(gpui::rgb(ink))),
+                    None => sq.bg(gpui::rgb(0x2e2e30)).child(crate::ui::icon(ic, 24.)),
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::SEMIBOLD).child(name.into()))
+                        .child(div().truncate().text_size(px(13.)).line_height(px(18.)).text_color(theme::label2()).child(words.into())),
+                )
+                .child(div().relative().left(px(3. * up)).child(crate::ui::icon("i-right", 15.).text_color(theme::label3()))),
+        );
+    spring::hot(d, id).into_any_element()
+}
+
+/// A box to type in, with an icon at its start.
+pub fn field(input: &gpui::Entity<crate::ui::input::TextInput>, icon: Option<&str>, h: f32) -> Div {
+    div()
+        .h(px(h))
+        .px(px(15.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(h * 0.3))
+        .bg(gpui::rgb(0x2a2a2c))
+        .text_size(px(15.))
+        .children(icon.map(|n| crate::ui::icon(n, 17.).text_color(theme::label2())))
+        .child(div().flex_1().min_w_0().child(input.clone()))
+}
+
+/// Faces side by side, each a little over the one before.
+pub fn faces(people: &[(Option<String>, String)], size: f32) -> Div {
+    let more = people.len().saturating_sub(5);
+    let ring = |d: Div| d.p(px(2.)).rounded_full().bg(gpui::black());
+    div()
+        .flex()
+        .items_center()
+        .children(people.iter().take(5).enumerate().map(|(i, (pic, name))| ring(div()).when(i > 0, |d| d.ml(px(-size * 0.32))).child(avatar(pic.as_deref(), name, size))))
+        .when(more > 0, |d| d.child(div().ml(px(6.)).text_size(px(13.)).text_color(theme::label2()).child(format!("+{more}"))))
+}
+
 /// Someone's face (or their letter on a quiet colour of their own).
 pub fn avatar(pic: Option<&str>, name: &str, size: f32) -> Div {
     const COLS: [u32; 7] = [0x5b4a8a, 0x8a4a3f, 0x2f6d86, 0x86486a, 0x2f7a5a, 0x5d6470, 0x7a6330];

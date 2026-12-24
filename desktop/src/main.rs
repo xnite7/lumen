@@ -200,8 +200,10 @@ pub enum Route {
     Cinema,
     /// who you are here, and the way to everything of yours
     Me,
-    /// a collection: "holiday", "anime", "hot"
+    /// a collection: "holiday", "anime", "hot", or someone's list ("list/<id>")
     Set(String),
+    /// your friends: add, answer, manage
+    Friends,
 }
 
 /// Getting around from anywhere: `Nav::detail(&meta, cx)`.
@@ -354,6 +356,18 @@ impl Nav {
                 r.home.update(cx, |h, cx| h.reload_cw(cx));
             }
             cx.notify();
+        });
+    }
+    /// Search, with nothing typed in it yet.
+    pub fn find(cx: &mut App) {
+        cx.defer(|cx| {
+            let Some(r) = Self::root(cx) else { return };
+            if Self::route(cx) == Some(Route::Search) {
+                return;
+            }
+            let s = r.update(cx, |r, cx| r.search.get_or_insert_with(|| cx.new(views::search::Search::new)).clone());
+            s.update(cx, |s, cx| s.fresh(cx));
+            Nav::go(Route::Search, cx);
         });
     }
     /// One of the four along the top (already there: up to the top of the page).
@@ -550,6 +564,7 @@ impl Nav {
         });
     }
     pub fn toast(msg: String, cx: &mut App) {
+        let msg = ui::cap(&msg);
         Self::note(None, &msg, None, cx);
     }
     /// A note at the foot of the window: a title's poster, a few words, and (with a title) a way to put it on
@@ -778,10 +793,13 @@ impl Root {
         // typing in a box (the couch chat, search, a review): no shortcuts,
         // except Esc to get out of it
         if !self.focus.is_focused(window) {
-            // Esc just leaves the box (not the page or the film)
+            // Esc just leaves the box (not the page or the film); on Search the box is the page
             if k == "escape" {
                 window.focus(&self.focus, cx);
                 cx.notify();
+                if self.route == Route::Search {
+                    cx.defer(|cx| Nav::back(cx));
+                }
             }
             return;
         }
@@ -808,6 +826,13 @@ impl Root {
         }
         if k == "escape" && self.menu.read(cx).open.is_some() {
             self.menu.update(cx, |m, cx| m.close(cx));
+            return;
+        }
+        if k == "escape" && self.planner.read(cx).meta.is_some() {
+            self.planner.update(cx, |p, cx| {
+                p.meta = None;
+                cx.notify();
+            });
             return;
         }
         if k == "escape" && self.addto.read(cx).meta.is_some() {
@@ -936,6 +961,16 @@ impl Root {
                 _ => {}
             }
             self.player.update(cx, |v, cx| v.poke(cx));
+            return;
+        }
+        // "/" (or ctrl F): search. 1 to 4: the places along the top
+        let mods = e.keystroke.modifiers;
+        if (k == "/" && !mods.modified()) || (matches!(k, "f" | "k") && mods.secondary() && !mods.shift && !mods.alt) {
+            Nav::find(cx);
+            return;
+        }
+        if let (Some(i), false, false) = (["1", "2", "3", "4"].iter().position(|n| *n == k), mods.modified(), matches!(self.route, Route::Scenes | Route::Live | Route::SignIn)) {
+            cx.defer(move |cx| Nav::tab(i, cx));
             return;
         }
         // backspace while typing (a review, a search) is just backspace
@@ -1440,7 +1475,12 @@ impl Root {
             Route::Player => self.player.clone().into_any_element(),
             Route::Cinema => self.cinema.get_or_insert_with(|| cx.new(views::cinema::CinemaPage::new)).clone().into_any_element(),
             Route::Calendar => self.calendar.get_or_insert_with(|| cx.new(views::calendar::Calendar::new)).clone().into_any_element(),
-            Route::Couch => self.couch.get_or_insert_with(|| cx.new(views::couch::Couch::new)).clone().into_any_element(),
+            Route::Couch | Route::Friends => {
+                let c = self.couch.get_or_insert_with(|| cx.new(views::couch::Couch::new)).clone();
+                let friends = *route == Route::Friends;
+                c.update(cx, |c, _| c.friends_open = friends);
+                c.into_any_element()
+            }
             Route::Settings => self.settings.get_or_insert_with(|| cx.new(views::settings::Settings::new)).clone().into_any_element(),
             Route::SignIn => self.signin.get_or_insert_with(|| cx.new(views::signin::SignIn::new)).clone().into_any_element(),
             Route::Person(name, id) => {
@@ -1730,6 +1770,11 @@ impl Render for Root {
             Route::Detail(m) => std::iter::once(m.id.clone()).chain(self.back.iter().rev().map_while(|r| if let Route::Detail(m) = r { Some(m.id.clone()) } else { None })).collect(),
             _ => vec![],
         });
+        // (its box doesn't keep the keyboard once you've left Search)
+        if self.route != Route::Search && self.search.as_ref().is_some_and(|s| s.read(cx).input.read(cx).focus_handle(cx).contains_focused(window, cx)) {
+            window.focus(&self.focus, cx);
+        }
+        let mut passing = false;
         let page = match title {
             Some((m, under)) => self.title_card(&m, under, window, cx),
             None => {
@@ -1743,7 +1788,30 @@ impl Render for Root {
                     if matches!(r, Route::Detail(_)) {
                         ui::spring::set(ui::zoom::KEY, 1.);
                     }
-                    self.page_of(&r, false, window, cx)
+                    // search comes in over the page you were on, and goes the same way
+                    let f = ui::spring::cl(ui::spring::now("find").unwrap_or(0.));
+                    let still = |r: &Route| matches!(r, Route::Home | Route::Shows | Route::Movies | Route::Lists | Route::Calendar | Route::Couch | Route::Friends | Route::Settings | Route::Me | Route::Set(_) | Route::Member(_) | Route::Following);
+                    let under = if r == Route::Search { self.back.last().cloned().filter(|_| f < 0.995) } else { Some(r.clone()).filter(|_| f > 0.005 && self.search.is_some()) };
+                    match under.filter(still) {
+                        Some(u) => {
+                            passing = true;
+                            let opening = r == Route::Search;
+                            ui::smooth::hold(Some(("search", opening)));
+                            let below = self.page_of(&u, opening, window, cx);
+                            let above = self.page_of(&Route::Search, !opening, window, cx);
+                            div()
+                                .size_full()
+                                .relative()
+                                .child(div().absolute().inset_0().child(below))
+                                .child(div().absolute().inset_0().bg(theme::black(f)).when(opening, |d| d.occlude()))
+                                .child(div().absolute().inset_0().child(above))
+                                .into_any_element()
+                        }
+                        None => {
+                            ui::smooth::hold(None);
+                            self.page_of(&r, false, window, cx)
+                        }
+                    }
                 }
             }
         };
@@ -1752,7 +1820,7 @@ impl Render for Root {
         const TURN: f32 = 0.32;
         let (e, dy) = match self.turned {
             // a title's card: the poster is the motion, the page holds still
-            Some((at, _)) if !playing && !as_card && at.elapsed().as_secs_f32() < TURN => {
+            Some((at, _)) if !playing && !as_card && !passing && self.route != Route::Search && at.elapsed().as_secs_f32() < TURN => {
                 let t = at.elapsed().as_secs_f32() / TURN;
                 let e = 1. - (1. - t).powi(3);
                 window.request_animation_frame();
@@ -1961,6 +2029,7 @@ fn route_of(spec: &str) -> Option<Route> {
         ["lists"] => Some(Route::Lists),
         ["calendar"] => Some(Route::Calendar),
         ["couch"] => Some(Route::Couch),
+        ["friends"] => Some(Route::Friends),
         ["settings"] => Some(Route::Settings),
         ["shows"] => Some(Route::Shows),
         ["home"] => Some(Route::Home),

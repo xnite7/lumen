@@ -52,8 +52,13 @@ jobs:
           echo "screen $W x $H"
           at() { echo "$(awk "BEGIN{print int($W*$1)}"),$(awk "BEGIN{print int($H*$2)}")"; }
           sleep 25; shot "1 home"
-          cliclick "c:$(at 0.5 0.6)" || true; sleep 6; shot "2 clicked"
+          cliclick "c:$(at 0.361 0.661)" || true; sleep 7; shot "2 title"
           cliclick kp:esc || true; sleep 3; shot "3 closed"
+          cliclick t:3 || true; sleep 7; shot "4 my couch"
+          cliclick t:/ || true; sleep 5; shot "5 search"
+          cliclick t:wall || true; sleep 7; shot "6 found"
+          cliclick kp:esc || true; sleep 3
+          cliclick "c:$(at 0.598 0.087)" || true; sleep 4; shot "7 me"
           kill -0 $P && echo "still running" || { echo "::error::it closed by itself"; cat looks/log.txt; exit 1; }
           cp desktop/target/release/"test log.txt" looks/ 2>/dev/null || true
           kill $P

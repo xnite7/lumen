@@ -58,6 +58,15 @@ pub fn set_overlay(on: bool) {
     OVERLAY.with(|o| o.set(on));
 }
 
+thread_local! {
+    static HOLD: Cell<Option<(&'static str, bool)>> = const { Cell::new(None) };
+}
+/// Two pages are on screen for a moment, one coming in over the other: `(key, true)`, only that one
+/// scrolls; `(key, false)`, all but that one do.
+pub fn hold(h: Option<(&'static str, bool)>) {
+    HOLD.with(|c| c.set(h));
+}
+
 /// Put inside a page that uses `.overflow_y_scroll().track_scroll(h)`.
 pub fn wheel(h: &ScrollHandle, key: &'static str) -> impl IntoElement {
     let h = h.clone();
@@ -67,6 +76,9 @@ pub fn wheel(h: &ScrollHandle, key: &'static str) -> impl IntoElement {
             // a title's card is up: the page behind it holds still (it's drawn first, so it would
             // hear the wheel first and keep it from the card)
             if crate::ui::card().is_some() && key != "detail" {
+                return;
+            }
+            if HOLD.with(|h| h.get()).is_some_and(|(k, only)| (k == key) != only) {
                 return;
             }
             if UP.with(|u| u.replace(false)) {

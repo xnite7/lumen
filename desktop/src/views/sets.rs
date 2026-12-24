@@ -15,6 +15,16 @@ pub struct Sets {
 
 pub const HOT: &str = "hot";
 
+type Kept = std::collections::HashMap<String, (String, String, Vec<Meta>)>;
+/// lists people made, waiting to be opened as a page (key "list/<id>": name, words, titles)
+static LISTS: parking_lot::Mutex<Option<Kept>> = parking_lot::Mutex::new(None);
+pub fn keep(key: &str, name: String, words: String, items: Vec<Meta>) {
+    LISTS.lock().get_or_insert_default().insert(key.to_string(), (name, words, items));
+}
+pub fn kept_name(key: &str) -> Option<String> {
+    LISTS.lock().as_ref().and_then(|l| l.get(key)).map(|l| l.0.clone())
+}
+
 impl Sets {
     pub fn new(key: String, cx: &mut Context<Self>) -> Self {
         if key == HOT {
@@ -30,6 +40,9 @@ impl Sets {
             })
             .detach();
             return Self { key, name: "New & Hot".into(), words: "What everyone's watching this week, and what's on its way.".into(), rows: vec![], scroll: ScrollHandle::new() };
+        }
+        if let Some((name, words, items)) = LISTS.lock().as_ref().and_then(|l| l.get(&key)).cloned() {
+            return Self { key, name, words, rows: vec![("grid".into(), String::new(), items)], scroll: ScrollHandle::new() };
         }
         let s = crate::shelves::set(&key);
         Self {
@@ -52,6 +65,11 @@ impl Render for Sets {
         let mut rows = div().relative().flex().flex_col().gap(px(30.)).pb(px(90.));
         for (n, (kind, title, items)) in self.rows.iter().enumerate() {
             let id = SharedString::from(format!("set-{}-{n}", self.key));
+            // (a list someone made: all of it, as a wall of posters)
+            if kind == "grid" {
+                rows = rows.child(div().px(px(g)).flex().flex_wrap().gap_x(px(9.)).gap_y(px(12.)).children(items.iter().map(|m| poster::poster(format!("set-{}/{}", self.key, m.id), m, poster::W))));
+                continue;
+            }
             let cards: Vec<gpui::AnyElement> = items
                 .iter()
                 .enumerate()

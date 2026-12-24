@@ -68,11 +68,31 @@ fn addresses_are_cut_short() {
     assert_eq!(short("plain"), "plain");
 }
 
+/// "@+7h", "@-20h" in the made-up data: that long from now, in ms
+#[cfg(feature = "trial")]
+fn times(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => {
+            if let Some(h) = s.strip_prefix('@').and_then(|s| s.strip_suffix('h')).and_then(|s| s.parse::<f64>().ok()) {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
+                *v = serde_json::json!((now + h * 3_600_000.) as i64);
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(times),
+        serde_json::Value::Object(o) => o.values_mut().for_each(times),
+        _ => {}
+    }
+}
+
 /// Made-up answers for looking at the pages (`COUCH_TEST_DATA`: a file of { "call or path": answer }).
 #[cfg(feature = "trial")]
 pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value> {
     static ALL: std::sync::OnceLock<Option<serde_json::Value>> = std::sync::OnceLock::new();
-    let all = ALL.get_or_init(|| serde_json::from_slice(&std::fs::read(std::env::var("COUCH_TEST_DATA").ok()?).ok()?).ok()).as_ref()?;
+    let all = ALL.get_or_init(|| {
+        let mut v = serde_json::from_slice(&std::fs::read(std::env::var("COUCH_TEST_DATA").ok()?).ok()?).ok()?;
+        times(&mut v);
+        Some(v)
+    }).as_ref()?;
     let key = if cmd == "crew_social" { args["path"].as_str()? } else { cmd };
     let v = all.get(key).cloned()?;
     // (a scene for Clips: the same stand-in video as the billboard's)

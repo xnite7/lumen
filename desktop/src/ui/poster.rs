@@ -220,6 +220,8 @@ pub struct Said {
     pub key: String,
     pub who: String,
     pub name: String,
+    /// in place of their name (on their own page: the title's)
+    pub title: Option<String>,
     pub pic: Option<String>,
     pub rating: Option<i64>,
     pub words: Option<String>,
@@ -275,7 +277,7 @@ pub fn said(m: &Meta, s: Said) -> AnyElement {
                 .right(px(4.))
                 .flex()
                 .flex_col()
-                .child(div().truncate().text_size(px(14.)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).child(s.name.clone()))
+                .child(div().truncate().text_size(px(14.)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).child(s.title.clone().unwrap_or(s.name.clone())))
                 .children(s.rating.map(|r| div().mt(px(5.)).child(stars(r, 12.))))
                 .child(match s.words {
                     Some(w) => div()

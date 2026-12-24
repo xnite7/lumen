@@ -1,7 +1,7 @@
 //! Me: who you are here, what you've watched, and the way to everything of yours.
 use crate::api::{self, Meta};
 use crate::theme;
-use crate::ui::{bits, icon, poster, spring};
+use crate::ui::{bits, poster};
 use crate::{Nav, Route};
 use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, ScrollHandle, SharedString, Window};
 use serde_json::{json, Value};
@@ -46,39 +46,6 @@ impl Me {
     }
 }
 
-type Go = Box<dyn Fn(&mut App)>;
-
-fn place(id: &'static str, ic: &str, name: &'static str, words: String, go: Go) -> AnyElement {
-    let (up, down) = spring::feel(id);
-    let g = 2. * up - 3. * down;
-    let d = div()
-        .id(id)
-        .relative()
-        .h(px(84.))
-        .cursor_pointer()
-        .on_click(move |_, _, cx| go(cx))
-        .child(div().absolute().top(px(-g)).bottom(px(-g)).left(px(-g)).right(px(-g)).rounded(px(18.)).bg(gpui::rgb(0x1c1c1c)).child(div().absolute().size_full().rounded(px(18.)).bg(gpui::white().opacity(0.05 * spring::cl(up)))))
-        .child(
-            div()
-                .relative()
-                .size_full()
-                .px(px(16.))
-                .flex()
-                .items_center()
-                .gap(px(15.))
-                .child(div().flex_none().size(px(52.)).rounded(px(14.)).bg(gpui::rgb(0x2e2e30)).flex().items_center().justify_center().child(icon(ic, 24.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::SEMIBOLD).child(name))
-                        .child(div().truncate().text_size(px(13.)).line_height(px(18.)).text_color(theme::label2()).child(words)),
-                )
-                .child(div().relative().left(px(3. * up)).child(icon("i-right", 15.).text_color(theme::label3()))),
-        );
-    spring::hot(d, id).into_any_element()
-}
-
 impl Render for Me {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lg = crate::views::detail::lib_gen();
@@ -100,25 +67,25 @@ impl Render for Me {
         let tile = |n: String, l: &'static str| {
             div().px(px(18.)).py(px(11.)).min_w(px(116.)).rounded(px(14.)).bg(gpui::rgb(0x1c1c1c)).child(div().text_size(px(21.)).line_height(px(26.)).font_weight(FontWeight::BOLD).child(n)).child(div().text_size(px(12.5)).line_height(px(17.)).text_color(theme::label2()).child(l))
         };
-        let go = |r: Route| -> Go { Box::new(move |cx: &mut App| Nav::go(r.clone(), cx)) };
+        let go = |r: Route| -> bits::Go { Box::new(move |cx: &mut App| Nav::go(r.clone(), cx)) };
         let mut places: Vec<AnyElement> = vec![
-            place("me-lists", "bookmark-fill", "My Lists", if self.plan > 0 { format!("{} saved to watch", self.plan) } else { "what you save, and lists of your own".into() }, go(Route::Lists)),
-            place("me-next", "calendar-fill", "Up Next", "when new episodes come out".into(), go(Route::Calendar)),
+            bits::place("me-lists", "bookmark-fill", None, "My Lists", if self.plan > 0 { format!("{} saved to watch", self.plan) } else { "what you save, and lists of your own".to_string() }, go(Route::Lists)),
+            bits::place("me-next", "calendar-fill", None, "Up Next", "when new episodes come out", go(Route::Calendar)),
         ];
         if super::scenes::on() {
-            places.push(place("me-game", "film-fill", "Guess the Scene", "today's five, and the scores".into(), go(Route::Scenes)));
+            places.push(bits::place("me-game", "film-fill", None, "Guess the Scene", "today's five, and the scores", go(Route::Scenes)));
         }
         places.extend([
-            place("me-live", "tv-fill", "Live TV", "channels, and what's on them".into(), go(Route::Live)),
-            place("me-follow", "person-fill", "Following", "new from people and studios".into(), go(Route::Following)),
-            place("me-smart", "sparkles-fill", "Smart Bar", "say what you're in the mood for".into(), go(Route::Vibe)),
-            place("me-month", "star-fill", "Your Month", "what you watched, as a card".into(), Box::new(|cx| Nav::month(cx))),
-            place("me-tv", "fullscreen", "TV Mode", "big, for across the room".into(), Box::new(|cx| Nav::tv_on(cx))),
+            bits::place("me-live", "tv-fill", None, "Live TV", "channels, and what's on them", go(Route::Live)),
+            bits::place("me-follow", "person-fill", None, "Following", "new from people and studios", go(Route::Following)),
+            bits::place("me-smart", "sparkles-fill", None, "Smart Bar", "say what you're in the mood for", go(Route::Vibe)),
+            bits::place("me-month", "star-fill", None, "Your Month", "what you watched, as a card", Box::new(|cx| Nav::month(cx))),
+            bits::place("me-tv", "fullscreen", None, "TV Mode", "big, for across the room", Box::new(|cx| Nav::tv_on(cx))),
         ]);
         for (label, r) in crate::trial::TAB {
-            places.push(place("me-cinema", "couch-fill", label, "the cinema, to walk around in".into(), go(r())));
+            places.push(bits::place("me-cinema", "couch-fill", None, *label, "the cinema, to walk around in", go(r())));
         }
-        places.push(place("me-settings", "settings-fill", "Settings", "sources, playback, how it looks".into(), go(Route::Settings)));
+        places.push(bits::place("me-settings", "settings-fill", None, "Settings", "sources, playback, how it looks", go(Route::Settings)));
         let w = (vw - g * 2. - (cols as f32 - 1.) * 14.) / cols as f32;
         let recent: Vec<AnyElement> = self.done.iter().take(20).map(|m| poster::poster(format!("me/done/{}", m.id), m, poster::W)).collect();
         div()
