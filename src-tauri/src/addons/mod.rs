@@ -67,12 +67,14 @@ impl Addons {
         let _ = crate::crew::login(&self.core).await;
         let mine = crate::integrations::couch_auth::source(&self.core).await;
         // (offline: what was there stays, as long as it's couch's own)
-        if mine.is_none() && crate::crew::server(&self.core).is_none() {
+        if mine.is_none() && crate::crew::server(&self.core).is_none() && (!cfg!(feature = "trial") || prev.iter().any(|a| a.transport_url.contains("midnite.club/s/"))) {
             let keep: Vec<_> = prev.into_iter().filter(|a| a.transport_url.contains("midnite.club/s/")).collect();
             *self.list.write() = keep;
             self.persist();
             return;
         }
+        #[cfg(feature = "trial")]
+        let mine = mine.or_else(|| Some(crate::trial::OPEN.to_string()));
         for url in mine.iter() {
             let t = normalize_transport(url);
             match self.fetch_descriptor(url).await {

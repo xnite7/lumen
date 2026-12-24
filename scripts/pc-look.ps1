@@ -26,7 +26,8 @@ Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion | Form
 # a stand-in ad (the real ones aren't in the repo)
 if (-not (Test-Path "$dir/cinema/reel-1.mp4")) { Copy-Item scripts/pc-look.mp4 "$dir/cinema/reel-1.mp4" }
 $exe = Join-Path (Resolve-Path $dir) "midnite couch test.exe"
-$env:COUCH_CINEMA_CRAWL = "1"
+# (the first line says where to start: "from door" or "from seat")
+$env:COUCH_CINEMA_CRAWL = ((Get-Content scripts/pc-look.txt)[0] -split " ")[1]
 $p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
 for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
 $h = $p.MainWindowHandle
@@ -49,6 +50,7 @@ foreach ($l in Get-Content scripts/pc-look.txt) {
   if (-not $a[0] -or $a[0].StartsWith("#")) { continue }
   $p.Refresh(); if ($p.HasExited) { "it closed by itself: exit code $($p.ExitCode)"; break }
   switch ($a[0]) {
+    "from"  { }
     "wait"  { Start-Sleep -Milliseconds ([int](1000 * [double]$a[1])) }
     "shot"  { $n++; Shot ("{0:00} {1}" -f $n, $a[1]) }
     "key"   { $k = [byte][int][System.Windows.Forms.Keys]($a[1]); $s = [byte][U]::MapVirtualKey($k, 0)

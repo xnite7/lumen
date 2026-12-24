@@ -1,14 +1,21 @@
-wait 10
-shot table
-click 0.07 0.80
-wait 16
-shot lobby
-look -816 0
-wait 2
-shot turned
-key W 3
-wait 1
-shot walked
+from seat
+wait 14
+shot room
 key E
-wait 5
-shot machine
+wait 14
+shot sat
+wait 10
+shot house
+wait 10
+shot curtain
+wait 8
+shot ads
+wait 8
+shot ads-later
+key Space
+wait 10
+shot dark
+wait 10
+shot film
+wait 10
+shot film-later

@@ -769,6 +769,13 @@ async fn tonight() -> (Programme, Vec<Meta>) {
     let (a, b, c) = futures::join!(three(special.2, day, &had), three(GEMS, day + 7, &had), three(season.2, day + 13, &had));
     // (nothing new to be had: that screen shows another of the classics)
     let first = if new.len() == 3 { ("just out", "no camera copies", new) } else { ("2010s classics", "every night", three(TENS, day + 21, &ids(&a)).await) };
+    #[cfg(feature = "trial")]
+    let first = if couch::trial::membership(&couch::state::get().core).await == "member" {
+        first
+    } else {
+        // (nobody's signed in: the open films can still be watched)
+        ("open films", "for everyone", three(&[("tt1254207", "Big Buck Bunny"), ("tt1727587", "Sintel"), ("tt2285752", "Tears of Steel")], 1, &[]).await)
+    };
     let mut films = vec![];
     let mut screens = vec![];
     for (name, note, l) in [first, (special.0, special.1, a), ("hidden gems", "staff picks", b), (season.0, season.1, c)] {

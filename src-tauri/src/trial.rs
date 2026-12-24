@@ -43,6 +43,9 @@ fn take(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// nobody to go by: the open films (Big Buck Bunny, Sintel), so there's always something to watch
+pub const OPEN: &str = "https://midnite.club/demo/manifest.json";
+
 /// Let in, going by the installed couch's sign-in? "member" or "unknown": the test copy never shows
 /// the sign-in page (the server can't sign a computer in yet).
 pub async fn membership(core: &Core) -> &'static str {
