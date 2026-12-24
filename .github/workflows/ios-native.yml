@@ -8,6 +8,10 @@ name: Build couch (iPhone / iPad, native)
 #     Connect API key with the Admin role (Xcode makes the certificates and
 #     profiles itself, "cloud signing")
 # and the app made once in App Store Connect (bundle id com.midnite.couch).
+#
+# Sometimes GitHub has no free Mac: the run ends after 15 minutes with nothing run
+# ("not acquired by Runner"). Nothing's wrong with the code; it needs another push that
+# touches ios/ or this file.
 
 on:
   push:
