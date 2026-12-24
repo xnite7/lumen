@@ -1524,6 +1524,17 @@ impl Root {
         let full = (lerp((ww - w0) / 2., 0., th), lerp(44., 0., th), lerp(w0, ww, th));
         let full_h = wh - full.1;
         ui::set_card(Some(full));
+        // the trailer has the whole window: nothing else is drawn. (On Windows it plays in a window under this
+        // one and shows through a gap: anything solid behind the title would cover it.)
+        if th > 0.999 && views::detail::theater_on() {
+            return div()
+                .size_full()
+                .relative()
+                .child(self.detail_of(m, cx))
+                .child(div().absolute().top_0().left_0().w_full().h(px(24.)).window_control_area(WindowControlArea::Drag))
+                .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
+                .into_any_element();
+        }
         let k = if self.closing { ui::spring::to(ui::zoom::KEY, 0., 0.4, 0.9) } else { ui::spring::to(ui::zoom::KEY, 1., 0.46, 0.84) };
         let c = cl(k);
         if self.closing && k <= 0.012 {

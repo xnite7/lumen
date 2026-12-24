@@ -52,6 +52,7 @@ foreach ($x in $parts) {
   $env:COUCH_CINEMA_CRAWL = $x.from
   # couch itself: made-up friends and lists, so the pages have something on them
   $env:COUCH_TEST_DATA = $(if ($x.from -eq "home") { (Resolve-Path scripts/pc-look.json).Path } else { "" })
+  if ($x.from -eq "home") { $env:COUCH_TEST_CLIP = (Resolve-Path scripts/pc-look.mp4).Path } else { Remove-Item Env:COUCH_TEST_CLIP -ErrorAction SilentlyContinue }
   $p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
   for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
   $script:h = $p.MainWindowHandle

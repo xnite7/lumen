@@ -950,7 +950,7 @@ impl Render for Detail {
                     }
                     me.scroll.set_offset(gpui::point(px(0.), px(0.)));
                     me.theater = Some((std::time::Instant::now(), true));
-                    let url = format!("https://www.youtube.com/watch?v={key}");
+                    let url = std::env::var("COUCH_TEST_CLIP").unwrap_or_else(|_| format!("https://www.youtube.com/watch?v={key}"));
                     let o = o.clone();
                     crate::ui::video::get(cx).update(cx, |x, cx| x.play_once(&o, &url, cx));
                     cx.notify();

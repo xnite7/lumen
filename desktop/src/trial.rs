@@ -74,5 +74,7 @@ pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value>
     static ALL: std::sync::OnceLock<Option<serde_json::Value>> = std::sync::OnceLock::new();
     let all = ALL.get_or_init(|| serde_json::from_slice(&std::fs::read(std::env::var("COUCH_TEST_DATA").ok()?).ok()?).ok()).as_ref()?;
     let key = if cmd == "crew_social" { args["path"].as_str()? } else { cmd };
-    all.get(key).cloned()
+    let v = all.get(key).cloned()?;
+    // (a scene for Clips: the same stand-in video as the billboard's)
+    if v == "TESTCLIP" { std::env::var("COUCH_TEST_CLIP").ok().map(serde_json::Value::String) } else { Some(v) }
 }
