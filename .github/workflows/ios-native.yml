@@ -32,6 +32,7 @@ jobs:
   ios:
     # Xcode 27.1+ (iOS 27.1 SDK): without it the app runs on iPhone Duo's inner
     # display in an iPhone-shaped box instead of filling it
+    if: false
     runs-on: xcode-27
     permissions:
       contents: write
@@ -289,4 +290,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798151186
+# stop 1798155025
