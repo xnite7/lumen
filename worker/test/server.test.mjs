@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Script } from "node:vm";
 import { Miniflare, Response } from "miniflare";
 
 const CODE = "test-secret";
@@ -247,6 +248,21 @@ test("The Odyssey plays its hand-picked scene: out of requests, and never the wr
   assert.equal(r.status, 206);
   assert.deepEqual([...new Set(r.bytes)], [7]);
   assert.equal(asked.length, 0, "no ClipCafe request spent");
+});
+
+test("every page's own script can be read by a browser", async () => {
+  let n = 0;
+  for (const path of ["/", "/download", "/privacy", "/terms", "/add", "/login?n=" + "a".repeat(32), "/admin"]) {
+    const { status, v } = await call(null, "GET", path);
+    assert.equal(status, 200, path);
+    for (const [, attrs, code] of String(v).matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)) {
+      if (/src=|json|module/.test(attrs)) continue;
+      // (one wrong quote and nothing on the page works: the Google button never showed up)
+      assert.doesNotThrow(() => new Script(code), `a script on ${path}`);
+      n++;
+    }
+  }
+  assert.ok(n >= 6, `only ${n} scripts found`);
 });
 
 test("signing in on a computer with Google: the waiting app picks the account up, once", async () => {
