@@ -547,6 +547,8 @@ struct DetailView: View {
             }
             Task {
                 let b = await Books.shared.get(m.id)
+                // (they're already down there looking: what they're on stays put)
+                if b != nil, scrolled, section == nil { section = sections(m, extras?.collection?.items.filter { $0.id != m.id } ?? []).first }
                 withAnimation(.easeOut(duration: 0.3)) { book = b }
                 // (the simulator's picture of it)
                 if b != nil, ProcessInfo.processInfo.arguments.contains("-book") {
