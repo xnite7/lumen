@@ -141,7 +141,7 @@ jobs:
           if git log -1 --pretty=%B | grep -q "\[player\]"; then
             for how in $(git log -1 --pretty=%B | grep -q "\[before\]" && echo -noHold) -hold; do
               rm -f ~/Library/Logs/DiagnosticReports/Couch*.ips
-              go -demo -playerDrill $how; sleep 60; shot "player$how"; sleep 75
+              go -demo -playerDrill $how; sleep 60; shot "player$how"; sleep 70; shot "player-alone$how"; sleep 15
               echo "COUCH-NOTE: $how"
               soon 60 xcrun simctl spawn "$DEV" log show --last 4m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL" | cut -c1-200 | tail -40
               soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open after the drill" || echo "COUCH-NOTE: it CLOSED during the drill"
