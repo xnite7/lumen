@@ -4,9 +4,9 @@
 use crate::api::{self, sized, Meta};
 use crate::playback;
 use crate::theme;
-use crate::ui::{card, icon, icon_fill};
+use crate::ui::{bits, icon, poster, spring};
 use crate::Nav;
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, img, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
 use serde_json::{json, Value};
 
 pub struct Detail {
@@ -45,6 +45,8 @@ pub struct Detail {
     hold: (u64, bool, bool),
     /// the streams to pick from (Some(None): still looking)
     picker: Option<Option<Vec<Value>>>,
+    /// Episodes, More Like This or Cast (None: the first there is)
+    part: Option<Part>,
 }
 
 type Studio = (u64, String, Option<std::sync::Arc<gpui::Image>>, Option<String>);
@@ -69,14 +71,14 @@ pub fn library_changed() {
 thread_local! {
     /// a trailer is filling the page (the top bar steps away)
     static THEATER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static TOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 pub fn theater_on() -> bool {
     THEATER.with(|t| t.get())
 }
-/// the next title page opens at its top
-pub fn to_top() {
-    TOP.with(|t| t.set(true));
+/// out of the trailer, back to the page
+pub fn leave_theater() {
+    OUT.with(|t| t.set(true));
 }
 pub fn lib_gen() -> u64 {
     LIB_GEN.load(std::sync::atomic::Ordering::Relaxed)
@@ -202,9 +204,9 @@ impl Detail {
             })
             .detach();
         }
-        let review_text = cx.new(|cx| crate::ui::input::TextInput::new("what did you think? (emoji welcome)", cx));
+        let review_text = cx.new(|cx| crate::ui::input::TextInput::new("What did you think? (emoji welcome)", cx));
         cx.subscribe(&review_text, |d: &mut Self, _, _: &crate::ui::input::Submitted, cx| d.post_review(cx)).detach();
-        let mut me = Self { theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
+        let mut me = Self { part: None, theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
         if let Some(l) = ready {
             me.fill(l);
             // fresh copy in the background (your progress, ratings, reviews may have moved)
@@ -442,7 +444,7 @@ impl Detail {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(div().text_size(px(14.)).text_color(theme::label3()).child("your rating"))
+            .child(div().text_size(px(14.)).text_color(theme::label3()).child("Your rating"))
             .child(
                 div()
                     .id("rate-bar")
@@ -460,7 +462,7 @@ impl Detail {
                             .when(lit && previewing, |d| d.opacity(0.6))
                         })),
                     )
-                    .when(shown == 0, |d| d.child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child("slide to rate")))
+                    .when(shown == 0, |d| d.child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child("Slide to rate")))
                     .on_hover(cx.listener(|d, on: &bool, _, cx| {
                         if !*on {
                             d.hover_star = 0;
@@ -525,35 +527,19 @@ impl Detail {
                     .items_end()
                     .gap(px(6.))
                     .when(shown > 0, |d| {
-                        d.child(div().text_size(px(22.)).line_height(px(22.)).font_weight(FontWeight::BLACK).text_color(accent).child(format!("{shown}")))
+                        d.child(div().text_size(px(22.)).line_height(px(22.)).font_weight(FontWeight::BOLD).text_color(accent).child(format!("{shown}")))
                             .child(div().text_size(px(13.)).text_color(theme::label2()).child(format!("/10 · {word}")))
                     }),
             )
     }
 }
 
-fn act(id: &'static str, ic: impl IntoElement, label: &str) -> gpui::Stateful<gpui::Div> {
-    // round, a quiet fill, no outline; what it does shows on hover
-    div()
-        .id(id)
-        .size(px(54.))
-        .flex_none()
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .bg(theme::white(0.12))
-        .hover(|s| s.bg(theme::white(0.2)))
-        .tooltip(crate::ui::tip(label.to_string()))
-        .child(ic)
-}
-
 impl Render for Detail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if TOP.with(|t| t.replace(false)) {
-            self.scroll.set_offset(gpui::point(px(0.), px(0.)));
-            crate::ui::smooth::reset("detail");
+        if matches!(self.theater, Some((_, true))) && OUT.with(|t| t.replace(false)) {
+            let o = format!("trailer:{}", self.base.id);
+            crate::ui::video::get(cx).update(cx, |x, cx| x.stop(&o, cx));
+            self.theater = Some((std::time::Instant::now(), false));
         }
         // more like this: TMDB's ids turned into the real ones, all at once
         if !self.recs_asked {
@@ -584,54 +570,43 @@ impl Render for Detail {
                 .detach();
             }
         }
-        // as a card over the page behind: laid out in the card's width, at a wide picture's height;
-        // pictures fly in to the card's corner, not the window's
-        let card = crate::ui::card();
-        let (vw, vh) = match card {
-            Some((_, _, w)) => (px(w), px(w * 0.64)),
-            None => (window.viewport_size().width, window.viewport_size().height),
-        };
-        let mut op = crate::ui::zoom::opening(window);
-        if let (Some(o), Some((cx0, cy0, _))) = (op.as_mut(), card) {
-            o.from.origin.x -= px(cx0);
-            o.from.origin.y -= px(cy0);
-        }
-        let grow = op.as_ref().map_or(1., |o| o.k);
-        let rz: Vec<(f32, f32)> = (0..8).map(|i| crate::ui::zoom::rise(window, i)).collect();
-        let art_h = vh * 0.92;
+        // as a card over the page behind: laid out in the card's width
+        let vs = window.viewport_size();
+        let (vw, wh) = (crate::ui::card().map_or(f32::from(vs.width), |c| c.2), f32::from(vs.height));
+        let g = if vw < 1000. { 32. } else { 48. };
+        let inner = vw - g * 2.;
+        let art_h = art_height(vw, wh, crate::ui::theater());
         let m = self.meta();
-        let g = theme::GUTTER;
-        let art = m.background.clone().or(m.poster.clone()).map(|u| crate::net::fit(&sized(&u, "original"), crate::ui::view_w()));
+        let art = crate::ui::zoom::big(&m);
+        let corner = if crate::ui::card().is_some() { crate::ui::card_corner() } else { 0. };
         // the same picture blurring gradually towards the bottom (fades in once made)
         let soft = m.background.clone().and_then(|u| crate::ui::pblur::get(&sized(&u, "original"), cx));
         if soft.as_ref().map_or(false, |x| x.1 < 1.) {
             window.request_animation_frame();
         }
-        let logo = m.logo.clone().map(|u| crate::net::logo(&sized(&u, "large"), 480.));
+        let logo = poster::logo_url(&m).map(|u| crate::net::logo_in(&sized(&u, "large"), 430., 132.));
         let ex = self.extra.clone().unwrap_or(Value::Null);
         let full = self.full.clone();
 
-        // Show • Thriller • 2017 • 2 Seasons • 16+
-        let mut facts: Vec<String> = vec![if m.kind == "series" { "Show".into() } else { "Movie".into() }];
-        if let Some(gn) = ex["genres"].as_array().and_then(|a| a.first()).and_then(|v| v.as_str().map(|s| s.to_string()).or(v["name"].as_str().map(|s| s.to_string()))).or(m.genres.as_ref().and_then(|g| g.first().cloned())) {
-            facts.push(gn);
+        // 2008 · 18+ · 5 Seasons · 9.5 · Crime · Drama
+        let word = |t: String| div().child(t).into_any_element();
+        let f0 = full.clone().unwrap_or_default();
+        let mut facts: Vec<gpui::AnyElement> = vec![];
+        facts.extend(f0["releaseInfo"].as_str().or(f0["year"].as_str()).map(|y| y.trim_end_matches(['–', '-']).to_string()).or(m.year()).filter(|y| !y.is_empty()).map(word));
+        facts.extend(ex["certification"].as_str().filter(|c| !c.is_empty()).map(|c| {
+            div().px(px(5.)).h(px(19.)).flex().items_center().rounded(px(4.)).border_1().border_color(theme::white(0.5)).text_size(px(12.5)).child(c.to_string()).into_any_element()
+        }));
+        if m.kind == "series" {
+            let n = full.as_ref().map_or(0, |f| seasons(f).into_iter().filter(|s| *s > 0).count());
+            facts.extend((n > 0).then(|| word(format!("{n} Season{}", if n > 1 { "s" } else { "" }))));
+        } else {
+            let mins = f0["runtime"].as_str().and_then(|r| r.split_whitespace().next()?.parse::<i64>().ok()).or(ex["runtime"].as_i64()).filter(|n| *n > 0);
+            facts.extend(mins.map(|n| word(if n >= 60 { format!("{}h {}m", n / 60, n % 60) } else { format!("{n}m") })));
         }
-        if let Some(y) = m.year() {
-            facts.push(y);
-        }
-        if let Some(f) = &full {
-            if m.kind == "series" {
-                let n = seasons(f).into_iter().filter(|s| *s > 0).count();
-                if n > 0 {
-                    facts.push(format!("{n} Season{}", if n > 1 { "s" } else { "" }));
-                }
-            } else if let Some(r) = f["runtime"].as_str() {
-                facts.push(r.to_string());
-            }
-        }
-        if let Some(c) = ex["certification"].as_str() {
-            facts.push(c.to_string());
-        }
+        let score = f0["imdbRating"].as_str().map(String::from).or(f0["imdbRating"].as_f64().map(|r| format!("{r:.1}"))).filter(|r| !r.is_empty() && r != "0.0");
+        facts.extend(score.map(|r| div().flex().items_center().gap(px(5.)).child(icon("i-star", 13.).text_color(theme::white(0.82))).child(r).into_any_element()));
+        let kinds: Vec<String> = f0["genres"].as_array().or(ex["genres"].as_array()).into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).take(2).collect();
+        facts.extend(if kinds.is_empty() { m.genres.clone().unwrap_or_default().into_iter().take(2).collect() } else { kinds }.into_iter().map(word));
 
         let (mut plabel, mut pvideo, mut psub) = self.primary();
         // all of it seen: the film's flag, or every released episode of a show
@@ -675,7 +650,7 @@ impl Render for Detail {
         // playing right now (in the corner, say): the button goes back to it
         let now_playing = crate::playback::playing_title(&m.id, cx);
         if now_playing {
-            plabel = "Continue watching".into();
+            plabel = "Back to It".into();
             psub = String::new();
             pvideo = None;
         }
@@ -690,7 +665,6 @@ impl Render for Detail {
             self.lib_seen = lg;
             self.refresh_item(cx);
         }
-        let name = m.name.clone();
         // rating only once you've actually watched it
         let seen_it = self.rating.is_some() || flagged || !self.watched().is_empty() || self.item.as_ref().map_or(false, |i| i["state"]["timesWatched"].as_i64().unwrap_or(0) > 0);
 
@@ -723,83 +697,46 @@ impl Render for Detail {
                 self.theater = Some((std::time::Instant::now(), false));
             }
         }
+        // (as a card, the window opens it out; on its own, it fades)
         let th = match self.theater {
-            Some((t, on)) => {
-                let x = (t.elapsed().as_secs_f32() / 0.6).min(1.);
-                if x < 1. {
-                    window.request_animation_frame();
-                }
-                let e = x * x * (3. - 2. * x);
-                if on { e } else { 1. - e }
-            }
+            _ if crate::ui::card().is_some() => crate::ui::theater(),
+            Some((_, on)) => spring::cl(spring::to("theater", if on { 1. } else { 0. }, 0.55, 1.)),
             None => 0.,
         };
         let th_on = matches!(self.theater, Some((_, true)));
         THEATER.with(|t| t.set(th_on));
-        // opened from a card: the words wait for the picture to land
-        let ca = crate::ui::zoom::content_alpha(window);
-        // the card's logo is flying into this one: this one waits
-        // (the card's logo doesn't fly in: a card's and a page's logos aren't always the same picture)
-        let flying_logo = false;
         let kw: Vec<String> = ex["keywords"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from).or(k["name"].as_str().map(String::from))).take(8).collect();
-        // the mood goes on the right, across from the words, when the window is wide enough
-        let mood_right = f32::from(vw) > 1180.;
-        let fly = match (&op, flying_logo) {
-            (Some(o), true) => o.logo.clone().zip(o.target).map(|((from, small), to)| {
-                // the page's logo box: as tall as it gets, as wide as this logo's shape
-                let aspect = f32::from(from.size.width) / f32::from(from.size.height).max(1.);
-                let tw = (160. * aspect).min(480.);
-                let k = o.k;
-                let lerp = |a: f32, b: f32| a + (b - a) * k;
-                let (x, y) = (lerp(f32::from(from.origin.x), f32::from(to.origin.x)), lerp(f32::from(from.origin.y), f32::from(to.origin.y)));
-                let (w, h) = (lerp(f32::from(from.size.width), tw), lerp(f32::from(from.size.height), 160.));
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(w))
-                    .h(px(h))
-                    .child(img(small).absolute().size_full().object_fit(ObjectFit::Contain))
-                    .children(logo.clone().map(|u| img(u).absolute().size_full().object_fit(ObjectFit::Contain)))
-            }),
-            _ => None,
-        };
-        let hero = div()
+        let landed = !crate::ui::zoom::moving(&self.base.id);
+        let id = self.base.id.clone();
+        let rz: Vec<(f32, f32)> = (0..8).map(|i| crate::ui::zoom::rise(&id, i)).collect();
+        let part = |i: usize| div().relative().top(px(rz[i.min(7)].1)).opacity(rz[i.min(7)].0);
+        let y = -f32::from(self.scroll.offset().y);
+        let slip = spring::snap((y * 0.3).clamp(0., art_h));
+
+        // ------------------------------------------------- the picture (the trailer over it once it's playing)
+        let picture = div()
             .relative()
-            .w_full()
-            .min_h(vh * 0.92)
             .flex_none()
-            .flex()
-            .flex_col()
-            .justify_end()
-            // the art, and the trailer over it once it's playing
-            // (a fixed height: the page growing taller never zooms the picture)
-            .child(div().absolute().top_0().left_0().w_full().h(art_h).children(match (&op, &tframe) {
-                // still flying in from the card
-                (Some(o), _) if o.t < crate::ui::zoom::DUR => {
-                    let k = o.k;
-                    let lerp = |a: gpui::Pixels, b: gpui::Pixels| a + (b - a) * k;
-                    let big_a = ((k - 0.15) / 0.55).clamp(0., 1.);
-                    vec![div()
-                        .absolute()
-                        .left(lerp(o.from.origin.x, px(0.)))
-                        .top(lerp(o.from.origin.y, px(0.)))
-                        .w(lerp(o.from.size.width, vw))
-                        .h(lerp(o.from.size.height, art_h))
-                        .rounded(px(o.radius * (1. - k)))
-                        .overflow_hidden()
-                        .children(o.small.clone().map(|u| img(u).absolute().size_full().object_fit(ObjectFit::Cover).opacity(1. - big_a)))
-                        .children(o.big.clone().or(art.clone()).map(|u| img(u).absolute().size_full().object_fit(ObjectFit::Cover).opacity(big_a)))
-                        .into_any_element()]
-                }
-                (_, Some((p, a))) => crate::ui::video::layers(art.clone(), p, *a, 0.),
-                _ => art.clone().map(|u| img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover).into_any_element()).into_iter().chain(soft.clone().map(|(im, a)| img(im).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover).opacity(a).into_any_element())).collect(),
-            }))
-            // the shade and the melt come in with the picture, and then simply stay
-            .child(div().absolute().top_0().left_0().w_full().h(art_h).opacity((1. - th) * grow).bg(linear_gradient(90., linear_color_stop(theme::black(0.85), 0.), linear_color_stop(theme::black(0.0), 0.7))))
-            .child(div().absolute().left_0().top(art_h - vh * 0.5).w_full().h(vh * 0.5).opacity((1. - th * 0.85) * grow).child(crate::ui::ambient::melt()))
-            // watching the trailer: while it loads the couch turns; a hint at the
-            // bottom says how to get back (scroll down, or click it)
+            .w_full()
+            .h(px(art_h))
+            .overflow_hidden()
+            // (while the card is still opening, the window draws the picture under all this)
+            .when(landed, |d| {
+                d.child(div().absolute().left_0().top(px(slip)).w_full().h(px(art_h)).children(match &tframe {
+                    Some((p, a)) => crate::ui::video::layers(art.clone(), p, *a, 0.),
+                    None => crate::ui::zoom::flight(&id)
+                        .and_then(|f| f.small)
+                        .into_iter()
+                        .chain(art.clone())
+                        .map(|u| img(u).absolute().top_0().left_0().size_full().rounded_t(px(corner)).object_fit(ObjectFit::Cover).into_any_element())
+                        .chain(soft.clone().map(|(im, a)| img(im).rounded_t(px(corner)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover).opacity(a).into_any_element()))
+                        .collect(),
+                }))
+            })
+            // the foot runs into the page
+            .when(landed, |d| d.child(div().absolute().top_0().left_0().size_full().opacity(1. - th).children(crate::ui::hero::foot_shade(art_h))))
+            .when(tframe.is_some() && th > 0.5, |d| d.child(div().absolute().right(px(g)).bottom(px(30.)).opacity(th).child(crate::ui::video::sound_button("trailer:".into(), 44.))))
+            // watching the trailer: while it loads the couch turns; a hint at the foot says how to get back
             .when(th_on, |d| {
                 let o = towner.clone();
                 let waiting = tframe.is_none();
@@ -809,803 +746,754 @@ impl Render for Detail {
                 }
                 d.when(waiting, |d| {
                     d.child(
-                        div().absolute().top_0().left_0().w_full().h(art_h).flex().items_center().justify_center().opacity(th).child(
+                        div().absolute().size_full().flex().items_center().justify_center().opacity(th).child(
                             div().w(px(150.)).h(px(135.)).children(spin.map(|f| img(gpui::ImageSource::Render(f)).size_full().object_fit(ObjectFit::Contain))),
                         ),
                     )
                 })
                 .child(
-                    div().absolute().bottom(px(22.)).left_0().w_full().flex().justify_center().opacity(th).child(
-                        div()
-                            .id("d-back-up")
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(4.))
-                            .px(px(16.))
-                            .py(px(8.))
-                            .rounded(px(14.))
-                            .cursor_pointer()
-                            .text_color(theme::white(0.8))
-                            .hover(|s| s.bg(theme::white(0.08)).text_color(theme::text()))
-                            .on_click(cx.listener(move |me, _, _, cx| {
-                                let o = o.clone();
-                                crate::ui::video::get(cx).update(cx, |x, cx| x.stop(&o, cx));
-                                me.theater = Some((std::time::Instant::now(), false));
-                                cx.notify();
-                            }))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("scroll down to exit"))
-                            .child(icon("chevronDown", 22.)),
+                    div().absolute().bottom(px(24.)).left_0().w_full().flex().justify_center().opacity(th).child(
+                        bits::pill("d-back-up", Some("i-x"), "Close Trailer", bits::Look::Glass, 40.).on_click(cx.listener(move |me, _, _, cx| {
+                            let o = o.clone();
+                            crate::ui::video::get(cx).update(cx, |x, cx| x.stop(&o, cx));
+                            me.theater = Some((std::time::Instant::now(), false));
+                            cx.notify();
+                        })),
                     ),
                 )
+            });
+
+        // ------------------------------------------------------------- the words on it
+        let name2 = m.name.clone();
+        let title = div()
+            .id("d-title")
+            .flex()
+            // right-click: copies "Name (Year)"
+            .on_mouse_down(gpui::MouseButton::Right, {
+                let name = m.name.clone();
+                let year = full.as_ref().and_then(|f| f["year"].as_str().or(f["releaseInfo"].as_str()).or(f["released"].as_str()).map(|y| y.chars().take(4).collect::<String>()));
+                move |_, _, cx| {
+                    cx.stop_propagation();
+                    let t = match year.as_ref().filter(|y| !y.is_empty()) {
+                        Some(y) => format!("{name} ({y})"),
+                        None => name.clone(),
+                    };
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(t.clone()));
+                    Nav::toast(format!("Copied \"{t}\""), cx);
+                }
             })
-            .child(
-                // the words start well below the tabs so the art shows; a tall
-                // block makes the billboard taller rather than climbing up into it
-                div()
-                    .relative()
-                    .opacity(1. - th)
-                    .ml(px(g))
-                    .pt(vh * 0.4)
-                    .pb(px(22.))
-                    .w(px(640.))
+            .child(match logo.clone() {
+                Some(u) => img(u).h(px(132.)).w(px(430.)).object_fit(ObjectFit::Contain).with_fallback(move || crate::ui::hero::big_name(&name2, 560.)).into_any_element(),
+                None => crate::ui::hero::big_name(&m.name, 560.),
+            });
+
+        let again = plabel == "Rewatch";
+        let play = bits::pill_with(
+            "d-play",
+            Some("i-play"),
+            std::iter::once(div().child(plabel.clone()).into_any_element())
+                .chain((!psub.is_empty()).then(|| div().opacity(0.52).font_weight(FontWeight::MEDIUM).text_size(px(15.)).child(psub.clone()).into_any_element()))
+                .collect(),
+            bits::Look::White,
+            48.,
+        )
+        .min_w(px(236.))
+        .mr(px(14.))
+        // nothing found to play: dimmed (still tries, in case it shows up)
+        .when(unavailable && !now_playing, |d| d.opacity(0.4))
+        .tooltip(crate::ui::tip("Hold to pick a stream"))
+        // held down: every stream found, to pick one
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let m = m.clone();
+            let vid = pick_video.clone();
+            cx.listener(move |me, _, _, cx| {
+                me.hold.0 += 1;
+                me.hold.1 = true;
+                me.hold.2 = false;
+                let g = me.hold.0;
+                let (m, vid) = (m.clone(), vid.clone());
+                cx.spawn(async move |this, cx| {
+                    crate::timer::after(std::time::Duration::from_millis(450)).await;
+                    let go = this
+                        .update(cx, |me, cx| {
+                            let yes = me.hold.0 == g && me.hold.1;
+                            if yes {
+                                me.hold.2 = true;
+                                me.picker = Some(None);
+                                cx.notify();
+                            }
+                            yes
+                        })
+                        .unwrap_or(false);
+                    if go {
+                        let list = crate::playback::streams_for(m, vid).await;
+                        let _ = this.update(cx, |me, cx| {
+                            if me.picker.is_some() {
+                                me.picker = Some(Some(list));
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+            })
+        })
+        .on_mouse_up(gpui::MouseButton::Left, cx.listener(|me, _, _, _| me.hold.1 = false))
+        .on_click({
+            let m = m.clone();
+            let go = move |cx: &mut gpui::App| {
+                // "Rewatch" is your say-so: Simkl may log this as a rewatch (if that's on)
+                if again {
+                    let _ = couch::state::get().core.db.set("simkl_rewatch_for", &m.id.split(':').next().unwrap_or("").to_string());
+                }
+                if now_playing {
+                    Nav::go(crate::Route::Player, cx);
+                    return;
+                }
+                match &pvideo {
+                    Some(v) => Nav::play_episode(&m, v["id"].as_str().unwrap_or("").to_string(), cx),
+                    None => Nav::play(&m, cx),
+                }
+            };
+            cx.listener(move |me, _, _, cx| {
+                // (the end of a hold isn't a click)
+                me.hold.1 = false;
+                if std::mem::take(&mut me.hold.2) {
+                    return;
+                }
+                go(cx);
+            })
+        })
+        // right-click: the title's menu, "watch privately" among it
+        .on_mouse_down(gpui::MouseButton::Right, {
+            let m = m.clone();
+            move |e: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                Nav::menu(&m, e.position, cx);
+            }
+        });
+
+        let picker = self.picker.clone().map(|list| {
+            let m = m.clone();
+            let vid = pick_video.clone();
+            gpui::deferred(gpui::anchored().snap_to_window_with_margin(px(12.)).child(
+                bits::solid(div())
+                    .id("d-picker")
+                    .occlude()
+                    .mt(px(58.))
+                    .w(px(520.))
+                    .max_h(px(460.))
+                    .p(px(6.))
+                    .rounded(px(18.))
+                    .on_mouse_down_out(cx.listener(|me, _, _, cx| {
+                        me.picker = None;
+                        cx.notify();
+                    }))
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
-                    // the main studio, above the title (opens its page)
-                    .children(self.studio.clone().map(|(cid, cname, pic, svg)| {
-                        let n2 = cname.clone();
+                    .child(div().px(px(12.)).py(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child(match &list {
+                        Some(l) => format!("{} streams, best first", l.len()),
+                        None => "Finding streams…".to_string(),
+                    }))
+                    .child(div().id("d-picker-list").flex().flex_col().overflow_y_scroll().children(list.unwrap_or_default().into_iter().take(60).enumerate().map(|(i, st)| {
+                        let (top, from) = crate::playback::stream_line(&st);
+                        let (m, vid) = (m.clone(), vid.clone());
                         div()
-                            .id("d-studio")
-                            .relative()
-                            // as wide as the logo (not the whole column), so only the logo clicks
-                            .self_start()
-                            .top(px(rz[1].1 * 2.6))
-                            .opacity(rz[1].0)
+                            .id(("pick", i))
                             .flex()
-                            .items_center()
+                            .flex_col()
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(10.))
                             .cursor_pointer()
-                            .hover(|s| s.opacity(0.75))
-                            .on_click(move |_, _, cx| Nav::go(crate::Route::Studio(cid, n2.clone()), cx))
-                            .child(match (pic, svg) {
-                                (Some(i), _) => {
-                                    // square-ish logos (A24, Neon's badge…) get more height than wide ones
-                                    let (w, h) = image::ImageReader::new(std::io::Cursor::new(&i.bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()).unwrap_or((4, 1));
-                                    let r = w as f32 / h.max(1) as f32;
-                                    let hh = if r < 1.4 { 56. } else if r < 2.4 { 40. } else { 30. };
-                                    img(i.clone()).h(px(hh)).w(px((hh * r).min(220.))).object_fit(ObjectFit::Contain).into_any_element()
-                                }
-                                (None, Some(u)) => img(u).h(px(30.)).max_w(px(200.)).object_fit(ObjectFit::Contain).into_any_element(),
-                                _ => div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::white(0.85)).child(cname.to_uppercase()).into_any_element(),
-                            })
-                    }))
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .opacity(if flying_logo { 0. } else if op.is_some() { rz[0].0 } else { 1. })
-                            .id("d-title")
-                            // right-click: copies "Name (Year)"
-                            .on_mouse_down(gpui::MouseButton::Right, {
-                                let name = m.name.clone();
-                                let year = full.as_ref().and_then(|f| f["year"].as_str().or(f["releaseInfo"].as_str()).or(f["released"].as_str()).map(|y| y.chars().take(4).collect::<String>()));
-                                move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    let t = match year.as_ref().filter(|y| !y.is_empty()) {
-                                        Some(y) => format!("{name} ({y})"),
-                                        None => name.clone(),
-                                    };
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(t.clone()));
-                                    Nav::toast(format!("copied \"{t}\""), cx);
-                                }
-                            })
-                            .child(crate::ui::zoom::track_target())
-                            .child(match logo.clone() {
-                                Some(u) => img(u)
-                                    .h(px(160.))
-                                    .max_w(px(480.))
-                                    .object_fit(ObjectFit::Contain)
-                                    .with_fallback(move || big_name(&name))
-                                    .into_any_element(),
-                                None => big_name(&m.name),
-                            }),
-                    )
-                    .child(div().relative().top(px(rz[2].1)).opacity(rz[2].0).flex().gap(px(10.)).text_size(px(16.)).font_weight(FontWeight::MEDIUM).children(facts.into_iter().enumerate().flat_map(|(i, f)| {
-                        let dot = (i > 0).then(|| div().text_color(theme::label3()).child("·").into_any_element());
-                        dot.into_iter().chain(std::iter::once(div().child(f).into_any_element()))
-                    })))
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(rz[3].1))
-                            .opacity(rz[3].0)
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .id("d-play")
-                                    .mr(px(8.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .h(px(54.))
-                                    .px(px(28.))
-                                    .rounded(px(14.))
-                                    .bg(theme::text())
-                                    .text_color(gpui::rgb(0x000000))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(18.))
-                                    .cursor_pointer()
-                                    // nothing found to play: dimmed (still tries, in case it shows up)
-                                    .when(unavailable && !now_playing, |d| d.opacity(0.4))
-                                    .hover(|s| s.opacity(0.88))
-                                    .tooltip(crate::ui::tip("Hold to pick a stream"))
-                                    // held down: every stream found, to pick one
-                                    .on_mouse_down(gpui::MouseButton::Left, {
-                                        let m = m.clone();
-                                        let vid = pvideo.as_ref().and_then(|v| v["id"].as_str().map(String::from));
-                                        cx.listener(move |me, _, _, cx| {
-                                            me.hold.0 += 1;
-                                            me.hold.1 = true;
-                                            me.hold.2 = false;
-                                            let g = me.hold.0;
-                                            let (m, vid) = (m.clone(), vid.clone());
-                                            cx.spawn(async move |this, cx| {
-                                                crate::timer::after(std::time::Duration::from_millis(450)).await;
-                                                let go = this.update(cx, |me, cx| {
-                                                    let yes = me.hold.0 == g && me.hold.1;
-                                                    if yes {
-                                                        me.hold.2 = true;
-                                                        me.picker = Some(None);
-                                                        cx.notify();
-                                                    }
-                                                    yes
-                                                }).unwrap_or(false);
-                                                if go {
-                                                    let list = crate::playback::streams_for(m, vid).await;
-                                                    let _ = this.update(cx, |me, cx| {
-                                                        if me.picker.is_some() {
-                                                            me.picker = Some(Some(list));
-                                                            cx.notify();
-                                                        }
-                                                    });
-                                                }
-                                            })
-                                            .detach();
-                                        })
-                                    })
-                                    .on_mouse_up(gpui::MouseButton::Left, cx.listener(|me, _, _, _| me.hold.1 = false))
-                                    .on_click({
-                                        let m = m.clone();
-                                        let again = plabel == "Rewatch";
-                                        let go = move |cx: &mut gpui::App| {
-                                            // "Rewatch" is your say-so: Simkl may log this as a rewatch (if that's on)
-                                            if again {
-                                                let _ = couch::state::get().core.db.set("simkl_rewatch_for", &m.id.split(':').next().unwrap_or("").to_string());
-                                            }
-                                            if now_playing {
-                                                Nav::go(crate::Route::Player, cx);
-                                                return;
-                                            }
-                                            match &pvideo {
-                                            Some(v) => Nav::play_episode(&m, v["id"].as_str().unwrap_or("").to_string(), cx),
-                                            None => Nav::play(&m, cx),
-                                            }
-                                        };
-                                        cx.listener(move |me, _, _, cx| {
-                                            // (the end of a hold isn't a click)
-                                            me.hold.1 = false;
-                                            if std::mem::take(&mut me.hold.2) {
-                                                return;
-                                            }
-                                            go(cx);
-                                        })
-                                    })
-                                    // right-click: the title's menu, "watch privately" among it
-                                    .on_mouse_down(gpui::MouseButton::Right, {
-                                        let m = m.clone();
-                                        move |e: &gpui::MouseDownEvent, _, cx| {
-                                            cx.stop_propagation();
-                                            Nav::menu(&m, e.position, cx);
-                                        }
-                                    })
-                                    .child(icon_fill("play", 26.).text_color(gpui::rgb(0x000000)))
-                                    .child(plabel.clone())
-                                    .children((!psub.is_empty()).then(|| div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).opacity(0.6).child(psub))),
-                            )
-                            .children(self.picker.clone().map(|list| {
-                                let m = m.clone();
-                                let vid = pick_video.clone();
-                                gpui::deferred(gpui::anchored().snap_to_window_with_margin(px(12.)).child(
-                                    div()
-                                        .id("d-picker")
-                                        .occlude()
-                                        .mt(px(64.))
-                                        .w(px(520.))
-                                        .max_h(px(460.))
-                                        .p(px(8.))
-                                        .rounded(px(18.))
-                                        .bg(gpui::rgb(0x2a2a2e))
-                                        .border_1()
-                                        .border_color(theme::white(0.14))
-                                        .shadow(vec![gpui::BoxShadow { color: theme::black(0.7), offset: gpui::point(px(0.), px(14.)), blur_radius: px(44.), spread_radius: px(0.), inset: false }])
-                                        .on_mouse_down_out(cx.listener(|me, _, _, cx| {
-                                            me.picker = None;
-                                            cx.notify();
-                                        }))
-                                        .flex()
-                                        .flex_col()
-                                        .child(div().px(px(12.)).py(px(8.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(theme::label2()).child(match &list {
-                                            Some(l) => format!("{} streams · best first", l.len()),
-                                            None => "finding streams…".to_string(),
-                                        }))
-                                        .child(
-                                            div().id("d-picker-list").flex().flex_col().overflow_y_scroll().children(list.unwrap_or_default().into_iter().take(60).enumerate().map(|(i, st)| {
-                                                let (top, from) = crate::playback::stream_line(&st);
-                                                let (m, vid) = (m.clone(), vid.clone());
-                                                div()
-                                                    .id(("pick", i))
-                                                    .flex()
-                                                    .flex_col()
-                                                    .px(px(12.))
-                                                    .py(px(8.))
-                                                    .rounded(px(10.))
-                                                    .cursor_pointer()
-                                                    .text_color(theme::text())
-                                                    .hover(|s| s.bg(theme::white(0.12)))
-                                                    .on_click(cx.listener(move |me, _, _, cx| {
-                                                        me.picker = None;
-                                                        crate::playback::quick_play_with(m.clone(), vid.clone(), None, Some(st.clone()), cx);
-                                                    }))
-                                                    .child(div().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(top))
-                                                    .child(div().truncate().text_size(px(12.)).text_color(theme::label3()).child(from))
-                                            })),
-                                        ),
-                                ))
-                                .with_priority(4)
+                            .text_color(theme::text())
+                            .hover(|s| s.bg(theme::white(0.12)))
+                            .on_click(cx.listener(move |me, _, _, cx| {
+                                me.picker = None;
+                                crate::playback::quick_play_with(m.clone(), vid.clone(), None, Some(st.clone()), cx);
                             }))
-                            .when(resumable && !unavailable && !now_playing, |d| {
-                                let m = m.clone();
-                                let vid = restart_video.clone();
-                                d.child(
-                                    div()
-                                        .id("d-restart")
-                                        .mr(px(8.))
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .h(px(54.))
-                                        .px(px(22.))
-                                        .rounded(px(14.))
-                                        .bg(theme::white(0.12))
-                                        .hover(|s| s.bg(theme::white(0.2)))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(16.))
-                                        .cursor_pointer()
-                                        .on_click(move |_, _, cx| {
-                                            if !crate::views::player::may("title", None, cx) {
-                                                return;
-                                            }
-                                            crate::playback::quick_play(m.clone(), vid.clone(), Some(0.), cx)
-                                        })
-                                        .child(icon("refresh", 22.))
-                                        .child("From the start"),
-                                )
-                            })
-                            .when(!now_playing, |d| d.child(act("d-seen", icon(if all_seen { "checkCircle" } else { "eye" }, 22.), if all_seen { "Watched" } else { "Mark watched" }).on_click(
-                                cx.listener(move |d, _, _, cx| {
-                                    let Some(f) = d.full.clone() else { return };
-                                    // a show: every released episode at once, on or off
-                                    let on = !all_seen;
-                                    let today = chrono_now();
-                                    let all: Option<Vec<String>> = (f["type"] == "series").then(|| {
-                                        playback::ordered(&f)
-                                            .iter()
-                                            .filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today))
-                                            .filter_map(|v| v["id"].as_str().map(|s| s.to_string()))
-                                            .collect()
-                                    });
-                                    // show it straight away; the library's answer follows
-                                    if let Some(i) = d.item.as_mut() {
-                                        i["state"]["flaggedWatched"] = json!(if on { 1 } else { 0 });
-                                        i["state"]["timesWatched"] = json!(if on { 1 } else { 0 });
-                                        if let Some(a) = &all {
-                                            i["state"]["watchedIds"] = json!(if on { a.clone() } else { vec![] });
-                                        }
-                                    }
+                            .child(div().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(top))
+                            .child(div().truncate().text_size(px(12.)).text_color(theme::label3()).child(from))
+                    }))),
+            ))
+            .with_priority(4)
+        });
+
+        let is_fav = self.favs.as_ref().map_or(false, |f| f.iter().any(|x| x["id"].as_str() == Some(base_id.as_str())));
+        let acts = div()
+            .flex()
+            .items_center()
+            .child(play)
+            .children(picker)
+            .when(resumable && !unavailable && !now_playing, |d| {
+                let m = m.clone();
+                let vid = restart_video.clone();
+                d.child(bits::act("d-restart", "i-again", "Start Over", None).on_click(move |_, _, cx| {
+                    if crate::views::player::may("title", None, cx) {
+                        crate::playback::quick_play(m.clone(), vid.clone(), Some(0.), cx)
+                    }
+                }))
+            })
+            .child(bits::act("d-save", if owned { "i-saved" } else { "i-save" }, if owned { "Saved" } else { "Save" }, None).on_click({
+                let m = m.clone();
+                move |_, _, cx| {
+                    bits::popped("d-save");
+                    crate::views::addto::toggle(&m, cx)
+                }
+            }))
+            .when(self.trailer.as_ref().map_or(false, |k| !k.is_empty()), |d| {
+                let key = self.trailer.clone().unwrap_or_default();
+                let o = towner.clone();
+                d.child(bits::act("d-trailer", "i-film", "Trailer", None).on_click(cx.listener(move |me, _, _, cx| {
+                    if th > 0.01 {
+                        return;
+                    }
+                    me.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                    me.theater = Some((std::time::Instant::now(), true));
+                    let url = format!("https://www.youtube.com/watch?v={key}");
+                    let o = o.clone();
+                    crate::ui::video::get(cx).update(cx, |x, cx| x.play_once(&o, &url, cx));
+                    cx.notify();
+                })))
+            })
+            .when(!now_playing, |d| {
+                d.child(bits::act("d-seen", if all_seen { "i-check" } else { "i-eye" }, "Watched", all_seen.then(|| theme::green().into())).on_click(cx.listener(move |d, _, _, cx| {
+                    bits::popped("d-seen");
+                    let Some(f) = d.full.clone() else { return };
+                    // a show: every released episode at once, on or off
+                    let on = !all_seen;
+                    let today = chrono_now();
+                    let all: Option<Vec<String>> = (f["type"] == "series").then(|| {
+                        playback::ordered(&f)
+                            .iter()
+                            .filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today))
+                            .filter_map(|v| v["id"].as_str().map(|s| s.to_string()))
+                            .collect()
+                    });
+                    // show it straight away; the library's answer follows
+                    if let Some(i) = d.item.as_mut() {
+                        i["state"]["flaggedWatched"] = json!(if on { 1 } else { 0 });
+                        i["state"]["timesWatched"] = json!(if on { 1 } else { 0 });
+                        if let Some(a) = &all {
+                            i["state"]["watchedIds"] = json!(if on { a.clone() } else { vec![] });
+                        }
+                    }
+                    cx.notify();
+                    cx.spawn(async move |this, cx| {
+                        let r = api::call::<Value>("library_set_watched", json!({ "meta": f, "videoId": Value::Null, "watched": on, "allVideos": all })).await;
+                        let _ = this.update(cx, |d, cx| {
+                            match r {
+                                Ok(item) if !item.is_null() => {
+                                    d.item = Some(item);
                                     cx.notify();
-                                    cx.spawn(async move |this, cx| {
-                                        let r = api::call::<Value>("library_set_watched", json!({ "meta": f, "videoId": Value::Null, "watched": on, "allVideos": all })).await;
-                                        let _ = this.update(cx, |d, cx| {
-                                            match r {
-                                                Ok(item) if !item.is_null() => {
-                                                    d.item = Some(item);
-                                                    cx.notify();
-                                                }
-                                                _ => d.refresh_item(cx),
-                                            }
-                                            Nav::toast(if on { "marked watched".into() } else { "marked unwatched".into() }, cx);
-                                        });
-                                        crate::views::detail::library_changed();
-                                    })
-                                    .detach();
-                                }),
-                            )))
-                            .child(act("d-list", icon(if owned { "check" } else { "plus" }, 22.), "My List").on_click({
-                                // My List, your couch lists, or a new one
-                                let m = m.clone();
-                                move |_, _, cx| Nav::add(&m, cx)
-                            }))
-                            .child({
-                                let base = m.id.split(':').next().unwrap_or("").to_string();
-                                let fav = self.favs.as_ref().map_or(false, |f| f.iter().any(|x| x["id"].as_str() == Some(base.as_str())));
-                                let r = json!({ "id": base, "type": m.kind, "name": m.name, "poster": m.poster, "background": m.background, "logo": m.logo });
-                                act("d-fav", if fav { icon_fill("heart", 21.).text_color(self.tint.unwrap_or(theme::neon_soft().into())) } else { icon("heart", 21.) }, "Favourite").on_click(cx.listener(move |d, _, _, cx| {
-                                    let mut list = d.favs.clone().unwrap_or_default();
-                                    let id = r["id"].clone();
-                                    let now = list.iter().any(|x| x["id"] == id);
-                                    if now {
-                                        list.retain(|x| x["id"] != id);
-                                    } else {
-                                        let mut e = r.clone();
-                                        e["at"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64);
-                                        list.insert(0, e);
-                                    }
-                                    d.favs = Some(list.clone());
-                                    cx.notify();
-                                    cx.spawn(async move |_, cx| {
-                                        let _ = api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/favs", "body": { "favs": list } })).await;
-                                        let _ = cx.update(|cx| Nav::toast(if now { "removed from favourites".into() } else { "added to favourites".into() }, cx));
-                                    })
-                                    .detach();
-                                }))
-                            })
-                            .when(self.trailer.as_ref().map_or(false, |k| !k.is_empty()), |d| {
-                                let key = self.trailer.clone().unwrap_or_default();
-                                let o = towner.clone();
-                                d.child(act("d-trailer", icon("film", 22.), "Trailer").on_click(cx.listener(move |me, _, _, cx| {
-                                    if th > 0.01 {
-                                        return;
-                                    }
-                                    me.scroll.set_offset(gpui::point(px(0.), px(0.)));
-                                    me.theater = Some((std::time::Instant::now(), true));
-                                    let url = format!("https://www.youtube.com/watch?v={key}");
-                                    let o = o.clone();
-                                    crate::ui::video::get(cx).update(cx, |x, cx| x.play_once(&o, &url, cx));
-                                    cx.notify();
-                                })))
-                            })
-                            // save it to watch offline (a film, or the episode the play button would play)
-                            .child(act("d-dl", icon("download", 22.), "Download").on_click({
-                                let m = m.clone();
-                                let v = dl_video.clone();
-                                move |_, _, cx| crate::playback::download(m.clone(), v.clone(), cx)
-                            }))
-                            .child(act("d-share", icon("share", 22.), "Share").on_click({
-                                let m = m.clone();
-                                move |_, _, cx| {
-                                    let url = couch::commands::share_link(m.kind.clone(), m.id.clone(), m.name.clone());
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
-                                    Nav::toast("link copied. paste it anywhere".into(), cx);
                                 }
-                            }))
-                            .child(act("d-party", icon("couch", 22.), "Watch party").on_click({
-                                let m = m.clone();
-                                move |_, _, cx| Nav::plan_party(&m, cx)
-                            }))
-                    )
-                    .children(ex["tagline"].as_str().map(|t| div().relative().top(px(rz[4].1)).opacity(rz[4].0).text_size(px(17.)).italic().text_color(theme::label2()).child(t.to_string())))
-                    .children(m.description.clone().or(ex["overview"].as_str().map(|s| s.to_string())).map(|d| {
-                        div().relative().top(px(rz[5].1)).opacity(rz[5].0).max_w(px(600.)).text_size(px(17.)).line_height(px(25.)).line_clamp(4).text_ellipsis().text_color(theme::white(0.88)).child(d)
-                    }))
-                    // the mood (TMDB keywords), as quiet chips (here only in a narrow window)
-                    .children({
-                        let kw: Vec<String> = if mood_right { vec![] } else { kw.clone() };
-                        (!kw.is_empty()).then(|| {
-                            div().flex().flex_wrap().gap(px(6.)).max_w(px(620.)).children(kw.into_iter().map(|k| {
-                                div().px(px(10.)).py(px(3.)).rounded_full().bg(theme::white(0.08)).text_size(px(13.)).text_color(theme::label2()).child(k)
-                            }))
-                        })
+                                _ => d.refresh_item(cx),
+                            }
+                            Nav::toast(if on { "Marked as watched".into() } else { "Marked as not watched".into() }, cx);
+                        });
+                        crate::views::detail::library_changed();
                     })
+                    .detach();
+                })))
+            })
+            .child({
+                let r = json!({ "id": base_id, "type": m.kind, "name": m.name, "poster": m.poster, "background": m.background, "logo": m.logo });
+                bits::act("d-fav", if is_fav { "i-heart-on" } else { "i-heart" }, "Favourite", is_fav.then(|| gpui::rgb(0xff5d73).into())).on_click(cx.listener(move |d, _, _, cx| {
+                    bits::popped("d-fav");
+                    let mut list = d.favs.clone().unwrap_or_default();
+                    let id = r["id"].clone();
+                    let now = list.iter().any(|x| x["id"] == id);
+                    if now {
+                        list.retain(|x| x["id"] != id);
+                    } else {
+                        let mut e = r.clone();
+                        e["at"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64);
+                        list.insert(0, e);
+                    }
+                    d.favs = Some(list.clone());
+                    cx.notify();
+                    cx.spawn(async move |_, cx| {
+                        let r = api::call::<Value>("crew_social", json!({ "method": "PUT", "path": "/v1/favs", "body": { "favs": list } })).await;
+                        let _ = cx.update(|cx| Nav::toast(match r { Err(e) => e, Ok(_) if now => "Removed from your favourites".into(), Ok(_) => "Added to your favourites".into() }, cx));
+                    })
+                    .detach();
+                }))
+            })
+            .child(bits::act("d-party", "i-party", "Party", None).on_click({
+                let m = m.clone();
+                move |_, _, cx| Nav::plan_party(&m, cx)
+            }))
+            // save it to watch offline (a film, or the episode the play button would play)
+            .child(bits::act("d-dl", "i-down", "Download", None).on_click({
+                let m = m.clone();
+                let v = dl_video.clone();
+                move |_, _, cx| crate::playback::download(m.clone(), v.clone(), cx)
+            }))
+            .child(bits::act("d-share", "i-share", "Share", None).on_click({
+                let m = m.clone();
+                move |_, _, cx| {
+                    let url = couch::commands::share_link(m.kind.clone(), m.id.clone(), m.name.clone());
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+                    Nav::toast("Link copied. Paste it anywhere".into(), cx);
+                }
+            }));
+
+        // ------------------------------------------------- what it is, and who made it
+        let names = |v: &Value| -> Vec<(String, Option<u64>)> { v.as_array().into_iter().flatten().filter_map(|c| Some((c["name"].as_str().or(c.as_str())?.to_string(), c["id"].as_u64()))).collect() };
+        let line = |label: &'static str, who: Vec<(String, Option<u64>)>| {
+            (!who.is_empty()).then(|| {
+                let n = who.len();
+                div()
+                    .flex()
+                    .text_size(px(14.))
+                    .line_height(px(21.))
+                    .child(div().flex_none().w(px(76.)).font_weight(FontWeight::SEMIBOLD).child(label))
+                    .child(div().flex().flex_wrap().text_color(theme::label2()).children(who.into_iter().enumerate().map(|(i, (nm, pid))| {
+                        let n2 = nm.clone();
+                        div()
+                            .id(SharedString::from(format!("who-{label}-{i}")))
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme::text()))
+                            .on_click(move |_, _, cx| Nav::go(crate::Route::Person(n2.clone(), pid), cx))
+                            .mr(px(5.))
+                            .child(if i + 1 < n { format!("{nm},") } else { nm })
+                    })))
+            })
+        };
+        let first = |v: Vec<(String, Option<u64>)>, n: usize| v.into_iter().take(n).collect::<Vec<_>>();
+        let f = full.clone().unwrap_or_default();
+        let cast = first(if ex["cast"].as_array().map_or(false, |c| !c.is_empty()) { names(&ex["cast"]) } else { names(&f["cast"]) }, 3);
+        let made = if m.kind == "series" {
+            first(if ex["creators"].as_array().map_or(false, |c| !c.is_empty()) { names(&ex["creators"]) } else { names(&f["writer"]) }, 2)
+        } else {
+            first(if ex["directors"].as_array().map_or(false, |c| !c.is_empty()) { names(&ex["directors"]) } else { names(&f["director"]) }, 2)
+        };
+        let words = m.description.clone().filter(|d| !d.is_empty()).or(ex["overview"].as_str().map(|s| s.to_string()));
+        let studio = self.studio.clone().map(|(cid, cname, _, _)| {
+            let n2 = cname.clone();
+            div().flex().text_size(px(14.)).line_height(px(21.)).child(div().flex_none().w(px(76.)).font_weight(FontWeight::SEMIBOLD).child("Studio")).child(
+                div().id("d-studio").cursor_pointer().text_color(theme::label2()).hover(|s| s.text_color(theme::text())).on_click(move |_, _, cx| Nav::go(crate::Route::Studio(cid, n2.clone()), cx)).child(cname),
+            )
+        });
+        let about = div()
+            .flex()
+            .gap(px(56.))
+            .mt(px(26.))
+            .child(
+                div()
+                    .w(px((inner - 56.) * 0.59))
+                    .flex_none()
+                    .children(ex["tagline"].as_str().map(|t| div().mb(px(12.)).font_family(theme::quote()).italic().text_size(px(20.)).line_height(px(27.)).text_color(theme::white(0.93)).child(t.to_string())))
+                    .children(words.map(|d| div().text_size(px(15.5)).line_height(px(24.)).line_clamp(6).text_ellipsis().text_color(theme::white(0.86)).child(d)))
                     .when(seen_it, |d| {
-                        d.child(
-                            div()
-                                .relative()
-                                .top(px(rz[6].1))
-                                .opacity(rz[6].0)
-                                .flex()
-                                .items_center()
-                                .gap(px(16.))
-                                .child(self.stars(&m, cx))
-                        )
-                        .when(self.writing, |d| {
+                        d.child(div().mt(px(20.)).child(self.stars(&m, cx))).when(self.writing, |d| {
                             d.child(
                                 div()
-                                    .max_w(px(620.))
+                                    .mt(px(12.))
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    .child(div().flex_1().h(px(44.)).px(px(14.)).flex().items_center().rounded(px(12.)).bg(theme::white(0.1)).child(self.review_text.clone()))
-                                    .child(
-                                        div()
-                                            .id("d-post")
-                                            .px(px(16.))
-                                            .h(px(44.))
-                                            .flex()
-                                            .items_center()
-                                            .rounded(px(12.))
-                                            .bg(theme::neon())
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .cursor_pointer()
-                                            .hover(|s| s.opacity(0.85))
-                                            .on_click(cx.listener(|d, _, _, cx| d.post_review(cx)))
-                                            .child("post"),
-                                    ),
+                                    .child(div().flex_1().h(px(44.)).px(px(16.)).flex().items_center().rounded_full().bg(theme::surface2()).child(self.review_text.clone()))
+                                    .child(bits::pill("d-post", None, "Post", bits::Look::White, 44.).on_click(cx.listener(|d, _, _, cx| d.post_review(cx)))),
                             )
                         })
                     }),
             )
-            .when(mood_right && !kw.is_empty(), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .right(px(g))
-                        .bottom(px(30. - rz[5].1))
-                        .w(px(340.))
-                        .opacity((1. - th) * rz[5].0)
-                        .flex()
-                        .flex_col()
-                        .items_end()
-                        .gap(px(10.))
-                        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child("the mood"))
-                        .child(div().flex().flex_wrap().justify_end().gap(px(6.)).children(kw.iter().map(|k| {
-                            div().px(px(10.)).py(px(3.)).rounded_full().bg(theme::white(0.08)).text_size(px(13.)).text_color(theme::label2()).child(k.clone())
-                        }))),
-                )
-            })
-            .children(fly);
-
-        let page = div().id("detail").size_full().overflow_y_scroll().track_scroll(&self.scroll)
-            .child(crate::ui::smooth::wheel(&self.scroll, "detail")).child(hero);
-        // what arrived after the page opened eases in instead of popping
-        let fade = match self.shown {
-            Some(t) if t.elapsed().as_secs_f32() < 0.35 => {
-                window.request_animation_frame();
-                let e = t.elapsed().as_secs_f32() / 0.35;
-                1. - (1. - e).powi(3)
-            }
-            _ => 1.,
-        };
-        let mut rest = div().flex().flex_col().relative().top(px((1. - fade) * 16.)).opacity(fade * (1. - th) * ca);
-
-        // ------------------------------------------------- what the crew said
-        let said: Vec<&Value> = self.reviews.iter().filter(|r| r["text"].as_str().map_or(false, |t| !t.is_empty()) || r["rating"].is_number()).collect();
-        if !said.is_empty() {
-            let me = self.me_id();
-            rest = rest.child(
-                // the crew's reviews, no heading: snug cards, the avatar beside the words
-                div().mt(px(4.)).px(px(g)).flex().flex_wrap().items_start().gap(px(10.)).children(said.into_iter().map(|r| {
-                    let who = if r["who"].as_str() == Some(me.as_str()) { "you".to_string() } else { r["name"].as_str().unwrap_or("someone").to_string() };
-                    let wid = r["who"].as_str().unwrap_or("").to_string();
-                    let text = r["text"].as_str().filter(|t| !t.is_empty()).map(String::from);
-                    let rev = r["id"].as_str().unwrap_or("").to_string();
-                    let mine = r["who"].as_str() == Some(me.as_str());
-                    let liked = r["liked"].as_bool() == Some(true);
-                    let likes = r["likes"].as_i64().unwrap_or(0);
-                    let (rev2, about, about2) = (rev.clone(), r["who"].as_str().unwrap_or("").to_string(), r["who"].as_str().unwrap_or("").to_string());
-                    // everyone's reviews: a like, and a way to report
-                    let foot = div()
-                        .mt(px(4.))
-                        .flex()
-                        .items_center()
-                        .gap(px(14.))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("rv-like-{rev}")))
-                                .text_color(if liked { gpui::rgb(0xfa6e69).into() } else { theme::label2() })
-                                .when(!mine, |d| d.cursor_pointer().hover(|s| s.opacity(0.75)).on_click(cx.listener(move |d, _, _, cx| d.review_act(rev.clone(), about.clone(), false, !liked, cx))))
-                                .child(if likes > 0 { format!("♥ {likes}") } else { "♥ like".to_string() }),
-                        )
-                        .when(!mine, |d| {
-                            d.child(
-                                div()
-                                    .id(SharedString::from(format!("rv-rep-{rev2}")))
-                                    .text_color(theme::white(0.35))
-                                    .cursor_pointer()
-                                    .hover(|s| s.text_color(gpui::rgb(0xfa6e69)))
-                                    .on_click(cx.listener(move |d, _, _, cx| d.review_act(rev2.clone(), about2.clone(), true, false, cx)))
-                                    .child("report"),
-                            )
-                        });
-                    div()
-                        .max_w(px(440.))
-                        .py(px(10.))
-                        .pl(px(10.))
-                        .pr(px(16.))
-                        .rounded(px(18.))
-                        .bg(theme::white(0.05))
-                        .flex()
-                        .items_start()
-                        .gap(px(10.))
-                        .child(div().flex_none().size(px(28.)).rounded_full().when(r["avatar"].as_str().is_none(), |d| d.bg(theme::surface2())).flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::BLACK).child(match r["avatar"].as_str() {
-                            Some(u) => img(crate::net::face(u, 28.)).size_full().into_any_element(),
-                            None => div().child(who.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
-                        }))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .text_size(px(14.))
-                                        .child(div().id(SharedString::from(format!("rv-{wid}"))).font_weight(FontWeight::SEMIBOLD).cursor_pointer().hover(|s| s.underline()).on_click(move |_, _, cx| Nav::go(crate::Route::Member(wid.clone()), cx)).child(crate::ui::emoji::text(&who, 14.)))
-                                        .children(r["rating"].as_i64().map(|n| div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::lamp()).child(format!("★ {n}/10")))),
-                                )
-                                .children(text.map(|t| div().text_size(px(14.)).line_height(px(20.)).text_color(theme::white(0.75)).child(crate::ui::emoji::text(&t, 14.))))
-                                .child(foot),
-                        )
-                })),
-            );
-        }
-
-        // ---------------------------------------------------------- episodes
-        if let Some(f) = &full {
-            let eps = playback::ordered(f);
-            if !eps.is_empty() {
-                let ss = seasons(f);
-                let cur = self.season.unwrap_or(ss.first().copied().unwrap_or(1));
-                let watched = self.watched();
-                let today = chrono_now();
-                let back_art = m.background.clone().map(|u| sized(&u, "w780"));
-                // the next one to watch: its tick always shows, so marking it is one click
-                let next_up: Option<String> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today)).filter_map(|v| v["id"].as_str()).find(|id| !watched.contains(&id.to_string())).map(String::from);
-                rest = rest.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(14.))
-                        .mt(px(36.))
-                        .child(
-                            div()
-                                .px(px(g))
-                                .flex()
-                                .items_center()
-                                .gap(px(16.))
-                                .child(div().text_size(px(24.)).font_weight(FontWeight::BLACK).child("episodes"))
-                                .child(div().id("seasons").flex().gap(px(8.)).overflow_x_scroll().children(ss.iter().map(|s| {
-                                    let s = *s;
-                                    let on = s == cur;
-                                    div()
-                                        .id(SharedString::from(format!("s{s}")))
-                                        .px(px(14.))
-                                        .h(px(34.))
-                                        .flex()
-                                        .items_center()
-                                        .rounded_full()
-                                        .text_size(px(15.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .cursor_pointer()
-                                        .when(on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                                        .when(!on, |d| d.bg(theme::white(0.1)).hover(|s| s.bg(theme::white(0.18))))
-                                        .on_click(cx.listener(move |d, _, _, cx| {
-                                            d.season = Some(s);
-                                            cx.notify();
-                                        }))
-                                        .child(if s == 0 { "Specials".to_string() } else { format!("Season {s}") })
-                                }))),
-                        )
-                        .child(crate::ui::rows::scroller("eps", div().id("eps").overflow_x_scroll().flex().gap(px(14.)).px(px(g)).children(
-                                eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) == cur).map(|v| {
-                                    let vid = v["id"].as_str().unwrap_or("").to_string();
-                                    let n = v["episode"].as_i64().or(v["number"].as_i64()).unwrap_or(0);
-                                    let seen = watched.contains(&vid);
-                                    let future = !released(v, &today);
-                                    let p = self.progress(Some(&vid));
-                                    // under 10% to go: it's as good as watched
-                                    let nearly = p >= 0.9;
-                                    let p = if nearly { 0. } else { p };
-                                    let left = if nearly { None } else { self.left(Some(&vid)) };
-                                    let imdb = api::imdb_episode(&vid);
-                                    let thumb = v["thumbnail"].as_str().map(|s| s.to_string()).or(imdb.clone()).or(back_art.clone()).map(|u| crate::net::fit(&u, 300.));
-                                    let alt = imdb.or(back_art.clone()).map(|u| crate::net::fit(&u, 300.));
-                                    let mm = m.clone();
-                                    let vid2 = vid.clone();
-                                    let f2 = f.clone();
-                                    let is_next = next_up.as_deref() == Some(vid.as_str());
-                                    div()
-                                        .flex_none()
-                                        .w(px(300.))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(8.))
-                                        .when(future, |d| d.opacity(0.45))
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!("ep-{vid}")))
-                                                .relative()
-                                                .w_full()
-                                                .h(px(169.))
-                                                .rounded(px(12.))
-                                                .overflow_hidden()
-                                                .bg(theme::surface2())
-                                                .cursor_pointer()
-                                                .group("epc")
-                                                .on_click(move |_, _, cx| {
-                                                    if !future && !crate::ui::rows::dragged() {
-                                                        Nav::play_episode(&mm, vid.clone(), cx)
-                                                    }
-                                                })
-                                                .children(thumb.map(|u| {
-                                                    let alt = alt.clone().filter(|a| a != &u);
-                                                    img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover).with_fallback(move || match alt.clone() {
-                                                        Some(a) => img(a).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-                                                        None => div().into_any_element(),
-                                                    })
-                                                }))
-                                                .child(
-                                                    div()
-                                                        .absolute()
-                                                        .left(px(10.))
-                                                        .bottom(px(8.))
-                                                        .text_size(px(30.))
-                                                        .font_weight(FontWeight::BLACK)
-                                                        .text_color(theme::white(0.92))
-                                                        .child(n.to_string()),
-                                                )
-                                                // watched: a soft shade from the top right corner
-                                                .when(seen, |d| d.child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(225., linear_color_stop(theme::black(0.55), 0.), linear_color_stop(theme::black(0.0), 0.6)))))
-                                                // where you stopped: how much is left
-                                                .children(left.map(|l| {
-                                                    div()
-                                                        .absolute()
-                                                        .right(px(10.))
-                                                        .bottom(px(12.))
-                                                        .px(px(8.))
-                                                        .py(px(2.))
-                                                        .rounded_full()
-                                                        .bg(theme::black(0.6))
-                                                        .text_size(px(12.))
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .child(l)
-                                                }))
-                                                .when(p > 0.01, |d| {
-                                                    d.child(div().absolute().left_0().bottom_0().w_full().h(px(4.)).bg(theme::white(0.25)).child(
-                                                        div().h_full().w(px(300. * p as f32)).bg(gpui::white()),
-                                                    ))
-                                                })
-                                                // watched tick: always when watched or next up, on hovering the picture otherwise
-                                                .when(!future, |d| d.child(
-                                                    div()
-                                                        .id(SharedString::from(format!("tick-{vid2}")))
-                                                        .absolute()
-                                                        .top(px(8.))
-                                                        .right(px(8.))
-                                                        .size(px(30.))
-                                                        .rounded_full()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .border_1()
-                                                        .border_color(theme::white(0.35))
-                                                        .when(seen, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)).border_color(theme::text()))
-                                                        .when(!seen, |d| d.bg(theme::black(0.65)))
-                                                        .when(!seen && !is_next, |d| d.opacity(0.).group_hover("epc", |s| s.opacity(1.)))
-                                                        .hover(|s| s.border_color(theme::text()))
-                                                        .tooltip(crate::ui::tip(if seen { "Mark unwatched" } else { "Mark watched" }))
-                                                        .on_click(cx.listener(move |d, _, _, cx| {
-                                                            cx.stop_propagation();
-                                                            let (f, vid) = (f2.clone(), vid2.clone());
-                                                            cx.spawn(async move |this, cx| {
-                                                                let _ = api::call::<Value>("library_set_watched", json!({ "meta": f, "videoId": vid, "watched": !seen })).await;
-                                                                let _ = this.update(cx, |d, cx| d.refresh_item(cx));
-                                                            })
-                                                            .detach();
-                                                            let _ = d;
-                                                        }))
-                                                        .child(icon("check", 16.).text_color(if seen { gpui::rgb(0x000000).into() } else { theme::text() })),
-                                                )),
-                                        )
-                                        .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(playback::episode_name(v)))
-                                        .children(v["overview"].as_str().or(v["description"].as_str()).map(|o| {
-                                            div().text_size(px(14.)).line_height(px(19.)).line_clamp(2).text_ellipsis().text_color(theme::label2()).child(o.to_string())
-                                        }))
-                                }),
-                            ),)),
-                );
-            }
-        }
-
-        // -------------------------------------------------------------- cast
-        if let Some(cast) = ex["cast"].as_array().filter(|c| !c.is_empty()) {
-            rest = rest.child(
+            .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(14.))
-                    .mt(px(28.))
-                    .child(div().px(px(g)).text_size(px(24.)).font_weight(FontWeight::BLACK).child("cast"))
-                    .child(crate::ui::rows::scroller("cast", div().id("cast").overflow_x_scroll().flex().gap(px(16.)).px(px(g)).children(cast.iter().take(20).map(|c| {
-                        let photo = c["profile"].as_str().map(|s| s.to_string());
+                    .gap(px(5.))
+                    .children(line("Cast", cast))
+                    .children(line(if m.kind == "series" { "Creator" } else { "Director" }, made))
+                    .children(studio)
+                    .when(!kw.is_empty(), |d| {
+                        d.child(div().mt(px(9.)).flex().flex_wrap().gap(px(7.)).children(kw.iter().take(6).map(|k| {
+                            let mut c = k.split(" (").next().unwrap_or(k).chars();
+                            let k = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+                            div().h(px(31.)).px(px(13.)).rounded_full().bg(theme::surface2()).flex().items_center().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(k)
+                        })))
+                    }),
+            );
+
+        // ------------------------------------------------- what your friends said
+        let said: Vec<&Value> = self.reviews.iter().filter(|r| r["text"].as_str().map_or(false, |t| !t.is_empty()) || r["rating"].is_number()).collect();
+        let me = self.me_id();
+        let reviews = (!said.is_empty()).then(|| {
+            div().mt(px(30.)).flex().flex_wrap().items_start().gap(px(12.)).children(said.into_iter().map(|r| {
+                let mine = r["who"].as_str() == Some(me.as_str());
+                let who = if mine { "You".to_string() } else { r["name"].as_str().unwrap_or("Someone").to_string() };
+                let wid = r["who"].as_str().unwrap_or("").to_string();
+                let text = r["text"].as_str().filter(|t| !t.is_empty()).map(String::from);
+                let rev = r["id"].as_str().unwrap_or("").to_string();
+                let liked = r["liked"].as_bool() == Some(true);
+                let likes = r["likes"].as_i64().unwrap_or(0);
+                let (rev2, about, about2) = (rev.clone(), wid.clone(), wid.clone());
+                let red: gpui::Hsla = gpui::rgb(0xff5d73).into();
+                div()
+                    .w(px((inner - 24.) / 3.))
+                    .p(px(16.))
+                    .rounded(px(16.))
+                    .bg(gpui::rgb(0x161616))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(bits::avatar(r["avatar"].as_str(), &who, 30.))
+                            .child(div().id(SharedString::from(format!("rv-{rev}"))).flex_1().min_w_0().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).cursor_pointer().on_click(move |_, _, cx| Nav::go(crate::Route::Member(wid.clone()), cx)).child(who))
+                            .children(r["rating"].as_i64().map(|n| crate::ui::poster::stars(n, 12.))),
+                    )
+                    .children(text.map(|t| div().font_family(theme::quote()).italic().text_size(px(17.)).line_height(px(23.)).text_color(theme::white(0.92)).child(crate::ui::emoji::text(&t, 17.))))
+                    // a like, and a way to report
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.))
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("rv-like-{rev}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .text_color(if liked { red } else { theme::label2().into() })
+                                    .when(!mine, |d| d.cursor_pointer().hover(|s| s.opacity(0.75)).on_click(cx.listener(move |d, _, _, cx| d.review_act(rev.clone(), about.clone(), false, !liked, cx))))
+                                    .child(icon(if liked { "i-heart-on" } else { "i-heart" }, 14.).text_color(if liked { red } else { theme::label2().into() }))
+                                    .child(if likes > 0 { likes.to_string() } else { "Like".to_string() }),
+                            )
+                            .when(!mine, |d| {
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("rv-rep-{rev2}")))
+                                        .text_color(theme::label3())
+                                        .cursor_pointer()
+                                        .hover(|s| s.text_color(theme::text()))
+                                        .on_click(cx.listener(move |d, _, _, cx| d.review_act(rev2.clone(), about2.clone(), true, false, cx)))
+                                        .child("Report"),
+                                )
+                            }),
+                    )
+            }))
+        });
+
+        // ------------------------------------------------- episodes, more like it, who's in it
+        let eps: Vec<Value> = full.as_ref().map(playback::ordered).unwrap_or_default();
+        let recs: Vec<Meta> = match ex["recommendations"].as_array().filter(|c| !c.is_empty()) {
+            Some(r) => self.recs.clone().unwrap_or_else(|| r.iter().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect()),
+            None => vec![],
+        };
+        let has_cast = ex["cast"].as_array().map_or(false, |c| !c.is_empty());
+        let mut tabs: Vec<Part> = vec![];
+        if m.kind == "series" && !eps.is_empty() {
+            tabs.push(Part::Episodes);
+        }
+        if !recs.is_empty() {
+            tabs.push(Part::More);
+        }
+        if has_cast {
+            tabs.push(Part::Cast);
+        }
+        let on = self.part.filter(|p| tabs.contains(p)).or(tabs.first().copied());
+        let key = format!("dt-{id}");
+        let bar = (!tabs.is_empty()).then(|| {
+            let at = on.and_then(|o| tabs.iter().position(|t| *t == o)).unwrap_or(0);
+            let (x, w) = PARTS_AT.with(|p| p.borrow()[at]);
+            // the line over them slides to the one you pick
+            let ln = (w > 0.).then(|| {
+                let (l, wd) = (spring::px_to(&format!("{key}~x"), x, 0.34, 0.85), spring::px_to(&format!("{key}~w"), w, 0.34, 0.85));
+                div().absolute().top_0().left(px(l)).w(px(wd)).h(px(3.)).rounded_full().bg(gpui::white())
+            });
+            div()
+                .relative()
+                .mt(px(34.))
+                .mb(px(18.))
+                .flex()
+                .gap(px(28.))
+                .child(gpui::canvas(|b, _, _| PARTS_X.with(|p| p.set(f32::from(b.origin.x))), |_, _, _, _| {}).absolute().size_full())
+                .children(ln)
+                .children(tabs.iter().enumerate().map(|(i, t)| {
+                    let t = *t;
+                    let sel = Some(t) == on;
+                    div()
+                        .id(("part", i))
+                        .relative()
+                        .pt(px(12.))
+                        .text_size(px(17.5))
+                        .line_height(px(24.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .text_color(if sel { theme::text() } else { theme::label3() })
+                        .when(!sel, |d| d.hover(|s| s.text_color(theme::label2())))
+                        .child(
+                            gpui::canvas(
+                                move |b, _, _| {
+                                    let x = f32::from(b.origin.x) - PARTS_X.with(|p| p.get());
+                                    PARTS_AT.with(|p| p.borrow_mut()[i] = (x, f32::from(b.size.width)));
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .size_full(),
+                        )
+                        .on_click({
+                            let key = key.clone();
+                            cx.listener(move |d, _, _, cx| {
+                                if d.part != Some(t) {
+                                    d.part = Some(t);
+                                    spring::set(&format!("{key}~in"), 0.);
+                                }
+                                cx.notify();
+                            })
+                        })
+                        .child(match t {
+                            Part::Episodes => "Episodes",
+                            Part::More => "More Like This",
+                            Part::Cast => "Cast",
+                        })
+                }))
+        });
+        let arrive = spring::enter(&format!("{key}~in"), 0.35);
+        let under = on.map(|o| {
+            div().relative().opacity(spring::cl(arrive)).top(px((1. - arrive) * 12.)).child(match o {
+                Part::Episodes => self.episodes(&m, &eps, inner, window, cx),
+                Part::More => {
+                    // as many as fit across, the same size as on every other page
+                    let gap = 10.;
+                    let cols = ((inner + gap) / (poster::W + gap)).floor().max(2.);
+                    let w = (inner - (cols - 1.) * gap) / cols;
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(gap))
+                        .children(recs.iter().enumerate().map(|(i, r)| {
+                            let rr = r.clone();
+                            poster::poster_to(format!("rec/{id}/{i}/{}", r.id), r, w, move |_, _, cx| open_rec(&rr, cx))
+                        }))
+                        .into_any_element()
+                }
+                Part::Cast => div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(12.))
+                    .gap_y(px(22.))
+                    .children(ex["cast"].as_array().into_iter().flatten().take(24).map(|c| {
                         let nm = c["name"].as_str().unwrap_or("").to_string();
                         let (pn, pid) = (nm.clone(), c["id"].as_u64());
-                        div()
-                            .id(SharedString::from(format!("cast-{nm}")))
+                        let id = SharedString::from(format!("cast-{nm}"));
+                        let (up, down) = spring::feel(&id);
+                        let s = spring::snap(92. * (1. + 0.05 * up - 0.05 * down));
+                        let d = div()
+                            .id(id.clone())
                             .cursor_pointer()
                             .on_click(move |_, _, cx| Nav::go(crate::Route::Person(pn.clone(), pid), cx))
                             .flex_none()
-                            .w(px(110.))
+                            .w(px((inner - 7. * 12.) / 8.))
                             .flex()
                             .flex_col()
                             .items_center()
-                            .gap(px(6.))
-                            .child(
+                            .child(div().h(px(98.)).flex().items_center().child(match c["profile"].as_str() {
+                                Some(u) => img(crate::net::face(u, 98.)).size(px(s)).into_any_element(),
+                                None => bits::avatar(None, &nm, s).into_any_element(),
+                            }))
+                            .child(div().mt(px(8.)).text_size(px(13.5)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_center().line_clamp(2).text_ellipsis().child(nm))
+                            .children(c["character"].as_str().filter(|s| !s.is_empty()).map(|ch| div().w_full().truncate().text_size(px(12.5)).text_center().text_color(theme::label2()).child(ch.to_string())));
+                        spring::hot(d, &id)
+                    }))
+                    .into_any_element(),
+            })
+        });
+
+        let body = div()
+            .relative()
+            .px(px(g))
+            // (up over the picture's foot; a trailer pushes it out of the way)
+            .mt(px(spring::lerp(-196., 0., th)))
+            .pb(px(70.))
+            .opacity(1. - th)
+            .flex()
+            .flex_col()
+            .child(part(0).h(px(132.)).flex().items_end().child(title))
+            .child(part(1).mt(px(15.)).text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.82)).child(bits::dots(facts)))
+            .child(part(2).mt(px(20.)).child(acts))
+            .child(part(3).child(about))
+            .children(reviews.map(|r| part(4).child(r)))
+            .children(bar.map(|b| part(5).child(b)))
+            .children(under.map(|u| part(6).child(u)));
+
+        div()
+            .id("detail")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(crate::ui::smooth::wheel(&self.scroll, "detail"))
+            .child(picture)
+            .child(body)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Episodes,
+    More,
+    Cast,
+}
+
+thread_local! {
+    /// where the words Episodes / More Like This / Cast sit (their left edge in the line, their width)
+    static PARTS_AT: std::cell::RefCell<[(f32, f32); 3]> = const { std::cell::RefCell::new([(0., 0.); 3]) };
+    static PARTS_X: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+
+/// How tall the picture is on a title's page `w` wide (a trailer makes it the whole window).
+pub fn art_height(w: f32, window_h: f32, theater: f32) -> f32 {
+    spring::lerp((w * 0.5).min(window_h * 0.8), window_h, theater).round()
+}
+
+impl Detail {
+    /// The season you're in, three across; seasons to pick from when there's more than one.
+    fn episodes(&self, m: &Meta, eps: &[Value], inner: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        const GAP: f32 = 16.;
+        let Some(f) = self.full.clone() else { return div().into_any_element() };
+        let ss = seasons(&f);
+        let cur = self.season.unwrap_or(ss.first().copied().unwrap_or(1));
+        let watched = self.watched();
+        let today = chrono_now();
+        let back_art = m.background.clone().map(|u| sized(&u, "w780"));
+        // the next one to watch: its tick always shows, so marking it is one click
+        let next_up: Option<String> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today)).filter_map(|v| v["id"].as_str()).find(|id| !watched.contains(&id.to_string())).map(String::from);
+        let w = ((inner - GAP * 2.) / 3.).floor();
+        let h = (w * 9. / 16.).round();
+        let vh = window.viewport_size().height;
+        let base = self.base.id.clone();
+        let chips = (ss.len() > 1).then(|| {
+            let id = SharedString::from(format!("seasons-{base}"));
+            div().mb(px(20.)).child(crate::ui::rows::scroller(id.clone(), div().id(id).overflow_x_scroll().flex().gap(px(8.)).py(px(2.)).children(ss.iter().map(|s| {
+                let s = *s;
+                bits::pill(SharedString::from(format!("s-{base}-{s}")), None, if s == 0 { "Specials".to_string() } else { format!("Season {s}") }, if s == cur { bits::Look::White } else { bits::Look::Card }, 36.)
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        if !crate::ui::rows::dragged() {
+                            d.season = Some(s);
+                            cx.notify();
+                        }
+                    }))
+            }))))
+        });
+        let list: Vec<&Value> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) == cur).collect();
+        let card = |v: &Value, cx: &mut Context<Self>| {
+            let vid = v["id"].as_str().unwrap_or("").to_string();
+            let n = v["episode"].as_i64().or(v["number"].as_i64()).unwrap_or(0);
+            let seen = watched.contains(&vid);
+            let future = !released(v, &today);
+            let p = self.progress(Some(&vid));
+            // under 10% to go: it's as good as watched
+            let nearly = p >= 0.9;
+            let p = if nearly { 0. } else { p };
+            let left = if nearly { None } else { self.left(Some(&vid)) };
+            let imdb = api::imdb_episode(&vid);
+            let thumb = v["thumbnail"].as_str().map(|s| s.to_string()).or(imdb.clone()).or(back_art.clone()).map(|u| crate::net::fit(&u, w));
+            let alt = imdb.or(back_art.clone()).map(|u| crate::net::fit(&u, w));
+            let (mm, play_id, tick_id, f2) = (m.clone(), vid.clone(), vid.clone(), f.clone());
+            let is_next = next_up.as_deref() == Some(vid.as_str());
+            let key = SharedString::from(format!("ep-{vid}"));
+            let (up, down) = if future { (0., 0.) } else { spring::feel(&key) };
+            let k = 0.03 * up - 0.03 * down;
+            let (gx, gy) = (spring::snap(w * k / 2.), spring::snap(h * k / 2.));
+            let l = spring::cl(up);
+            let show = seen || is_next || l > 0.01;
+            let pic = div()
+                .id(key.clone())
+                .relative()
+                .w(px(w))
+                .h(px(h))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    if !future {
+                        Nav::play_episode(&mm, play_id.clone(), cx)
+                    }
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-gy))
+                        .bottom(px(-gy))
+                        .left(px(-gx))
+                        .right(px(-gx))
+                        .rounded(px(8.))
+                        .overflow_hidden()
+                        .bg(theme::surface2())
+                        .when(l > 0.01, |d| d.shadow(vec![bits::drop(12. * l, 30. * l, 0.6 * l), gpui::BoxShadow { color: gpui::white().opacity(0.28 * l), offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5 * l), inset: false }]))
+                        .children(thumb.map(|u| {
+                            let alt = alt.clone().filter(|a| a != &u);
+                            img(u).absolute().top_0().left_0().size_full().rounded(px(8.)).object_fit(ObjectFit::Cover).with_fallback(move || match alt.clone() {
+                                Some(a) => img(a).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                                None => div().into_any_element(),
+                            })
+                        }))
+                        .when(seen, |d| d.child(div().absolute().size_full().rounded(px(8.)).bg(theme::black(0.42))))
+                        .children(left.map(|t| bits::glass(div()).absolute().left(px(10.)).bottom(px(12.)).h(px(24.)).px(px(9.)).rounded_full().flex().items_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t)))
+                        .when(p > 0.01, |d| d.child(div().absolute().left_0().bottom_0().w_full().h(px(3.)).bg(theme::white(0.25)).child(div().h_full().w(gpui::relative(p as f32)).bg(gpui::white()))))
+                        // a play button comes up with the picture
+                        .when(l > 0.01 && !future, |d| {
+                            d.child(
+                                div().absolute().size_full().flex().items_center().justify_center().opacity(l).child(bits::glass(div()).size(px(46.)).rounded_full().flex().items_center().justify_center().child(icon("i-play", 18.))),
+                            )
+                        })
+                        .when(!future && show, |d| {
+                            d.child(
                                 div()
-                                    .size(px(96.))
+                                    .id(SharedString::from(format!("tick-{vid}")))
+                                    .absolute()
+                                    .top(px(8.))
+                                    .right(px(8.))
+                                    .size(px(28.))
                                     .rounded_full()
-                                    .overflow_hidden()
-                                    .bg(theme::surface2())
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(30.))
-                                    .font_weight(FontWeight::BLACK)
-                                    .text_color(theme::label3())
-                                    .child(match photo {
-                                        Some(u) => img(u).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-                                        None => div().child(nm.chars().next().unwrap_or('?').to_string()).into_any_element(),
-                                    }),
+                                    .opacity(if seen || is_next { 1. } else { l })
+                                    .when(seen, |d| d.bg(gpui::white()))
+                                    .when(!seen, |d| bits::glass(d))
+                                    .tooltip(crate::ui::tip(if seen { "Mark as not watched" } else { "Mark as watched" }))
+                                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.stop_propagation();
+                                        let (f, vid) = (f2.clone(), tick_id.clone());
+                                        cx.spawn(async move |this, cx| {
+                                            let _ = api::call::<Value>("library_set_watched", json!({ "meta": f, "videoId": vid, "watched": !seen })).await;
+                                            let _ = this.update(cx, |d, cx| d.refresh_item(cx));
+                                        })
+                                        .detach();
+                                    }))
+                                    .child(icon("i-check", 14.).text_color(if seen { gpui::black() } else { gpui::white() })),
                             )
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_center().line_clamp(2).child(nm))
-                            .children(c["character"].as_str().filter(|s| !s.is_empty()).map(|ch| {
-                                div().text_size(px(12.)).text_center().line_clamp(1).text_ellipsis().text_color(theme::label3()).child(ch.to_string())
-                            }))
-                    })))),
-            );
+                        }),
+                );
+            div()
+                .w(px(w))
+                .flex_none()
+                .when(future, |d| d.opacity(0.45))
+                .child(spring::hot(pic, &key))
+                .child(div().mt(px(10.)).truncate().text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(format!("{n}. {}", playback::episode_name(v))))
+                .children(if future { v["released"].as_str().and_then(|r| r.get(..10)).map(|r| format!("Out {}", crate::views::calendar::pretty(r))) } else { None }.or_else(|| v["overview"].as_str().or(v["description"].as_str()).map(String::from)).map(|o| {
+                    div().mt(px(2.)).text_size(px(13.)).line_height(px(19.)).line_clamp(2).text_ellipsis().text_color(theme::label2()).child(o)
+                }))
+        };
+        let mut grid = div().flex().flex_col().gap(px(24.));
+        for (i, three) in list.chunks(3).enumerate() {
+            let cards: Vec<_> = three.iter().map(|v| card(v, cx)).collect();
+            grid = grid.child(crate::ui::lazy::section(format!("eps-{base}-{cur}-{i}-{}", inner as i32), &self.scroll, vh, || div().flex().gap(px(GAP)).children(cards)));
         }
-
-        // -------------------------------------------------------- more like it
-        if let Some(recs) = ex["recommendations"].as_array().filter(|c| !c.is_empty()) {
-            let recs: Vec<Meta> = self.recs.clone().unwrap_or_else(|| recs.iter().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect());
-            // the one previewing under the pointer
-            let owner = vid.read(cx).owner.clone();
-            let clip = if owner.starts_with("card:") {
-                let o = owner.clone();
-                vid.update(cx, |x, _| {
-                    let f = x.frame(&o, window)?;
-                    let t = x.since.map_or(0., |t| t.elapsed().as_secs_f32());
-                    Some((f, (t / 0.5).min(1.), t))
-                })
-            } else {
-                None
-            };
-            if clip.as_ref().map_or(false, |c| c.2 < 3.) {
-                window.request_animation_frame();
-            }
-            let cowner = owner.trim_start_matches("card:").to_string();
-            rest = rest.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .mt(px(36.))
-                    .child(div().px(px(g)).text_size(px(24.)).font_weight(FontWeight::BLACK).child("more like this"))
-                    .child(crate::ui::rows::scroller("recs", div().id("recs").overflow_x_scroll().flex().gap(px(10.)).px(px(g)).children(recs.into_iter().enumerate().map(|(i, r)| {
-                        let rr = r.clone();
-                        let c = if r.id == cowner { clip.clone() } else { None };
-                        card::card_preview(SharedString::from(format!("rec-{i}")), &r, c, move |_, _, cx| open_rec(&rr, cx))
-                    })))),
-            );
-        }
-        page.child(rest).child(div().h(px(90.)))
+        div().children(chips).child(grid).into_any_element()
     }
 }
 
@@ -1630,10 +1518,3 @@ pub fn open_rec(r: &Meta, cx: &mut gpui::App) {
     .detach();
 }
 
-/// the title in words when there's no logo: smaller for long names, never
-/// more lines than fit where the logo would have gone (160px)
-fn big_name(name: &str) -> gpui::AnyElement {
-    let long = name.chars().count() > 22;
-    let (size, lh, lines) = if long { (44., 48., 3) } else { (60., 64., 2) };
-    div().max_w(px(480.)).text_size(px(size)).line_height(px(lh)).line_clamp(lines).text_ellipsis().font_weight(FontWeight::BLACK).child(name.to_string()).into_any_element()
-}

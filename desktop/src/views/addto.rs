@@ -32,6 +32,37 @@ pub fn new_list(name: &str, first: Option<&Meta>) -> Option<Value> {
     Some(l)
 }
 
+/// On or off My List, at once.
+pub fn toggle(m: &Meta, cx: &mut gpui::App) {
+    let on = !crate::seen::status(&m.id).1;
+    let m = m.clone();
+    let meta = serde_json::to_value(&m).unwrap_or_default();
+    cx.spawn(async move |cx| {
+        let r = if on {
+            api::call::<Value>("library_add", json!({ "meta": meta })).await
+        } else {
+            // (off every list it's on: that's what the tick stands for)
+            let mut all = load();
+            for l in all.iter_mut() {
+                if let Some(a) = l["items"].as_array_mut() {
+                    a.retain(|x| x["id"].as_str() != Some(m.id.as_str()));
+                }
+            }
+            save(&all);
+            api::call::<Value>("library_remove", json!({ "id": m.id, "kind": m.kind })).await
+        };
+        crate::views::detail::library_changed();
+        let _ = cx.update(|cx| {
+            match r {
+                Err(e) => Nav::toast(e, cx),
+                Ok(_) => Nav::note(crate::ui::poster::poster_url(&m), if on { "Saved to My List" } else { "Removed from My List" }, on.then(|| m.clone()), cx),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
 pub struct AddTo {
     pub meta: Option<Meta>,
     in_library: bool,
@@ -41,7 +72,7 @@ pub struct AddTo {
 
 impl AddTo {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| TextInput::new("new list… (type a name, press enter)", cx));
+        let name = cx.new(|cx| TextInput::new("New list… (type a name, press enter)", cx));
         cx.subscribe(&name, |a, i, _: &Submitted, cx| {
             let n = i.read(cx).content.clone();
             if let Some(m) = a.meta.clone() {
@@ -166,7 +197,7 @@ impl Render for AddTo {
                     .flex_col()
                     .gap(px(4.))
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(div().px(px(16.)).pt(px(6.)).pb(px(8.)).flex().flex_col().child(div().text_size(px(13.)).text_color(theme::label3()).child("add to")).child(div().text_size(px(20.)).font_weight(FontWeight::BLACK).child(m.name.clone())))
+                    .child(div().px(px(16.)).pt(px(6.)).pb(px(8.)).flex().flex_col().child(div().text_size(px(13.)).text_color(theme::label3()).child("Add to")).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child(m.name.clone())))
                     .children(rows)
                     .child(div().mt(px(6.)).mx(px(8.)).h(px(46.)).px(px(14.)).flex().items_center().gap(px(10.)).rounded(px(12.)).bg(theme::white(0.08)).child(icon("plus", 18.)).child(div().flex_1().child(self.name.clone()))),
             )

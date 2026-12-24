@@ -34,14 +34,14 @@ fn picks() -> Vec<(&'static str, i64)> {
     } else {
         let t = Local::now() + CD::hours(1);
         let t = t.with_minute((t.minute() / 15) * 15).unwrap_or(t).with_second(0).unwrap_or(t);
-        ("in an hour", t.timestamp_millis())
+        ("In an hour", t.timestamp_millis())
     };
     vec![first, ("tomorrow 9pm", slot(1, 21).timestamp_millis()), ("friday 10pm", next_dow(5, 22).timestamp_millis()), ("saturday 9pm", next_dow(6, 21).timestamp_millis())]
 }
 
 impl Planner {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let note = cx.new(|cx| TextInput::new("bring snacks. no phones.", cx));
+        let note = cx.new(|cx| TextInput::new("Bring snacks. no phones.", cx));
         Self { meta: None, at: picks()[0].1, everyone: true, picked: vec![], people: vec![], note, sending: false }
     }
 
@@ -143,7 +143,7 @@ impl Render for Planner {
                     .flex_col()
                     .gap(px(18.))
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child("throw a watch party"))
+                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Throw a watch party"))
                     .child(
                         div()
                             .flex()
@@ -164,8 +164,8 @@ impl Render for Planner {
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.))
-                                            .child(div().text_size(px(9.)).font_weight(FontWeight::BLACK).text_color(gpui::rgb(0xc4206f)).child("ADMIT ONE"))
-                                            .child(div().text_size(px(18.)).line_height(px(19.)).font_weight(FontWeight::BLACK).child(m.name.to_uppercase()))
+                                            .child(div().text_size(px(9.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(0xc4206f)).child("ADMIT ONE"))
+                                            .child(div().text_size(px(18.)).line_height(px(19.)).font_weight(FontWeight::BOLD).child(m.name.to_uppercase()))
                                             .children(when.map(|t| div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child(t.format("%a %b %-d · %-I:%M %p").to_string().to_uppercase())))
                                             .when(!note.is_empty(), |d| d.child(div().text_size(px(12.)).italic().text_color(gpui::rgb(0x2a2a55)).child(format!("“{note}”")))),
                                     ),
@@ -177,20 +177,20 @@ impl Render for Planner {
                                     .flex()
                                     .flex_col()
                                     .gap(px(10.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("when"))
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("When"))
                                     .child(div().flex().flex_wrap().gap(px(8.)).children(picks().into_iter().map(|(label, t)| {
                                         chip(SharedString::from(format!("pk-{label}")), label.to_string(), self.at == t).on_click(cx.listener(move |p, _, _, cx| {
                                             p.at = t;
                                             cx.notify();
                                         }))
                                     })))
-                                    .child(div().mt(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("who"))
+                                    .child(div().mt(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("Who"))
                                     .child(
                                         div()
                                             .flex()
                                             .flex_wrap()
                                             .gap(px(8.))
-                                            .child(chip("pp-all".into(), "everyone".into(), self.everyone).on_click(cx.listener(|p, _, _, cx| {
+                                            .child(chip("pp-all".into(), "Everyone".into(), self.everyone).on_click(cx.listener(|p, _, _, cx| {
                                                 p.everyone = true;
                                                 p.picked.clear();
                                                 cx.notify();
@@ -209,7 +209,7 @@ impl Render for Planner {
                                                 }))
                                             })),
                                     )
-                                    .child(div().mt(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("a line on the ticket (optional)"))
+                                    .child(div().mt(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("A line on the ticket (optional)"))
                                     .child(div().h(px(42.)).px(px(12.)).flex().items_center().rounded(px(12.)).bg(theme::white(0.08)).text_size(px(15.)).child(self.note.clone())),
                             ),
                     )
@@ -222,7 +222,7 @@ impl Render for Planner {
                             .justify_center()
                             .rounded_full()
                             .bg(gpui::rgb(0xd9257f))
-                            .font_weight(FontWeight::BLACK)
+                            .font_weight(FontWeight::BOLD)
                             .text_size(px(16.))
                             .cursor_pointer()
                             .when(!valid || self.sending, |d| d.opacity(0.45))
@@ -231,7 +231,7 @@ impl Render for Planner {
                                     p.send(cx)
                                 }
                             }))
-                            .child(if self.sending { "sending…" } else { "send the invites" }),
+                            .child(if self.sending { "sending…" } else { "Send the invites" }),
                     ),
             )
             .into_any_element()

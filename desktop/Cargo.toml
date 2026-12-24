@@ -65,3 +65,7 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gd
 
 [build-dependencies]
 embed-resource = "3"
+
+# (couch isn't for Linux: this is for looking at it while building it)
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.24.2", features = ["font-kit", "x11"] }

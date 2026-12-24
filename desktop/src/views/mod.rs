@@ -1,4 +1,6 @@
 pub mod home;
+pub mod sets;
+pub mod me;
 pub mod crewx;
 pub mod wrapped;
 pub mod finale;

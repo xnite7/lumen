@@ -5,6 +5,11 @@ use serde_json::Value;
 
 /// `api::call::<Vec<Meta>>("hero_items", json!({})).await`
 pub async fn call<T: DeserializeOwned + Send + 'static>(cmd: &'static str, args: Value) -> Result<T, String> {
+    // (the test copy can be given made-up answers, to look at pages without anyone signed in)
+    #[cfg(feature = "trial")]
+    if let Some(v) = crate::trial::pretend(cmd, &args) {
+        return serde_json::from_value::<T>(v).map_err(|e| format!("{cmd}: {e}"));
+    }
     let h = couch::rt::spawn(async move {
         let mut v = couch::dispatch::invoke(cmd, args).await?;
         if cmd.starts_with("crew") {

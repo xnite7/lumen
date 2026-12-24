@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod bar;
+mod shelves;
 mod assets;
 mod host;
 mod net;
@@ -196,6 +198,10 @@ pub enum Route {
     Clips,
     /// the midnite
     Cinema,
+    /// who you are here, and the way to everything of yours
+    Me,
+    /// a collection: "holiday", "anime", "hot"
+    Set(String),
 }
 
 /// Getting around from anywhere: `Nav::detail(&meta, cx)`.
@@ -227,7 +233,6 @@ impl Nav {
         cx.defer(move |cx| Self::go_now(route, cx));
     }
     fn go_now(route: Route, cx: &mut App) {
-        ui::ambient::follow(&route, cx);
         ui::card::let_go();
         let v = crate::ui::video::get(cx);
         v.update(cx, |v, cx| v.stop_prefix("trailer:", cx));
@@ -241,6 +246,15 @@ impl Nav {
         if let Some(r) = Self::root(cx) {
             r.update(cx, |r, cx| {
                 if r.route != route {
+                    r.closing = false;
+                    r.cats = false;
+                    if let Route::Detail(m) = &route {
+                        // (a fresh page for it, unless it's one you're already further in from)
+                        if !r.back.iter().chain([&r.route]).any(|b| matches!(b, Route::Detail(x) if x.id == m.id)) {
+                            r.details.retain(|d| d.0 != m.id);
+                        }
+                        ui::zoom::begin(m);
+                    }
                     r.back.push(r.route.clone());
                     // walking out of the cinema any other way shuts it too
                     if r.route == Route::Cinema {
@@ -285,23 +299,81 @@ impl Nav {
     }
     pub fn back(cx: &mut App) {
         cx.defer(|cx| {
-            if let Some(r) = Self::root(cx) {
-                if let Route::Detail(m) = &r.read(cx).route {
-                    ui::zoom::back(&m.id);
+            let Some(r) = Self::root(cx) else { return };
+            // a trailer's filling the window: out of that first
+            if views::detail::theater_on() {
+                views::detail::leave_theater();
+                cx.refresh_windows();
+                return;
+            }
+            // a title's card: it goes back into its poster first, and then we're back
+            let card = match &r.read(cx).route {
+                Route::Detail(m) if ui::card().is_some() => Some(m.id.clone()),
+                _ => None,
+            };
+            if let Some(id) = card {
+                if !r.read(cx).closing {
+                    ui::card::let_go();
+                    ui::zoom::closing(&id);
+                    let v = ui::video::get(cx);
+                    let owner = v.read(cx).owner.clone();
+                    v.update(cx, |v, cx| v.stop(&owner, cx));
+                    r.update(cx, |r, cx| {
+                        r.closing = true;
+                        cx.notify();
+                    });
                 }
-                let v = ui::video::get(cx);
-                let owner = v.read(cx).owner.clone();
-                v.update(cx, |v, cx| v.stop(&owner, cx));
-                r.update(cx, |r, cx| {
-                    r.route = r.back.pop().unwrap_or(Route::Home);
-                    r.turned = Some((std::time::Instant::now(), true));
-                    if r.route == Route::Home {
-                        r.home.update(cx, |h, cx| h.reload_cw(cx));
-                    }
-                    cx.notify();
+                return;
+            }
+            Self::back_now(false, cx);
+        });
+    }
+    /// The page before this one. `landed`: a title's card has just gone back into its poster.
+    fn back_now(landed: bool, cx: &mut App) {
+        let Some(r) = Self::root(cx) else { return };
+        let v = ui::video::get(cx);
+        let owner = v.read(cx).owner.clone();
+        v.update(cx, |v, cx| v.stop(&owner, cx));
+        r.update(cx, |r, cx| {
+            if let Route::Detail(m) = &r.route {
+                ui::zoom::ended(&m.id);
+                let id = m.id.clone();
+                if !r.back.iter().any(|b| matches!(b, Route::Detail(x) if x.id == id)) {
+                    r.details.retain(|d| d.0 != id);
+                }
+            }
+            r.closing = false;
+            r.route = r.back.pop().unwrap_or(Route::Home);
+            r.turned = (!landed).then(|| (std::time::Instant::now(), true));
+            // (a title you're back in is simply open)
+            if matches!(r.route, Route::Detail(_)) {
+                ui::spring::set(ui::zoom::KEY, 1.);
+                r.turned = None;
+            }
+            if r.route == Route::Home {
+                r.home.update(cx, |h, cx| h.reload_cw(cx));
+            }
+            cx.notify();
+        });
+    }
+    /// One of the four along the top (already there: up to the top of the page).
+    pub fn tab(i: usize, cx: &mut App) {
+        let to = [Route::Home, Route::Clips, Route::Couch, Route::Me][i.min(3)].clone();
+        if Self::route(cx) == Some(to.clone()) {
+            ui::smooth::go_top();
+            cx.refresh_windows();
+            return;
+        }
+        Self::go(to, cx);
+    }
+    /// The same page another way (Series, Movies, all of it): Back doesn't step through them.
+    pub fn swap(route: Route, cx: &mut App) {
+        cx.defer(move |cx| {
+            Self::go_now(route, cx);
+            if let Some(r) = Self::root(cx) {
+                r.update(cx, |r, _| {
+                    r.back.pop();
                 });
-                let route = r.read(cx).route.clone();
-                ui::ambient::follow(&route, cx);
             }
         });
     }
@@ -336,10 +408,6 @@ impl Nav {
         });
     }
     pub fn detail(m: &Meta, cx: &mut App) {
-        // from a card: its picture grows into the page
-        ui::zoom::open(m, m.background.clone().or(m.poster.clone()).map(|u| crate::net::fit(&api::sized(&u, "original"), ui::view_w())));
-        // a title always opens at its top, even one you'd scrolled down before
-        views::detail::to_top();
         Self::go(Route::Detail(m.clone()), cx);
     }
     /// play without a trace: nothing saved, nothing shared, for as long as this title's on
@@ -482,24 +550,44 @@ impl Nav {
         });
     }
     pub fn toast(msg: String, cx: &mut App) {
-        cx.defer(move |cx| Self::toast_now(msg, cx));
+        Self::note(None, &msg, None, cx);
     }
-    fn toast_now(msg: String, cx: &mut App) {
-        if let Some(r) = Self::root(cx) {
+    /// A note at the foot of the window: a title's poster, a few words, and (with a title) a way to put it on
+    /// one of your lists.
+    pub fn note(pic: Option<String>, words: &str, list: Option<Meta>, cx: &mut App) {
+        // (what the engine says starts small: a note starts with a capital)
+        let mut c = words.chars();
+        let words = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+        cx.defer(move |cx| {
+            let Some(r) = Self::root(cx) else { return };
             r.update(cx, |r, cx| {
-                r.toast = Some(msg);
+                r.note_n += 1;
+                let n = r.note_n;
+                let long = 2.6 + words.chars().count() as f32 * 0.028;
+                r.toast = Some(Note { pic, words, list, gone: false });
                 cx.notify();
                 cx.spawn(async move |this, cx| {
-                    crate::timer::after(std::time::Duration::from_secs(3)).await;
+                    crate::timer::after(std::time::Duration::from_secs_f32(long.min(6.))).await;
                     let _ = this.update(cx, |r, cx| {
-                        r.toast = None;
-                        cx.notify();
+                        if r.note_n == n {
+                            if let Some(t) = r.toast.as_mut() {
+                                t.gone = true;
+                            }
+                            cx.notify();
+                        }
                     });
                 })
                 .detach();
             });
-        }
+        });
     }
+}
+
+struct Note {
+    pic: Option<String>,
+    words: String,
+    list: Option<Meta>,
+    gone: bool,
 }
 
 pub struct Root {
@@ -508,13 +596,22 @@ pub struct Root {
     home: Entity<views::home::Home>,
     shows: Option<Entity<views::home::Home>>,
     movies: Option<Entity<views::home::Home>>,
-    toast: Option<String>,
+    toast: Option<Note>,
+    note_n: u64,
     #[allow(dead_code)]
     mark: Arc<Image>,
     /// the pointer on the couch mark up top (it jiggles)
     mark_hover: Option<std::time::Instant>,
     player: Entity<views::player::PlayerView>,
-    detail: Option<Entity<views::detail::Detail>>,
+    /// the titles that are open, one in another (the one you see is the last)
+    details: Vec<(String, Entity<views::detail::Detail>)>,
+    /// the title's card is on its way back into its poster
+    closing: bool,
+    me_page: Option<Entity<views::me::Me>>,
+    sets: Option<Entity<views::sets::Sets>>,
+    bell: Entity<bar::Bell>,
+    /// the genres are open under their chip
+    cats: bool,
     search: Option<Entity<views::search::Search>>,
     library: Option<Entity<views::library::Library>>,
     calendar: Option<Entity<views::calendar::Calendar>>,
@@ -532,8 +629,6 @@ pub struct Root {
     scenes: Option<Entity<views::scenes::Scenes>>,
     live: Option<Entity<views::live::Live>>,
     clips: Option<Entity<views::clips::Clips>>,
-    /// the top bar's "more" (tabs that didn't fit) is open
-    more_open: bool,
     invite: Entity<views::invite::Invite>,
     pub planner: Entity<views::planner::Planner>,
     pub wrapped: Entity<views::wrapped::Wrapped>,
@@ -556,420 +651,33 @@ pub struct Root {
     turned: Option<(std::time::Instant, bool)>,
 }
 
-const TABS: &[(&str, fn() -> Route)] = &[
-    ("Home", || Route::Home),
-    ("Shows", || Route::Shows),
-    ("Movies", || Route::Movies),
-    ("Live TV", || Route::Live),
-    ("Clips", || Route::Clips),
-    ("My Lists", || Route::Lists),
-    ("Calendar", || Route::Calendar),
-    ("Couch", || Route::Couch),
-];
-
-const SCENES_TAB: &[(&str, fn() -> Route)] = &[("Games", || Route::Scenes)];
-
-/// the strip of icons down the left (instead of tabs along the top)
-pub const SIDE_W: f32 = 84.;
-static SIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
-pub fn side_nav() -> bool {
-    let v = SIDE.load(std::sync::atomic::Ordering::Relaxed);
-    if v == 2 {
-        let on = couch::state::get().core.db.get::<bool>("nav_side").unwrap_or(false);
-        SIDE.store(on as u8, std::sync::atomic::Ordering::Relaxed);
-        return on;
-    }
-    v == 1
-}
-pub fn set_side_nav(on: bool) {
-    SIDE.store(on as u8, std::sync::atomic::Ordering::Relaxed);
-    let _ = couch::state::get().core.db.set("nav_side", &on);
-}
-
-fn tab_icon(label: &str) -> &'static str {
-    match label {
-        "Home" => "home",
-        "Shows" => "stack",
-        "Movies" => "film",
-        "Live TV" => "tv",
-        "Clips" => "play",
-        "My Lists" => "bookmark",
-        "Calendar" => "calendar",
-        "Couch" => "couch",
-        "Games" => "sparkles",
-        _ => "discover",
-    }
-}
-
-/// the tabs that go first when the window gets narrow (most needed last)
-const DROP_ORDER: &[&str] = &["Calendar", "Games", "Clips", "My Lists", "Live TV", "Couch", "Movies", "Shows"];
-
 impl Root {
-    /// The page a title's card sits over: the one you came from, if it's already made and is one that can
-    /// (Home, Shows, Movies, Search, a catalog, your lists).
-    fn behind(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        match self.back.last()? {
-            Route::Home => Some(self.home.clone().into_any_element()),
-            Route::Shows => self.shows.clone().map(|e| e.into_any_element()),
-            Route::Movies => self.movies.clone().map(|e| e.into_any_element()),
-            Route::Search => self.search.clone().map(|e| e.into_any_element()),
-            Route::Catalog(_) => self.catalog.clone().map(|e| e.into_any_element()),
-            Route::Lists => self.library.clone().map(|e| e.into_any_element()),
-            _ => None,
+    /// The page a title's card sits over: the last one that isn't a title. (None: it opened from somewhere
+    /// that can't sit behind it, like the player: then it's a page of its own.)
+    fn under(&self) -> Option<Route> {
+        match self.back.iter().rev().find(|r| !matches!(r, Route::Detail(_))) {
+            None => Some(Route::Home),
+            Some(Route::Player | Route::Cinema | Route::SignIn | Route::Live) => None,
+            Some(r) => Some(r.clone()),
         }
     }
-    /// the icons down the left: the mark, search, every tab (named on hover), TV mode, you
-    fn side_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let route = self.route.clone();
-        // (the name shows the moment the pointer is on an icon: no tooltip wait)
-        let item = |id: SharedString, ic: &'static str, tip: &'static str, on: bool| {
-            let group = id.clone();
-            div()
-                .id(id)
-                .group(group.clone())
-                .occlude()
-                .relative()
-                .size(px(52.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(16.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(theme::white(0.16)))
-                .hover(|s| s.bg(theme::white(0.1)))
-                .child(if on { ui::icon_fill(ic, 24.).text_color(theme::text()) } else { icon(ic, 24.).text_color(theme::label2()) })
-                .child(
-                    gpui::deferred(
-                        div()
-                            .absolute()
-                            .left(px(62.))
-                            .top(px(13.))
-                            .invisible()
-                            .group_hover(group, |s| s.visible())
-                            .px(px(10.))
-                            .py(px(5.))
-                            .rounded(px(8.))
-                            .bg(theme::surface2())
-                            .border_1()
-                            .border_color(theme::white(0.08))
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::text())
-                            .whitespace_nowrap()
-                            .child(tip),
-                    )
-                    .with_priority(2),
-                )
-        };
-        let tabs: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).chain(trial::TAB).cloned().collect();
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .h_full()
-            .w(px(SIDE_W))
-            .bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.75), 0.), gpui::linear_color_stop(theme::black(0.35), 1.)))
-            .border_r_1()
-            .border_color(theme::white(0.05))
-            .child(div().absolute().top_0().left_0().w_full().h(px(20.)).window_control_area(WindowControlArea::Drag))
-            .flex()
-            .flex_col()
-            .items_center()
-            .pt(px(26.))
-            .pb(px(20.))
-            .gap(px(6.))
-            .child(
-                div()
-                    .id("side-mark")
-                    .occlude()
-                    .w(px(281. * 0.2))
-                    .h(px(160. * 0.2))
-                    .mb(px(18.))
-                    .cursor_pointer()
-                    .on_click(|_, _, cx| Nav::go(Route::Home, cx))
-                    .child(img("brand/nav-mark.png").size_full().object_fit(gpui::ObjectFit::Contain)),
-            )
-            .child(item("side-search".into(), "search", "Search", route == Route::Search).on_click(|_, _, cx| Nav::go(Route::Search, cx)))
-            .children(tabs.into_iter().map(|(label, r)| {
-                let target = r();
-                let on = route == target;
-                item(SharedString::from(format!("side-{label}")), tab_icon(label), label, on).on_click(move |_, _, cx| Nav::go(target.clone(), cx))
-            }))
-            .child(item("side-tv".into(), "expand", "TV mode", false).on_click(|_, _, cx| Nav::tv_on(cx)))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id("side-me")
-                    .occlude()
-                    .size(px(44.))
-                    .rounded_full()
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .tooltip(ui::tip("You"))
-                    .when(self.me["avatar"].as_str().is_none(), |d| d.bg(theme::white(0.2)))
-                    .on_click({
-                        let id = self.me["id"].as_str().map(String::from);
-                        move |_, _, cx| match id.clone() {
-                            Some(id) => Nav::go(Route::Member(id), cx),
-                            None => Nav::go(Route::Settings, cx),
-                        }
-                    })
-                    .children(self.me["avatar"].as_str().map(|u| img(crate::net::face(u, 44.)).size_full())),
-            )
+    /// the page the bar belongs to
+    fn under_route(&self) -> Route {
+        match &self.route {
+            Route::Detail(_) => self.under().unwrap_or(Route::Home),
+            r => r.clone(),
+        }
     }
-
-    fn nav_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if side_nav() {
-            // (the window still moves and closes from the top)
-            return div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .child(div().absolute().top_0().left(px(SIDE_W)).right_0().h(px(24.)).window_control_area(WindowControlArea::Drag))
-                .child(self.side_bar(cx))
-                .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
-                .into_any_element();
+    fn detail_of(&mut self, m: &Meta, cx: &mut Context<Self>) -> Entity<views::detail::Detail> {
+        if let Some(d) = self.details.iter().find(|d| d.0 == m.id) {
+            return d.1.clone();
         }
-        let route = self.route.clone();
-        // narrow window: the least needed tabs step aside into "more"
-        let vw = f32::from(window.viewport_size().width);
-        let all: Vec<(&'static str, fn() -> Route)> = TABS.iter().chain(SCENES_TAB.iter().filter(|_| views::scenes::on())).chain(trial::TAB).cloned().collect();
-        let tab_w = |l: &str| l.chars().count() as f32 * 8.8 + 32.;
-        // room in the middle: the mark on the left, you + the window buttons on the right (kept even, it's centred)
-        let room = vw - 2. * (theme::GUTTER + 108. + 44. + 24.);
-        let mut hidden: Vec<&str> = vec![];
-        let mut used: f32 = 38. * 2. + 8. + all.iter().map(|t| tab_w(t.0)).sum::<f32>();
-        for d in DROP_ORDER {
-            if used <= room {
-                break;
-            }
-            if all.iter().any(|t| t.0 == *d) {
-                hidden.push(d);
-                used -= tab_w(d);
-                if hidden.len() == 1 {
-                    used += 42.;
-                }
-            }
+        let d = cx.new(|cx| views::detail::Detail::new(m.clone(), cx));
+        self.details.push((m.id.clone(), d.clone()));
+        if self.details.len() > 8 {
+            self.details.remove(0);
         }
-        let shown: Vec<(&'static str, fn() -> Route)> = all.iter().filter(|t| !hidden.contains(&t.0)).cloned().collect();
-        let more: Vec<(&'static str, fn() -> Route)> = all.iter().filter(|t| hidden.contains(&t.0)).cloned().collect();
-        let more_on = more.iter().any(|t| t.1() == route);
-        let small = vw < 1100.;
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .w_full()
-            .h(px(96.))
-            // once you scroll: black behind the whole bar, fading out just below it;
-            // all the way at the top there's none (the picture shows clean)
-            .child({
-                let k = (ui::smooth::scrolled() / 120.).clamp(0., 1.);
-                // a soft shade even at the top: the tabs stay readable over a bright picture
-                let k = 0.5 + 0.5 * (k * k * (3. - 2. * k));
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w_full()
-                    .h(px(150.))
-                    .bg(gpui::linear_gradient(180., gpui::linear_color_stop(theme::black(0.94 * k), 0.58), gpui::linear_color_stop(theme::black(0.0), 1.)))
-            })
-            .child(div().absolute().top_0().left_0().size_full().window_control_area(WindowControlArea::Drag))
-            .child({
-                // the couch mark (281×160 canvas; the couch itself starts 39px in)
-                let (mw, mh) = (281. * 0.27, 160. * 0.27);
-                let jig = self.mark_hover.and_then(|t| couch_jiggle_frame(t.elapsed().as_secs_f32()));
-                div()
-                    .id("nav-mark")
-                    .occlude()
-                    .absolute()
-                    .left(px(theme::GUTTER - 39. * 0.27))
-                    .top(px(22.))
-                    .w(px(mw))
-                    .h(px(mh))
-                    .cursor_pointer()
-                    .on_hover(cx.listener(|r, on: &bool, _, cx| {
-                        r.mark_hover = on.then(std::time::Instant::now);
-                        cx.notify();
-                    }))
-                    .on_click(|_, _, cx| Nav::go(Route::Home, cx))
-                    .when(jig.is_some(), |d| d.child(gpui::canvas(|_, _, _| (), |_, _, w, _| w.request_animation_frame()).absolute().size_0()))
-                    .child(match jig {
-                        Some(f) => img(gpui::ImageSource::Render(f)).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
-                        None => img("brand/nav-mark.png").size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
-                    })
-            })
-            .child(
-                div().absolute().top(px(22.)).left_0().w_full().flex().justify_center().child(
-                    div()
-                        .relative()
-                        .child(tour::spot("tabs"))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .id("tab-search")
-                                .occlude()
-                                .size(px(38.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .when(route == Route::Search, |d| d.bg(theme::white(0.16)))
-                                .hover(|s| s.bg(theme::white(0.1)))
-                                .on_click(|_, _, cx| Nav::go(Route::Search, cx))
-                                .child(icon("search", 20.).text_color(theme::label2())),
-                        )
-                        // (Scenes joins the tabs while the game is switched on)
-                        .children(shown.into_iter().map(|(label, r)| {
-                            let target = r();
-                            let on = route == target || (matches!(route, Route::Detail(_)) && target == Route::Home && false);
-                            div()
-                                .id(SharedString::from(format!("tab-{label}")))
-                                .h(px(38.))
-                                .px(px(14.))
-                                .flex()
-                                .items_center()
-                                .rounded_full()
-                                .occlude()
-                                .text_size(px(if small { 15. } else { 16. }))
-                                .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                                .cursor_pointer()
-                                .text_color(if on { theme::text() } else { theme::label2() })
-                                .when(on, |d| d.bg(theme::white(0.16)))
-                                .when(!on, |d| d.hover(|s| s.text_color(theme::text())))
-                                .on_click(move |_, _, cx| Nav::go(target.clone(), cx))
-                                .when(label == "Couch", |d| d.relative().child(tour::spot("couch")))
-                                .child(label)
-                        }))
-                        // the ones that didn't fit
-                        .when(!more.is_empty(), |d| {
-                            let open = self.more_open;
-                            d.child(
-                                div()
-                                    .relative()
-                                    .child(
-                                        div()
-                                            .id("tab-more")
-                                            .occlude()
-                                            .size(px(38.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded_full()
-                                            .cursor_pointer()
-                                            .when(more_on || open, |d| d.bg(theme::white(0.16)))
-                                            .hover(|s| s.bg(theme::white(0.1)))
-                                            .tooltip(ui::tip("More"))
-                                            .on_click(cx.listener(|r, _, _, cx| {
-                                                r.more_open = !r.more_open;
-                                                cx.notify();
-                                            }))
-                                            .child(icon("more", 20.).text_color(theme::label2())),
-                                    )
-                                    .when(open, |d| {
-                                        d.child(
-                                            div()
-                                                .id("tab-more-menu")
-                                                .occlude()
-                                                .absolute()
-                                                .top(px(46.))
-                                                .right_0()
-                                                .w(px(200.))
-                                                .p(px(6.))
-                                                .rounded(px(16.))
-                                                .bg(gpui::rgb(0x2a2a2e))
-                                                .border_1()
-                                                .border_color(theme::white(0.14))
-                                                .shadow(vec![gpui::BoxShadow { color: theme::black(0.7), offset: gpui::point(px(0.), px(12.)), blur_radius: px(40.), spread_radius: px(0.), inset: false }])
-                                                .on_mouse_down_out(cx.listener(|r, _, _, cx| {
-                                                    r.more_open = false;
-                                                    cx.notify();
-                                                }))
-                                                .flex()
-                                                .flex_col()
-                                                .children(more.into_iter().map(|(label, r)| {
-                                                    let target = r();
-                                                    let on = route == target;
-                                                    div()
-                                                        .id(SharedString::from(format!("more-{label}")))
-                                                        .h(px(42.))
-                                                        .px(px(12.))
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(12.))
-                                                        .rounded(px(10.))
-                                                        .cursor_pointer()
-                                                        .text_color(theme::text())
-                                                        .when(on, |d| d.bg(theme::white(0.12)))
-                                                        .hover(|s| s.bg(theme::white(0.14)))
-                                                        .on_click(cx.listener(move |r, _, _, cx| {
-                                                            r.more_open = false;
-                                                            Nav::go(target.clone(), cx);
-                                                        }))
-                                                        .child(icon(tab_icon(label), 19.))
-                                                        .child(label)
-                                                })),
-                                        )
-                                    }),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id("tab-tv")
-                                .occlude()
-                                .size(px(38.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme::white(0.1)))
-                                .on_click(|_, _, cx| Nav::tv_on(cx))
-                                .child(icon("tv", 20.).text_color(theme::label2())),
-                        ),
-                ),
-            )
-            .child(
-                div()
-                    .id("nav-settings")
-                    .occlude()
-                    .absolute()
-                    .right(px(theme::GUTTER + 108.))
-                    .top(px(20.))
-                    .cursor_pointer()
-                    .on_click({
-                        let id = self.me["id"].as_str().map(String::from);
-                        move |_, _, cx| match id.clone() {
-                            Some(id) => Nav::go(Route::Member(id), cx),
-                            None => Nav::go(Route::Settings, cx),
-                        }
-                    })
-                    .size(px(44.))
-                    .rounded_full()
-                    // (already placed absolutely: that holds the tour's marker too)
-                    .child(tour::spot("me"))
-                    .when(self.me["avatar"].as_str().is_none(), |d| d.bg(theme::neon()))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .font_weight(FontWeight::BLACK)
-                    .text_color(theme::text())
-                    .overflow_hidden()
-                    .child(match self.me["avatar"].as_str() {
-                        Some(u) => img(crate::net::face(u, 44.)).size_full().into_any_element(),
-                        None => div()
-                            .child(self.me["name"].as_str().or(self.me["username"].as_str()).and_then(|n| n.chars().next()).unwrap_or('S').to_uppercase().to_string())
-                            .into_any_element(),
-                    }),
-            )
-            .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
-            .into_any_element()
+        d
     }
 }
 
@@ -1092,6 +800,12 @@ impl Root {
             return;
         }
         // esc closes a menu or sheet first
+        if k == "escape" && (self.cats || self.bell.read(cx).open) {
+            self.cats = false;
+            self.bell.update(cx, |b, _| b.open = false);
+            cx.notify();
+            return;
+        }
         if k == "escape" && self.menu.read(cx).open.is_some() {
             self.menu.update(cx, |m, cx| m.close(cx));
             return;
@@ -1450,7 +1164,7 @@ impl Root {
                         div().w_full().h(px(4.)).bg(theme::white(0.16)).child(
                             div().relative().h_full().rounded_r_full().overflow_hidden().w(px(mini::W * frac)).child({
                                 // the colours of the film's logo, like the big player's bar
-                                let [c1, c2] = views::player::play_tint().unwrap_or([theme::neon().into(), theme::neon_soft().into()]);
+                                let [c1, c2] = views::player::play_tint().unwrap_or([theme::text().into(), theme::text().into()]);
                                 views::player::bar_fill(views::player::bar_style(), c1, c2, t0)
                             }),
                         ),
@@ -1468,9 +1182,9 @@ impl Root {
                         div().w(px(120.)).min_w_0().flex().flex_col().children(match logo {
                             Some(u) => {
                                 let t = title.clone();
-                                Some(img(u).h(px(20.)).max_w(px(120.)).object_fit(gpui::ObjectFit::Contain).with_fallback(move || div().text_size(px(13.)).font_weight(FontWeight::BLACK).line_clamp(1).child(t.clone()).into_any_element()).into_any_element())
+                                Some(img(u).h(px(20.)).max_w(px(120.)).object_fit(gpui::ObjectFit::Contain).with_fallback(move || div().text_size(px(13.)).font_weight(FontWeight::BOLD).line_clamp(1).child(t.clone()).into_any_element()).into_any_element())
                             }
-                            None => Some(div().text_size(px(13.)).font_weight(FontWeight::BLACK).line_clamp(1).text_ellipsis().child(title.clone()).into_any_element()),
+                            None => Some(div().text_size(px(13.)).font_weight(FontWeight::BOLD).line_clamp(1).text_ellipsis().child(title.clone()).into_any_element()),
                         }).children((!line.is_empty()).then(|| div().text_size(px(11.)).text_color(theme::label3()).line_clamp(1).text_ellipsis().child(line))),
                     )
                     .child(
@@ -1549,7 +1263,7 @@ impl Root {
             .child(div().absolute().top_0().left_0().w_full().h(px(40.)).window_control_area(WindowControlArea::Drag))
             .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
             .child(img("brand/nav-mark.png").w(px(120.)).h(px(68.)).object_fit(gpui::ObjectFit::Contain).opacity(0.6))
-            .child(div().text_size(px(30.)).font_weight(FontWeight::BLACK).child(title))
+            .child(div().text_size(px(30.)).font_weight(FontWeight::BOLD).child(title))
             .child(div().max_w(px(460.)).text_center().text_size(px(15.)).line_height(px(22.)).text_color(theme::label2()).child(words))
             .child(
                 div()
@@ -1572,7 +1286,7 @@ impl Root {
                             .detach();
                         })))
                     })
-                    .child(btn("lock-again", "check again", !can_ask).on_click(cx.listener(|_, _, _, cx| {
+                    .child(btn("lock-again", "Check again", !can_ask).on_click(cx.listener(|_, _, _, cx| {
                         cx.spawn(async move |this, cx| {
                             let m = api::call::<String>("access_state", json!({})).await.unwrap_or_default();
                             let _ = this.update(cx, |r, cx| {
@@ -1586,7 +1300,7 @@ impl Root {
                         })
                         .detach();
                     })))
-                    .child(btn("lock-other", "use another account", false).on_click(cx.listener(|r, _, _, cx| {
+                    .child(btn("lock-other", "Use another account", false).on_click(cx.listener(|r, _, _, cx| {
                         r.locked = false;
                         cx.spawn(async move |_, cx| {
                             let _ = api::call::<serde_json::Value>("sign_out", json!({})).await;
@@ -1627,9 +1341,9 @@ impl Root {
                 card()
                     .relative()
                     .overflow_hidden()
-                    .child(div().absolute().left_0().bottom_0().h(px(3.)).w(gpui::relative(left)).bg(theme::neon()))
-                    .child(div().size(px(36.)).rounded(px(10.)).bg(theme::neon()).flex().items_center().justify_center().font_weight(FontWeight::BLACK).child(name.chars().next().unwrap_or('?').to_uppercase().to_string()))
-                    .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone())).child(div().text_size(px(13.)).text_color(theme::label2()).child("wants to join your couch")))
+                    .child(div().absolute().left_0().bottom_0().h(px(3.)).w(gpui::relative(left)).bg(theme::text()))
+                    .child(div().size(px(36.)).rounded(px(10.)).bg(theme::neon()).flex().items_center().justify_center().font_weight(FontWeight::BOLD).child(name.chars().next().unwrap_or('?').to_uppercase().to_string()))
+                    .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone())).child(div().text_size(px(13.)).text_color(theme::label2()).child("Wants to join your couch")))
                     .child(
                         div()
                             .id(SharedString::from(format!("deny-{i}")))
@@ -1682,7 +1396,7 @@ impl Root {
                             .items_center()
                             .cursor_pointer()
                             .on_click(move |_, _, cx| t3.update(cx, |t, cx| t.cancel_ask(cx)))
-                            .child("cancel"),
+                            .child("Cancel"),
                     ),
             );
         }
@@ -1716,6 +1430,199 @@ fn window_controls() -> impl IntoElement {
         .child(btn("win-min", "─", WindowControlArea::Min, false))
         .child(btn("win-max", "▢", WindowControlArea::Max, false))
         .child(btn("win-close", "✕", WindowControlArea::Close, true))
+}
+
+impl Root {
+    /// Any page but a title's. `under`: it's behind a title's card (it doesn't take the keyboard).
+    fn page_of(&mut self, route: &Route, under: bool, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match route {
+            Route::Home => self.home.clone().into_any_element(),
+            Route::Player => self.player.clone().into_any_element(),
+            Route::Cinema => self.cinema.get_or_insert_with(|| cx.new(views::cinema::CinemaPage::new)).clone().into_any_element(),
+            Route::Calendar => self.calendar.get_or_insert_with(|| cx.new(views::calendar::Calendar::new)).clone().into_any_element(),
+            Route::Couch => self.couch.get_or_insert_with(|| cx.new(views::couch::Couch::new)).clone().into_any_element(),
+            Route::Settings => self.settings.get_or_insert_with(|| cx.new(views::settings::Settings::new)).clone().into_any_element(),
+            Route::SignIn => self.signin.get_or_insert_with(|| cx.new(views::signin::SignIn::new)).clone().into_any_element(),
+            Route::Person(name, id) => {
+                let key = format!("{name}{id:?}");
+                if self.person.as_ref().map_or(true, |p| p.read(cx).key != key) {
+                    let (n, i) = (name.clone(), *id);
+                    self.person = Some(cx.new(|cx| views::person::Person::new(n, i, cx)));
+                }
+                self.person.clone().unwrap().into_any_element()
+            }
+            Route::Member(id) => {
+                if self.member.as_ref().map_or(true, |m| &m.read(cx).id != id) {
+                    let i = id.clone();
+                    self.member = Some(cx.new(|cx| views::member::Member::new(i, cx)));
+                }
+                self.member.clone().unwrap().into_any_element()
+            }
+            Route::Vibe => {
+                let v = self.vibe.get_or_insert_with(|| cx.new(views::vibe::Vibe::new)).clone();
+                let f = v.read(cx).input.read(cx).focus_handle(cx);
+                if !under && !f.contains_focused(window, cx) {
+                    window.focus(&f, cx);
+                }
+                v.into_any_element()
+            }
+            Route::Catalog(spec) => {
+                if self.catalog.as_ref().map_or(true, |c| &c.read(cx).spec != spec) {
+                    let sp = spec.clone();
+                    self.catalog = Some(cx.new(|cx| views::catalog::Catalog::new(sp, cx)));
+                }
+                self.catalog.clone().unwrap().into_any_element()
+            }
+            Route::Studio(id, name) => {
+                if self.studio.as_ref().map_or(true, |s| s.read(cx).id != *id) {
+                    let (i, n) = (*id, name.clone());
+                    self.studio = Some(cx.new(|cx| views::studio::Studio::new(i, n, cx)));
+                }
+                self.studio.clone().unwrap().into_any_element()
+            }
+            Route::Scenes => self.scenes.get_or_insert_with(|| cx.new(views::scenes::Scenes::new)).clone().into_any_element(),
+            Route::Live => self.live.get_or_insert_with(|| cx.new(views::live::Live::new)).clone().into_any_element(),
+            Route::Clips => self.clips.get_or_insert_with(|| cx.new(views::clips::Clips::new)).clone().into_any_element(),
+            Route::Following => {
+                // always fresh: you may have followed someone since
+                let f = self.following.get_or_insert_with(|| cx.new(views::following::Following::new)).clone();
+                f.into_any_element()
+            }
+            Route::Lists => self.library.get_or_insert_with(|| cx.new(views::library::Library::new)).clone().into_any_element(),
+            Route::Search => {
+                let s = self.search.get_or_insert_with(|| cx.new(views::search::Search::new)).clone();
+                let f = s.read(cx).input.read(cx).focus_handle(cx);
+                if !under && !f.contains_focused(window, cx) {
+                    window.focus(&f, cx);
+                }
+                s.into_any_element()
+            }
+            Route::Shows => self.shows.get_or_insert_with(|| cx.new(|cx| views::home::Home::new("series", cx))).clone().into_any_element(),
+            Route::Movies => self.movies.get_or_insert_with(|| cx.new(|cx| views::home::Home::new("movie", cx))).clone().into_any_element(),
+            Route::Me => self.me_page.get_or_insert_with(|| cx.new(views::me::Me::new)).clone().into_any_element(),
+            Route::Set(k) => {
+                if self.sets.as_ref().map_or(true, |s| &s.read(cx).key != k) {
+                    let k = k.clone();
+                    self.sets = Some(cx.new(|cx| views::sets::Sets::new(k, cx)));
+                }
+                self.sets.clone().unwrap().into_any_element()
+            }
+            Route::Detail(m) => self.detail_of(&m.clone(), cx).into_any_element(),
+        }
+    }
+
+    /// A title as a card over the page you came from: it opens out of its poster and goes back into it, on
+    /// one spring. Nothing here waits for an animation: turn it round half way and it just turns round.
+    fn title_card(&mut self, m: &Meta, under: Route, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use ui::spring::{cl, lerp, snap};
+        let vs = window.viewport_size();
+        let (ww, wh) = (f32::from(vs.width), f32::from(vs.height));
+        // where it ends up; a trailer opens it out to the whole window
+        let th = cl(ui::spring::to("theater", if views::detail::theater_on() { 1. } else { 0. }, 0.55, 1.));
+        ui::set_theater(th);
+        let w0 = (ww - 96.).min(1160.);
+        let full = (lerp((ww - w0) / 2., 0., th), lerp(44., 0., th), lerp(w0, ww, th));
+        let full_h = wh - full.1;
+        ui::set_card(Some(full));
+        let k = if self.closing { ui::spring::to(ui::zoom::KEY, 0., 0.4, 0.9) } else { ui::spring::to(ui::zoom::KEY, 1., 0.46, 0.84) };
+        let c = cl(k);
+        if self.closing && k <= 0.012 {
+            cx.defer(|cx| Nav::back_now(true, cx));
+        }
+        let f = ui::zoom::flight(&m.id).unwrap_or_default();
+        let (fx, fy, fw, fh, plain) = match f.from {
+            Some(b) => (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), false),
+            // (no poster to come out of: up from a touch smaller)
+            None => (full.0 + full.2 * 0.03, full.1 + 46., full.2 * 0.94, full_h * 0.94, true),
+        };
+        let (x, y) = (snap(lerp(fx, full.0, k)), snap(lerp(fy, full.1, k)));
+        let w = snap(lerp(fw, full.2, k).max(20.));
+        let h = if k > 1. { wh - y } else { lerp(fh, full_h, k).max(20.) };
+        // (its picture can't be cut to a round corner once it's scrolled half away: the corner straightens)
+        let (r_top, r_foot) = (lerp(f.radius, ui::card_corner(), c), lerp(f.radius, 0., c));
+        let landed = k > 0.999 && !self.closing && ui::spring::resting(ui::zoom::KEY);
+        // the picture, from the poster's to the title's own (the page draws its own once it's landed)
+        let art_h = lerp(h, views::detail::art_height(full.2, wh, th), cl(c * 1.05));
+        let small_a = if plain { 0. } else { 1. - cl((c - 0.12) / 0.5) };
+        let art = (!landed).then(|| {
+            let scrolled = self.closing && ui::smooth::scrolled() > 30.;
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(px(art_h))
+                .overflow_hidden()
+                .rounded_t(px(r_top))
+                .when(scrolled, |d| d.opacity(cl((1. - c) * 5.)))
+                // (the poster stays under the big picture: that one may still be on its way)
+                .children(f.small.clone().map(|u| img(u).absolute().size_full().rounded_t(px(r_top)).when(c < 0.3, |d| d.rounded_b(px(r_foot))).object_fit(gpui::ObjectFit::Cover)))
+                .children(f.big.clone().map(|u| img(u).absolute().size_full().rounded_t(px(r_top)).when(c < 0.3, |d| d.rounded_b(px(r_foot))).object_fit(gpui::ObjectFit::Cover).opacity(1. - small_a)))
+                .child(div().absolute().size_full().opacity(c * (1. - th)).children(ui::hero::foot_shade(art_h)))
+        });
+        // one title inside another: the one before stays where it is until this one covers it
+        let before = match self.back.last() {
+            Some(Route::Detail(b)) if !landed => {
+                let b = b.clone();
+                Some(self.detail_of(&b, cx))
+            }
+            _ => None,
+        };
+        let nested = matches!(self.back.last(), Some(Route::Detail(_)));
+        let page = self.page_of(&under, true, window, cx);
+        let bar = self.nav_bar(window, cx);
+        let detail = self.detail_of(m, cx);
+        let dim = if nested { 1. } else { c };
+        div()
+            .size_full()
+            .relative()
+            .child(div().absolute().inset_0().child(page))
+            .child(bar)
+            .child(
+                div()
+                    .id("card-shade")
+                    .absolute()
+                    .inset_0()
+                    .bg(theme::black(0.72 * dim))
+                    .occlude()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| Nav::back(cx)),
+            )
+            .children(before.map(|d| div().absolute().left(px(full.0)).top(px(full.1)).w(px(full.2)).h(px(full_h)).rounded_t(px(20.)).overflow_hidden().bg(theme::bg()).child(d)
+                .child(div().absolute().top(px(16.)).right(px(16.)).child(ui::bits::round("card-x-under", "i-x", 40., Some(ui::bits::Look::Glass))))))
+            .child(
+                div()
+                    .id("card")
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .rounded_t(px(r_top))
+                    .rounded_b(px(r_foot))
+                    .overflow_hidden()
+                    .when(plain, |d| d.opacity(cl(c * 1.8)))
+                    .bg(theme::bg())
+                    .shadow(vec![gpui::BoxShadow { color: theme::black(0.7 * c), offset: gpui::point(px(0.), px(26.)), blur_radius: px(80.), spread_radius: px(0.), inset: false }])
+                    .occlude()
+                    .children(art)
+                    .child(div().absolute().top_0().left(px((w - full.2) / 2.)).w(px(full.2)).h(px(full_h)).child(detail))
+                    // its own close, top right
+                    .when(c > 0.67 && th < 0.5, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(16.))
+                                .right(px(16.))
+                                .opacity(cl(c * 3. - 2.) * (1. - th * 2.))
+                                .child(ui::bits::round("card-x", "i-x", 40., Some(ui::bits::Look::Glass)).on_click(|_, _, cx| Nav::back(cx))),
+                        )
+                    }),
+            )
+            // the window still moves and closes from the top
+            .child(div().absolute().top_0().left_0().w_full().h(px(40. * (1. - th))).window_control_area(WindowControlArea::Drag))
+            .when(!cfg!(target_os = "macos"), |d| d.child(window_controls()))
+            .into_any_element()
+    }
 }
 
 impl Render for Root {
@@ -1802,166 +1709,50 @@ impl Render for Root {
             self.intro_play.map_or(true, |a| a.elapsed().as_secs_f32() < play + 0.15)
         };
         let covered = self.finale.read(cx).open || (tv_on && !playing) || intro_cover;
-        let page = match &self.route {
-            _ if covered => div().into_any_element(),
-            Route::Home => self.home.clone().into_any_element(),
-            Route::Player => self.player.clone().into_any_element(),
-            Route::Cinema => self.cinema.get_or_insert_with(|| cx.new(views::cinema::CinemaPage::new)).clone().into_any_element(),
-            Route::Calendar => self.calendar.get_or_insert_with(|| cx.new(views::calendar::Calendar::new)).clone().into_any_element(),
-            Route::Couch => self.couch.get_or_insert_with(|| cx.new(views::couch::Couch::new)).clone().into_any_element(),
-            Route::Settings => self.settings.get_or_insert_with(|| cx.new(views::settings::Settings::new)).clone().into_any_element(),
-            Route::SignIn => self.signin.get_or_insert_with(|| cx.new(views::signin::SignIn::new)).clone().into_any_element(),
-            Route::Person(name, id) => {
-                let key = format!("{name}{id:?}");
-                if self.person.as_ref().map_or(true, |p| p.read(cx).key != key) {
-                    let (n, i) = (name.clone(), *id);
-                    self.person = Some(cx.new(|cx| views::person::Person::new(n, i, cx)));
-                }
-                self.person.clone().unwrap().into_any_element()
-            }
-            Route::Member(id) => {
-                if self.member.as_ref().map_or(true, |m| &m.read(cx).id != id) {
-                    let i = id.clone();
-                    self.member = Some(cx.new(|cx| views::member::Member::new(i, cx)));
-                }
-                self.member.clone().unwrap().into_any_element()
-            }
-            Route::Vibe => {
-                let v = self.vibe.get_or_insert_with(|| cx.new(views::vibe::Vibe::new)).clone();
-                let f = v.read(cx).input.read(cx).focus_handle(cx);
-                if !f.contains_focused(window, cx) {
-                    window.focus(&f, cx);
-                }
-                v.into_any_element()
-            }
-            Route::Catalog(spec) => {
-                if self.catalog.as_ref().map_or(true, |c| &c.read(cx).spec != spec) {
-                    let sp = spec.clone();
-                    self.catalog = Some(cx.new(|cx| views::catalog::Catalog::new(sp, cx)));
-                }
-                self.catalog.clone().unwrap().into_any_element()
-            }
-            Route::Studio(id, name) => {
-                if self.studio.as_ref().map_or(true, |s| s.read(cx).id != *id) {
-                    let (i, n) = (*id, name.clone());
-                    self.studio = Some(cx.new(|cx| views::studio::Studio::new(i, n, cx)));
-                }
-                self.studio.clone().unwrap().into_any_element()
-            }
-            Route::Scenes => self.scenes.get_or_insert_with(|| cx.new(views::scenes::Scenes::new)).clone().into_any_element(),
-            Route::Live => self.live.get_or_insert_with(|| cx.new(views::live::Live::new)).clone().into_any_element(),
-            Route::Clips => self.clips.get_or_insert_with(|| cx.new(views::clips::Clips::new)).clone().into_any_element(),
-            Route::Following => {
-                // always fresh: you may have followed someone since
-                let f = self.following.get_or_insert_with(|| cx.new(views::following::Following::new)).clone();
-                f.into_any_element()
-            }
-            Route::Lists => self.library.get_or_insert_with(|| cx.new(views::library::Library::new)).clone().into_any_element(),
-            Route::Search => {
-                let s = self.search.get_or_insert_with(|| cx.new(views::search::Search::new)).clone();
-                let f = s.read(cx).input.read(cx).focus_handle(cx);
-                if !f.contains_focused(window, cx) {
-                    window.focus(&f, cx);
-                }
-                s.into_any_element()
-            }
-            Route::Shows => self.shows.get_or_insert_with(|| cx.new(|cx| views::home::Home::new("series", cx))).clone().into_any_element(),
-            Route::Movies => self.movies.get_or_insert_with(|| cx.new(|cx| views::home::Home::new("movie", cx))).clone().into_any_element(),
-            Route::Detail(m) => {
-                let fresh = self.detail.as_ref().map_or(true, |d| d.read(cx).base.id != m.id);
-                if fresh {
-                    let m = m.clone();
-                    self.detail = Some(cx.new(|cx| views::detail::Detail::new(m, cx)));
-                }
-                let detail = self.detail.clone().unwrap().into_any_element();
-                // Netflix's way: the title opens as a card over the page you were on (dimmed behind it, a
-                // click outside or Esc closes it). On a narrow window, or from a page that can't sit behind
-                // it, it's the whole page as before.
-                let ww = f32::from(window.viewport_size().width);
-                match self.behind(cx).filter(|_| ww >= 900. && !views::detail::theater_on()) {
-                    Some(under) => {
-                        let w = (ww - 96.).min(1240.);
-                        let x = (ww - w) / 2.;
-                        let y = 34.;
-                        ui::set_card(Some((x, y, w)));
-                        div()
-                            .size_full()
-                            .relative()
-                            .child(div().absolute().inset_0().child(under))
-                            .child(
-                                div()
-                                    .id("card-shade")
-                                    .absolute()
-                                    .inset_0()
-                                    .bg(theme::black(0.66))
-                                    .occlude()
-                                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| Nav::back(cx)),
-                            )
-                            .child(
-                                div()
-                                    .id("card")
-                                    .absolute()
-                                    .left(px(x))
-                                    .top(px(y))
-                                    .w(px(w))
-                                    .bottom_0()
-                                    .rounded_t(px(18.))
-                                    .overflow_hidden()
-                                    .bg(theme::bg())
-                                    .shadow(vec![gpui::BoxShadow { color: theme::black(0.6), offset: gpui::point(px(0.), px(18.)), blur_radius: px(60.), spread_radius: px(0.), inset: false }])
-                                    .occlude()
-                                    .child(detail)
-                                    // its own close, top right
-                                    .child(
-                                        div()
-                                            .id("card-x")
-                                            .absolute()
-                                            .top(px(16.))
-                                            .right(px(16.))
-                                            .size(px(38.))
-                                            .rounded_full()
-                                            .bg(theme::black(0.55))
-                                            .border_1()
-                                            .border_color(theme::white(0.18))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(16.))
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(theme::black(0.8)))
-                                            .on_click(|_, _, cx| Nav::back(cx))
-                                            .child("✕"),
-                                    ),
-                            )
-                            .into_any_element()
+        // a title sits over the page you came from, as a card
+        let title = match &self.route {
+            Route::Detail(m) if !covered && f32::from(window.viewport_size().width) >= 860. => self.under().map(|u| (m.clone(), u)),
+            _ => None,
+        };
+        let as_card = title.is_some();
+        ui::zoom::showing(match &self.route {
+            Route::Detail(m) => std::iter::once(m.id.clone()).chain(self.back.iter().rev().map_while(|r| if let Route::Detail(m) = r { Some(m.id.clone()) } else { None })).collect(),
+            _ => vec![],
+        });
+        let page = match title {
+            Some((m, under)) => self.title_card(&m, under, window, cx),
+            None => {
+                ui::set_card(None);
+                ui::set_theater(0.);
+                if covered {
+                    div().into_any_element()
+                } else {
+                    let r = self.route.clone();
+                    // (a page of its own is simply open)
+                    if matches!(r, Route::Detail(_)) {
+                        ui::spring::set(ui::zoom::KEY, 1.);
                     }
-                    None => {
-                        ui::set_card(None);
-                        detail
-                    }
+                    self.page_of(&r, false, window, cx)
                 }
             }
         };
-        if !matches!(self.route, Route::Detail(_)) {
-            ui::set_card(None);
-        }
         // a page change eases in: it fades up from a little below (from a little
         // above when going back) instead of snapping
         const TURN: f32 = 0.32;
         let (e, dy) = match self.turned {
-            // opening from a card: the picture is the motion, the page holds still
-            Some((at, back)) if !playing && at.elapsed().as_secs_f32() < TURN && !(ui::zoom::is_opening() && !back) => {
+            // a title's card: the poster is the motion, the page holds still
+            Some((at, _)) if !playing && !as_card && at.elapsed().as_secs_f32() < TURN => {
                 let t = at.elapsed().as_secs_f32() / TURN;
                 let e = 1. - (1. - t).powi(3);
                 window.request_animation_frame();
-                (e, (1. - e) * if back { -14. } else { 22. })
+                (e, (1. - e) * 16.)
             }
             _ => (1., 0.),
         };
         // (always the same wrapper, so nothing inside loses its state when the ease ends)
-        // the sidebar takes its strip on the left: the page starts after it
-        let side_off = if side_nav() && !playing && self.route != Route::SignIn && !tv_on && !(self.route == Route::Live && views::live::full_on()) { SIDE_W } else { 0. };
-        let page = div().absolute().left(px(side_off)).right_0().top(px(dy)).h_full().opacity(e).child(page);
+        let page = div().absolute().left_0().right_0().top(px(dy)).h_full().opacity(e).child(page);
+        let bar = (!playing && !as_card && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on && !(self.route == Route::Live && views::live::full_on())).then(|| self.nav_bar(window, cx));
+        let note = self.note_card();
         div()
             .size_full()
             .relative()
@@ -1991,12 +1782,10 @@ impl Render for Root {
             }))
             // the background, with a see-through spot where a GPU clip plays
             .when(!playing, |d| d.child(ui::video::paint_bg(theme::bg().into())))
-            // the artwork you're on, glowing behind the page
-            .when(!playing && self.route != Route::SignIn, |d| d.child(ui::ambient::layer(window)))
             .font_family(theme::font())
             .text_color(theme::text())
             .child(page)
-            .when(!playing && self.route != Route::SignIn && !views::detail::theater_on() && !tv_on && !(self.route == Route::Live && views::live::full_on()) && ui::card().is_none(), |d| d.child(gpui::deferred(self.nav_bar(window, cx)).with_priority(2)))
+            .children(bar)
             .when(tv_on && !playing && self.route != Route::SignIn, |d| d.child(gpui::deferred(self.tv.clone()).with_priority(2)))
             .when(self.route == Route::SignIn, |d| d.when(!cfg!(target_os = "macos"), |d| d.child(window_controls())))
             .children(fps.map(|n| div().absolute().bottom(px(12.)).left(px(12.)).px(px(10.)).py(px(4.)).rounded(px(8.)).bg(theme::black(0.7)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if n >= 130 { gpui::rgb(0x7ee08a) } else if n >= 90 { gpui::rgb(0xf4c76a) } else { gpui::rgb(0xff6b6b) }).child(format!("{n} fps"))))
@@ -2043,7 +1832,6 @@ impl Render for Root {
             .children(if playing { None } else { update::card(cx).map(|c| gpui::deferred(c).with_priority(2)) })
             // another of your devices is playing: "playing on …" with play here
             .children(if playing || self.route == Route::SignIn { None } else { devices::bar(cx).map(|b| gpui::deferred(b).with_priority(2)) })
-            .children(ui::zoom::overlay(window, cx).map(|o| gpui::deferred(o).with_priority(6)))
             // over everything, the top bar and window buttons too
             .children(self.intro(window).map(|i| gpui::deferred(i).with_priority(10)))
             .when(self.locked, |d| d.child(gpui::deferred(self.lock_screen(cx)).with_priority(9)))
@@ -2067,18 +1855,53 @@ impl Render for Root {
                     .with_priority(5)
                 })
             })
-            .children(self.toast.clone().map(|t| {
-                div().absolute().bottom(px(28.)).left_0().w_full().flex().justify_center().child(
-                    div()
-                        .px(px(18.))
-                        .py(px(12.))
-                        .rounded(px(14.))
-                        .bg(theme::surface2())
+            .children(note)
+            // last: the next frame, for as long as anything's moving
+            .child(ui::spring::ticker())
+    }
+}
+
+impl Root {
+    fn note_card(&mut self) -> Option<gpui::AnyElement> {
+        use ui::spring::cl;
+        let t = self.toast.as_ref()?;
+        let gone = t.gone;
+        ui::spring::enter("note", 1.);
+        let k = if gone { ui::spring::to("note", 0., 0.3, 1.) } else { ui::spring::to("note", 1., 0.42, 0.74) };
+        if gone && k <= 0.01 {
+            ui::spring::set("note", 0.);
+            self.toast = None;
+            return None;
+        }
+        let list = t.list.clone();
+        Some(
+            gpui::deferred(
+                div().absolute().bottom(px(26. - (1. - k) * 90.)).left_0().w_full().flex().justify_center().opacity(cl(k * 1.6)).child(
+                    ui::bits::solid(div())
+                        .id("note")
+                        .occlude()
+                        .min_h(px(if t.pic.is_some() { 68. } else { 50. }))
+                        .max_w(px(560.))
+                        .rounded(px(20.))
+                        .pl(px(if t.pic.is_some() { 12. } else { 22. }))
+                        .pr(px(22.))
+                        .py(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
                         .text_size(px(15.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(t),
-                )
-            }))
+                        .line_height(px(21.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .children(t.pic.clone().map(|u| img(crate::net::fit(&api::sized(&u, "w342"), 32.)).flex_none().w(px(32.)).h(px(48.)).rounded(px(5.)).object_fit(gpui::ObjectFit::Cover)))
+                        .child(div().child(t.words.clone()))
+                        .children(list.map(|m| {
+                            div().id("note-list").ml(px(20.)).flex_none().cursor_pointer().text_color(gpui::rgb(0x4aa3ff)).hover(|s| s.opacity(0.8)).on_click(move |_, _, cx| Nav::add(&m, cx)).child("Add to a list")
+                        })),
+                ),
+            )
+            .with_priority(5)
+            .into_any_element(),
+        )
     }
 }
 
@@ -2467,7 +2290,7 @@ fn main() {
                         })
                         .detach();
                         // the test copy: straight to what's being tested
-                        if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").as_deref() != Ok("home") {
+                        if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v != "home") {
                             cx.spawn(async move |_, cx| {
                                 crate::timer::after(std::time::Duration::from_millis(900)).await;
                                 let _ = cx.update(|cx| Nav::go(Route::Cinema, cx));
@@ -2500,10 +2323,16 @@ fn main() {
                             shows: None,
                             movies: None,
                             toast: None,
+                            note_n: 0,
                             mark,
                             mark_hover: None,
                             player: cx.new(views::player::PlayerView::new),
-                            detail: None,
+                            details: vec![],
+                            closing: false,
+                            me_page: None,
+                            sets: None,
+                            bell: cx.new(bar::Bell::new),
+                            cats: false,
                             search: None,
                             library: None,
                             calendar: None,
@@ -2519,7 +2348,6 @@ fn main() {
                             scenes: None,
                             live: None,
                             clips: None,
-                            more_open: false,
                             invite: cx.new(views::invite::Invite::new),
                             planner: cx.new(views::planner::Planner::new),
                             wrapped: cx.new(views::wrapped::Wrapped::new),

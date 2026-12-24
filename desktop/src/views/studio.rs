@@ -83,7 +83,7 @@ impl Render for Studio {
                     (Some(i), _) => img(i.clone()).h(px(80.)).max_w(px(380.)).object_fit(ObjectFit::Contain).into_any_element(),
                     (None, Some(u)) if u.ends_with(".svg") => img(u.to_string()).h(px(80.)).max_w(px(380.)).object_fit(ObjectFit::Contain).into_any_element(),
                     (None, Some(_)) => div().h(px(80.)).into_any_element(),
-                    (None, None) => div().text_size(px(48.)).font_weight(FontWeight::BLACK).child(d["name"].as_str().unwrap_or(&self.name).to_string()).into_any_element(),
+                    (None, None) => div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(d["name"].as_str().unwrap_or(&self.name).to_string()).into_any_element(),
                 }).child(crate::ui::follow_btn("studio", self.id, d["name"].as_str().unwrap_or(&self.name).to_string(), d["logo"].as_str().map(String::from))),
             )
             .children(d["description"].as_str().map(|t| div().flex_none().max_w(px(760.)).text_size(px(16.)).line_clamp(4).text_ellipsis().text_color(theme::label2()).child(t.to_string())))

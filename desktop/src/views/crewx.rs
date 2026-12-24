@@ -174,10 +174,10 @@ pub async fn load(feed: &[Value]) -> Extras {
         list.into_iter().take(20).filter_map(|(_, t, _)| serde_json::from_value::<Meta>(t).ok()).filter(|m| !m.id.is_empty()).collect()
     };
     let mut picks = best(7.);
-    let mut picks_title = "the crew's picks this week".to_string();
+    let mut picks_title = "The Couch's Picks This Week".to_string();
     if picks.len() < 4 {
         picks = best(45.);
-        picks_title = "the crew's picks lately".into();
+        picks_title = "The Couch's Picks Lately".into();
     }
     Extras { streaks, picks, picks_title }
 }

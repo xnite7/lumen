@@ -316,7 +316,7 @@ pub fn bar(cx: &mut App) -> Option<gpui::AnyElement> {
                             .hover(|s| s.opacity(0.88))
                             .on_click(move |_, _, cx| play_here(&o2, cx))
                             .child(icon_fill("play", 16.).text_color(gpui::rgb(0x000000)))
-                            .child("play here"),
+                            .child("Play here"),
                     )
                     // how far it's got, along the bottom edge
                     .child(div().absolute().left_0().bottom_0().h(px(2.)).w(gpui::relative(frac)).bg(gpui::rgb(0x7ee08a))),

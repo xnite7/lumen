@@ -268,22 +268,29 @@ impl Render for Finale {
                 }
                 let (p1, p2, p3) = (me.clone(), me.clone(), m.clone());
                 let (pm, im) = (m.clone(), m.clone());
-                let hero = crate::ui::hero::hero(
-                    &m,
-                    vs.height,
+                let hero = crate::ui::hero::billboard(crate::ui::hero::Billboard {
+                    m: &m,
+                    height: vs.height,
+                    y: 0.,
                     clip,
-                    Box::new(move |_, _, cx| {
+                    foot: 190.,
+                    saved: crate::seen::status(&m.id).1,
+                    resume: false,
+                    on_play: Box::new(move |_, _, cx| {
                         let pm = pm.clone();
                         let _ = p1.update(cx, |f, cx| f.close(cx));
                         Nav::play(&pm, cx);
                     }),
-                    Box::new(move |_, _, cx| {
+                    on_save: Box::new(move |_, _, cx| {
+                        crate::ui::bits::popped("hero-add");
+                        crate::views::addto::toggle(&p3, cx)
+                    }),
+                    on_info: Box::new(move |_, _, cx| {
                         let im = im.clone();
                         let _ = p2.update(cx, |f, cx| f.close(cx));
                         Nav::detail(&im, cx);
                     }),
-                    Box::new(move |_, _, cx| Nav::add(&p3, cx)),
-                );
+                });
                 page = page.child(div().absolute().top_0().left_0().size_full().opacity(0.35 + 0.65 * b).child(hero));
             }
             None => {
@@ -305,7 +312,7 @@ impl Render for Finale {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child("you finished"))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child("You finished"))
                     .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(theme::text()).child(from)),
             )
             .child(
@@ -331,7 +338,7 @@ impl Render for Finale {
                         let _ = shut.update(cx, |f, cx| f.done(cx));
                     })
                     .child(crate::ui::icon("close", 16.))
-                    .child("done"),
+                    .child("Done"),
             );
         // bottom: the other picks
         if self.picks.len() > 1 {
@@ -373,7 +380,7 @@ impl Render for Finale {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("watch next"))
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child("Watch Next"))
                     .child(div().flex().gap(px(14.)).children(cards)),
             );
         }

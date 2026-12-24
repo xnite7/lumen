@@ -123,14 +123,14 @@ impl Render for Catalog {
         let head = match &self.spec.service {
             Some((_, logo)) => {
                 let svc = logo.clone();
-                let kinds = [("movie", "films"), ("series", "shows")];
+                let kinds = [("movie", "Movies"), ("series", "Series")];
                 div()
                     .flex()
                     .items_center()
                     .gap(px(20.))
                     .child(match svc {
                         Some(u) => img(u).h(px(54.)).max_w(px(260.)).object_fit(ObjectFit::Contain).into_any_element(),
-                        None => div().text_size(px(40.)).font_weight(FontWeight::BLACK).child(self.spec.title.clone()).into_any_element(),
+                        None => div().text_size(px(40.)).font_weight(FontWeight::BOLD).child(self.spec.title.clone()).into_any_element(),
                     })
                     .child(div().flex().gap(px(6.)).p(px(4.)).rounded_full().bg(theme::white(0.08)).children(kinds.into_iter().map(|(k, l)| {
                         let on = self.kind == k;
@@ -158,8 +158,8 @@ impl Render for Catalog {
             None => div()
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child(self.spec.genre.clone().unwrap_or(self.spec.title.clone()).to_lowercase()))
-                .children(self.spec.genre.as_ref().map(|_| div().text_size(px(15.)).text_color(theme::label2()).child(self.spec.title.to_lowercase())))
+                .child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child(self.spec.genre.clone().unwrap_or(self.spec.title.clone())))
+                .children(self.spec.genre.as_ref().map(|_| div().text_size(px(15.)).text_color(theme::label2()).child(self.spec.title.clone())))
                 .into_any_element(),
         };
         let grid = div().flex().flex_wrap().gap(px(14.)).children(self.items.iter().enumerate().map(|(i, m)| {
@@ -181,7 +181,7 @@ impl Render for Catalog {
             .gap(px(22.))
             .child(head)
             .child(grid)
-            .when(self.loading, |d| d.child(div().text_color(theme::label2()).child("loading…")))
-            .when(!self.loading && self.items.is_empty(), |d| d.child(div().text_color(theme::label2()).child("nothing here yet.")))
+            .when(self.loading, |d| d.child(div().text_color(theme::label2()).child("Loading…")))
+            .when(!self.loading && self.items.is_empty(), |d| d.child(div().text_color(theme::label2()).child("Nothing here yet.")))
     }
 }

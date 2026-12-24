@@ -841,7 +841,7 @@ fn facts(m: &Meta) -> String {
 
 fn logo_or_name(m: &Meta, h: f32, max_w: f32) -> AnyElement {
     let name = m.name.clone();
-    let words = move || div().max_w(px(max_w)).text_size(px(h * 0.42)).line_height(px(h * 0.46)).line_clamp(2).font_weight(FontWeight::BLACK).child(name.clone()).into_any_element();
+    let words = move || div().max_w(px(max_w)).text_size(px(h * 0.42)).line_height(px(h * 0.46)).line_clamp(2).font_weight(FontWeight::BOLD).child(name.clone()).into_any_element();
     match m.logo.clone() {
         Some(l) => img(crate::net::logo(&sized(&l, "large"), max_w)).h(px(h)).max_w(px(max_w)).object_fit(ObjectFit::Contain).with_fallback(words).into_any_element(),
         None => words(),
@@ -1139,13 +1139,13 @@ impl Tv {
                 let pic = if r.wide { m.background.clone().or(m.poster.clone()) } else { m.poster.clone() };
                 let pic = pic.map(|p| crate::net::fit(&sized(&p, if r.wide { "w780" } else { "w342" }), cw * 1.1));
                 let mut card = lifted(cw, ch, s, lift, on, 18. * u, u)
-                    .child(div().absolute().top_0().left_0().size_full().p(px(14. * u)).flex().items_end().text_size(px(22. * u)).font_weight(FontWeight::BLACK).line_clamp(3).child(m.name.clone()))
+                    .child(div().absolute().top_0().left_0().size_full().p(px(14. * u)).flex().items_end().text_size(px(22. * u)).font_weight(FontWeight::BOLD).line_clamp(3).child(m.name.clone()))
                     .children(pic.map(|p| img(p).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)));
                 if r.wide {
                     // up next: the logo, what's on, how far in
                     let (prog, sub) = r.extra.get(i).cloned().unwrap_or((None, None));
                     let w = cw * s;
-                    let fresh = sub.as_deref().map_or(false, |t| t.ends_with("new episode"));
+                    let fresh = sub.as_deref().map_or(false, |t| t.ends_with("ew episode"));
                     card = card
                         .child(div().absolute().left_0().bottom_0().w_full().h(px(ch * s * 0.62)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.), linear_color_stop(theme::black(0.88), 1.))))
                         .children(m.logo.clone().map(|l| img(crate::net::logo(&sized(&l, "medium"), w * 0.5)).absolute().left(px(18. * u)).bottom(px(48. * u)).h(px(54. * u)).max_w(px(w * 0.55)).object_fit(ObjectFit::Contain)))
@@ -1531,7 +1531,7 @@ impl Tv {
                 }))
                 .child(label)
         }));
-        let left = div().absolute().left(px(g + 20. * u)).top(px(vh * 0.16)).flex().flex_col().gap(px(22. * u)).child(div().text_size(px(46. * u)).font_weight(FontWeight::BLACK).child("Search")).child(field).child(div().flex().flex_col().gap(px(kgap)).child(grid).child(wide));
+        let left = div().absolute().left(px(g + 20. * u)).top(px(vh * 0.16)).flex().flex_col().gap(px(22. * u)).child(div().text_size(px(46. * u)).font_weight(FontWeight::BOLD).child("Search")).child(field).child(div().flex().flex_col().gap(px(kgap)).child(grid).child(wide));
         // the results: posters, five across
         let rx = g + 20. * u + kb_w + 90. * u;
         let avail = vw - rx - 64. * u;
@@ -1576,7 +1576,7 @@ impl Tv {
                 .child(
                     div().relative().w(px(pw)).h(px(ph)).child(
                         lifted(pw, ph, s, lift, f, 16. * u, u)
-                            .child(div().absolute().top_0().left_0().size_full().p(px(12. * u)).flex().items_end().text_size(px(19. * u)).font_weight(FontWeight::BLACK).line_clamp(3).child(m.name.clone()))
+                            .child(div().absolute().top_0().left_0().size_full().p(px(12. * u)).flex().items_end().text_size(px(19. * u)).font_weight(FontWeight::BOLD).line_clamp(3).child(m.name.clone()))
                             .children(pic.map(|p| img(p).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
                             .when(f, |d| d.child(light(lift))),
                     ),

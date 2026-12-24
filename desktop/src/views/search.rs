@@ -36,7 +36,7 @@ pub struct Search {
 
 impl Search {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("shows, movies, people…", cx));
+        let input = cx.new(|cx| TextInput::new("Shows, movies, people…", cx));
         cx.subscribe(&input, |s, _, _: &Changed, cx| s.changed(cx)).detach();
         cx.subscribe(&input, |s, _, _: &Submitted, cx| s.run(cx)).detach();
         let me = Self { input, results: vec![], recents: vec![], searching: false, pending: None, req: 0, scroll: ScrollHandle::new(), suggest: vec![], suggest_for: String::new(), meant: None, last_q: String::new(), like: None, like_for: String::new(), top: vec![] };
@@ -274,7 +274,7 @@ impl Render for Search {
                             .flex()
                             .items_center()
                             .gap(px(14.))
-                            .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("recent"))
+                            .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("Recent"))
                             .child(
                                 div()
                                     .id("rec-clear")
@@ -289,7 +289,7 @@ impl Render for Search {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(theme::white(0.1)).text_color(theme::text()))
                                     .on_click(cx.listener(|s, _, _, cx| s.clear_recents(cx)))
-                                    .child("clear"),
+                                    .child("Clear"),
                             ),
                     )
                     .child(div().flex().flex_wrap().gap(px(10.)).children(self.recents.iter().enumerate().map(|(i, r)| {
@@ -317,7 +317,7 @@ impl Render for Search {
             // what everyone's watching: the wide pictures, a click from playing
             if !self.top.is_empty() {
                 let tw = ((vw - g * 2. - 14.) / 2.).min(620.);
-                page = page.child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("top searches")).child(div().flex().flex_wrap().gap(px(14.)).children(self.top.iter().enumerate().map(|(i, m)| {
+                page = page.child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("Top searches")).child(div().flex().flex_wrap().gap(px(14.)).children(self.top.iter().enumerate().map(|(i, m)| {
                     let (m1, m2) = (m.clone(), m.clone());
                     div()
                         .id(("top", i))
@@ -449,7 +449,7 @@ impl Render for Search {
             if let Some((id, name, recs)) = self.like.clone().filter(|l| l.0 == best.id) {
                 let recs: Vec<Meta> = recs.into_iter().filter(|r| !main.iter().take(12).any(|x| x.id == r.id)).collect();
                 if !recs.is_empty() {
-                    page = page.child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(format!("More like {name}"))).child(div().flex().flex_wrap().gap(px(14.)).children(recs.iter().enumerate().map(|(i, m)| {
+                    page = page.child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(format!("More like {name}"))).child(div().flex().flex_wrap().gap(px(14.)).children(recs.iter().enumerate().map(|(i, m)| {
                         let mm = m.clone();
                         card::poster(SharedString::from(format!("sl-{id}-{i}")), m, w, move |_, _, cx| Nav::detail(&mm, cx))
                     })));
@@ -458,13 +458,13 @@ impl Render for Search {
         }
         let more: Vec<&Meta> = self.results.iter().filter(|m| m.kind != "series" && m.kind != "movie").collect();
         if !more.is_empty() {
-            page = page.child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child("more")).child(div().flex().flex_wrap().gap(px(14.)).children(more.into_iter().enumerate().map(|(i, m)| {
+            page = page.child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("More")).child(div().flex().flex_wrap().gap(px(14.)).children(more.into_iter().enumerate().map(|(i, m)| {
                 let mm = m.clone();
                 card::poster(SharedString::from(format!("sr-more-{i}")), m, w, move |_, _, cx| Nav::detail(&mm, cx))
             })));
         }
         if self.results.is_empty() && main.is_empty() {
-            page = page.child(div().text_size(px(16.)).text_color(theme::label2()).child(if self.searching { "looking…" } else { "nothing for that. try another spelling." }));
+            page = page.child(div().text_size(px(16.)).text_color(theme::label2()).child(if self.searching { "looking…" } else { "Nothing for that. Try another spelling." }));
             if let (false, Some(m)) = (self.searching, self.meant.clone()) {
                 let m2 = m.clone();
                 page = page.child(
@@ -473,7 +473,7 @@ impl Render for Search {
                         .items_center()
                         .gap(px(8.))
                         .text_size(px(18.))
-                        .child(div().text_color(theme::label2()).child("did you mean"))
+                        .child(div().text_color(theme::label2()).child("Did you mean"))
                         .child(
                             div()
                                 .id("meant")

@@ -73,32 +73,35 @@ impl Render for Menu {
             OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
             return div().absolute().into_any_element();
         };
-        // in quickly from just above the pointer; out quicker
+        // it opens out from the pointer on a spring; out quicker
         let k = match self.closing {
             Some(c) => 1. - (c.elapsed().as_secs_f32() / 0.12).min(1.),
             None => {
-                let x = (self.at.elapsed().as_secs_f32() / 0.16).min(1.);
-                1. - (1. - x).powi(3)
+                if self.at.elapsed().as_secs_f32() < 0.02 {
+                    crate::ui::spring::set("menu", 0.);
+                }
+                crate::ui::spring::to("menu", 1., 0.28, 0.78)
             }
         };
-        if k > 0. && k < 1. || self.closing.is_some() {
+        if self.closing.is_some() {
             window.request_animation_frame();
         }
         let vs = window.viewport_size();
-        let (w, h) = (290., if self.in_cw { 390. } else { 345. });
+        let (w, h) = (264., if self.in_cw { 420. } else { 380. });
         let x = f32::from(at.x).min(f32::from(vs.width) - w - 12.);
         let y = f32::from(at.y).min(f32::from(vs.height) - h - 12.);
         let (seen, listed) = crate::seen::status(&m.id);
         // playing it right now (maybe in the corner): back to it, and no "watched" yet
         let now_playing = crate::playback::playing_title(&m.id, cx);
         let mut items: Vec<(&'static str, &'static str, Box<dyn Fn(&Meta, &mut gpui::App)>)> = vec![
-            if now_playing { ("play", "continue watching", Box::new(|_m, cx| Nav::go(crate::Route::Player, cx))) } else { ("play", "play", Box::new(|m, cx| Nav::play(m, cx))) },
-            ("eyeOff", "watch privately", Box::new(|m, cx| Nav::play_private(m, None, cx))),
-            ("info", "open", Box::new(|m, cx| Nav::detail(m, cx))),
-            if listed { ("check", "added", Box::new(|m, cx| Nav::add(m, cx))) } else { ("plus", "add to…", Box::new(|m, cx| Nav::add(m, cx))) },
+            if now_playing { ("i-play", "Back to It", Box::new(|_m, cx| Nav::go(crate::Route::Player, cx))) } else { ("i-play", "Play", Box::new(|m, cx| Nav::play(m, cx))) },
+            ("eyeOff", "Watch Privately", Box::new(|m, cx| Nav::play_private(m, None, cx))),
+            ("info", "Details", Box::new(|m, cx| Nav::detail(m, cx))),
+            (if listed { "i-check" } else { "i-plus" }, if listed { "In My List" } else { "My List" }, Box::new(|m, cx| crate::views::addto::toggle(m, cx))),
+            ("i-save", "Add to a List", Box::new(|m, cx| Nav::add(m, cx))),
             (
-                if seen { "eyeOff" } else { "eye" },
-                if seen { "unwatch" } else { "mark watched" },
+                "i-eye",
+                if seen { "Mark as Not Watched" } else { "Mark as Watched" },
                 Box::new(move |m, cx| {
                     let on = !seen;
                     let (kind, id, name) = (m.kind.clone(), m.id.clone(), m.name.clone());
@@ -116,32 +119,32 @@ impl Render for Menu {
                         crate::views::detail::library_changed();
                         let _ = cx.update(|cx| cx.refresh_windows());
                         let _ = cx.update(|cx| Nav::toast(match r {
-                            Ok(_) if on => format!("marked {name} watched"),
-                            Ok(_) => format!("{name}: unwatched"),
+                            Ok(_) if on => format!("Marked {name} as watched"),
+                            Ok(_) => format!("Marked {name} as not watched"),
                             Err(e) => e,
                         }, cx));
                     })
                     .detach();
                 }),
             ),
-            ("couch", "throw a watch party", Box::new(|m, cx| Nav::plan_party(m, cx))),
+            ("i-party", "Throw a Watch Party", Box::new(|m, cx| Nav::plan_party(m, cx))),
             (
-                "link",
-                "copy link",
+                "i-share",
+                "Copy Link",
                 Box::new(|m, cx| {
                     let url = couch::commands::share_link(m.kind.clone(), m.id.clone(), m.name.clone());
                     cx.write_to_clipboard(ClipboardItem::new_string(url));
-                    Nav::toast("link copied".into(), cx);
+                    Nav::toast("Link copied".into(), cx);
                 }),
             ),
         ];
         if now_playing {
-            items.retain(|x| x.1 != "mark watched" && x.1 != "unwatch" && x.1 != "watch privately");
+            items.retain(|x| !x.1.starts_with("Mark as") && x.1 != "Watch Privately");
         }
         if self.in_cw {
             items.push((
-                "close",
-                "remove from up next",
+                "i-x",
+                "Remove from This Row",
                 Box::new(|m, cx| {
                     let id = m.id.clone();
                     DISMISSED.with(|d| d.borrow_mut().push(id.clone()));
@@ -159,10 +162,11 @@ impl Render for Menu {
             let m = m.clone();
             div()
                 .id(("ctx", i))
-                .h(px(42.))
+                .h(px(38.))
                 .px(px(12.))
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap(px(12.))
                 .rounded(px(10.))
                 .cursor_pointer()
@@ -172,8 +176,8 @@ impl Render for Menu {
                     me.close(cx);
                     f(&m, cx);
                 }))
-                .child(icon(ic, 19.))
-                .child(div().flex_1().min_w_0().text_size(px(15.)).font_weight(FontWeight::MEDIUM).truncate().child(label))
+                .child(div().flex_1().min_w_0().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).truncate().child(label))
+                .child(icon(ic, 17.))
         });
         div()
             .absolute()
@@ -197,20 +201,16 @@ impl Render for Menu {
                     })),
             )
             .child(
-                div()
+                crate::ui::bits::solid(div())
                     .id("ctx-menu")
+                    .occlude()
                     .absolute()
                     .left(px(x))
-                    .top(px(y - 8. * (1. - k)))
-                    .opacity(k)
+                    .top(px(y - 14. * (1. - k)))
+                    .opacity((k * 1.6).clamp(0., 1.))
                     .w(px(w))
                     .p(px(6.))
                     .rounded(px(16.))
-                    // lighter than the page under it, with an edge: it stands out on any picture
-                    .bg(gpui::rgb(0x2a2a2e))
-                    .border_1()
-                    .border_color(theme::white(0.14))
-                    .shadow(vec![gpui::BoxShadow { color: theme::black(0.7), offset: gpui::point(px(0.), px(12.)), blur_radius: px(40.), spread_radius: px(0.), inset: false }])
                     .flex()
                     .flex_col()
                     .child(div().px(px(12.)).pt(px(6.)).pb(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).truncate().child(SharedString::from(m.name.clone())))

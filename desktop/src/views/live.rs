@@ -299,7 +299,7 @@ impl Live {
                         .justify_center()
                         .gap(px(14.))
                         .children(c.logo.clone().map(|u| img(u).h(px(70.)).max_w(px(200.)).object_fit(ObjectFit::Contain)))
-                        .child(div().text_size(px(14.)).text_color(theme::label3()).child("tuning in…")),
+                        .child(div().text_size(px(14.)).text_color(theme::label3()).child("Tuning in…")),
                 )
             })
     }
@@ -321,9 +321,9 @@ impl Live {
                     .w(px(w - 14.))
                     .h(px(h - 12.))
                     .object_fit(ObjectFit::Contain)
-                    .with_fallback(move || div().text_size(px(11.)).font_weight(FontWeight::BLACK).child(name.clone()).into_any_element())
+                    .with_fallback(move || div().text_size(px(11.)).font_weight(FontWeight::BOLD).child(name.clone()).into_any_element())
                     .into_any_element(),
-                None => div().px(px(4.)).text_size(px(11.)).font_weight(FontWeight::BLACK).text_center().child(name).into_any_element(),
+                None => div().px(px(4.)).text_size(px(11.)).font_weight(FontWeight::BOLD).text_center().child(name).into_any_element(),
             })
     }
 
@@ -462,7 +462,7 @@ impl Live {
             .flex_col()
             .gap(px(10.))
             .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child(format!("{} · {}", c.n, c.name)))
-            .child(div().text_size(px(32.)).font_weight(FontWeight::BLACK).line_height(px(38.)).line_clamp(2).child(now.map(|(i, _, _)| c.p[i].1.clone()).unwrap_or_else(|| c.name.clone())));
+            .child(div().text_size(px(32.)).font_weight(FontWeight::BOLD).line_height(px(38.)).line_clamp(2).child(now.map(|(i, _, _)| c.p[i].1.clone()).unwrap_or_else(|| c.name.clone())));
         if let Some((_, s, e)) = now {
             let frac = ((t - s) as f32 / (e - s).max(1) as f32).clamp(0., 1.);
             d = d
@@ -691,7 +691,7 @@ impl Live {
                             .flex_col()
                             .gap(px(4.))
                             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child(format!("{} · {}", c.n, c.name)))
-                            .child(div().text_size(px(26.)).font_weight(FontWeight::BLACK).child(now.as_ref().map(|n| n.0.clone()).unwrap_or_default()))
+                            .child(div().text_size(px(26.)).font_weight(FontWeight::BOLD).child(now.as_ref().map(|n| n.0.clone()).unwrap_or_default()))
                             .children(now.as_ref().map(|(_, s, e)| div().text_size(px(15.)).text_color(theme::white(0.7)).child(format!("{} – {} · {}", hm(*s), hm(*e), left(e - t))))),
                     )
             }))
@@ -723,13 +723,13 @@ impl Render for Live {
             return root.child(self.full_view(t, window, cx));
         }
         let mut page = div().size_full().pt(px(100.)).px(px(g)).flex().flex_col().gap(px(18.));
-        page = page.child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("Live TV"));
+        page = page.child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child("Live TV"));
         if self.loading && self.chans.is_empty() {
-            return root.child(page.child(div().text_size(px(16.)).text_color(theme::label2()).child("finding channels…")));
+            return root.child(page.child(div().text_size(px(16.)).text_color(theme::label2()).child("Finding channels…")));
         }
         if self.failed {
             return root.child(
-                page.child(div().text_size(px(16.)).text_color(theme::label2()).child("couldn't get the channels right now.")).child(
+                page.child(div().text_size(px(16.)).text_color(theme::label2()).child("Couldn't get the channels right now.")).child(
                     div()
                         .id("live-retry")
                         .self_start()
@@ -742,7 +742,7 @@ impl Render for Live {
                         .hover(|s| s.bg(theme::white(0.18)))
                         .cursor_pointer()
                         .on_click(cx.listener(|l, _, _, cx| l.load(cx)))
-                        .child("try again"),
+                        .child("Try again"),
                 ),
             );
         }
@@ -769,7 +769,7 @@ impl Render for Live {
                                 .flex_col()
                                 .gap(px(4.))
                                 .children(shown.iter().enumerate().map(|(i, c)| self.row(i, c, t, cx)).collect::<Vec<_>>())
-                                .when(shown.is_empty(), |d| d.child(div().text_size(px(15.)).text_color(theme::label3()).child("nothing here yet. tap ♥ on a channel to keep it.")))
+                                .when(shown.is_empty(), |d| d.child(div().text_size(px(15.)).text_color(theme::label3()).child("Nothing here yet. tap ♥ on a channel to keep it.")))
                                 .child(div().h(px(30.))),
                         )
                         .child(

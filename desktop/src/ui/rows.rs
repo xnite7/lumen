@@ -1,7 +1,7 @@
 //! Rows of cards: drag them sideways (with a little momentum when you let
 //! go), or use the round arrows at either end. Up/down on the wheel still
 //! scrolls the page (see `smooth`).
-use crate::theme;
+use crate::ui::{bits, spring};
 use gpui::{canvas, div, point, prelude::*, px, AnyElement, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, Stateful, Div};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ struct Drag {
 thread_local! {
     static HANDLES: RefCell<HashMap<String, ScrollHandle>> = RefCell::new(HashMap::new());
     /// where each row is gliding to (arrows, momentum)
-    static TARGET: RefCell<HashMap<String, (f32, Instant)>> = RefCell::new(HashMap::new());
+    static TARGET: RefCell<HashMap<String, (f32, f32)>> = RefCell::new(HashMap::new());
     static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) };
     /// the press that just ended was a drag: it isn't a click on a card
     /// (when a drag last ended: only the click that very press makes is ignored;
@@ -33,6 +33,9 @@ thread_local! {
     /// itself reads as "not hovered" then: the arrow keeps itself showing)
     static ON_ARROW: RefCell<Option<String>> = const { RefCell::new(None) };
 }
+
+/// how far a row's box reaches above and under its cards
+const ROOM: (f32, f32) = (14., 28.);
 
 /// Was the last press a drag? (cards ignore the click then)
 pub fn dragged() -> bool {
@@ -48,8 +51,36 @@ fn pos(h: &ScrollHandle) -> (f32, f32) {
     (-f32::from(h.offset().x), f32::from(h.max_offset().x).max(0.))
 }
 
-fn glide_to(key: &str, to: f32) {
-    TARGET.with(|t| t.borrow_mut().insert(key.to_string(), (to, Instant::now())));
+/// The scroll that puts a card's left edge at the row's margin, nearest to `x`.
+fn rest(h: &ScrollHandle, x: f32) -> f32 {
+    let max = pos(h).1;
+    if x >= max || h.children_count() == 0 {
+        return x.clamp(0., max);
+    }
+    let first = h.bounds_for_item(0).map_or(0., |b| f32::from(b.origin.x));
+    let mut best = 0f32;
+    for i in 0..h.children_count() {
+        let Some(b) = h.bounds_for_item(i) else { continue };
+        let at = f32::from(b.origin.x) - first;
+        if (at - x).abs() < (best - x).abs() {
+            best = at;
+        }
+    }
+    if (max - x).abs() < (best - x).abs() { max } else { best.clamp(0., max) }
+}
+
+/// Glide there on a spring, from wherever it is and at whatever speed it's going.
+fn glide_to(key: &str, h: &ScrollHandle, to: f32, speed: Option<f32>, response: f32) {
+    let k = format!("row~{key}");
+    let going = TARGET.with(|t| t.borrow().contains_key(key));
+    if !going {
+        spring::set(&k, pos(h).0);
+    }
+    if let Some(v) = speed {
+        spring::kick(&k, Some(pos(h).0), v);
+    }
+    TARGET.with(|t| t.borrow_mut().insert(key.to_string(), (to, response)));
+    spring::more();
 }
 
 /// Wrap a row (a `div().id(..).overflow_x_scroll()` with its cards).
@@ -59,54 +90,56 @@ pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
     let (cur, max) = pos(&h);
     let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
     let (h1, h2, h3) = (h.clone(), h.clone(), h.clone());
-    let arrow = |id: &'static str, left: bool, show: bool, key: String, h: ScrollHandle| {
+    let near = OVER.with(|o| o.borrow().as_deref() == Some(key.as_str())) || ON_ARROW.with(|o| o.borrow().as_deref() == Some(key.as_str()));
+    let arrow = |id: &'static str, left: bool, room: bool, key: String, h: ScrollHandle| {
+        let a = spring::cl(spring::to(&format!("arr~{id}~{key}"), if near && room { 1. } else { 0. }, 0.3, 1.));
+        let on = near && room;
         div()
             .absolute()
             .top_0()
             .bottom_0()
-            .when(left, |d| d.left(px(8.)))
-            .when(!left, |d| d.right(px(8.)))
+            .when(left, |d| d.left(px(12.)))
+            .when(!left, |d| d.right(px(12.)))
             .flex()
             .items_center()
-            .opacity(if show && (OVER.with(|o| o.borrow().as_deref() == Some(key.as_str())) || ON_ARROW.with(|o| o.borrow().as_deref() == Some(key.as_str()))) { 1. } else { 0. })
-            .child(
-                div()
-                    .id(gpui::SharedString::from(format!("{id}-{key}")))
-                    .size(px(54.))
-                    .rounded_full()
-                    .bg(theme::black(0.72))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::black(0.88)))
-                    // the card under it doesn't take the pointer (no grow, no preview)
-                    .when(show, |d| d.occlude())
-                    .on_hover({
-                        let k = key.clone();
-                        move |on, window, _| {
-                            ON_ARROW.with(|o| {
-                                let mut o = o.borrow_mut();
-                                if *on {
-                                    *o = Some(k.clone());
-                                } else if o.as_deref() == Some(k.as_str()) {
-                                    *o = None;
-                                }
-                            });
-                            window.refresh();
-                        }
-                    })
-                    .when(show, |d| {
-                        d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(move |_, window, _| {
-                            let (cur, max) = pos(&h);
-                            let page = (f32::from(h.bounds().size.width) * 0.8).max(300.);
-                            let base = TARGET.with(|t| t.borrow().get(&key).map(|v| v.0)).unwrap_or(cur);
-                            glide_to(&key, (base + if left { -page } else { page }).clamp(0., max));
-                            window.refresh();
+            .opacity(a)
+            .when(a > 0.001, |d| {
+                d.child(
+                    bits::solid(div())
+                        .id(gpui::SharedString::from(format!("{id}-{key}")))
+                        .size(px(46.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        // the card under it doesn't take the pointer
+                        .when(on, |d| d.occlude())
+                        .on_hover({
+                            let k = key.clone();
+                            move |on, window, _| {
+                                ON_ARROW.with(|o| {
+                                    let mut o = o.borrow_mut();
+                                    if *on {
+                                        *o = Some(k.clone());
+                                    } else if o.as_deref() == Some(k.as_str()) {
+                                        *o = None;
+                                    }
+                                });
+                                window.refresh();
+                            }
                         })
-                    })
-                    .child(crate::ui::icon("chevronWide", 30.).when(left, |s| s.with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI))))),
-            )
+                        .when(on, |d| {
+                            d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(move |_, window, _| {
+                                let page = (f32::from(h.bounds().size.width) - 190.).max(300.);
+                                let base = TARGET.with(|t| t.borrow().get(&key).map(|v| v.0)).unwrap_or(pos(&h).0);
+                                glide_to(&key, &h, rest(&h, base + if left { -page } else { page }), None, 0.55);
+                                window.refresh();
+                            })
+                        })
+                        .child(crate::ui::icon(if left { "i-left" } else { "i-right" }, 19.)),
+                )
+            })
     };
     let kh = key.clone();
     div()
@@ -124,7 +157,12 @@ pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
             window.refresh();
         })
         .child(
+            // (the row's box reaches past its cards, or a card that comes up under the pointer is cut off)
             inner
+                .pt(px(ROOM.0))
+                .mt(px(-ROOM.0))
+                .pb(px(ROOM.1))
+                .mb(px(-ROOM.1))
                 .track_scroll(&h)
                 .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, _| {
                     DRAGGED.with(|d| d.set(None));
@@ -138,18 +176,14 @@ pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
             canvas(
                 |_, _, _| (),
                 move |_, _, window, _| {
-                    if let Some((to, since)) = TARGET.with(|t| t.borrow().get(&k2).copied()) {
-                        let (cur, max) = pos(&h2);
-                        let to = to.clamp(0., max);
-                        let dt = since.elapsed().as_secs_f32().clamp(0.001, 0.05);
-                        TARGET.with(|t| t.borrow_mut().insert(k2.clone(), (to, Instant::now())));
-                        let d = to - cur;
-                        if d.abs() < 0.5 {
-                            h2.set_offset(point(px(-to), h2.offset().y));
+                    if let Some((to, response)) = TARGET.with(|t| t.borrow().get(&k2).copied()) {
+                        let to = to.clamp(0., pos(&h2).1);
+                        let k = format!("row~{k2}");
+                        let v = spring::px_to(&k, to, response, 1.);
+                        h2.set_offset(point(px(-v), h2.offset().y));
+                        if spring::resting(&k) {
                             TARGET.with(|t| t.borrow_mut().remove(&k2));
                         } else {
-                            let k = 1. - (-dt / 0.09).exp();
-                            h2.set_offset(point(px(-(cur + d * k)), h2.offset().y));
                             window.request_animation_frame();
                         }
                     }
@@ -167,8 +201,9 @@ pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
                                 return;
                             }
                             let x = f32::from(e.position.x);
-                            if (x - g.start_x).abs() > 6. {
+                            if !g.moved && (x - g.start_x).abs() > 6. {
                                 g.moved = true;
+                                spring::let_go();
                             }
                             if g.moved {
                                 let now = Instant::now();
@@ -183,6 +218,7 @@ pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
                         });
                     });
                     let key = k3.clone();
+                    let h = h3.clone();
                     // let go: a drag isn't a click; it carries on a little
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture {
@@ -199,14 +235,11 @@ pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
                                 let g = d.take().unwrap();
                                 if g.moved {
                                     DRAGGED.with(|x| x.set(Some(Instant::now())));
-                                    let cur = -g.start_off + 0.; // unused
-                                    let _ = cur;
-                                    let fresh = g.last_t.elapsed().as_secs_f32() < 0.08;
-                                    if fresh && g.vel.abs() > 200. {
-                                        let now_off = (g.start_off - (g.last_x - g.start_x)).max(0.);
-                                        glide_to(&key, now_off - g.vel * 0.22);
-                                        window.refresh();
-                                    }
+                                    // thrown: it carries on with the speed it had, and comes to rest on a card
+                                    let v = if g.last_t.elapsed().as_secs_f32() < 0.08 { -g.vel } else { 0. };
+                                    let now = pos(&h).0;
+                                    glide_to(&key, &h, rest(&h, now + v * 0.24), Some(v), 0.6);
+                                    window.refresh();
                                 }
                             }
                         });
@@ -216,8 +249,7 @@ pub fn scroller(key: impl ToString, inner: Stateful<Div>) -> AnyElement {
             .absolute()
             .size_0(),
         )
-        // above a grown card (that's deferred too), so it can't cover them
-        .child(gpui::deferred(arrow("rl", true, cur > 1., key.clone(), h.clone())).with_priority(3))
-        .child(gpui::deferred(arrow("rr", false, cur < max - 1., key.clone(), h.clone())).with_priority(3))
+        .child(arrow("rl", true, cur > 1., key.clone(), h.clone()))
+        .child(arrow("rr", false, cur < max - 1., key.clone(), h.clone()))
         .into_any_element()
 }

@@ -140,7 +140,7 @@ impl Render for Clips {
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         let side_w = (vw * 0.26).clamp(300., 420.);
-        let room_w = vw - g * 2. - side_w - 40. - if crate::side_nav() { crate::SIDE_W } else { 0. };
+        let room_w = vw - g * 2. - side_w - 40.;
         let pw = room_w.min((vh - 150.) * 16. / 9.).max(320.);
         let root = div()
             .id("clips")
@@ -170,8 +170,8 @@ impl Render for Clips {
             .flex_col()
             .gap(px(16.));
         if self.items.is_empty() {
-            let words = if !self.loaded || self.looking || self.tried < self.pool.len() { "finding scenes…" } else { "no scenes right now (clips are a Pro thing, and some days they run out)" };
-            return root.child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("Clips")).child(div().text_size(px(16.)).text_color(theme::label2()).child(words));
+            let words = if !self.loaded || self.looking || self.tried < self.pool.len() { "finding scenes…" } else { "No scenes right now. Clips are a Pro thing, and some days they run out." };
+            return root.child(div().h(px(8.))).child(div().text_size(px(16.)).text_color(theme::label2()).child(words));
         }
         let m = self.items[self.at].clone();
         let o = owner(&m.id);
@@ -253,9 +253,9 @@ impl Render for Clips {
             .child(match m.logo.clone() {
                 Some(u) => {
                     let name = m.name.clone();
-                    img(u).max_w(px(side_w)).h(px(90.)).object_fit(ObjectFit::Contain).with_fallback(move || div().text_size(px(30.)).font_weight(FontWeight::BLACK).child(name.clone()).into_any_element()).into_any_element()
+                    img(u).max_w(px(side_w)).h(px(90.)).object_fit(ObjectFit::Contain).with_fallback(move || div().text_size(px(30.)).font_weight(FontWeight::BOLD).child(name.clone()).into_any_element()).into_any_element()
                 }
-                None => div().text_size(px(30.)).font_weight(FontWeight::BLACK).line_clamp(2).child(m.name.clone()).into_any_element(),
+                None => div().text_size(px(30.)).font_weight(FontWeight::BOLD).line_clamp(2).child(m.name.clone()).into_any_element(),
             })
             .when(!facts.is_empty(), |d| d.child(div().text_size(px(15.)).text_color(theme::label2()).child(facts)))
             .children(m.description.clone().map(|t| div().text_size(px(15.)).line_height(px(22.)).line_clamp(5).text_color(theme::white(0.78)).child(t)))
@@ -301,6 +301,6 @@ impl Render for Clips {
                     .child(div().w(px(128.)).h(px(72.)).flex_none().rounded(px(10.)).overflow_hidden().bg(theme::white(0.06)).children(u.map(|u| img(u).size_full().object_fit(ObjectFit::Cover))))
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).truncate().child(n.name.clone())).child(div().text_size(px(13.)).text_color(theme::label3()).child(n.year().unwrap_or_default())))
             }));
-        root.child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("Clips")).child(div().flex().items_start().gap(px(20.)).child(player).child(nav).child(div().w(px(20.))).child(side))
+        root.child(div().h(px(8.))).child(div().flex().items_start().gap(px(20.)).child(player).child(nav).child(div().w(px(20.))).child(side))
     }
 }

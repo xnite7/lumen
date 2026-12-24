@@ -46,6 +46,14 @@ pub fn reset(key: &'static str) {
     LAST.with(|l| l.borrow_mut().remove(key));
 }
 
+thread_local! {
+    static UP: Cell<bool> = const { Cell::new(false) };
+}
+/// The page on screen glides back to its top.
+pub fn go_top() {
+    UP.with(|u| u.set(true));
+}
+
 pub fn set_overlay(on: bool) {
     OVERLAY.with(|o| o.set(on));
 }
@@ -60,6 +68,10 @@ pub fn wheel(h: &ScrollHandle, key: &'static str) -> impl IntoElement {
             // hear the wheel first and keep it from the card)
             if crate::ui::card().is_some() && key != "detail" {
                 return;
+            }
+            if UP.with(|u| u.replace(false)) {
+                TARGET.with(|m| m.borrow_mut().insert(key, 0.));
+                window.request_animation_frame();
             }
             // glide toward the target
             let cur = -f32::from(h.offset().y);

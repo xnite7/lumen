@@ -59,8 +59,12 @@ branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
 The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public.
 
+**Looking at the desktop app without Windows**: `cargo build --features trial` also runs on Linux
+(Xvfb, `libxkbcommon-x11`), with `COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA=scripts/pc-look.json` for
+made-up friends and lists. No video plays there.
+
 **A test copy** is `--features trial`: own folder (`com.midnite.couch.test`), no updates, no sign-in
-page (it reads the installed couch's sign-in and never writes there), opens into the cinema, and keeps
+page (it reads the installed couch's sign-in and never writes there), the cinema on the Me page, and keeps
 `test log.txt` beside itself. `scripts/pc-look.ps1` opens it on GitHub's Windows computer and takes
 pictures; `[look]` in the commit's message does only that, with the last build.
 
@@ -96,8 +100,12 @@ Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
 - **Show a preview and wait for a yes before committing a visual change.**
 - Animations: smooth, eased, no pop or size jump at the end.
 - No Apple emoji artwork, and don't redraw brand logos. Keep `/couch.png`.
-- Words are short, plain and friendly. The desktop app and couch's pages use
-  lowercase; the iPhone app uses normal sentence case.
+- Words are short, plain and friendly. The apps use normal capital letters; couch's
+  web pages use lowercase.
+- The Windows and Mac app looks and moves like the iPhone app: black, plain white in
+  three strengths, grey cards, Inter (the system font on a Mac). Everything that moves goes
+  through `ui/spring.rs`; buttons and glass come from `ui/bits.rs`, cards from
+  `ui/poster.rs`; a title opens out of its poster (`title_card` in `main.rs`, `ui/zoom.rs`).
 - Clips: ClipCafe's API key is limited (most likely tier 1: 10 requests a minute, 10,000 requests and
   1,000 downloads a month), and the Creator plan doesn't change that. Never add a call without need;
   don't filter clips by views; `CLIP_HAND` in

@@ -89,7 +89,7 @@ fn section(title: &str, n: usize) -> gpui::Div {
         .flex()
         .items_baseline()
         .gap(px(10.))
-        .child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(title.to_string()))
+        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(title.to_string()))
         .child(div().text_size(px(15.)).text_color(theme::label3()).child(n.to_string()))
 }
 
@@ -125,7 +125,7 @@ impl Render for Following {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("following"))
+                .child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child("Following"))
                 .child(div().text_size(px(16.)).text_color(theme::label2()).child(if self.list.is_empty() { "their new films and shows land on Home".to_string() } else { format!("{count} · their new films and shows land on Home") })),
         );
 
@@ -146,8 +146,8 @@ impl Render for Following {
                     .flex_col()
                     .gap(px(10.))
                     .child(icon("heart", 30.))
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child("nobody yet"))
-                    .child(div().text_size(px(16.)).line_height(px(23.)).text_color(theme::label2()).child("open an actor, a director or a studio from any title and press follow. when they have something new, it's waiting for you on Home."))
+                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Nobody yet"))
+                    .child(div().text_size(px(16.)).line_height(px(23.)).text_color(theme::label2()).child("Open an actor, a director or a studio from any title and press follow. when they have something new, it's waiting for you on Home."))
                     .child(
                         div()
                             .id("fol-find")
@@ -163,7 +163,7 @@ impl Render for Following {
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.88))
                             .on_click(|_, _, cx| Nav::go(crate::Route::Search, cx))
-                            .child("find someone"),
+                            .child("Find someone"),
                     ),
             );
         }
@@ -190,7 +190,7 @@ impl Render for Following {
                 })
                 .collect();
             page = page
-                .child(div().px(px(g)).child(section("new from them", self.feed.len().min(30))))
+                .child(div().px(px(g)).child(section("New from them", self.feed.len().min(30))))
                 .child(crate::ui::rows::scroller("row-fol-new", div().id("row-fol-new").flex_none().overflow_x_scroll().flex().gap(px(14.)).px(px(g)).children(items)));
         }
 
@@ -221,10 +221,10 @@ impl Render for Following {
                                     let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
                                     img(u)
                                         .size(px(132.))
-                                        .with_fallback(move || div().size(px(132.)).rounded_full().bg(theme::white(0.08)).flex().items_center().justify_center().text_size(px(46.)).font_weight(FontWeight::BLACK).child(initial.clone()).into_any_element())
+                                        .with_fallback(move || div().size(px(132.)).rounded_full().bg(theme::white(0.08)).flex().items_center().justify_center().text_size(px(46.)).font_weight(FontWeight::BOLD).child(initial.clone()).into_any_element())
                                         .into_any_element()
                                 }
-                                None => div().size(px(132.)).rounded_full().bg(theme::white(0.08)).flex().items_center().justify_center().text_size(px(46.)).font_weight(FontWeight::BLACK).child(name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
+                                None => div().size(px(132.)).rounded_full().bg(theme::white(0.08)).flex().items_center().justify_center().text_size(px(46.)).font_weight(FontWeight::BOLD).child(name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
                             })
                             // unfollow, while you point at them
                             .child(
@@ -282,7 +282,7 @@ impl Render for Following {
                     .on_click(move |_, _, cx| Nav::go(crate::Route::Studio(id, n1.clone()), cx))
                     .child(match logo {
                         Some(l) => img(l).max_w(px(150.)).max_h(px(60.)).object_fit(ObjectFit::Contain).into_any_element(),
-                        None => div().px(px(16.)).text_center().text_size(px(18.)).font_weight(FontWeight::BLACK).line_clamp(2).child(name).into_any_element(),
+                        None => div().px(px(16.)).text_center().text_size(px(18.)).font_weight(FontWeight::BOLD).line_clamp(2).child(name).into_any_element(),
                     })
                     .child(
                         div()

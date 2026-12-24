@@ -51,11 +51,11 @@ fn taste_match(me: &Value, them: &Value) -> Option<(i64, usize, Vec<Value>, Vec<
 
 fn match_word(p: i64) -> &'static str {
     match p {
-        85.. => "taste twins",
-        70.. => "same couch energy",
-        50.. => "pretty in sync",
-        30.. => "some overlap",
-        _ => "opposites attract",
+        85.. => "Taste twins",
+        70.. => "Same couch energy",
+        50.. => "Pretty in sync",
+        30.. => "Some overlap",
+        _ => "Opposites attract",
     }
 }
 
@@ -116,7 +116,7 @@ impl Render for Member {
         let _ = crate::ui::names::of("", cx);
         let name_font = ns["font"].as_i64().and_then(crate::ui::names::font);
         let name_color = ns["colors"][0].as_str().and_then(hex).filter(|_| ns["font"].as_i64().is_some());
-        let stats: Vec<(i64, &str)> = [("movies", "films"), ("shows", "shows"), ("episodes", "episodes"), ("plan", "on the list")]
+        let stats: Vec<(i64, &str)> = [("movies", "films"), ("shows", "shows"), ("episodes", "episodes"), ("plan", "On the list")]
             .into_iter()
             .filter_map(|(k, l)| p["stats"][k].as_i64().filter(|n| *n > 0 || k != "episodes").map(|n| (n, l)))
             .collect();
@@ -129,7 +129,7 @@ impl Render for Member {
                 .flex_col()
                 .gap(px(12.))
                 .mt(px(14.))
-                .child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(title.to_string()))
+                .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(title.to_string()))
                 .child(crate::ui::rows::scroller(SharedString::from(format!("m-{key}")), div().id(SharedString::from(format!("m-{key}"))).overflow_x_scroll().flex().gap(px(12.)).children(list.into_iter().enumerate().map(move |(i, (m, raw))| {
                     let mm = m.clone();
                     let el = if landscape {
@@ -145,7 +145,7 @@ impl Render for Member {
                         .flex_col()
                         .gap(px(6.))
                         .child(el)
-                        .children(rating.map(|r| div().text_size(px(14.)).font_weight(FontWeight::BLACK).text_color(theme::lamp()).child(format!("★ {r}/10"))))
+                        .children(rating.map(|r| div().text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(theme::lamp()).child(format!("★ {r}/10"))))
                         .children(eps.filter(|e| e.1 > 0).map(|(a, b)| div().text_size(px(13.)).text_color(theme::label2()).child(format!("{a} of {b} episodes"))))
                 }))))
         };
@@ -179,7 +179,7 @@ impl Render for Member {
                             .items_center()
                             .justify_center()
                             .text_size(px(48.))
-                            .font_weight(FontWeight::BLACK)
+                            .font_weight(FontWeight::BOLD)
                             .child(match d["avatar"].as_str() {
                                 Some(u) => img(crate::net::face(u, 128.)).size_full().into_any_element(),
                                 None => div().child(name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
@@ -193,7 +193,7 @@ impl Render for Member {
                             .child(div().flex().items_center().gap(px(14.)).child(
                                 div()
                                     .text_size(px(48.))
-                                    .font_weight(if name_font.is_some() { FontWeight::NORMAL } else { FontWeight::BLACK })
+                                    .font_weight(if name_font.is_some() { FontWeight::NORMAL } else { FontWeight::BOLD })
                                     .when_some(name_font, |d, f| d.font_family(f))
                                     .when_some(name_color, |d, c| d.text_color(c))
                                     .child(name.clone()),
@@ -214,13 +214,13 @@ impl Render for Member {
                                 )
                             }))
                             .child(div().flex().gap(px(22.)).children(stats.into_iter().map(|(n, l)| {
-                                div().flex().items_baseline().gap(px(6.)).child(div().text_size(px(22.)).font_weight(FontWeight::BLACK).child(n.to_string())).child(div().text_size(px(14.)).text_color(theme::label2()).child(l))
+                                div().flex().items_baseline().gap(px(6.)).child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(n.to_string())).child(div().text_size(px(14.)).text_color(theme::label2()).child(l))
                             }))),
                     ),
             );
         let mut body = div().relative().px(px(g)).pt(px(14.)).flex().flex_col().gap(px(14.));
         if self.data.is_none() {
-            body = body.child(div().text_color(theme::label2()).child("loading…"));
+            body = body.child(div().text_color(theme::label2()).child("Loading…"));
         } else if p.is_null() {
             body = body.child(div().text_color(theme::label2()).child(format!("{name}'s page is empty for now. it fills in from what they watch, once they open couch on a PC or Mac, or the latest iPhone app.")));
         }
@@ -228,7 +228,7 @@ impl Render for Member {
         if !self.me.is_empty() && self.me == self.id && self.data.is_some() {
             let cur = d["style"]["accent"].as_str().unwrap_or("").to_lowercase();
             body = body.child(
-                div().flex().items_center().gap(px(10.)).child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).mr(px(6.)).child("your colour")).children(SWATCHES.iter().map(|c| {
+                div().flex().items_center().gap(px(10.)).child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).mr(px(6.)).child("Your colour")).children(SWATCHES.iter().map(|c| {
                     let col = hex(c).unwrap_or(theme::neon().into());
                     let on = cur == *c;
                     div()
@@ -275,7 +275,7 @@ impl Render for Member {
                             .items_center()
                             .justify_center()
                             .text_size(px(30.))
-                            .font_weight(FontWeight::BLACK)
+                            .font_weight(FontWeight::BOLD)
                             .child(format!("{pct}%")),
                     )
                     .child(
@@ -284,13 +284,13 @@ impl Render for Member {
                             .flex_col()
                             .gap(px(4.))
                             .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label3()).child("TASTE MATCH"))
-                            .child(div().text_size(px(26.)).font_weight(FontWeight::BLACK).child(match_word(pct)))
+                            .child(div().text_size(px(26.)).font_weight(FontWeight::BOLD).child(match_word(pct)))
                             .child(div().text_size(px(14.)).text_color(theme::label2()).child(format!("you've both watched {both}"))),
                     ),
             );
             let bl = metas(&Value::Array(both_loved));
             if !bl.is_empty() {
-                body = body.child(row("you both loved", bl, "bothloved", false));
+                body = body.child(row("You both loved", bl, "bothloved", false));
             }
             let fy = metas(&Value::Array(for_you));
             if !fy.is_empty() {
@@ -299,7 +299,7 @@ impl Render for Member {
         }
         let watching = metas(&p["watching"]);
         if !watching.is_empty() {
-            body = body.child(row("in the middle of", watching, "watching", true));
+            body = body.child(row("In the middle of", watching, "watching", true));
         }
         let recent = metas(&p["recent"]);
         if !recent.is_empty() {
@@ -312,7 +312,7 @@ impl Render for Member {
         // reviews
         let reviews: Vec<&Value> = d["activity"].as_array().into_iter().flatten().filter(|a| a["text"].as_str().map_or(false, |t| !t.is_empty())).take(8).collect();
         if !reviews.is_empty() {
-            body = body.child(div().mt(px(14.)).text_size(px(22.)).font_weight(FontWeight::BLACK).child("reviews")).child(div().flex().flex_col().gap(px(12.)).max_w(px(820.)).children(reviews.into_iter().map(|a| {
+            body = body.child(div().mt(px(14.)).text_size(px(22.)).font_weight(FontWeight::BOLD).child("Reviews")).child(div().flex().flex_col().gap(px(12.)).max_w(px(820.)).children(reviews.into_iter().map(|a| {
                 let t = &a["title"];
                 div()
                     .flex()
@@ -326,14 +326,14 @@ impl Render for Member {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(div().flex().items_center().gap(px(10.)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t["name"].as_str().unwrap_or("").to_string())).children(a["rating"].as_i64().map(|r| div().text_size(px(14.)).font_weight(FontWeight::BLACK).text_color(theme::lamp()).child(format!("★ {r}/10")))))
+                            .child(div().flex().items_center().gap(px(10.)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t["name"].as_str().unwrap_or("").to_string())).children(a["rating"].as_i64().map(|r| div().text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(theme::lamp()).child(format!("★ {r}/10")))))
                             .child(div().text_size(px(15.)).line_height(px(21.)).text_color(theme::white(0.85)).child(crate::ui::emoji::text(a["text"].as_str().unwrap_or(""), 15.))),
                     )
             })));
         }
         let plan = metas(&p["plan"]);
         if !plan.is_empty() {
-            body = body.child(row("up next on their list", plan, "plan", false));
+            body = body.child(row("Up next on their list", plan, "plan", false));
         }
         page = page.child(body).child(div().h(px(80.)));
         page

@@ -483,7 +483,7 @@ impl CinemaPage {
             .pb(px(72.))
             .gap(px(10.))
             .text_color(gpui::rgb(0xeee0c4))
-            .child(div().font_family("Yellowtail").text_size(px(112.)).line_height(px(120.)).child("the midnite"))
+            .child(div().font_family("Yellowtail").text_size(px(112.)).line_height(px(120.)).child("The midnite"))
             .children((!list.is_empty() && self.error.is_none()).then(|| div().font_family("Old Standard TT").font_weight(FontWeight::BOLD).text_size(px(19.)).text_color(gpui::rgb(0xcdb995)).child(format!("tonight: {}", list.join(", ")))))
             .child(div().font_family("Old Standard TT").font_weight(FontWeight::BOLD).text_size(px(17.)).text_color(gpui::rgb(0x9b876a)).child(line))
             .child(div().mt(px(8.)).w(px(300.)).h(px(2.)).bg(gpui::rgb(0x3a2a20)).child(div().h_full().w(gpui::relative(self.step.clamp(0., 1.))).bg(gpui::rgb(0xe2aa54))))

@@ -67,3 +67,12 @@ fn addresses_are_cut_short() {
     assert_eq!(short("\"https://a.b/c?k=1\" and http://u:p@h/x"), "\"https://a.b/…\" and http://…/…");
     assert_eq!(short("plain"), "plain");
 }
+
+/// Made-up answers for looking at the pages (`COUCH_TEST_DATA`: a file of { "call or path": answer }).
+#[cfg(feature = "trial")]
+pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value> {
+    static ALL: std::sync::OnceLock<Option<serde_json::Value>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| serde_json::from_slice(&std::fs::read(std::env::var("COUCH_TEST_DATA").ok()?).ok()?).ok()).as_ref()?;
+    let key = if cmd == "crew_social" { args["path"].as_str()? } else { cmd };
+    all.get(key).cloned()
+}

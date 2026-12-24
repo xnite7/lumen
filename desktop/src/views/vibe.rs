@@ -25,7 +25,7 @@ const KEY: &str = "gpui_vibe_history";
 
 impl Vibe {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("a heist movie that's actually smart…", cx));
+        let input = cx.new(|cx| TextInput::new("A heist movie that's actually smart…", cx));
         cx.subscribe(&input, |v, i, _: &Submitted, cx| {
             let q = i.read(cx).content.trim().to_string();
             v.ask(q, cx);
@@ -101,7 +101,7 @@ impl Render for Vibe {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(div().flex().flex_col().child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("smart bar")).child(div().text_size(px(15.)).text_color(theme::label2()).child("ask for a feeling, not a title.")))
+            .child(div().flex().flex_col().child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child("Smart bar")).child(div().text_size(px(15.)).text_color(theme::label2()).child("Ask for a feeling, not a title.")))
             .child(
                 div()
                     .max_w(px(820.))
@@ -116,7 +116,7 @@ impl Render for Vibe {
                     .child(div().flex_1().text_size(px(18.)).child(self.input.clone())),
             );
         if !self.ready {
-            return page.child(div().text_color(theme::label2()).child("the smart bar isn't set up on this computer yet (it needs an AI key)."));
+            return page.child(div().text_color(theme::label2()).child("The smart bar isn't set up on this computer yet (it needs an AI key)."));
         }
         if self.asked.is_empty() && !self.chips.is_empty() {
             page = page.child(div().flex().flex_wrap().gap(px(8.)).max_w(px(900.)).children(self.chips.iter().enumerate().map(|(i, (l, q))| {
@@ -137,7 +137,7 @@ impl Render for Vibe {
             })));
         }
         if self.busy {
-            page = page.child(div().text_color(theme::label2()).child("thinking…"));
+            page = page.child(div().text_color(theme::label2()).child("Thinking…"));
         }
         if !self.error.is_empty() {
             page = page.child(div().text_color(gpui::rgb(0xff8a8a)).child(self.error.clone()));
@@ -169,7 +169,7 @@ impl Render for Vibe {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(div().w_full().flex().items_baseline().gap(px(10.)).child(div().min_w_0().truncate().text_size(px(19.)).font_weight(FontWeight::BLACK).child(m.name.clone())).children(m.year().map(|y| div().text_color(theme::label3()).child(y))))
+                            .child(div().w_full().flex().items_baseline().gap(px(10.)).child(div().min_w_0().truncate().text_size(px(19.)).font_weight(FontWeight::BOLD).child(m.name.clone())).children(m.year().map(|y| div().text_color(theme::label3()).child(y))))
                             .child(div().w_full().text_size(px(15.)).line_height(px(21.)).text_color(theme::white(0.82)).whitespace_normal().line_clamp(4).child(why.clone())),
                     )
             })));
@@ -177,7 +177,7 @@ impl Render for Vibe {
         // asked before: reopen without a new request
         let past: Vec<Value> = self.history.iter().filter(|h| h["q"].as_str() != Some(self.asked.as_str())).take(12).cloned().collect();
         if !past.is_empty() && !self.busy {
-            page = page.child(div().mt(px(10.)).text_size(px(18.)).font_weight(FontWeight::BLACK).child("asked before")).child(div().flex().flex_wrap().gap(px(8.)).max_w(px(900.)).children(past.into_iter().enumerate().map(|(i, h)| {
+            page = page.child(div().mt(px(10.)).text_size(px(18.)).font_weight(FontWeight::BOLD).child("Asked before")).child(div().flex().flex_wrap().gap(px(8.)).max_w(px(900.)).children(past.into_iter().enumerate().map(|(i, h)| {
                 let q = h["q"].as_str().unwrap_or("").to_string();
                 let r = h["result"].clone();
                 let label = q.clone();

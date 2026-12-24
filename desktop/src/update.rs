@@ -271,7 +271,7 @@ pub fn card(cx: &mut App) -> Option<impl IntoElement> {
                     .truncate()
                     .child(if moving { format!("couch {v} · installs as an app (Windows asks once)") } else { format!("couch {v} is ready") }),
             )
-            .child(btn("upd-later", "later", false).on_click(|_, _, cx| {
+            .child(btn("upd-later", "Later", false).on_click(|_, _, cx| {
                 cx.stop_propagation();
                 cx.set_global(Ready(None));
                 cx.refresh_windows();

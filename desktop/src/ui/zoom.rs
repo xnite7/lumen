@@ -1,38 +1,36 @@
-//! Opening a title from a card: the card's picture grows into the title's
-//! page (its backdrop), then the rest of the page fades in. Back shrinks it
-//! into the card again.
-use gpui::{canvas, div, img, prelude::*, px, AnyElement, App, Bounds, ObjectFit, Pixels, Window};
+//! A title opens out of its poster and goes back into it. This keeps where every card is on screen and
+//! which card the open title came from; `main.rs` draws the card growing (one spring, "title": 0 is the
+//! poster in its row, 1 the title's page), and `views/detail.rs` lets its words in as it lands.
+use crate::ui::spring;
+use gpui::{canvas, prelude::*, Bounds, Pixels};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Instant;
 
-pub const DUR: f32 = 0.42;
+/// the spring a title opens and closes with
+pub const KEY: &str = "title";
 
-#[derive(Clone)]
-struct Run {
-    from: Bounds<Pixels>,
-    radius: f32,
-    small: Option<String>,
-    big: Option<String>,
-    at: Instant,
-    back: bool,
-    /// the card's logo: where it sat on the card, and its picture
-    logo: Option<(Bounds<Pixels>, String)>,
+#[derive(Clone, Default)]
+pub struct Flight {
+    pub id: String,
+    /// the card it came out of (None: opened from somewhere without one)
+    pub key: Option<String>,
+    pub from: Option<Bounds<Pixels>>,
+    pub radius: f32,
+    /// the card's own picture, and the title's
+    pub small: Option<String>,
+    pub big: Option<String>,
 }
 
 #[derive(Default)]
 struct S {
-    /// each card's place on screen, by its key (painted this or last frame)
+    /// each card's place on screen, by its key (as last painted)
     places: HashMap<String, Bounds<Pixels>>,
     /// the card just pressed: (title id, its key, its picture, corner radius, when)
     pressed: Option<(String, String, Option<String>, f32, Instant)>,
-    /// each card's logo picture, by the card's key
-    logos: HashMap<String, String>,
-    /// where the open page's title logo sits (the logo flies into it)
-    target: Option<Bounds<Pixels>>,
-    run: Option<Run>,
-    /// titles opened from a card, newest last: back returns into that card
-    opened: Vec<(String, Run)>,
+    /// the titles that are open, newest last
+    open: Vec<Flight>,
+    up: Vec<String>,
 }
 
 thread_local! {
@@ -44,36 +42,12 @@ pub fn track(key: String) -> impl IntoElement {
     canvas(
         move |b, _, _| {
             Z.with(|z| {
-                z.borrow_mut().places.insert(key.clone(), b);
-            });
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full()
-}
-
-/// Around a card's logo: remembers where it is and what it shows.
-pub fn track_logo(key: String, url: String) -> impl IntoElement {
-    canvas(
-        move |b, _, _| {
-            Z.with(|z| {
                 let mut z = z.borrow_mut();
-                z.places.insert(format!("{key}#logo"), b);
-                z.logos.insert(key.clone(), url.clone());
+                if z.places.len() > 3000 {
+                    z.places.clear();
+                }
+                z.places.insert(key.clone(), b);
             });
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full()
-}
-
-/// Around the open page's title logo: where the flying logo lands.
-pub fn track_target() -> impl IntoElement {
-    canvas(
-        move |b, _, _| {
-            Z.with(|z| z.borrow_mut().target = Some(b));
         },
         |_, _, _, _| {},
     )
@@ -86,141 +60,90 @@ pub fn pressed(id: &str, key: &str, pic: Option<String>, radius: f32) {
     Z.with(|z| z.borrow_mut().pressed = Some((id.to_string(), key.to_string(), pic, radius, Instant::now())));
 }
 
-/// Opening `m`'s page: from the card that was just pressed, if it was this title's.
-pub fn open(m: &crate::api::Meta, big: Option<String>) {
+/// the picture at the top of `m`'s page
+pub fn big(m: &crate::api::Meta) -> Option<String> {
+    let u = crate::ui::poster::art_url(m).or_else(|| crate::ui::poster::poster_url(m))?;
+    Some(crate::net::fit(&crate::api::sized(&u, "original"), crate::ui::view_w()))
+}
+
+/// `m`'s page is opening: out of the card that was just pressed, if that was this title's.
+pub fn begin(m: &crate::api::Meta) {
+    let big = big(m);
     Z.with(|z| {
         let mut z = z.borrow_mut();
-        let Some((id, key, small, radius, at)) = z.pressed.take() else { return };
-        if id != m.id || at.elapsed().as_secs_f32() > 1. {
-            return;
+        let mut f = Flight { id: m.id.clone(), radius: 6., big, ..Default::default() };
+        if let Some((id, key, small, radius, at)) = z.pressed.take() {
+            if id == m.id && at.elapsed().as_secs_f32() < 1. {
+                f.from = z.places.get(&key).copied();
+                f.key = Some(key);
+                f.small = small;
+                f.radius = radius;
+            }
         }
-        let Some(from) = z.places.get(&key).copied() else { return };
-        let logo = z.places.get(&format!("{key}#logo")).copied().zip(z.logos.get(&key).cloned());
-        z.target = None;
-        let run = Run { from, radius, small, big, at: Instant::now(), back: false, logo };
-        z.opened.retain(|o| o.0 != m.id);
-        z.opened.push((m.id.clone(), run.clone()));
-        if z.opened.len() > 20 {
-            z.opened.remove(0);
+        if z.open.len() > 30 {
+            z.open.remove(0);
         }
-        z.run = Some(run);
+        z.open.push(f);
+    });
+    spring::set(KEY, 0.);
+}
+
+/// It's closing: back into its card, wherever that is by now.
+pub fn closing(id: &str) {
+    Z.with(|z| {
+        let mut z = z.borrow_mut();
+        let S { places, open, .. } = &mut *z;
+        if let Some(f) = open.iter_mut().rev().find(|f| f.id == id) {
+            if let Some(b) = f.key.as_ref().and_then(|k| places.get(k)) {
+                f.from = Some(*b);
+            }
+        }
     });
 }
 
-/// Leaving `id`'s page by going back: shrink into the card it came from.
-pub fn back(id: &str) {
-    Z.with(|z| {
+/// It's gone back in: the card settles into its row with a little give.
+pub fn ended(id: &str) {
+    let key = Z.with(|z| {
         let mut z = z.borrow_mut();
-        let Some(i) = z.opened.iter().rposition(|o| o.0 == id) else { return };
-        let (_, mut run) = z.opened.remove(i);
-        run.back = true;
-        run.at = Instant::now();
-        z.run = Some(run);
+        let i = z.open.iter().rposition(|f| f.id == id)?;
+        z.open.remove(i).key
     });
+    if let Some(k) = key {
+        spring::set(&format!("{k}~h"), 0.);
+        spring::kick(&format!("{k}~p"), Some(0.), 3.2);
+    }
 }
 
-
-/// How long the whole opening lasts: the picture, then the page settling in.
-const SETTLE: f32 = 0.75;
-
-/// The page opening from a card, this frame.
-pub struct Opening {
-    /// seconds since it started
-    pub t: f32,
-    /// the picture's eased progress, card (0) to backdrop (1)
-    pub k: f32,
-    pub from: Bounds<Pixels>,
-    pub radius: f32,
-    pub small: Option<String>,
-    pub big: Option<String>,
-    pub logo: Option<(Bounds<Pixels>, String)>,
-    pub target: Option<Bounds<Pixels>>,
+pub fn flight(id: &str) -> Option<Flight> {
+    Z.with(|z| z.borrow().open.iter().rev().find(|f| f.id == id).cloned())
 }
 
-pub fn opening(window: &mut Window) -> Option<Opening> {
+/// This card's title is open: the card itself isn't in its row meanwhile.
+pub fn hidden(key: &str) -> bool {
     Z.with(|z| {
         let z = z.borrow();
-        let r = z.run.as_ref().filter(|r| !r.back)?;
-        let t = r.at.elapsed().as_secs_f32();
-        if t > DUR + SETTLE {
-            return None;
-        }
-        window.request_animation_frame();
-        Some(Opening { t, k: ease((t / DUR).min(1.)), from: r.from, radius: r.radius, small: r.small.clone(), big: r.big.clone(), logo: r.logo.clone(), target: z.target })
+        z.open.iter().any(|f| f.key.as_deref() == Some(key) && z.up.contains(&f.id))
     })
 }
 
-/// Is a page opening from a card right now (the page turn stays still for it)?
-pub fn is_opening() -> bool {
-    Z.with(|z| z.borrow().run.as_ref().map_or(false, |r| !r.back && r.at.elapsed().as_secs_f32() < DUR + SETTLE))
+/// How open `id`'s page is (1 unless it's the one on the move).
+pub fn progress(id: &str) -> f32 {
+    let top = Z.with(|z| z.borrow().open.last().map_or(false, |f| f.id == id));
+    if top { spring::cl(spring::now(KEY).unwrap_or(1.)) } else { 1. }
+}
+/// Is `id`'s card opening or closing right now?
+pub fn moving(id: &str) -> bool {
+    Z.with(|z| z.borrow().open.last().map_or(false, |f| f.id == id)) && !(spring::resting(KEY) && spring::now(KEY).unwrap_or(1.) > 0.999)
+}
+/// The titles open right now, the one you see last (their cards are out of their rows meanwhile).
+pub fn showing(ids: Vec<String>) {
+    Z.with(|z| z.borrow_mut().up = ids);
 }
 
-/// The page's parts arrive one after another once the picture lands:
+/// The page's parts arrive one after another as the card lands:
 /// part `i` (0 first) -> (how much it shows, how far below its place it still is).
-pub fn rise(window: &mut Window, i: usize) -> (f32, f32) {
-    let Some(t) = Z.with(|z| z.borrow().run.as_ref().filter(|r| !r.back).map(|r| r.at.elapsed().as_secs_f32())) else { return (1., 0.) };
-    if t > DUR + SETTLE {
-        return (1., 0.);
-    }
-    window.request_animation_frame();
-    let x = ((t - DUR * 0.7 - i as f32 * 0.06) / 0.38).clamp(0., 1.);
-    let e = 1. - (1. - x).powi(3);
-    (e, (1. - e) * 18.)
-}
-
-/// How much of a title page's words show (0 while its picture is still flying in).
-pub fn content_alpha(window: &mut Window) -> f32 {
-    rise(window, 6).0
-}
-
-fn ease(x: f32) -> f32 {
-    // fast out, soft landing
-    1. - (1. - x).powi(4)
-}
-
-/// The flying picture, over everything.
-pub fn overlay(window: &mut Window, _cx: &mut App) -> Option<AnyElement> {
-    let run = Z.with(|z| {
-        let mut z = z.borrow_mut();
-        // places are from the frame before; start fresh each frame
-        z.places.retain(|_, _| true);
-        if z.run.as_ref().map_or(false, |r| r.at.elapsed().as_secs_f32() > if r.back { DUR + 0.12 } else { DUR + SETTLE }) {
-            z.run = None;
-        }
-        z.run.clone().filter(|r| r.back)
-    })?;
-    window.request_animation_frame();
-    let vs = window.viewport_size();
-    let to = Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(vs.width, vs.height * 0.92));
-    let t = (run.at.elapsed().as_secs_f32() / DUR).min(1.);
-    let k = if run.back { 1. - ease(t) } else { ease(t) };
-    let lerp = |a: Pixels, b: Pixels| a + (b - a) * k;
-    let (x, y) = (lerp(run.from.origin.x, to.origin.x), lerp(run.from.origin.y, to.origin.y));
-    let (w, h) = (lerp(run.from.size.width, to.size.width), lerp(run.from.size.height, to.size.height));
-    let r = run.radius * (1. - k);
-    // the card's picture gives way to the backdrop on the way
-    let big_a = ((k - 0.15) / 0.55).clamp(0., 1.);
-    // the very end: it hands over to the page itself
-    let end = ((run.at.elapsed().as_secs_f32() - DUR) / 0.12).clamp(0., 1.);
-    let alpha = 1. - end;
-    Some(
-        div()
-            .absolute()
-            .left(x)
-            .top(y)
-            .w(w)
-            .h(h)
-            .rounded(px(r))
-            .overflow_hidden()
-            .opacity(alpha)
-            .bg(gpui::black())
-            .children(run.small.clone().map(|u| img(u).absolute().size_full().object_fit(ObjectFit::Cover).opacity(1. - big_a)))
-            .children(run.big.clone().map(|u| img(u).absolute().size_full().object_fit(ObjectFit::Cover).opacity(big_a)))
-            .into_any_element(),
-    )
-}
-
-#[allow(dead_code)]
-fn _unused() -> gpui::Div {
-    div()
+pub fn rise(id: &str, i: usize) -> (f32, f32) {
+    let a = spring::cl((progress(id) - 0.5 - i as f32 * 0.045) / 0.32);
+    let q = 1. - (1. - a).powi(3);
+    (q, (1. - q) * 22.)
 }

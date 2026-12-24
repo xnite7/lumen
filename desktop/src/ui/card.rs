@@ -4,8 +4,8 @@ use crate::api::{sized, Meta};
 use crate::theme;
 use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, ObjectFit, SharedString};
 
-pub const W: f32 = 300.0;
-pub const H: f32 = 169.0;
+pub const W: f32 = 282.0;
+pub const H: f32 = 159.0;
 
 thread_local! {
     /// each card's slot: its left edge on screen, last frame
@@ -33,6 +33,7 @@ pub fn card_preview(
 /// hasn't moved, so nothing would tell it to, and it'd be left on top of the title's card).
 pub fn let_go() {
     GROW.with(|g| g.borrow_mut().clear());
+    crate::ui::spring::let_go();
 }
 
 /// A card with a progress bar and a line under it (Continue watching).
@@ -53,7 +54,6 @@ pub fn card_with(
     // no logo given: metahub's (and TMDB's behind it) by the IMDb id
     let logo = m.logo.clone().or_else(|| m.id.starts_with("tt").then(|| format!("https://images.metahub.space/logo/medium/{}/img", m.id.split(':').next().unwrap_or(&m.id)))).map(|u| crate::net::logo(&sized(&u, "w500"), 170.));
     let zkey = id.to_string();
-    let lkey = zkey.clone();
     // resting on it: the card grows a little, over its neighbours
     let hkey = zkey.clone();
     // only after you've rested on it (the same wait as the preview); each card waits on its own
@@ -108,14 +108,14 @@ pub fn card_with(
     let zk2 = zkey.clone();
     let el = div()
         .id(id)
-        .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| crate::ui::zoom::pressed(&zid, &zk2, zart.clone(), 12.))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| crate::ui::zoom::pressed(&zid, &zk2, zart.clone(), 6.))
         .child(crate::ui::zoom::track(zkey))
         .absolute()
         .left(px(-(gw - W) / 2. + dx))
         .top(px(-(gh - H) / 2.))
         .w(px(gw))
         .h(px(gh))
-        .rounded(px(12.))
+        .rounded(px(6.))
         .overflow_hidden()
         // the shadow grows with it: from nothing, softly spreading and darkening
         // (it reaches out early, so it's seen fading in with the growing, not
@@ -151,7 +151,6 @@ pub fn card_with(
                 cx.refresh_windows();
                 if *on {
                     crate::views::detail::prefetch(&hover_meta, cx);
-                    crate::ui::ambient::hover(&hover_meta, cx);
                 }
                 if previews {
                     crate::ui::video::hover(&hover_meta, *on, cx);
@@ -159,7 +158,7 @@ pub fn card_with(
             }
         })
         .children(match &clip {
-            Some((p, a, _)) => crate::ui::video::layers(art.clone(), p, *a, 12.),
+            Some((p, a, _)) => crate::ui::video::layers(art.clone(), p, *a, 6.),
             // a touch of depth as it grows: the picture zooms a hair more than
             // the card and drifts down, the logo lifts (barely there)
             None => art
@@ -213,7 +212,6 @@ pub fn card_with(
                     // (remembered, so it can fly into the page's logo)
                     Some(u) => div()
                         .relative()
-                        .child(crate::ui::zoom::track_logo(lkey.clone(), u.clone()))
                         .child(
                             img(u)
                                 .h(px(54.))
@@ -270,54 +268,16 @@ pub fn card_with(
         .text_size(px(13.))
         .children((!l.is_empty()).then(|| div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme::label2()).child(l)))
         .child(div().flex_1().h(px(4.)).rounded_full().bg(theme::white(0.18)).children(progress.map(|p| div().h_full().rounded_full().w(gpui::relative(p.clamp(0., 1.))).bg(gpui::white()))))
-        .children((!r.is_empty()).then(|| div().flex_none().text_color(if r == "new episode" { theme::neon() } else { theme::label3() }).child(r)));
+        .children((!r.is_empty()).then(|| div().flex_none().text_color(if r == "New episode" { theme::neon() } else { theme::label3() }).child(r)));
     div().flex_none().flex().flex_col().gap(px(8.)).child(el).child(line).into_any_element()
 }
 
 fn title_text(name: &str) -> impl IntoElement {
     // fits where the logo goes (170 wide, 54 high): two lines at most, then …
-    div().w(px(170.)).text_size(px(19.)).font_weight(gpui::FontWeight::BLACK).line_height(px(22.)).line_clamp(2).text_ellipsis().text_color(theme::text()).child(name.to_string())
+    div().w(px(170.)).text_size(px(19.)).font_weight(gpui::FontWeight::BOLD).line_height(px(22.)).line_clamp(2).text_ellipsis().text_color(theme::text()).child(name.to_string())
 }
 
-/// A portrait poster (search results, lists).
+/// A portrait poster (search results, lists): the same one as on Home, with its own click.
 pub fn poster(id: SharedString, m: &Meta, w: f32, on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static) -> AnyElement {
-    let art = m.poster.clone().map(|u| crate::net::fit(&sized(&u, "w342"), w));
-    let name = m.name.clone();
-    let flag = crate::seen::flag_for(&m.id, m.lang.as_deref());
-    let menu_meta = m.clone();
-    let pre = m.clone();
-    let zkey = id.to_string();
-    let (zid, zart, zk2) = (m.id.clone(), art.clone(), zkey.clone());
-    div()
-        .id(id)
-        .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| crate::ui::zoom::pressed(&zid, &zk2, zart.clone(), 10.))
-        .child(crate::ui::zoom::track(zkey))
-        .on_hover(move |on, _, cx| {
-            if *on {
-                crate::views::detail::prefetch(&pre, cx);
-                crate::ui::ambient::hover(&pre, cx);
-            }
-        })
-        .on_mouse_down(gpui::MouseButton::Right, move |e, _, cx| {
-            cx.stop_propagation();
-            crate::Nav::menu(&menu_meta, e.position, cx)
-        })
-        .flex_none()
-        .w(px(w))
-        .h(px(w * 1.5))
-        .rounded(px(10.))
-        .overflow_hidden()
-        .relative()
-        .bg(theme::surface2())
-        .cursor_pointer()
-        .on_click(move |e, w, cx| {
-            // the end of a sideways drag isn't a click
-            if !crate::ui::rows::dragged() {
-                on_click(e, w, cx)
-            }
-        })
-        .child(div().absolute().top_0().left_0().size_full().p(px(10.)).flex().items_end().child(title_text(&name)))
-        .children(art.map(|u| img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
-        .children(flag.map(|f| div().absolute().top(px(8.)).right(px(8.)).w(px(22.)).h(px(15.)).rounded(px(3.)).overflow_hidden().child(img(f).size_full().object_fit(ObjectFit::Cover))))
-        .into_any_element()
+    crate::ui::poster::poster_to(id, m, w, on_click)
 }

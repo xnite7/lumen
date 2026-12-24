@@ -500,6 +500,13 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path.starts_with("/v1/profile/")
         // (the Arabic collections: the same for everyone)
         || path == "/arabic";
+    // the rows everyone gets (what's trending, the Top 10s, what's on each service) and a title's tagline:
+    // no sign-in needed
+    if path == "/rows" || path.starts_with("/extras?") {
+        let base = server(core).map(|s| s.0).unwrap_or_else(|| "https://midnite.club".into());
+        let res = core.http.client().get(format!("{base}{path}")).timeout(Duration::from_secs(12)).send().await.map_err(|e| AppError::msg(format!("the couch server didn't answer: {e}")))?;
+        return res.json().await.map_err(|e| AppError::msg(e.to_string()));
+    }
     if !ok || path.contains("..") {
         return Err(AppError::msg("not a social path"));
     }

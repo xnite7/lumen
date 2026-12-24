@@ -72,6 +72,14 @@ pub fn logo(url: &str, w: f32) -> String {
     tag(url, w, 't')
 }
 
+/// A title logo standing in the bottom left corner of a box `w` by `h` (whatever its shape, its edge lines
+/// up with the words under it).
+pub fn logo_in(url: &str, w: f32, h: f32) -> String {
+    let s = crate::ui::scale();
+    let code = (w * s).ceil() * 1000. + (h * s).ceil().min(999.);
+    tag(url, code / s, 'l')
+}
+
 /// A profile picture: a circle `w` across whose edge fades out softly.
 pub fn face(url: &str, w: f32) -> String {
     tag(url, w, 'a')
@@ -146,7 +154,8 @@ fn shrink(bytes: &[u8], w: u32, k: char) -> Option<Vec<u8>> {
     if k == 'c' {
         return face_cut_png(bytes, w);
     }
-    let trim = k == 't';
+    let (w, boxed) = if k == 'l' { (w / 1000, Some(w % 1000)) } else { (w, None) };
+    let trim = k == 't' || k == 'l';
     let mut im = image::load_from_memory(bytes).ok()?;
     let mut changed = false;
     if trim {
@@ -156,8 +165,9 @@ fn shrink(bytes: &[u8], w: u32, k: char) -> Option<Vec<u8>> {
         let left = (0..iw).find(|&x| (0..ih).any(|y| solid(x, y))).unwrap_or(0);
         let top = (0..ih).find(|&y| (0..iw).any(|x| solid(x, y))).unwrap_or(0);
         let bottom = (0..ih).rev().find(|&y| (0..iw).any(|x| solid(x, y))).map_or(ih, |y| y + 1).max(top + 1);
-        if left > 0 || top > 0 || bottom < ih {
-            im = im.crop_imm(left, top, iw - left, bottom - top);
+        let right = if boxed.is_some() { (0..iw).rev().find(|&x| (0..ih).any(|y| solid(x, y))).map_or(iw, |x| x + 1).max(left + 1) } else { iw };
+        if left > 0 || top > 0 || bottom < ih || right < iw {
+            im = im.crop_imm(left, top, right - left, bottom - top);
             changed = true;
         }
     }
@@ -193,7 +203,15 @@ fn shrink(bytes: &[u8], w: u32, k: char) -> Option<Vec<u8>> {
             changed = true;
         }
     }
-    if im.width() > w + w / 8 {
+    if let Some(h) = boxed.filter(|h| *h > 0) {
+        let k = (w as f32 / im.width() as f32).min(h as f32 / im.height() as f32);
+        let (tw, th) = (((im.width() as f32 * k) as u32).max(1), ((im.height() as f32 * k) as u32).max(1));
+        let small = im.resize_exact(tw, th, image::imageops::FilterType::CatmullRom).to_rgba8();
+        let mut out = image::RgbaImage::new(w, h);
+        image::imageops::replace(&mut out, &small, 0, (h - th.min(h)) as i64);
+        im = image::DynamicImage::ImageRgba8(out);
+        changed = true;
+    } else if im.width() > w + w / 8 {
         let h = ((im.height() as u64 * w as u64) / im.width() as u64).max(1) as u32;
         im = im.resize_exact(w, h, image::imageops::FilterType::CatmullRom);
         changed = true;

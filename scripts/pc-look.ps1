@@ -49,6 +49,8 @@ foreach ($x in $parts) {
   $part++; $t0 = Get-Date
   "==== from $($x.from)"
   $env:COUCH_CINEMA_CRAWL = $x.from
+  # couch itself: made-up friends and lists, so the pages have something on them
+  $env:COUCH_TEST_DATA = $(if ($x.from -eq "home") { (Resolve-Path scripts/pc-look.json).Path } else { "" })
   $p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
   for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
   $script:h = $p.MainWindowHandle

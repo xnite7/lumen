@@ -88,8 +88,8 @@ impl Render for SignIn {
                 .items_center()
                 .justify_center()
                 .gap(px(14.))
-                .child(div().text_size(px(48.)).font_weight(FontWeight::BLACK).child(if name.is_empty() { "you're in".to_string() } else { format!("you're in, {name}") }))
-                .child(div().text_size(px(17.)).text_color(theme::label2()).child("one thing before the couch. you can skip it."))
+                .child(div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(if name.is_empty() { "you're in".to_string() } else { format!("you're in, {name}") }))
+                .child(div().text_size(px(17.)).text_color(theme::label2()).child("One thing before the couch. you can skip it."))
                 .child(
                     div()
                         .mt(px(14.))
@@ -109,7 +109,7 @@ impl Render for SignIn {
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(div().text_size(px(19.)).font_weight(FontWeight::BLACK).child(if on { "Simkl connected" } else { "connect Simkl" }))
+                                .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).child(if on { "Simkl connected" } else { "connect Simkl" }))
                                 .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme::label2()).child(if on {
                                     "what you watch is saved to your account from now on."
                                 } else if waiting {
@@ -174,8 +174,8 @@ impl Render for SignIn {
             .items_center()
             .justify_center()
             .gap(px(18.))
-            .child(div().text_size(px(56.)).font_weight(FontWeight::BLACK).child("midnite™ couch"))
-            .child(div().text_size(px(17.)).text_color(theme::label2()).child("sign in with Apple or Google. use the same one as on your iPhone."))
+            .child(div().text_size(px(56.)).font_weight(FontWeight::BOLD).child("midnite™ couch"))
+            .child(div().text_size(px(17.)).text_color(theme::label2()).child("Sign in with Apple or Google. use the same one as on your iPhone."))
             .child(
                 div()
                     .id("signin-go")

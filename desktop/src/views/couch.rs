@@ -36,8 +36,8 @@ async fn me_call(method: &str, path: &str, body: Value) -> Result<Value, String>
 
 impl Couch {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let add = cx.new(|cx| TextInput::new("a friend's couch name", cx));
-        let handle = cx.new(|cx| TextInput::new("pick your couch name", cx));
+        let add = cx.new(|cx| TextInput::new("A friend's couch name", cx));
+        let handle = cx.new(|cx| TextInput::new("Pick your couch name", cx));
         cx.subscribe(&add, |c: &mut Self, _, _: &crate::ui::input::Submitted, cx| c.add_friend(cx)).detach();
         cx.subscribe(&handle, |c: &mut Self, _, _: &crate::ui::input::Submitted, cx| c.save_handle(cx)).detach();
         let me = Self { members: vec![], people: vec![], parties: vec![], me: String::new(), setup: None, scroll: ScrollHandle::new(), friends: Value::Null, reports: vec![], past: vec![], said: vec![], lists: vec![], friends_open: false, add, handle };
@@ -146,7 +146,7 @@ impl Couch {
     fn remove_review(&mut self, title: String, id: String, cx: &mut Context<Self>) {
         cx.spawn(async move |_, cx| {
             let r = me_call("POST", &format!("/v1/me/reviews/{title}/remove"), json!({ "id": id })).await;
-            let _ = cx.update(|cx| Nav::toast(match r { Ok(_) => "review removed".to_string(), Err(e) => e }, cx));
+            let _ = cx.update(|cx| Nav::toast(match r { Ok(_) => "Review removed".to_string(), Err(e) => e }, cx));
         })
         .detach();
     }
@@ -183,12 +183,12 @@ impl Couch {
     fn friends_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let f = &self.friends;
         let field = |e: &Entity<TextInput>| div().w(px(260.)).h(px(36.)).px(px(12.)).flex().items_center().rounded_full().bg(theme::white(0.08)).text_size(px(14.)).child(e.clone());
-        let mut col = div().flex_none().mt(px(10.)).flex().flex_col().gap(px(12.)).child(div().text_size(px(24.)).font_weight(FontWeight::BLACK).child("friends"));
+        let mut col = div().flex_none().mt(px(10.)).flex().flex_col().gap(px(12.)).child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child("Friends"));
         match f["me"]["handle"].as_str() {
             None => {
                 col = col
-                    .child(div().text_size(px(14.)).text_color(theme::label2()).child("friends add you by your couch name (on iPhone too). pick one: 3 to 20 letters, numbers, _ or ."))
-                    .child(div().flex().items_center().gap(px(8.)).child(field(&self.handle)).child(btn("fr-name".into(), "save", true).on_click(cx.listener(|c, _, _, cx| c.save_handle(cx)))));
+                    .child(div().text_size(px(14.)).text_color(theme::label2()).child("Friends add you by your couch name (on iPhone too). pick one: 3 to 20 letters, numbers, _ or ."))
+                    .child(div().flex().items_center().gap(px(8.)).child(field(&self.handle)).child(btn("fr-name".into(), "Save", true).on_click(cx.listener(|c, _, _, cx| c.save_handle(cx)))));
             }
             Some(h) => {
                 col = col.child(
@@ -197,7 +197,7 @@ impl Couch {
                         .items_center()
                         .gap(px(8.))
                         .child(field(&self.add))
-                        .child(btn("fr-add".into(), "add", true).on_click(cx.listener(|c, _, _, cx| c.add_friend(cx))))
+                        .child(btn("fr-add".into(), "Add", true).on_click(cx.listener(|c, _, _, cx| c.add_friend(cx))))
                         .child(div().ml(px(8.)).text_size(px(13.)).text_color(theme::label2()).child(format!("you're @{h}"))),
                 );
             }
@@ -228,29 +228,29 @@ impl Couch {
             let (a, b) = (id_of(p), id_of(p));
             col = col.child(
                 row(p)
-                    .child(div().text_size(px(13.)).text_color(theme::label2()).child("wants to be friends"))
-                    .child(btn(SharedString::from(format!("fr-yes-{a}")), "accept", true).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/accept", json!({ "id": a }), "you're friends", cx))))
-                    .child(btn(SharedString::from(format!("fr-no-{b}")), "no", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": b }), "turned down", cx)))),
+                    .child(div().text_size(px(13.)).text_color(theme::label2()).child("Wants to be friends"))
+                    .child(btn(SharedString::from(format!("fr-yes-{a}")), "Accept", true).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/accept", json!({ "id": a }), "you're friends", cx))))
+                    .child(btn(SharedString::from(format!("fr-no-{b}")), "No", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": b }), "turned down", cx)))),
             );
         }
         for p in f["friends"].as_array().into_iter().flatten() {
             let (a, b) = (id_of(p), id_of(p));
             col = col.child(
                 row(p)
-                    .child(btn(SharedString::from(format!("fr-rm-{a}")), "remove", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": a }), "removed", cx))))
-                    .child(btn(SharedString::from(format!("fr-bl-{b}")), "block", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/block", json!({ "id": b }), "blocked", cx)))),
+                    .child(btn(SharedString::from(format!("fr-rm-{a}")), "Remove", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": a }), "removed", cx))))
+                    .child(btn(SharedString::from(format!("fr-bl-{b}")), "Block", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/block", json!({ "id": b }), "blocked", cx)))),
             );
         }
         for p in f["outgoing"].as_array().into_iter().flatten() {
             let a = id_of(p);
             col = col.child(
                 row(p)
-                    .child(div().text_size(px(13.)).text_color(theme::label2()).child("asked"))
-                    .child(btn(SharedString::from(format!("fr-back-{a}")), "take back", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": a }), "taken back", cx)))),
+                    .child(div().text_size(px(13.)).text_color(theme::label2()).child("Asked"))
+                    .child(btn(SharedString::from(format!("fr-back-{a}")), "Take back", false).on_click(cx.listener(move |c, _, _, cx| c.friend_act("/v1/me/friends/remove", json!({ "id": a }), "taken back", cx)))),
             );
         }
         if !self.reports.is_empty() {
-            col = col.child(div().mt(px(10.)).text_size(px(24.)).font_weight(FontWeight::BLACK).child("reports")).child(div().text_size(px(13.)).text_color(theme::label2()).child("only you see these."));
+            col = col.child(div().mt(px(10.)).text_size(px(24.)).font_weight(FontWeight::BOLD).child("Reports")).child(div().text_size(px(13.)).text_color(theme::label2()).child("Only you see these."));
             for r in &self.reports {
                 let who = |n: &str, h: &str, id: &str| format!("{}{}", r[n].as_str().unwrap_or(r[id].as_str().unwrap_or("?")), r[h].as_str().map(|h| format!(" (@{h})")).unwrap_or_default());
                 let line = format!("{} reported {} · {} · {}", who("byName", "byHandle", "by"), who("aboutName", "aboutHandle", "about"), r["what"].as_str().unwrap_or(""), r["why"].as_str().unwrap_or(""));
@@ -273,7 +273,7 @@ impl Couch {
                             .items_center()
                             .gap(px(10.))
                             .child(div().w(px(620.)).text_size(px(13.)).italic().text_color(theme::label2()).child(format!("“{}”", r["text"].as_str().unwrap_or(""))))
-                            .child(btn(SharedString::from(key), "remove review", false).on_click(cx.listener(move |c, _, _, cx| c.remove_review(t.clone(), id.clone(), cx)))),
+                            .child(btn(SharedString::from(key), "Remove review", false).on_click(cx.listener(move |c, _, _, cx| c.remove_review(t.clone(), id.clone(), cx)))),
                     );
                 }
             }
@@ -292,7 +292,7 @@ fn avatar(url: Option<&str>, name: &str, size: f32) -> impl IntoElement {
         .items_center()
         .justify_center()
         .text_size(px(size * 0.42))
-        .font_weight(FontWeight::BLACK)
+        .font_weight(FontWeight::BOLD)
         .child(match url {
             Some(u) => img(crate::net::face(u, size)).size_full().into_any_element(),
             None => div().child(name.chars().next().unwrap_or('?').to_uppercase().to_string()).into_any_element(),
@@ -320,7 +320,7 @@ fn ago(ms: f64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
     let m = ((now - ms) / 60_000.).max(0.) as i64;
     match m {
-        0..=1 => "just now".into(),
+        0..=1 => "Just now".into(),
         2..=59 => format!("{m} min ago"),
         60..=1439 => format!("{} h ago", m / 60),
         1440..=2879 => "yesterday".into(),
@@ -329,7 +329,7 @@ fn ago(ms: f64) -> String {
 }
 
 fn heading(t: &str) -> gpui::Div {
-    div().flex_none().text_size(px(22.)).font_weight(FontWeight::BLACK).child(t.to_string())
+    div().flex_none().text_size(px(22.)).font_weight(FontWeight::BOLD).child(t.to_string())
 }
 
 /// a title from a feed row ({ id, type, name, poster, background, logo })
@@ -352,7 +352,7 @@ fn faces(people: &[Value], size: f32) -> gpui::Div {
         row = row.child(div().when(i > 0, |d| d.ml(px(-size * 0.3))).rounded_full().border_2().border_color(gpui::rgb(0x0d0b0c)).child(avatar(p["avatar"].as_str(), p["name"].as_str().unwrap_or("?"), size)));
     }
     if people.len() > 6 {
-        row = row.child(div().ml(px(-size * 0.3)).size(px(size + 4.)).rounded_full().bg(theme::surface2()).border_2().border_color(gpui::rgb(0x0d0b0c)).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BLACK).child(format!("+{}", people.len() - 6)));
+        row = row.child(div().ml(px(-size * 0.3)).size(px(size + 4.)).rounded_full().bg(theme::surface2()).border_2().border_color(gpui::rgb(0x0d0b0c)).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BOLD).child(format!("+{}", people.len() - 6)));
     }
     row
 }
@@ -369,7 +369,7 @@ impl Render for Couch {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(crate::ui::smooth::wheel(&self.scroll, "couch"))
-            .pt(px(96.))
+            .pt(px(104.))
             .px(px(g))
             .flex()
             .flex_col()
@@ -383,11 +383,11 @@ impl Render for Couch {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(btn("fr-back".into(), "‹ my couch", false).on_click(cx.listener(|c, _, _, cx| {
+                    .child(btn("fr-back".into(), "‹ My couch", false).on_click(cx.listener(|c, _, _, cx| {
                         c.friends_open = false;
                         cx.notify();
                     })))
-                    .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("friends")),
+                    .child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).child("Friends")),
             );
             if !self.friends.is_null() {
                 page = page.child(self.friends_section(cx));
@@ -401,18 +401,18 @@ impl Render for Couch {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BLACK).child("my couch"))
+                .child(div())
                 .child(
                     div()
                         .flex()
                         .gap(px(8.))
-                        .child(btn("month-open".into(), "your month", false).on_click(|_, _, cx| Nav::month(cx)))
-                        .children(crate::views::wrapped::season_year().map(|y| btn("wrapped-open".into(), &format!("your {y} wrapped ✨"), true).on_click(|_, _, cx| Nav::wrapped(cx)))),
+                        .child(btn("month-open".into(), "Your month", false).on_click(|_, _, cx| Nav::month(cx)))
+                        .children(crate::views::wrapped::season_year().map(|y| btn("wrapped-open".into(), &format!("Your {y} wrapped"), true).on_click(|_, _, cx| Nav::wrapped(cx)))),
                 ),
         );
         match self.setup {
-            None => return page.child(div().text_color(theme::label2()).child("finding the remote…")),
-            Some(false) => return page.child(div().text_color(theme::label2()).child("sign in first, then the couch shows up here.")),
+            None => return page.child(div().text_color(theme::label2()).child("Finding the remote…")),
+            Some(false) => return page.child(div().text_color(theme::label2()).child("Sign in first, then the couch shows up here.")),
             _ => {}
         }
 
@@ -423,7 +423,7 @@ impl Render for Couch {
         let friend_live: Vec<&Value> = friends.iter().filter(|f| f["watching"]["title"].is_string() && !crew_live.iter().any(|m| m["id"] == f["id"])).collect();
         let watching_ids: std::collections::HashSet<String> = crew_live.iter().chain(friend_live.iter()).filter_map(|m| m["id"].as_str().map(String::from)).collect();
         let w = ((vw - g * 2. - 28.) / 3.).clamp(260., 380.);
-        for (title, live) in [("friends watching now", friend_live), ("watching now", crew_live)] {
+        for (title, live) in [("Friends watching now", friend_live), ("Watching now", crew_live)] {
             if live.is_empty() {
                 continue;
             }
@@ -459,7 +459,7 @@ impl Render for Couch {
                     .flex_col()
                     .gap(px(8.))
                     .child(
-                        // the picture opens the title's page; "ask to join" asks to join
+                        // the picture opens the title's page; "Join" asks to join
                         div()
                             .id(SharedString::from(format!("live-{id}")))
                             .cursor_pointer()
@@ -503,9 +503,9 @@ impl Render for Couch {
                                 div().absolute().left(px(16.)).bottom(px(16.)).h(px(60.)).max_w(px(w * 0.55)).flex().items_end().child(match logo {
                                     Some(u) => {
                                         let n = tname.clone();
-                                        img(u).max_h(px(60.)).max_w(px(w * 0.55)).object_fit(ObjectFit::Contain).with_fallback(move || div().text_size(px(20.)).font_weight(FontWeight::BLACK).line_clamp(2).child(n.clone()).into_any_element()).into_any_element()
+                                        img(u).max_h(px(60.)).max_w(px(w * 0.55)).object_fit(ObjectFit::Contain).with_fallback(move || div().text_size(px(20.)).font_weight(FontWeight::BOLD).line_clamp(2).child(n.clone()).into_any_element()).into_any_element()
                                     }
-                                    None => div().text_size(px(20.)).font_weight(FontWeight::BLACK).line_clamp(2).child(tname.clone()).into_any_element(),
+                                    None => div().text_size(px(20.)).font_weight(FontWeight::BOLD).line_clamp(2).child(tname.clone()).into_any_element(),
                                 }),
                             )
                             .child(
@@ -513,7 +513,7 @@ impl Render for Couch {
                                     .absolute()
                                     .right(px(12.))
                                     .bottom(px(18.))
-                                    .child(btn(SharedString::from(format!("join-{id}")), "ask to join", true).on_click(move |_, _, cx| {
+                                    .child(btn(SharedString::from(format!("join-{id}")), "Ask to join", true).on_click(move |_, _, cx| {
                                         cx.stop_propagation();
                                         let (to, nm) = (to.clone(), nm.clone());
                                         crate::together::get(cx).update(cx, |t, cx| t.ask_to_join(to, nm, cx));
@@ -538,7 +538,7 @@ impl Render for Couch {
                     .rounded(px(18.))
                     .bg(theme::white(0.05))
                     .child(crate::ui::icon("couch", 28.).text_color(theme::label2()))
-                    .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("nobody's watching right now")).child(div().text_size(px(13.)).text_color(theme::label2()).child("put something on: friends see it here and can ask to join you."))),
+                    .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("Nobody's watching right now")).child(div().text_size(px(13.)).text_color(theme::label2()).child("Put something on: friends see it here and can ask to join you."))),
             );
         }
 
@@ -546,12 +546,12 @@ impl Render for Couch {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
         let parties: Vec<&Value> = self.parties.iter().filter(|p| p["at"].as_f64().unwrap_or(0.) > now - 3. * 3600_000.).collect();
         if !parties.is_empty() {
-            page = page.child(div().flex_none().mt(px(10.)).text_size(px(24.)).font_weight(FontWeight::BLACK).child("watch parties")).child(div().flex_none().flex().flex_wrap().gap(px(14.)).children(
+            page = page.child(div().flex_none().mt(px(10.)).text_size(px(24.)).font_weight(FontWeight::BOLD).child("Watch parties")).child(div().flex_none().flex().flex_wrap().gap(px(14.)).children(
                 parties.into_iter().map(|p| {
                     let pid = p["id"].as_str().unwrap_or("").to_string();
                     let at = p["at"].as_f64().unwrap_or(0.);
                     let mins = ((at - now) / 60_000.).round() as i64;
-                    let when = if mins <= 0 { "on now".to_string() } else if mins < 60 { format!("in {mins} min") } else if mins < 24 * 60 { format!("in {} h", (mins as f64 / 60.).round()) } else { format!("in {} days", (mins as f64 / 1440.).round()) };
+                    let when = if mins <= 0 { "On now".to_string() } else if mins < 60 { format!("in {mins} min") } else if mins < 24 * 60 { format!("in {} h", (mins as f64 / 60.).round()) } else { format!("in {} days", (mins as f64 / 1440.).round()) };
                     let mine = p["host"].as_str() == Some(self.me.as_str());
                     let answered = p["rsvp"][self.me.as_str()].clone();
                     let going = p["rsvp"].as_object().map_or(0, |o| o.values().filter(|r| r["yes"].as_bool() == Some(true)).count());
@@ -579,7 +579,7 @@ impl Render for Couch {
                                 .h(px(130.))
                                 .bg(theme::surface2())
                                 .children(art.map(|u| img(u).size_full().object_fit(ObjectFit::Cover)))
-                                .child(div().absolute().left(px(10.)).top(px(10.)).px(px(10.)).py(px(3.)).rounded_full().bg(if mins <= 0 { theme::neon().into() } else { theme::black(0.6) }).text_size(px(12.)).font_weight(FontWeight::BLACK).child(when)),
+                                .child(div().absolute().left(px(10.)).top(px(10.)).px(px(10.)).py(px(3.)).rounded_full().bg(if mins <= 0 { theme::neon().into() } else { theme::black(0.6) }).text_size(px(12.)).font_weight(FontWeight::BOLD).child(when)),
                         )
                         .child(
                             div()
@@ -587,16 +587,16 @@ impl Render for Couch {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(div().text_size(px(16.)).font_weight(FontWeight::BLACK).truncate().child(t["name"].as_str().unwrap_or("").to_string()))
-                                .child(div().text_size(px(12.)).text_color(theme::label2()).child(format!("{} · {going} going", if mine { "your party".to_string() } else { format!("{}'s", p["hostName"].as_str().unwrap_or("")) })))
+                                .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).truncate().child(t["name"].as_str().unwrap_or("").to_string()))
+                                .child(div().text_size(px(12.)).text_color(theme::label2()).child(format!("{} · {going} going", if mine { "Your party".to_string() } else { format!("{}'s", p["hostName"].as_str().unwrap_or("")) })))
                                 .child(div().flex().gap(px(8.)).mt(px(4.)).map(|d| {
                                     if mine {
-                                        d.child(div().text_size(px(13.)).text_color(theme::label2()).child("you're hosting"))
+                                        d.child(div().text_size(px(13.)).text_color(theme::label2()).child("You're hosting"))
                                     } else if answered.is_null() {
                                         d.child(btn(SharedString::from(format!("pin-{pid}")), "I'm in", true).on_click(rsvp(true, pid.clone())))
-                                            .child(btn(SharedString::from(format!("pout-{pid}")), "can't", false).on_click(rsvp(false, pid.clone())))
+                                            .child(btn(SharedString::from(format!("pout-{pid}")), "Can't", false).on_click(rsvp(false, pid.clone())))
                                     } else {
-                                        d.child(div().text_size(px(13.)).text_color(theme::label2()).child(if answered["yes"].as_bool() == Some(true) { "you're going" } else { "you passed" }))
+                                        d.child(div().text_size(px(13.)).text_color(theme::label2()).child(if answered["yes"].as_bool() == Some(true) { "You're going" } else { "You passed" }))
                                     }
                                 })),
                         )
@@ -650,7 +650,7 @@ impl Render for Couch {
                                         .items_center()
                                         .gap(px(2.))
                                         .text_size(px(12.))
-                                        .font_weight(FontWeight::BLACK)
+                                        .font_weight(FontWeight::BOLD)
                                         .child(crate::ui::emoji::text("🔥", 12.))
                                         .child(div().text_color(theme::lamp()).child(streak.to_string())),
                                 )
@@ -683,7 +683,7 @@ impl Render for Couch {
         // ------------------------------------------------- watched together
         if !self.past.is_empty() {
             let cw = 260.;
-            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("watched together")).child(div().flex().flex_wrap().gap(px(16.)).children(self.past.iter().take(8).enumerate().map(|(i, pp)| {
+            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("Watched together")).child(div().flex().flex_wrap().gap(px(16.)).children(self.past.iter().take(8).enumerate().map(|(i, pp)| {
                 let t = meta_of(&pp["title"]);
                 let art = t.background.clone().or(t.poster.clone()).map(|u| sized(&u, "w780"));
                 let people: Vec<Value> = pp["people"].as_array().cloned().unwrap_or_default();
@@ -707,7 +707,7 @@ impl Render for Couch {
                             .bg(theme::surface2())
                             .children(art.map(|u| img(u).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
                             .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(180., linear_color_stop(theme::black(0.0), 0.45), linear_color_stop(theme::black(0.75), 1.))))
-                            .child(div().absolute().left(px(12.)).bottom(px(10.)).right(px(12.)).text_size(px(16.)).font_weight(FontWeight::BLACK).truncate().child(name)),
+                            .child(div().absolute().left(px(12.)).bottom(px(10.)).right(px(12.)).text_size(px(16.)).font_weight(FontWeight::BOLD).truncate().child(name)),
                     )
                     .child(div().flex().items_center().gap(px(8.)).child(faces(&people, 24.)).child(div().text_size(px(12.)).text_color(theme::label2()).truncate().child(ago(pp["at"].as_f64().unwrap_or(0.)))))
             }))));
@@ -715,7 +715,7 @@ impl Render for Couch {
 
         // ------------------------------------------------- what they said
         if !self.said.is_empty() {
-            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("activities")).child(div().flex().flex_wrap().gap(px(12.)).children(self.said.iter().take(12).enumerate().map(|(i, a)| {
+            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("Activities")).child(div().flex().flex_wrap().gap(px(12.)).children(self.said.iter().take(12).enumerate().map(|(i, a)| {
                 let who = a["name"].as_str().unwrap_or("someone").to_string();
                 let game = a["kind"] == "game";
                 let t = meta_of(&a["title"]);
@@ -766,7 +766,7 @@ impl Render for Couch {
 
         // ------------------------------------------------- lists to explore
         if !self.lists.is_empty() {
-            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("lists to explore")).child(div().flex().flex_wrap().gap(px(12.)).children(self.lists.iter().take(12).map(|l| {
+            page = page.child(div().flex_none().flex().flex_col().gap(px(12.)).child(heading("Lists to explore")).child(div().flex().flex_wrap().gap(px(12.)).children(self.lists.iter().take(12).map(|l| {
                 let id = l["id"].as_str().unwrap_or("").to_string();
                 let items: Vec<Value> = l["items"].as_array().cloned().unwrap_or_default();
                 let owner = l["ownerName"].as_str().unwrap_or("someone").to_string();
@@ -805,7 +805,7 @@ impl Render for Couch {
         if !self.friends.is_null() {
             let n = friends.len();
             let new = self.friends["incoming"].as_array().map_or(0, |a| a.len());
-            let sub = if n == 0 { "add friends by their couch name".to_string() } else { format!("{n} friend{}{}", if n == 1 { "" } else { "s" }, if new > 0 { format!(" · {new} new") } else { String::new() }) };
+            let sub = if n == 0 { "Add friends by their couch name".to_string() } else { format!("{n} friend{}{}", if n == 1 { "" } else { "s" }, if new > 0 { format!(" · {new} new") } else { String::new() }) };
             page = page.child(
                 div()
                     .id("friends-card")
@@ -826,7 +826,7 @@ impl Render for Couch {
                         cx.notify();
                     }))
                     .child(crate::ui::icon("person", 24.))
-                    .child(div().flex_1().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("friends")).child(div().text_size(px(13.)).text_color(if new > 0 { theme::lamp().into() } else { theme::label2() }).child(sub)))
+                    .child(div().flex_1().flex().flex_col().gap(px(2.)).child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("Friends")).child(div().text_size(px(13.)).text_color(if new > 0 { theme::lamp().into() } else { theme::label2() }).child(sub)))
                     .child(div().text_size(px(20.)).text_color(theme::label3()).child("›")),
             );
         }
