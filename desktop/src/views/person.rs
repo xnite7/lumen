@@ -1,8 +1,8 @@
 //! A person: photo, the facts, the bio, and what they've been in.
 use crate::api::{self, Meta};
 use crate::theme;
-use crate::ui::card;
-use gpui::{div, img, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::{bits, poster, spring};
+use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, ObjectFit, ScrollHandle, Window};
 use serde_json::{json, Value};
 
 pub struct Person {
@@ -27,65 +27,103 @@ impl Person {
     }
 }
 
+/// "2 September 1964 (62)"
+fn born(day: &str, died: Option<&str>) -> Option<String> {
+    let p: Vec<i32> = day.split('-').filter_map(|x| x.parse().ok()).collect();
+    let [y, m, d] = p.as_slice() else { return None };
+    const M: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let end: Vec<i32> = match died {
+        Some(x) => x.split('-').filter_map(|x| x.parse().ok()).collect(),
+        None => couch::integrations::tmdb::today_str().split('-').filter_map(|x| x.parse().ok()).collect(),
+    };
+    let age = match end.as_slice() {
+        [ey, em, ed] => ey - y - ((em, ed) < (m, d)) as i32,
+        _ => 0,
+    };
+    Some(format!("{d} {} {y}{}", M[(*m as usize).clamp(1, 12) - 1], if age > 0 && age < 130 { format!(" ({age})") } else { String::new() }))
+}
+
 impl Render for Person {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let g = theme::GUTTER;
-        let vw = f32::from(window.viewport_size().width);
-        let cols = (((vw - g * 2.) + 14.) / (176. + 14.)).floor().max(2.);
-        let w = ((vw - g * 2.) - (cols - 1.) * 14.) / cols;
+        let room = f32::from(window.viewport_size().width) - g * 2.;
         let d = self.data.clone().unwrap_or_default();
-        let facts: Vec<String> = [d["knownFor"].as_str().map(|s| s.to_string()), d["birthday"].as_str().map(|b| format!("born {b}")), d["birthplace"].as_str().map(|s| s.to_string())]
-            .into_iter()
-            .flatten()
-            .collect();
+        let name = d["name"].as_str().unwrap_or(&self.name).to_string();
+        let facts: Vec<AnyElement> = [
+            d["knownFor"].as_str().map(|s| s.to_string()),
+            d["birthday"].as_str().and_then(|b| born(b, d["deathday"].as_str())),
+            d["birthplace"].as_str().map(|s| s.to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .map(|s| div().child(s).into_any_element())
+        .collect();
         let credits: Vec<Meta> = d["credits"].as_array().into_iter().flatten().filter_map(|c| serde_json::from_value(c.clone()).ok()).filter(|m: &Meta| m.poster.is_some()).collect();
+        let n = credits.len();
+        // what they're best known for leads, big; the rest follows as a wall
+        let across = poster::across(room);
+        let (movies, shows): (Vec<Meta>, Vec<Meta>) = credits.iter().skip(across).cloned().partition(|m| m.kind != "series");
+        let top: Vec<Meta> = credits.iter().take(across).cloned().collect();
+        let here = self.data.is_some();
+        let a = if here { spring::enter(&format!("person-{}", self.key), 0.5) } else { 0. };
+        let section = |t: &str, k: &str, l: &[Meta]| div().flex_none().flex().flex_col().gap(px(12.)).child(bits::heading(t.to_string())).child(poster::wall(k, l, room));
         div()
             .id("person")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(crate::ui::smooth::wheel(&self.scroll, "person"))
-            .pt(px(100.))
+            .pt(px(112.))
+            .pb(px(90.))
             .px(px(g))
             .flex()
             .flex_col()
-            .gap(px(26.))
+            .gap(px(34.))
             .child(
                 div()
                     .flex_none()
                     .flex()
-                    .gap(px(30.))
+                    .items_center()
+                    .gap(px(34.))
                     .child(
                         div()
-                            .w(px(220.))
-                            .h(px(330.))
+                            .w(px(160.))
+                            .h(px(240.))
                             .flex_none()
-                            .rounded(px(18.))
+                            .rounded(px(14.))
                             .overflow_hidden()
                             .bg(theme::surface2())
-                            .children(d["profile"].as_str().map(|u| img(u.to_string()).size_full().object_fit(ObjectFit::Cover))),
+                            .children(d["profile"].as_str().map(|u| img(u.to_string()).size_full().rounded(px(14.)).object_fit(ObjectFit::Cover))),
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(12.))
-                            .max_w(px(760.))
-                            .child(div().flex().items_center().gap(px(16.)).child(div().text_size(px(48.)).font_weight(FontWeight::BOLD).child(d["name"].as_str().unwrap_or(&self.name).to_string())).children(d["id"].as_u64().map(|id| crate::ui::follow_btn("person", id, d["name"].as_str().unwrap_or(&self.name).to_string(), d["profile"].as_str().map(String::from)))))
-                            .child(div().text_size(px(15.)).text_color(theme::label2()).child(facts.join(" · ")))
+                            .items_start()
+                            .child(div().text_size(px(46.)).line_height(px(54.)).font_weight(FontWeight::BOLD).child(name.clone()))
+                            .when(!facts.is_empty(), |c| c.child(div().mt(px(4.)).text_size(px(15.)).line_height(px(21.)).text_color(theme::label2()).child(bits::dots(facts))))
                             .children(d["bio"].as_str().filter(|b| !b.is_empty()).map(|b| {
-                                div().text_size(px(16.)).line_height(px(24.)).line_clamp(4).text_ellipsis().text_color(theme::white(0.85)).child(b.to_string())
-                            })),
+                                div().mt(px(12.)).max_w(px(820.)).text_size(px(15.5)).line_height(px(23.)).line_clamp(3).text_ellipsis().text_color(theme::white(0.85)).child(b.replace(['\n', '\r'], " "))
+                            }))
+                            .children(d["id"].as_u64().map(|id| div().mt(px(16.)).child(crate::ui::follow_btn("person", id, name.clone(), d["profile"].as_str().map(String::from))))),
                     ),
             )
-            .when(!credits.is_empty(), |p| {
-                p.child(div().flex_none().text_size(px(24.)).font_weight(FontWeight::BOLD).child("Known for")).child(div().flex_none().flex().flex_wrap().gap(px(14.)).children(
-                    credits.into_iter().enumerate().map(|(i, m)| {
-                        let mm = m.clone();
-                        card::poster(SharedString::from(format!("pc-{i}")), &m, w, move |_, _, cx| crate::views::detail::open_rec(&mm, cx))
-                    }),
-                ))
-            })
-            .child(div().h(px(80.)))
+            .child(
+                div()
+                    .relative()
+                    .top(px(18. * (1. - a)))
+                    .opacity(spring::cl(a))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(34.))
+                    .when(!top.is_empty(), |p| p.child(section("Known For", "person-top", &top)))
+                    .when(!movies.is_empty(), |p| p.child(section("Movies", "person-m", &movies)))
+                    .when(!shows.is_empty(), |p| p.child(section("Shows", "person-s", &shows)))
+                    .when(here && n == 0, |p| p.child(super::couch::quiet("Nothing here yet", "couch doesn't know what they've been in."))),
+            )
     }
 }

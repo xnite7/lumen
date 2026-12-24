@@ -856,10 +856,12 @@ impl Root {
             });
             return;
         }
-        if k == "escape" && self.month.read(cx).open {
-            self.month.update(cx, |m, cx| {
-                m.open = false;
-                cx.notify();
+        if self.month.read(cx).open {
+            self.month.update(cx, |m, cx| match k {
+                "escape" => m.shut(cx),
+                "left" => m.shift(-1, cx),
+                "right" => m.shift(1, cx),
+                _ => {}
             });
             return;
         }
@@ -905,6 +907,10 @@ impl Root {
                     c.key(&k, held, cx)
                 });
             }
+            return;
+        }
+        // Guess the Scene: 1 to 4 pick, space shows more
+        if self.route == Route::Scenes && !e.is_held && self.scenes.clone().map_or(false, |s| s.update(cx, |s, cx| s.key(k, cx))) {
             return;
         }
         if self.route == Route::Player {
@@ -988,7 +994,7 @@ impl Root {
             Nav::find(cx);
             return;
         }
-        if let (Some(i), false, false) = (["1", "2", "3", "4"].iter().position(|n| *n == k), mods.modified(), matches!(self.route, Route::Scenes | Route::Live | Route::SignIn)) {
+        if let (Some(i), false, false) = (["1", "2", "3", "4"].iter().position(|n| *n == k), mods.modified(), matches!(self.route, Route::SignIn)) {
             cx.defer(move |cx| Nav::tab(i, cx));
             return;
         }
@@ -1898,7 +1904,7 @@ impl Render for Root {
             .when(self.menu.read(cx).open.is_some(), |d| d.child(gpui::deferred(self.menu.clone()).with_priority(3)))
             .when(self.addto.read(cx).meta.is_some(), |d| d.child(gpui::deferred(self.addto.clone()).with_priority(3)))
             .when(self.wrapped.read(cx).open, |d| d.child(self.wrapped.clone()))
-            .when(self.month.read(cx).open, |d| d.child(gpui::deferred(self.month.clone()).with_priority(4)))
+            .when(self.month.read(cx).open || ui::spring::now("month~open").map_or(false, |v| v > 0.01), |d| d.child(gpui::deferred(self.month.clone()).with_priority(4)))
             .when(!mini::is_on(), |d| {
                 MINI_AT.with(|m| *m.borrow_mut() = None);
                 d

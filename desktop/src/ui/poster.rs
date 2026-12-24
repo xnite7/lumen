@@ -148,10 +148,14 @@ pub fn foot(m: &Meta, h: f32, max_w: f32) -> Vec<AnyElement> {
     ]
 }
 
+const GAP: f32 = 9.;
+/// how many posters go side by side in a wall this wide
+pub fn across(room: f32) -> usize {
+    ((room + GAP) / (W + GAP)).floor().max(2.) as usize
+}
 /// A wall of posters, as many across as fit, edge to edge in `room`.
 pub fn wall(key: &str, items: &[Meta], room: f32) -> Div {
-    const GAP: f32 = 9.;
-    let cols = ((room + GAP) / (W + GAP)).floor().max(2.);
+    let cols = across(room) as f32;
     // (a hair under, or rounding drops the last one to the next line)
     let w = ((room - GAP * (cols - 1.)) / cols - 0.02).min(W * 1.25);
     div().flex().flex_wrap().gap_x(px(GAP)).gap_y(px(12.)).children(items.iter().enumerate().map(|(i, m)| poster(format!("{key}/{i}/{}", m.id), m, w)))

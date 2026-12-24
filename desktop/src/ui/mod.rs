@@ -67,28 +67,14 @@ pub fn follow_btn(kind: &'static str, id: u64, name: String, img: Option<String>
         .unwrap_or_default()
         .iter()
         .any(|f| f["kind"] == kind && f["id"].as_u64() == Some(id));
-    gpui::div()
-        .id(gpui::SharedString::from(format!("follow-{kind}-{id}")))
-        .flex_none()
-        .px(px(18.))
-        .h(px(40.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .rounded_full()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .when(on, |d| d.bg(theme::white(0.12)))
-        .when(!on, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-        .hover(|s| s.opacity(0.85))
-        .child(if on { "following" } else { "follow" })
+    bits::pill(format!("follow-{kind}-{id}"), on.then_some("i-check"), if on { "Following" } else { "Follow" }, if on { bits::Look::Glass } else { bits::Look::White }, 40.)
         .on_click(move |_, window, cx| {
             let (name, img) = (name.clone(), img.clone());
             let _ = window;
             cx.spawn(async move |cx| {
                 let _ = crate::api::call::<serde_json::Value>("follow_toggle", serde_json::json!({ "kind": kind, "id": id, "name": name, "img": img })).await;
                 let _ = cx.update(|cx| {
-                    crate::Nav::toast(if on { format!("unfollowed {name}") } else { format!("following {name}. their new releases show up on Home") }, cx);
+                    crate::Nav::toast(if on { format!("Unfollowed {name}") } else { format!("Following {name}. What they make next shows up on Home") }, cx);
                     cx.refresh_windows();
                 });
             })

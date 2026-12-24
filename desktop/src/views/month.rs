@@ -1,89 +1,98 @@
-//! "Your month on couch": a shareable card (a PNG) of a month's watching,
-//! ready to paste into Discord. Hours, titles, films / shows, the top genre
-//! and a wall of the posters, in couch's colours.
+//! Your month: what you watched, a month at a time (from every device of yours), and a card of it to
+//! paste anywhere.
 use crate::api;
 use crate::theme;
-use gpui::{div, img, prelude::*, px, Context, FontWeight, ObjectFit, Window};
+use crate::ui::{bits, poster, spring};
+use gpui::{div, prelude::*, px, Context, FontWeight, ScrollHandle, Window};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 pub struct Month {
     pub open: bool,
     year: i32,
     /// 1..=12
     month: u32,
-    card: Option<Arc<gpui::Image>>,
-    png: Option<Vec<u8>>,
-    busy: bool,
-    empty: bool,
+    rows: Option<Vec<Value>>,
+    card: Option<(Arc<gpui::Image>, Vec<u8>)>,
+    scroll: ScrollHandle,
+}
+
+/// this month, counted from year 0
+fn this_month() -> i32 {
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    now.year() * 12 + now.month() as i32 - 1
 }
 
 impl Month {
     pub fn new(_cx: &mut Context<Self>) -> Self {
-        Self { open: false, year: 2026, month: 1, card: None, png: None, busy: false, empty: false }
+        Self { open: false, year: 2026, month: 1, rows: None, card: None, scroll: ScrollHandle::new() }
     }
 
     /// Open on the month that just ended (in its first week), else this one.
     pub fn show(&mut self, cx: &mut Context<Self>) {
         use chrono::Datelike;
-        let now = chrono::Local::now();
-        let (mut y, mut m) = (now.year(), now.month());
-        if now.day() <= 7 {
-            if m == 1 {
-                y -= 1;
-                m = 12;
-            } else {
-                m -= 1;
-            }
-        }
-        self.year = y;
-        self.month = m;
+        self.set(this_month() - (chrono::Local::now().day() <= 7) as i32, 0, cx);
         self.open = true;
-        self.make(cx);
+        spring::set("month~open", 0.);
+    }
+    pub fn shut(&mut self, cx: &mut Context<Self>) {
+        self.open = false;
+        cx.notify();
     }
 
-    fn shift(&mut self, by: i32, cx: &mut Context<Self>) {
-        let mut i = self.year * 12 + self.month as i32 - 1 + by;
-        use chrono::Datelike;
-        let now = chrono::Local::now();
-        i = i.min(now.year() * 12 + now.month() as i32 - 1);
+    pub fn shift(&mut self, by: i32, cx: &mut Context<Self>) {
+        let now = self.year * 12 + self.month as i32 - 1;
+        let to = (now + by).min(this_month());
+        if to != now {
+            self.set(to, by, cx);
+        }
+    }
+    fn set(&mut self, i: i32, from: i32, cx: &mut Context<Self>) {
         self.year = i.div_euclid(12);
         self.month = (i.rem_euclid(12) + 1) as u32;
-        self.make(cx);
-    }
-
-    fn make(&mut self, cx: &mut Context<Self>) {
-        self.busy = true;
+        self.rows = None;
         self.card = None;
-        self.png = None;
-        self.empty = false;
-        cx.notify();
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        // (the next one comes in from its side)
+        spring::set("month~x", from.signum() as f32);
         let (y, m) = (self.year, self.month);
         cx.spawn(async move |this, cx| {
-            let png = card(y, m).await;
+            let rows = month_of(year(y).await, y, m);
             let _ = this.update(cx, |me, cx| {
-                if (me.year, me.month) != (y, m) {
-                    return;
+                if (me.year, me.month) == (y, m) {
+                    me.rows = Some(rows.clone());
+                    cx.notify();
                 }
-                me.busy = false;
-                match png {
-                    Some(b) => {
-                        me.card = Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, b.clone())));
-                        me.png = Some(b);
-                    }
-                    None => me.empty = true,
+            });
+            let made = if rows.is_empty() { None } else { card(y, m, rows).await };
+            let _ = this.update(cx, |me, cx| {
+                if (me.year, me.month) == (y, m) {
+                    me.card = made.map(|b| (Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, b.clone())), b));
+                    cx.notify();
                 }
-                cx.notify();
             });
         })
         .detach();
+        cx.notify();
     }
 
     fn file_name(&self) -> String {
         format!("couch-{}-{:02}.png", self.year, self.month)
     }
+}
+
+/// one month out of a year: finished first, then the newest
+fn month_of(rows: Vec<Value>, year: i32, month: u32) -> Vec<Value> {
+    let pre = format!("{year:04}-{month:02}");
+    let mut rows: Vec<Value> = rows.into_iter().filter(|r| r["at"].as_str().map_or(false, |a| a.starts_with(&pre))).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r["at"].as_str().unwrap_or("").to_string()));
+    rows
+}
+fn plural(n: usize, one: &str) -> String {
+    format!("{one}{}", if n == 1 { "" } else { "s" })
 }
 
 /// everything watched in a year, on any device: one row a title
@@ -102,33 +111,16 @@ pub fn minutes(rows: &[Value]) -> i64 {
         .sum()
 }
 
-/// What a month was: (titles, films, shows, episodes, hours, top genre, posters)
-async fn card(year: i32, month: u32) -> Option<Vec<u8>> {
-    let rows = self::year(year).await;
-    let pre = format!("{year:04}-{month:02}");
-    let mut rows: Vec<Value> = rows.into_iter().filter(|r| r["at"].as_str().map_or(false, |a| a.starts_with(&pre))).collect();
-    if rows.is_empty() {
-        return None;
-    }
-    // finished first, then the newest
-    rows.sort_by_key(|r| (r["status"] != "completed", std::cmp::Reverse(r["at"].as_str().unwrap_or("").to_string())));
+/// The card: how much, and what.
+async fn card(year: i32, month: u32, rows: Vec<Value>) -> Option<Vec<u8>> {
     let films = rows.iter().filter(|r| r["type"] == "movie").count();
-    let shows = rows.iter().filter(|r| r["type"] == "series").count();
-    let eps: i64 = rows.iter().filter(|r| r["type"] == "series").map(|r| r["eps"].as_i64().unwrap_or(0)).sum();
-    let mins = minutes(&rows);
-    let mut genres: std::collections::HashMap<String, usize> = Default::default();
-    for r in &rows {
-        for g in r["genres"].as_array().into_iter().flatten().filter_map(|g| g.as_str()) {
-            *genres.entry(g.to_lowercase()).or_default() += 1;
-        }
-    }
-    let top_genre = genres.into_iter().max_by_key(|g| g.1).map(|g| g.0);
-    // the posters, fetched and inlined
     let core = couch::state::get().core.clone();
     let mut posters: Vec<String> = vec![];
-    for r in rows.iter().filter(|r| r["poster"].as_str().is_some()).take(8) {
-        let u = api::sized(r["poster"].as_str().unwrap_or(""), "w342");
-        let c = core.clone();
+    for u in rows.iter().map(super::couch::meta_of).filter_map(|m| poster::poster_url(&m)).take(9) {
+        if posters.len() == 6 {
+            break;
+        }
+        let (c, u) = (core.clone(), api::sized(&u, "w342"));
         if let Ok(Ok((b, _))) = couch::rt::spawn(async move { couch::images::load(&c, &u).await }).await {
             if let Ok(im) = image::load_from_memory(&b) {
                 let im = im.resize_to_fill(300, 450, image::imageops::FilterType::CatmullRom);
@@ -141,8 +133,8 @@ async fn card(year: i32, month: u32) -> Option<Vec<u8>> {
         }
     }
     let me: Value = core.db.get("couch_user").unwrap_or_default();
-    let who = me["global_name"].as_str().or(me["name"].as_str()).or(me["username"].as_str()).unwrap_or("you").to_string();
-    let svg = svg(year, month, rows.len(), films, shows, eps, mins / 60, top_genre, &posters, &who);
+    let who = me["name"].as_str().unwrap_or("").to_string();
+    let svg = svg(year, month, rows.len(), films, minutes(&rows) / 60, &posters, &who);
     couch::rt::spawn_blocking(move || render(&svg)).await.ok().flatten()
 }
 
@@ -150,52 +142,45 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-#[allow(clippy::too_many_arguments)]
-fn svg(year: i32, month: u32, titles: usize, films: usize, shows: usize, eps: i64, hours: i64, genre: Option<String>, posters: &[String], who: &str) -> String {
-    let (w, h) = (1080, 1350);
-    let mname = MONTHS[(month as usize - 1) % 12];
-    let stat = |x: i32, y: i32, n: String, label: &str| {
-        format!(r##"<text x="{x}" y="{y}" font-family="Satoshi" font-weight="900" font-size="86" fill="#ffffff">{n}</text><text x="{x}" y="{}" font-family="Satoshi" font-weight="500" font-size="28" fill="#b9a9bd">{label}</text>"##, y + 44)
-    };
+fn svg(year: i32, month: u32, titles: usize, films: usize, hours: i64, posters: &[String], who: &str) -> String {
+    use base64::Engine;
+    let (w, h) = (1200, 630);
+    let name = MONTHS[(month as usize - 1) % 12];
+    let shows = titles - films.min(titles);
+    let mark = crate::assets::bytes("brand/nav-mark.png").map(|b| base64::engine::general_purpose::STANDARD.encode(b)).unwrap_or_default();
+    let t = |x: i32, y: i32, size: i32, weight: i32, a: f32, s: &str| format!(r##"<text x="{x}" y="{y}" font-family="Inter" font-weight="{weight}" font-size="{size}" fill="#ffffff" fill-opacity="{a}">{}</text>"##, esc(s));
     let mut s = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
-<defs>
-<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#170b1a"/><stop offset="1" stop-color="#07050a"/></linearGradient>
-<radialGradient id="glow" cx="0.85" cy="0.05" r="0.75"><stop offset="0" stop-color="#e0378a" stop-opacity="0.55"/><stop offset="1" stop-color="#e0378a" stop-opacity="0"/></radialGradient>
-<linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#07050a" stop-opacity="0"/><stop offset="0.62" stop-color="#07050a" stop-opacity="1"/></linearGradient>
-</defs>
-<rect width="{w}" height="{h}" fill="url(#bg)"/>
-<rect width="{w}" height="{h}" fill="url(#glow)"/>
-<text x="80" y="120" font-family="Satoshi" font-weight="700" font-size="30" fill="#e0378a" letter-spacing="2">midnite couch</text>
-<text x="80" y="230" font-family="Satoshi" font-weight="900" font-size="{big}" fill="#ffffff">{who}'s {mname}</text>
-<text x="80" y="290" font-family="Satoshi" font-weight="500" font-size="34" fill="#b9a9bd">on the couch, {year}</text>
-"##,
-        who = esc(&who.to_lowercase()),
-        // long names get a smaller headline, so it always fits the card
-        big = (104. * (16. / (who.chars().count() + mname.len() + 3).max(16) as f32)).round().max(44.),
+        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
+<rect width="{w}" height="{h}" fill="#000000"/><rect x="24" y="24" width="{}" height="{}" rx="40" fill="#141414"/>
+<image x="72" y="66" width="84" height="48" href="data:image/png;base64,{mark}"/>"##,
+        w - 48,
+        h - 48
     );
-    s.push_str(&stat(80, 430, format!("{hours}h"), "watched"));
-    s.push_str(&stat(400, 430, titles.to_string(), if titles == 1 { "title" } else { "titles" }));
-    s.push_str(&stat(720, 430, films.to_string(), if films == 1 { "film" } else { "films" }));
-    s.push_str(&stat(80, 590, shows.to_string(), if shows == 1 { "show" } else { "shows" }));
-    if eps > 0 {
-        s.push_str(&stat(400, 590, eps.to_string(), "episodes"));
-    }
-    if let Some(g) = genre {
-        s.push_str(&format!(r##"<text x="80" y="730" font-family="Satoshi" font-weight="500" font-size="34" fill="#b9a9bd">mostly <tspan font-weight="900" fill="#ffffff">{}</tspan></text>"##, esc(&g)));
-    }
-    // the posters: a row of four, then another, sliding under a fade at the bottom
-    let (pw, ph, gap) = (215, 322, 20);
-    for (i, p) in posters.iter().take(8).enumerate() {
-        let (col, row) = ((i % 4) as i32, (i / 4) as i32);
-        let x = 80 + col * (pw + gap);
-        let y = 790 + row * (ph + gap);
+    s.push_str(&t(176, 101, 32, 700, 1., name));
+    s.push_str(&t(176 + (name.len() as i32 * 19) + 14, 101, 32, 500, 0.45, &year.to_string()));
+    s.push_str(&t(66, 372, 190, 800, 1., &titles.to_string()));
+    s.push_str(&t(74, 428, 33, 600, 0.75, &format!("{} · ~{hours} {}", plural(titles, "title"), plural(hours as usize, "hour"))));
+    s.push_str(&t(74, 470, 27, 500, 0.45, &format!("{films} {} · {shows} {}", plural(films, "movie"), plural(shows, "show"))));
+    s.push_str(&t(74, 556, 28, 700, 1., who));
+    s.push_str(&format!(r##"<text x="1126" y="556" text-anchor="end" font-family="Inter" font-weight="500" font-size="25" fill="#ffffff" fill-opacity="0.45">midnite™ couch</text>"##));
+    // the posters, fanned out from the right
+    let n = posters.len().min(6);
+    let (pw, ph) = (178., 267.);
+    for i in (0..n).rev() {
+        let x = 1110. - pw - (n - 1 - i) as f32 * 92.;
+        let y = 170. + (i as f32 - (n as f32 - 1.) / 2.).abs() * 7.;
+        let turn = (i as f32 - (n as f32 - 1.) / 2.) * 3.2;
         s.push_str(&format!(
-            r##"<clipPath id="c{i}"><rect x="{x}" y="{y}" width="{pw}" height="{ph}" rx="18"/></clipPath><image x="{x}" y="{y}" width="{pw}" height="{ph}" preserveAspectRatio="xMidYMid slice" clip-path="url(#c{i})" href="data:image/jpeg;base64,{p}"/>"##
+            r##"<g transform="rotate({turn} {} {})"><clipPath id="c{i}"><rect x="{x}" y="{y}" width="{pw}" height="{ph}" rx="14"/></clipPath><rect x="{}" y="{}" width="{}" height="{}" rx="17" fill="#141414"/><image x="{x}" y="{y}" width="{pw}" height="{ph}" preserveAspectRatio="xMidYMid slice" clip-path="url(#c{i})" href="data:image/jpeg;base64,{}"/></g>"##,
+            x + pw / 2.,
+            y + ph,
+            x - 4.,
+            y - 4.,
+            pw + 8.,
+            ph + 8.,
+            posters[i]
         ));
     }
-    s.push_str(&format!(r##"<rect x="0" y="1060" width="{w}" height="290" fill="url(#fade)"/>"##));
-    s.push_str(r##"<text x="80" y="1290" font-family="Satoshi" font-weight="700" font-size="30" fill="#ffffff" fill-opacity="0.75">couch · midnite™</text>"##);
     s.push_str("</svg>");
     s
 }
@@ -204,7 +189,7 @@ fn svg(year: i32, month: u32, titles: usize, films: usize, shows: usize, eps: i6
 pub(crate) fn render(svg: &str) -> Option<Vec<u8>> {
     let mut opt = resvg::usvg::Options::default();
     let mut db = resvg::usvg::fontdb::Database::new();
-    for f in ["fonts/Satoshi-Black.ttf", "fonts/Satoshi-Bold.ttf", "fonts/Satoshi-Medium.ttf", "fonts/Satoshi-Regular.ttf"] {
+    for f in ["fonts/Inter-ExtraBold.ttf", "fonts/Inter-Bold.ttf", "fonts/Inter-SemiBold.ttf", "fonts/Inter-Medium.ttf", "fonts/Satoshi-Black.ttf", "fonts/Satoshi-Bold.ttf", "fonts/Satoshi-Medium.ttf", "fonts/Satoshi-Regular.ttf"] {
         if let Some(b) = crate::assets::bytes(f) {
             db.load_font_data(b.to_vec());
         }
@@ -219,27 +204,57 @@ pub(crate) fn render(svg: &str) -> Option<Vec<u8>> {
 
 impl Render for Month {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
+        let k = spring::to("month~open", if self.open { 1. } else { 0. }, 0.36, 0.95);
+        if !self.open && k < 0.01 {
             return div().into_any_element();
         }
-        let vh = f32::from(window.viewport_size().height);
-        let ch = (vh - 200.).clamp(300., 900.);
-        let btn = |id: &'static str, label: String, strong: bool| {
-            div()
-                .id(id)
-                .px(px(18.))
-                .h(px(40.))
-                .flex()
-                .items_center()
-                .rounded(px(12.))
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .when(strong, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                .when(!strong, |d| d.bg(theme::white(0.1)).hover(|s| s.bg(theme::white(0.16))))
-                .child(label)
+        let vw = f32::from(window.viewport_size().width);
+        let room = (vw - theme::GUTTER * 2.).min(1240.);
+        let slide = spring::to("month~x", 0., 0.38, 0.86);
+        let last = self.year * 12 + self.month as i32 - 1 >= this_month();
+        let rows = self.rows.clone().unwrap_or_default();
+        let films = rows.iter().filter(|r| r["type"] == "movie").count();
+        let hours = minutes(&rows) / 60;
+        let tile = |n: String, l: String| {
+            div().flex_1().px(px(20.)).py(px(15.)).rounded(px(16.)).bg(gpui::rgb(0x1c1c1c)).child(div().text_size(px(30.)).line_height(px(36.)).font_weight(FontWeight::BOLD).child(n)).child(div().text_size(px(14.)).text_color(theme::label2()).child(l))
         };
-        let title = format!("{} {}", MONTHS[(self.month as usize - 1) % 12], self.year);
+        let titles: Vec<crate::api::Meta> = rows.iter().map(super::couch::meta_of).filter(|m| !m.id.is_empty()).collect();
+        let body = if self.rows.is_none() {
+            div().into_any_element()
+        } else if rows.is_empty() {
+            super::couch::quiet("Nothing watched yet", "What you watch, on any of your devices, shows up here.")
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(22.))
+                .child(div().flex().gap(px(12.)).child(tile(rows.len().to_string(), plural(rows.len(), "title"))).child(tile(films.to_string(), plural(films, "movie"))).child(tile((rows.len() - films).to_string(), plural(rows.len() - films, "show"))).child(tile(format!("~{hours}"), plural(hours as usize, "hour"))))
+                .child(poster::wall("month", &titles, room))
+                .into_any_element()
+        };
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(bits::round("month-prev", "i-left", 42., Some(bits::Look::Glass)).on_click(cx.listener(|m, _, _, cx| m.shift(-1, cx))))
+            .child(div().when(last, |d| d.opacity(0.35)).child(bits::round("month-next", "i-right", 42., Some(bits::Look::Glass)).on_click(cx.listener(|m, _, _, cx| m.shift(1, cx)))))
+            .child(div().ml(px(8.)).flex().items_baseline().gap(px(12.)).text_size(px(34.)).line_height(px(42.)).font_weight(FontWeight::BOLD).child(MONTHS[(self.month as usize - 1) % 12]).child(div().text_color(theme::label3()).child(self.year.to_string())))
+            .child(div().flex_1())
+            .when(self.card.is_some(), |d| {
+                d.child(bits::pill("month-copy", Some("i-share"), "Copy as a Card", bits::Look::White, 42.).on_click(cx.listener(|m, _, _, cx| {
+                    if let Some((c, _)) = &m.card {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_image(c));
+                        crate::Nav::toast("Copied. Paste it anywhere".into(), cx);
+                    }
+                })))
+                .child(bits::pill("month-save", None, "Save", bits::Look::Card, 42.).on_click(cx.listener(|m, _, _, cx| {
+                    let Some((_, b)) = m.card.clone() else { return };
+                    let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("couch");
+                    let ok = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(m.file_name()), b)).is_ok();
+                    crate::Nav::toast(if ok { format!("In your Pictures, in couch: {}", m.file_name()) } else { "Couldn't save it".into() }, cx);
+                })))
+            })
+            .child(bits::round("month-close", "i-x", 42., Some(bits::Look::Glass)).on_click(cx.listener(|m, _, _, cx| m.shut(cx))));
         div()
             .id("month")
             .absolute()
@@ -247,70 +262,24 @@ impl Render for Month {
             .left_0()
             .size_full()
             .occlude()
-            .bg(theme::black(0.82))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(18.))
-            .on_click(cx.listener(|m, _, _, cx| {
-                m.open = false;
-                cx.notify();
-            }))
+            .bg(theme::bg())
+            .opacity(spring::cl(k * 1.4))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(crate::ui::smooth::wheel(&self.scroll, "month"))
             .child(
                 div()
-                    .id("month-card")
-                    .h(px(ch))
-                    .w(px(ch * 0.8))
-                    .rounded(px(18.))
-                    .overflow_hidden()
-                    .bg(theme::white(0.04))
+                    .relative()
+                    .top(px(26. * (1. - k)))
+                    .mx_auto()
+                    .w(px(room))
+                    .pt(px(64.))
+                    .pb(px(80.))
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(match (&self.card, self.busy, self.empty) {
-                        (Some(c), _, _) => img(c.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element(),
-                        (_, true, _) => div().text_color(theme::label2()).child("Putting your month together…").into_any_element(),
-                        _ => div().text_color(theme::label2()).child(format!("nothing watched in {title} yet.")).into_any_element(),
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(btn("month-prev", "‹".into(), false).on_click(cx.listener(|m, _, _, cx| {
-                        cx.stop_propagation();
-                        m.shift(-1, cx);
-                    })))
-                    .child(div().w(px(170.)).flex().items_center().justify_center().font_weight(FontWeight::BOLD).child(title))
-                    .child(btn("month-next", "›".into(), false).on_click(cx.listener(|m, _, _, cx| {
-                        cx.stop_propagation();
-                        m.shift(1, cx);
-                    })))
-                    .child(div().w(px(16.)))
-                    .when(self.png.is_some(), |d| {
-                        d.child(btn("month-copy", "Copy".into(), true).on_click(cx.listener(|m, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(c) = &m.card {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_image(c));
-                                crate::Nav::toast("copied. paste it anywhere".into(), cx);
-                            }
-                        })))
-                        .child(btn("month-save", "Save".into(), false).on_click(cx.listener(|m, _, _, cx| {
-                            cx.stop_propagation();
-                            let Some(b) = m.png.clone() else { return };
-                            let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("couch");
-                            let path = dir.join(m.file_name());
-                            let ok = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, b)).is_ok();
-                            crate::Nav::toast(if ok { format!("saved to Pictures\\couch\\{}", m.file_name()) } else { "couldn't save it".into() }, cx);
-                        })))
-                    })
-                    .child(btn("month-close", "Close".into(), false).on_click(cx.listener(|m, _, _, cx| {
-                        cx.stop_propagation();
-                        m.open = false;
-                        cx.notify();
-                    }))),
+                    .flex_col()
+                    .gap(px(24.))
+                    .child(head)
+                    .child(div().relative().left(px(slide * 70.)).opacity(spring::cl(1. - slide.abs() * 1.2)).child(body)),
             )
             .into_any_element()
     }
@@ -326,7 +295,7 @@ mod tests {
         image::DynamicImage::ImageRgb8(im).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
         let p = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
         let ps = vec![p; 6];
-        let s = super::svg(2026, 10, 14, 5, 9, 63, 41, Some("thriller".into()), &ps, "sultan saud");
+        let s = super::svg(2026, 10, 14, 5, 41, &ps, "sultan saud");
         let png = super::render(&s).expect("renders");
         std::fs::write("/tmp/month-card.png", &png).ok();
         assert!(png.len() > 10_000);
