@@ -1,118 +1,16 @@
 from home
 wait 16
 key Escape
-click 0.03 0.97
-wait 4
-key D4
-wait 4
-shot me
-click 0.18 0.35
-wait 4
-shot lists
-click 0.265 0.117
+wait 1
+wheel 0.5 0.6 -4
 wait 3
-shot your-lists
-click 0.38 0.2
-wait 4
-shot a-list
-key Escape
-wait 2
-key D4
+shot rows
+drag 0.75 0.3 0.35 0.3
 wait 3
-click 0.62 0.3
-wait 5
-shot game
-click 0.17 0.42
-wait 5
-shot round
-key D2
-wait 4
-shot answered
-key Escape
+shot row-slid
+drag 0.1 0.62 0.4 0.62
 wait 3
-key D1
-wait 3
-key D4
-wait 3
-key D3
-wait 7
-click 0.364 0.334
-wait 8
-shot person
-from home
-wait 14
-key Escape
-click 0.03 0.97
-wait 3
-key Oem2
-wait 3
-key S
-key I
-key N
-key T
-key E
-key L
-wait 7
-click 0.07 0.29
-wait 8
-click 0.284 0.622
-wait 16
-key Right
-wait 2
-key Right
-wait 2
-key Right
-wait 4
-move 0.30 0.945
-wait 1
-move 0.34 0.945
-wait 1
-move 0.38 0.945
-wait 1
-move 0.42 0.945
-wait 1
-move 0.46 0.945
-wait 1
-move 0.50 0.945
-wait 1
-move 0.54 0.945
-wait 1
-move 0.58 0.945
-wait 1
-move 0.62 0.945
-wait 1
-move 0.66 0.945
-wait 1
-shot bar-while-used
-wait 9
-shot bar-left-alone
-key C
-wait 3
-shot clip
-drag 0.8 0.79 0.78 0.79
-wait 3
-shot clip-moved
-key C
-wait 2
-move 0.5 0.9
-wait 1
-shot playing-controls
-key C
-wait 2
-key C
-key Escape
-wait 5
-shot small
-from home
-wait 14
-key Escape
-wait 1
-wheel 0.5 0.6 -5
-wait 3
-shot activities
-move 0.36 0.7
-wait 1
-shot poster-up
+shot second-row-back
 key Oem2
 wait 3
 key D
@@ -125,6 +23,9 @@ wait 8
 wheel 0.5 0.7 -6
 wait 3
 shot the-book
+drag 0.75 0.86 0.55 0.86
+wait 3
+shot the-book-slid
 key Escape
 wait 3
 key Escape
