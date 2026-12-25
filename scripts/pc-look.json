@@ -1906,7 +1906,48 @@
     }
    ]
   },
-  "tracks": []
+  "tracks": [
+   {
+    "type": "audio",
+    "id": 1,
+    "lang": "eng",
+    "title": "English",
+    "codec": "eac3",
+    "selected": true,
+    "channels": 6
+   },
+   {
+    "type": "sub",
+    "id": 1,
+    "lang": "eng",
+    "title": "English",
+    "selected": true
+   },
+   {
+    "type": "sub",
+    "id": 2,
+    "lang": "ara",
+    "title": "Arabic",
+    "selected": false,
+    "second": true
+   },
+   {
+    "type": "sub",
+    "id": 3,
+    "lang": "fre",
+    "title": "French",
+    "selected": false
+   },
+   {
+    "type": "sub",
+    "id": 4,
+    "lang": "spa",
+    "title": "Spanish",
+    "selected": false
+   }
+  ],
+  "sub": "Fear is the mind-killer.",
+  "sub2": "الخوف هو قاتل العقل."
  },
  "/v1/moments/tt1160419": {
   "moments": [

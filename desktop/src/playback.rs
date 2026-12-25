@@ -62,6 +62,8 @@ pub struct Playback {
     /// subtitles turned off: lines still arriving are ignored
     pub subs_off: bool,
     pub sub: String,
+    /// the same line in another language, over it
+    pub sub2: String,
     pub status: String,
     /// skip segments from TheIntroDB: { intro: [{start,end}], recap, credits }
     pub segments: Value,
@@ -83,6 +85,37 @@ pub struct Playback {
     langs_pending: Option<std::time::Instant>,
     /// you waved off the next-episode countdown: no autoplay at the end either
     pub no_autonext: bool,
+}
+
+const SUB2_KEY: &str = "gpui_sub2";
+
+/// The track to show as the second line: in the language you want, not the one that's already on.
+fn second_for(tracks: &[Value], want: &str) -> Option<i64> {
+    let two = |t: &str| t.to_lowercase().chars().take(2).collect::<String>();
+    if want.is_empty() {
+        return None;
+    }
+    let subs: Vec<&Value> = tracks.iter().filter(|t| t["type"] == "sub").collect();
+    let on = subs.iter().find(|t| t["selected"] == true)?;
+    if two(on["lang"].as_str().unwrap_or("")) == two(want) {
+        return None;
+    }
+    subs.iter()
+        .filter(|t| two(t["lang"].as_str().unwrap_or("")) == two(want) && t["forced"] != true)
+        // (one that's in the file fits it exactly; words only, not the ones for the hard of hearing)
+        .max_by_key(|t| ((t["external"] != true) as u8, !t["title"].as_str().unwrap_or("").to_lowercase().contains("sdh") as u8))
+        .and_then(|t| t["id"].as_i64())
+}
+
+#[cfg(test)]
+#[test]
+fn a_second_language_under_the_first() {
+    let t = |id: i64, lang: &str, sel: bool, ext: bool| json!({ "type": "sub", "id": id, "lang": lang, "selected": sel, "external": ext, "forced": false });
+    let l = [t(1, "eng", true, false), t(2, "ara", false, true), t(3, "ara", false, false)];
+    assert_eq!(second_for(&l, "ar"), Some(3), "the one in the file");
+    assert_eq!(second_for(&l, "eng"), None, "that's the first one");
+    assert_eq!(second_for(&l, ""), None);
+    assert_eq!(second_for(&[t(2, "ara", false, true)], "ara"), None, "nothing's on");
 }
 
 pub struct PlaybackHandle(pub Entity<Playback>);
@@ -216,9 +249,13 @@ pub fn init(cx: &mut App) {
         let mut tr = host::listen("player://tracks");
         cx.spawn(async move |this, cx| {
             while let Some(v) = tr.next().await {
+                if crate::trial::PRETEND.load(std::sync::atomic::Ordering::Relaxed) {
+                    continue;
+                }
                 let _ = this.update(cx, |p, cx| {
                     p.tracks = v.as_array().cloned().unwrap_or_default();
                     p.apply_langs(cx);
+                    p.apply_second();
                     cx.notify();
                 });
             }
@@ -229,6 +266,16 @@ pub fn init(cx: &mut App) {
             while let Some(v) = sub.next().await {
                 let _ = this.update(cx, |p, cx| {
                     p.sub = if p.subs_off { String::new() } else { clean_cue(v["text"].as_str().unwrap_or("")) };
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        let mut sub2 = host::listen("player://sub2");
+        cx.spawn(async move |this, cx| {
+            while let Some(v) = sub2.next().await {
+                let _ = this.update(cx, |p, cx| {
+                    p.sub2 = if p.subs_off { String::new() } else { clean_cue(v["text"].as_str().unwrap_or("")) };
                     cx.notify();
                 });
             }
@@ -803,6 +850,7 @@ impl Playback {
                 if self.tracks.iter().any(|t| t["type"] == "sub" && t["selected"] == true) {
                     self.subs_off = true;
                     self.sub.clear();
+        self.sub2.clear();
                     self.cmd("sid", json!({ "value": "no" }));
                 }
             }
@@ -848,6 +896,33 @@ impl Playback {
         }
     }
 
+    /// The second language you like under everything (it stays on from film to film), once there's a first one on.
+    fn apply_second(&mut self) {
+        let want = couch::state::get().core.db.get::<String>(SUB2_KEY).unwrap_or_default();
+        if self.subs_off || self.tracks.iter().any(|t| t["second"] == true) {
+            return;
+        }
+        if let Some(id) = second_for(&self.tracks, &want) {
+            self.set_second(Some(id));
+        }
+    }
+
+    fn set_second(&mut self, id: Option<i64>) {
+        for t in self.tracks.iter_mut().filter(|t| t["type"] == "sub") {
+            t["second"] = json!(id.is_some() && t["id"].as_i64() == id);
+        }
+        self.sub2.clear();
+        self.cmd("sid2", json!({ "value": id.map_or(json!("no"), |i| json!(i)) }));
+    }
+
+    /// You chose a second language (or took it off): the next film starts with it too.
+    pub fn pick_second(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+        let lang = id.and_then(|i| self.tracks.iter().find(|t| t["type"] == "sub" && t["id"].as_i64() == Some(i))).and_then(|t| t["lang"].as_str()).unwrap_or("").to_lowercase();
+        let _ = couch::state::get().core.db.set(SUB2_KEY, &lang);
+        self.set_second(id);
+        cx.notify();
+    }
+
     pub fn pick_track(&mut self, kind: &str, id: Option<i64>, cx: &mut Context<Self>) {
         // remembered for this show: its next episodes start the same way
         if let Some(key) = self.meta.as_ref().map(|m| m.id.clone()) {
@@ -874,6 +949,10 @@ impl Playback {
             // you chose: nothing is put back over it now
             self.langs_pending = None;
         }
+        // (the first can't be the second as well; and no first, no second)
+        if kind != "audio" && self.tracks.iter().any(|t| t["second"] == true && (id.is_none() || t["id"].as_i64() == id)) {
+            self.set_second(None);
+        }
         for t in self.tracks.iter_mut().filter(|t| t["type"] == kind) {
             t["selected"] = json!(id.is_some() && t["id"].as_i64() == id);
         }
@@ -881,6 +960,9 @@ impl Playback {
             self.subs_off = id.is_none();
             if self.subs_off {
                 self.sub.clear();
+        self.sub2.clear();
+            } else {
+                self.apply_second();
             }
         }
         let cmd = if kind == "audio" { "aid" } else { "sid" };
@@ -1098,6 +1180,7 @@ impl Playback {
         self.error.clear();
         self.queue.clear();
         self.sub.clear();
+        self.sub2.clear();
         couch::rt::spawn(async {
             let _ = couch::dispatch::invoke("player_stop", json!({})).await;
         });
@@ -1189,6 +1272,7 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
         p.tracks.clear();
         p.subs_off = false;
         p.sub.clear();
+        p.sub2.clear();
         cx.notify();
         p.load_gen
     });

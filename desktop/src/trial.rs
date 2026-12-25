@@ -133,6 +133,8 @@ pub fn player(cx: &mut gpui::App) {
                     b.video_id = p["video"].as_str().unwrap_or("").into();
                     b.segments = p["segments"].clone();
                     b.tracks = p["tracks"].as_array().cloned().unwrap_or_default();
+                    b.sub = p["sub"].as_str().unwrap_or("").into();
+                    b.sub2 = p["sub2"].as_str().unwrap_or("").into();
                     (b.open, b.loading) = (true, false);
                     b.state = crate::playback::State { pos: p["pos"].as_f64().unwrap_or(0.), duration: p["duration"].as_f64().unwrap_or(6000.), volume: 100., speed: 1., cache_ahead: 60., ..Default::default() };
                     cx.notify();
