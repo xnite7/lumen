@@ -1296,10 +1296,11 @@ div{position:relative;padding:24px}
 h1{font:800 34px system-ui,sans-serif;letter-spacing:-.03em;margin:0}
 a{display:inline-block;margin-top:26px;padding:13px 30px;border-radius:999px;background:#F4EAF0;color:#000;text-decoration:none;font:700 15px system-ui,sans-serif}
 p{color:#9C8A96;margin:18px 0 0}
+a.q{all:unset;cursor:pointer;color:#F4EAF0;text-decoration:underline;text-underline-offset:3px}
 </style>
 <body style="${art ? `background-image:url('${esc(art)}')` : ""}">
 <div>${logoArt ? `<img class=l src="${esc(logoArt)}" alt="${esc(nm)}" onerror="this.outerHTML='<h1>${esc(esc(nm))}</h1>'">` : `<h1>${esc(nm)}</h1>`}
-<br><a href="${esc(deep)}">open in couch</a><p>no couch yet? ask in the midnite server.</p></div>
+<br><a href="${esc(deep)}">open in couch</a><p>no couch yet? <a class=q href="/install">get it here</a></p></div>
 <script>setTimeout(function(){location.href=${JSON.stringify(deep)}},350)</script>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300", "referrer-policy": "no-referrer" } });
 }
