@@ -517,6 +517,46 @@ pub fn rtl_visual(s: &str) -> String {
         .join("\n")
 }
 
+/// Arabic in it? (The quote's slanted letters have none, and Windows makes boxes of it: those lines stay in
+/// the ordinary ones.)
+pub fn is_rtl(s: &str) -> bool {
+    s.chars().any(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
+}
+
+/// Somebody's own words (a chat line, a review, a moment), which may be Arabic: broken into lines of about
+/// `n` letters first, since a line that's been turned round can't be wrapped any more.
+pub fn own_words(s: &str, n: usize) -> String {
+    if !is_rtl(s) {
+        return s.to_string();
+    }
+    let mut lines = vec![];
+    for para in s.lines() {
+        let mut line = String::new();
+        for w in para.split_whitespace() {
+            if !line.is_empty() && line.chars().count() + 1 + w.chars().count() > n {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(w);
+        }
+        lines.push(line);
+    }
+    rtl_visual(&lines.join("\n"))
+}
+
+#[cfg(test)]
+#[test]
+fn arabic_words_are_broken_before_theyre_turned() {
+    assert_eq!(own_words("just English, as it is", 5), "just English, as it is");
+    let s = own_words("الخوف هو قاتل العقل", 10);
+    let l: Vec<&str> = s.lines().collect();
+    assert_eq!(l.len(), 2);
+    // the first two words are on the first line, and that line reads from the right: its last letter as drawn is an alef
+    assert!(l[0].trim_end_matches('\u{202C}').ends_with('\u{FE8D}') || l[0].trim_end_matches('\u{202C}').ends_with('\u{0627}'), "{:?}", l[0]);
+}
+
 /// Text that was UTF-8 but read as Windows-1252 ("â™ª" for ♪, "Ã©" for é):
 /// put it back together. Anything that doesn't decode cleanly is left alone.
 pub fn fix_mojibake(s: &str) -> String {

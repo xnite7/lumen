@@ -405,7 +405,7 @@ impl Render for Member {
                         title: Some(m.name.clone()),
                         pic: d["avatar"].as_str().map(String::from),
                         rating: a["rating"].as_i64().filter(|r| *r > 0),
-                        words: a["text"].as_str().filter(|t| !t.is_empty()).map(String::from),
+                        words: a["text"].as_str().filter(|t| !t.is_empty()).map(|t| crate::playback::own_words(t, 32)),
                         did: String::new(),
                     },
                 )

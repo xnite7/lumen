@@ -108,7 +108,7 @@ fn keywords(tab: Tab) -> &'static str {
         Tab::Alerts => "alerts notifications friend requests watch parties friends watching guess the scene scores bell",
         Tab::Lights => "philips hue lights bridge room ambilight dim couch mode",
         Tab::Storage => "storage cache clear space",
-        Tab::About => "about version update text smooth sharp sign out account remove uninstall intro sound profile picture avatar pfp photo google apple connect account",
+        Tab::About => "about version update text smooth sharp sign out account delete remove uninstall intro sound profile picture avatar pfp photo google apple connect account",
         _ => "",
     }
 }
@@ -1070,6 +1070,28 @@ impl Settings {
                     }
                     s.confirm_out = false;
                     cx.spawn(async move |_, cx| {
+                        let _ = api::call::<Value>("sign_out", json!({})).await;
+                        let _ = cx.update(|cx| Nav::go(crate::Route::SignIn, cx));
+                    })
+                    .detach();
+                })))
+                .into_any_element()), Some(line(0)
+                .child(label("Delete your account", "Your name, friends, reviews and history leave couch's server for good"))
+                .child(small_btn("delete-account".into(), "delete", false).on_click(cx.listener(|_, _, window, cx| {
+                    // (the test copy goes by the real couch's sign-in: it must never touch the account)
+                    if crate::trial::ON {
+                        return Nav::toast("Not in the test copy".into(), cx);
+                    }
+                    let sure = window.prompt(gpui::PromptLevel::Critical, "Delete your couch account?", Some("Your name, friends, reviews, moments and everything you've watched leave couch's server for good, on all your devices. It can't be undone."), &["Delete It", "Keep It"], cx);
+                    cx.spawn(async move |_, cx| {
+                        if sure.await != Ok(0) {
+                            return;
+                        }
+                        let r = api::call::<Value>("crew_social", json!({ "method": "DELETE", "path": "/v1/me/account", "body": Value::Null })).await;
+                        if r.is_err() {
+                            let _ = cx.update(|cx| Nav::toast("Couldn't reach couch's server. Nothing was deleted".into(), cx));
+                            return;
+                        }
                         let _ = api::call::<Value>("sign_out", json!({})).await;
                         let _ = cx.update(|cx| Nav::go(crate::Route::SignIn, cx));
                     })

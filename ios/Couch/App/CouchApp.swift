@@ -462,9 +462,16 @@ struct RootView: View {
             let a = ProcessInfo.processInfo.arguments
             if let i = a.firstIndex(of: "-open"), i + 1 < a.count, let u = URL(string: a[i + 1]) { router.handle(u) }
             #if DEBUG
-            if a.contains("-drill") { await Downloads.shared.drill() }
-            if a.contains("-playerDrill") { await Playback.shared.drill() }
-            if a.contains("-playCheck") { if a.contains("-moments") { await Playback.shared.momentsCheck() } else { await Playback.shared.playCheck() } }
+            // (on their own, and once: this page's task is called off when the player covers it, and starts
+            // again when it's back, so every wait was cut short and the check ran over itself)
+            if !Pretend.checking {
+                Pretend.checking = true
+                Task { @MainActor in
+                    if a.contains("-drill") { await Downloads.shared.drill() }
+                    if a.contains("-playerDrill") { await Playback.shared.drill() }
+                    if a.contains("-playCheck") { if a.contains("-moments") { await Playback.shared.momentsCheck() } else { await Playback.shared.playCheck() } }
+                }
+            }
             #endif
         }
         .sheet(isPresented: $router.paywall) { ProView() }

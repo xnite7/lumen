@@ -329,8 +329,7 @@ pub fn said(m: &Meta, s: Said) -> AnyElement {
                 .child(match s.words {
                     Some(w) => div()
                         .mt(px(8.))
-                        .font_family(theme::quote())
-                        .italic()
+                        .when(!crate::playback::is_rtl(&w), |d| d.font_family(theme::quote()).italic())
                         .text_size(px(size))
                         .line_height(px(size * 1.32))
                         .line_clamp(if size > 18. { 3 } else { 4 }).text_ellipsis()
@@ -450,7 +449,7 @@ pub fn told(key: String, a: &serde_json::Value, m: &Meta, did: String) -> Option
             title: None,
             pic,
             rating: a["rating"].as_i64().filter(|r| *r > 0),
-            words: a["text"].as_str().map(str::trim).filter(|x| !x.is_empty()).map(String::from),
+            words: a["text"].as_str().map(str::trim).filter(|x| !x.is_empty()).map(|t| crate::playback::own_words(t, 32)),
             did,
         },
     ))

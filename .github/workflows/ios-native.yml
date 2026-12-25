@@ -147,7 +147,7 @@ jobs:
             at "the new pages"
             go -demo -pretend -open couch://match; sleep 24; shot pick-start
             go -demo -pretend -open couch://match/demo12345; sleep 24; shot pick-stack
-            go -demo -pretend -open couch://title/movie/tt1160419; sleep 24; shot film-friends
+            go -demo -pretend -open couch://title/movie/tt1160419 -book; sleep 26; shot film-friends
             go -demo -pretend -playCheck -moments; sleep 28; shot player-moments; sleep 12; shot player-leave
             soon 60 xcrun simctl spawn "$DEV" log show --last 2m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL" | cut -c1-200 | tail -20
             soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open" || echo "COUCH-NOTE: it CLOSED"
@@ -157,6 +157,7 @@ jobs:
           if git log -1 --pretty=%B | grep -q "\[plays\]"; then
             go -demo -playCheck; sleep 25; shot plays-1; sleep 30; shot plays-2; sleep 55
             soon 90 xcrun simctl spawn "$DEV" log show --last 5m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL|COUCH-MPV" | sed -E 's#https?://[^ ]*##g' | cut -c1-230 > plays.log
+            for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
             grep "COUCH-DRILL" plays.log | tail -45; grep "COUCH-MPV" plays.log | grep -v "ffmpeg/demuxer\|lavf" | head -150
             soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open" || echo "COUCH-NOTE: it CLOSED"
             exit 0
@@ -314,4 +315,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798174504
+# sent 1798175940
