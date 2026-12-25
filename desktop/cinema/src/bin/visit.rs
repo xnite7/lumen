@@ -87,6 +87,7 @@ fn main() {
             let mut hand = Hands { fwd: f("fwd", 0.), side: f("side", 0.), run: s["run"].as_bool() == Some(true), turn: (f("yaw", 0.) / n as f32, f("pitch", 0.) / n as f32), ..Default::default() };
             hand.act = first && s["do"] == "act";
             hand.eat = first && s["do"] == "eat";
+            hand.tap = first && s["do"] == "tap";
             hand.back = first && s["do"] == "back";
             hand.skip = first && s["do"] == "skip";
             if first && s["do"] == "dress" {

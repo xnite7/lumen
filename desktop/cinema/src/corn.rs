@@ -57,6 +57,8 @@ pub struct Corn {
     full: Vec<Heap>,
     pub heaps: Vec<Heap>,
     pop: (Heap, glow::Buffer),
+    /// what he picks out at a time
+    few: Vec<Heap>,
 }
 
 /// a ball of triangles, all about the same size
@@ -290,6 +292,12 @@ impl Corn {
             let b = many(gl, &[Mat4::ZERO; 14], &c, true);
             (Heap { vao, count: far[1].1.len() as i32, copies: 14 }, b)
         };
+        let few = [vec3(-0.010, 0.002, 0.003), vec3(0.010, 0.0, 0.0), vec3(0.001, 0.014, -0.003)].iter().enumerate().map(|(k, p)| unsafe {
+            let (v, i) = &near[k];
+            let vao = shape(gl, v, i);
+            many(gl, &[Mat4::from_scale_rotation_translation(Vec3::splat(0.0235), Quat::from_euler(EulerRot::XYZ, k as f32 * 2.1, k as f32 * 1.3, 0.6), *p)], &[0.10, 0.45, 0.3], false);
+            Heap { vao, count: i.len() as i32, copies: 1 }
+        }).collect();
         // the tub: paper, a little out of round, with a rolled rim
         let side = unsafe {
             let n = 72usize;
@@ -323,7 +331,7 @@ impl Corn {
             (shape(gl, &v, &ix), ix.len() as i32)
         };
         unsafe { gl.bind_vertex_array(None) };
-        Ok(Self { prog: gpu::prog(g, V, F)?, tub: gpu::prog(g, TUB_V, TUB_F)?, paper: gpu::picture(g, &label(fonts), 2048, 1024, Kind::Color, true, true), side, full, heaps, pop: (pop.0, pop.1) })
+        Ok(Self { prog: gpu::prog(g, V, F)?, tub: gpu::prog(g, TUB_V, TUB_F)?, paper: gpu::picture(g, &label(fonts), 2048, 1024, Kind::Color, true, true), side, full, heaps, pop: (pop.0, pop.1), few })
     }
 
     fn lit(&self, gl: &Gl, p: &Prog, view: Mat4, proj: Mat4, eye: Vec3, model: Mat4, l: &Light) {
@@ -365,6 +373,20 @@ impl Corn {
         unsafe {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.pop.1));
             gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, 0, bytes(&m));
+        }
+    }
+
+    /// three between his fingers
+    pub fn pinch(&self, gl: &Gl, view: Mat4, proj: Mat4, eye: Vec3, at: Mat4, l: &Light) {
+        self.lit(gl, &self.prog, view, proj, eye, at, l);
+        unsafe {
+            gl.enable(glow::CULL_FACE);
+            for h in &self.few {
+                gl.bind_vertex_array(Some(h.vao));
+                gl.draw_elements_instanced(glow::TRIANGLES, h.count, glow::UNSIGNED_SHORT, 0, h.copies);
+            }
+            gl.disable(glow::CULL_FACE);
+            gl.bind_vertex_array(None);
         }
     }
 

@@ -89,7 +89,10 @@ his eyes and the film holds the view), `show` the programme, `crowd` everyone in
 `sack` the stuffed people and how they move, `corn` the popcorn, `dress` the craft table, `run` the thread it lives on.
 Its words are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
-The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public. So the app everyone gets has no ads.
+The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public. The app everyone gets has at most `reel-1.mp4`
+(no one's face, sounds we may share), from the `cinema-files` branch.
+Walk out of a film and it goes on without you (heard through the wall); leave The Theatre and the ticket's good for half a day, from
+where you were (`Kept` in `views/cinema.rs`). A click does what's in front of him or eats popcorn, never puts it back or gets him up.
 
 **Looking at the desktop app without Windows**: `cargo build --features trial` also runs on Linux
 (Xvfb, `libxkbcommon-x11`), with `COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA=scripts/pc-look.json` for

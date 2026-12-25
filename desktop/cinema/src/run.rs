@@ -31,6 +31,8 @@ pub struct Setup {
     pub volume: f64,
     pub quality: u8,
     pub ads: bool,
+    /// a ticket still good from before: the film, the seat, and whether it's under way
+    pub ticket: Option<(usize, (usize, usize), bool)>,
     /// what theirs wears, as it was kept (None: never been dressed, so that comes first)
     pub wear: Option<String>,
     /// their own picture for the shirt: how wide, and its colours (square, top row first)
@@ -70,6 +72,8 @@ pub enum News {
     /// couch's player can draw here now: set `vo=libmpv`
     Screen,
     Ticket(usize),
+    /// it's in your pocket now: which row, which seat
+    Seat(usize, usize),
     Roll,
     Stop,
     Seated(bool),
@@ -154,6 +158,8 @@ pub struct Hall {
     going: Option<crate::dress::Box_>,
     quality: u8,
     was_in: bool,
+    /// you're not in the room with the film
+    outside: bool,
     /// everything happens, nothing's drawn (tests, in a hurry)
     pub blind: bool,
     /// one picture instead of the film (tests)
@@ -178,7 +184,7 @@ impl Hall {
         let spill = Spill::new(&g)?;
         let (art, done) = channel();
         let crowd = scene.people.as_ref().map(|p| crate::crowd::Crowd::new(&p.joints, &scene.info, None));
-        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, blind: false, still: None, quality: 2 };
+        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, blind: false, still: None, quality: 2 };
         if h.ads_files.is_empty() {
             h.visit.no_ads();
         }
@@ -391,8 +397,18 @@ impl Hall {
             let k = &self.visit.look;
             m.lock().place(k.in_room, k.screen_on * 0.85);
         }
+        // through the wall it's a rumble (and the picture's nobody's to see)
         let mut look = self.visit.look.clone();
         look.fade *= self.up;
+        if !look.in_room {
+            (look.screen_on, look.beam, look.focus, look.house, look.spill, look.reel) = (0., 0., 0., 1., Default::default(), Reel::None);
+        }
+        if self.outside != !look.in_room {
+            self.outside = !look.in_room;
+            if let Some(m) = &self.main {
+                m.muffle(self.outside);
+            }
+        }
         if let Some(c) = &mut self.crowd {
             let mine = self.visit.my_seat(&self.scene.info).map(|s| s.0);
             c.make_room(mine);
@@ -407,6 +423,10 @@ impl Hall {
                 }
             });
             look.guests = c.guests(&look);
+            look.pinch = c.pinch;
+            if c.paper.is_some() {
+                look.ticket = c.paper;
+            }
             look.taken = c.taken.clone();
         }
         if !self.blind {
@@ -470,11 +490,14 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     // (looked at on a computer with no graphics card: small and rough, but nearly at walking pace.
     // "seat": straight to the screening room with a ticket for the open film)
     let crawl = std::env::var("COUCH_CINEMA_CRAWL").ok();
-    if crawl.as_deref() == Some("seat") {
+    if crawl.as_deref() == Some("seat") && s.ticket.is_none() {
         let n = h.show.screens.iter().flat_map(|s| &s.films).position(|f| f.title.contains("Bunny")).unwrap_or(0);
         h.visit.give(n, (4, 6));
         h.visit.place(true, glam::vec3(0.3, 2.5, -9.), 0.5, 0.);
         say(News::Ticket(n));
+        say(News::Seat(4, 6));
+    } else if let Some((n, seat, on)) = s.ticket {
+        h.visit.resume(n, seat, on);
     } else if h.wear.is_none() {
         // nobody's dressed him yet: that first
         if let Err(e) = h.table(&packed, true) {
@@ -557,7 +580,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             let mut l = hands.lock();
             let c = l.clone();
             // one press is one press
-            (l.turn, l.act, l.eat, l.back, l.skip, l.click, l.rub, l.jump) = ((0., 0.), false, false, false, false, false, false, false);
+            (l.turn, l.act, l.tap, l.eat, l.back, l.skip, l.click, l.rub, l.jump) = ((0., 0.), false, false, false, false, false, false, false, false);
             l.typed.clear();
             c
         };
@@ -584,6 +607,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             match t {
                 Say::Line(s, d) => say(News::Line(s, d)),
                 Say::Ticket(n) => say(News::Ticket(n)),
+                Say::Seat(r, s) => say(News::Seat(r, s)),
                 Say::Roll => say(News::Roll),
                 Say::Stop => say(News::Stop),
                 Say::Dressed(w) => say(News::Dressed(w)),
@@ -644,5 +668,8 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         }
     }
     sound.mix.lock().quiet();
+    if let Some(m) = &h.main {
+        m.muffle(false);
+    }
     Ok(())
 }

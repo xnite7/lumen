@@ -1,36 +1,26 @@
-from intro
-wait 3.4
-shot gift-1
-wait 0.15
-shot gift-2
-wait 0.15
-shot gift-3
-wait 0.15
-shot gift-4
-wait 0.15
-shot gift-5
-wait 5
-shot home
-move 0.036 0.05
-wait 0.35
-shot bauble-a
-wait 0.3
-shot bauble-b
-move 0.5 0.6
+from seat
+wait 75
+shot seat-0
+key E
+wait 60
+shot seat-1
+wait 45
+shot seat-2
+key F
+wait 2
+shot seat-3
+key ESCAPE
 wait 3
+shot menu
+key UP
+wait 1
+key ENTER
+wait 8
+shot left
 click 0.59 0.033
 wait 6
-shot me
-move 0.87 0.32
-wait 1
-shot me-door
 click 0.87 0.32
-wait 45
-shot theatre-1
-wait 45
-shot theatre-2
-key E
-wait 5
-key W 3
-wait 2
-shot theatre-3
+wait 60
+shot back-1
+wait 20
+shot back-2

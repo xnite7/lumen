@@ -94,9 +94,11 @@ jobs:
           Copy-Item src-tauri/src/player/assets/SADIE-LICENSE.txt dist/
           # trailers (YouTube) play through yt-dlp
           Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile dist/yt-dlp.exe
-          # The Theatre: no ads in it (they have real faces in them, and this repo's builds are for everyone)
+          # The Theatre. What's on before the film is reel-1.mp4, if it's there (reel-2 never is: a real friend's face is in it,
+          # and these builds are for everyone)
           New-Item -ItemType Directory -Force dist/cinema | Out-Null
           Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll dist/cinema/
+          if (Test-Path cinema-files/reel-1.mp4) { Copy-Item cinema-files/reel-1.mp4 dist/cinema/ }
           Compress-Archive electron/LICENSES.chromium.html dist/cinema/ANGLE-and-Chromium-licences.zip
           if ((Get-Item dist/cinema/cinema.pack).Length -lt 40MB) { throw "The Theatre's files aren't all here" }
           Get-ChildItem dist -Recurse -File | Measure-Object Length -Sum | ForEach-Object { "all of it: {0:n0} MB" -f ($_.Sum / 1MB) }

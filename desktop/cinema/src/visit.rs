@@ -27,10 +27,22 @@ pub struct You {
     pub munch: f32,
     /// you're looking out of his eyes
     pub eyes: bool,
+    /// his ticket, once he's got hold of it
+    pub hold: Option<Hold>,
+}
+/// Taking the ticket: a hand goes to it, he holds it up for you to see, and it goes in his pocket.
+#[derive(Clone, Copy, Debug)]
+pub struct Hold {
+    /// where it was lying
+    pub from: Mat4,
+    /// how far his hand's got to it, how far it's up, how far it's into his pocket
+    pub reach: f32,
+    pub up: f32,
+    pub away: f32,
 }
 impl Default for You {
     fn default() -> Self {
-        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, corn: None, munch: 0., eyes: false }
+        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, corn: None, munch: 0., eyes: false, hold: None }
     }
 }
 
@@ -43,6 +55,8 @@ pub struct Hands {
     /// how far the view turned since last time, in radians
     pub turn: (f32, f32),
     pub act: bool,
+    /// the mouse's button, with nothing to point at: whatever's nearest to hand (never up out of your seat)
+    pub tap: bool,
     pub eat: bool,
     pub back: bool,
     pub skip: bool,
@@ -78,6 +92,8 @@ pub enum Say {
     Line(String, f32),
     /// a ticket for this film is printing: go and find it
     Ticket(usize),
+    /// it's in your pocket: which seat
+    Seat(usize, usize),
     /// the film should run from the start
     Roll,
     /// it's over, or you walked out: stop it
@@ -193,13 +209,12 @@ pub enum Do {
     Street,
 }
 
+/// the ticket, from the printer to his pocket
 #[derive(Clone, Copy, Default)]
 struct Slip {
     t: f32,
-    grab: Option<f32>,
-    from: Mat4,
+    hold: Option<Hold>,
     held: f32,
-    off: f32,
 }
 
 pub struct Visit {
@@ -263,6 +278,8 @@ pub struct Visit {
     pop: f32,
     told: u32,
     seen_ads: bool,
+    /// back to a film you walked out on: it's on already, no curtain and nothing before it
+    again: bool,
     out: Vec<Say>,
     aspect: f32,
 }
@@ -297,7 +314,49 @@ pub fn floor(i: &Info, z: f32) -> f32 {
     if y < a { 0. } else { i.rise * (((y - a) / i.pitch).floor() + 1.).min(i.rows as f32) }
 }
 const DOORS: [(f32, f32); 4] = [(7.15, -8.15), (9.85, -8.15), (9.85, -6.05), (7.15, -6.05)];
-const SLOT: Vec3 = vec3(-4.905, 0.765, -1.62);
+/// where a ticket comes out of the machine, and the corner of the tray it lands in
+const SLOT: Vec3 = vec3(-4.913, 0.765, -1.62);
+const TRAY: Vec3 = vec3(-4.856, 0.6135, -1.62);
+/// how tall a ticket is
+const SLIP: f32 = 0.098;
+/// how long it takes to come out, to be cut off, to fall (the sound's made to the same times)
+const FEED: f32 = 1.16;
+/// (once you've looked down at it)
+const WAIT: f32 = 0.60;
+const CUT: f32 = 0.15;
+const FALL: f32 = 0.16;
+
+/// a ticket with the middle of its bottom edge here, leaning back this far from lying flat
+fn slip(foot: Vec3, lean: f32) -> Mat4 {
+    let (s, c) = lean.sin_cos();
+    let up = vec3(-c, s, 0.);
+    Mat4::from_cols(vec3(0., 0., -1.).extend(0.), up.extend(0.), vec3(s, c, 0.).extend(0.), (foot + up * SLIP / 2.).extend(1.))
+}
+/// `t` seconds after the printer starts
+fn printed(t: f32) -> Mat4 {
+    let t = (t - WAIT).max(0.);
+    let out = |k: f32| {
+        // pushed out flat, and its own weight brings the end down
+        let lean = 0.08 + 0.56 * k.powf(1.6);
+        (SLOT + vec3(lean.cos(), -lean.sin(), 0.) * SLIP * 0.95 * k, lean)
+    };
+    if t < FEED + CUT {
+        // (a line at a time)
+        let k = (t / FEED).min(1.) * 30.;
+        let k = ((k.floor() + ease(k.fract())) / 30.).min(1.);
+        let (f, l) = out(k);
+        return slip(f, l);
+    }
+    let rest = ((SLOT.x - 0.006 - TRAY.x).abs() / SLIP).acos();
+    let (f, l) = out(1.);
+    let t = t - FEED - CUT;
+    let k = (t / FALL).min(1.);
+    if k < 1. {
+        return slip(vec3(lerp(f.x, TRAY.x, k), lerp(f.y, TRAY.y, k * k), f.z), lerp(l, rest + 0.12, k));
+    }
+    let t = t - FALL;
+    slip(TRAY, rest + 0.12 * (-t * 13.).exp() * (t * 34.).cos())
+}
 
 impl Visit {
     pub fn new(aspect: f32) -> Self {
@@ -305,7 +364,7 @@ impl Visit {
         Self {
             look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, st: 0., pos: vec3(0., 0., -0.95), vel: Vec3::ZERO, face: None, facing: PI,
             errand: None, leap: None, ready: 0., hop: 0., aloft: 0., cheer: false, sat: false, yaw: 0., pitch: -0.10, to: (0., -0.10), shot: Shot::Street, pose, from: pose, mix: (1., 1.), arm: 1.2, climb: 0., neck: vec3(0., 1.1, -0.95), off: (0., 0.), held: 0., free: false, quiet: 0.,
-            dip: None, fade: (0., 1.), idle: 0., slip: None, corn: 0, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., told: 0, seen_ads: false, out: vec![], aspect,
+            dip: None, fade: (0., 1.), idle: 0., slip: None, corn: 0, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., told: 0, seen_ads: false, again: false, out: vec![], aspect,
         }
     }
 
@@ -445,12 +504,16 @@ impl Visit {
                     return Some((Do::UseMachine, if self.ticket.is_some() { "get another ticket" } else { "use the ticket machine" }.into()));
                 }
                 if self.by(-2.1, -9.9, 1.7, 0.6) {
-                    return Some(if self.corn > 0 { (Do::PopcornBack, "put the popcorn back".into()) } else { (Do::Popcorn, "take a popcorn".into()) });
+                    return Some(match self.corn {
+                        0 => (Do::Popcorn, "take a popcorn".into()),
+                        12 => (Do::PopcornBack, "put the popcorn back".into()),
+                        _ => (Do::Popcorn, "fill it up again".into()),
+                    });
                 }
                 for (n, (x, z)) in DOORS.iter().enumerate() {
                     if self.by(*x, *z, 1.3, 0.72) {
                         let on = self.ticket.filter(|t| t.0 / 3 == n).and_then(|t| p.film(t.0)).map(|f| f.0.title.clone());
-                        return Some((Do::Door(n), on.map_or(format!("screen {}", n + 1), |t| format!("go in to {t}"))));
+                        return Some((Do::Door(n), on.map_or(format!("screen {}", n + 1), |t| format!("{} to {t}", if self.on() { "back in" } else { "go in" }))));
                     }
                 }
                 (self.pos.z > -0.95 && self.pos.x.abs() < 2.4 && self.yaw.cos() < -0.6).then(|| (Do::Street, "leave".into()))
@@ -486,13 +549,13 @@ impl Visit {
             Do::TakeTicket => {
                 self.ticket = Some((self.machine.film, self.machine.seat.unwrap_or((4, 5))));
                 if let Some(s) = &mut self.slip {
-                    s.grab = Some(0.);
-                    s.from = self.look.ticket.unwrap_or_default();
+                    s.hold = Some(Hold { from: self.look.ticket.unwrap_or_default(), reach: 0., up: 0., away: 0. });
                 }
-                self.sound(Fx::Paper, 0.8, 0.);
                 self.act(Do::Leave, i, p);
-                self.cheer = true;
+                // (still turned to the tray)
+                self.face = Some((TRAY.x - self.pos.x).atan2(TRAY.z - self.pos.z));
                 let (f, s) = self.ticket.unwrap();
+                self.out.push(Say::Seat(s.0, s.1));
                 self.say(format!("screen {}, row {}, seat {}", f / 3 + 1, &ROWS[s.0..s.0 + 1], s.1 + 1), 4.6);
             }
             Do::Popcorn => {
@@ -598,9 +661,24 @@ impl Visit {
         self.told = 0;
     }
 
+    /// is the film (or what comes before it) on in there?
+    fn on(&self) -> bool {
+        !matches!(self.stage, Stage::Idle | Stage::Over)
+    }
+    /// back for the rest of a film you walked out on: your ticket's still good, and it's on when you go in
+    pub fn resume(&mut self, film: usize, seat: (usize, usize), on: bool) {
+        self.give(film, seat);
+        if on {
+            self.again = true;
+            (self.look.house, self.look.foot, self.look.curtain) = (0., 0., 1.);
+            self.stage(Stage::Dark);
+        }
+    }
+
     /// back to before the show: lights up, curtain shut
     fn reset(&mut self) {
         self.stage(Stage::Idle);
+        self.again = false;
         self.look.house = 1.;
         self.look.foot = 1.;
         self.look.curtain = 0.;
@@ -614,6 +692,16 @@ impl Visit {
         }
     }
 
+    /// that's that film done with
+    fn finish(&mut self) {
+        if self.stage == Stage::Over {
+            self.ticket = None;
+            self.machine.seat = None;
+        }
+        self.reset();
+        self.out.push(Say::Stop);
+    }
+
     fn dipped(&mut self, d: Dip, i: &Info) {
         self.fade.1 = 1.;
         (self.errand, self.leap, self.ready, self.sat) = (None, None, 0., false);
@@ -623,7 +711,12 @@ impl Visit {
         self.mix = (1., 1.);
         match d {
             Dip::In => {
-                self.reset();
+                // (it doesn't wait for you, and it doesn't start again for you either)
+                let on = self.on();
+                if !on {
+                    self.reset();
+                }
+                self.seat = None;
                 self.look.in_room = true;
                 self.pos = vec3(3.35, floor(i, -14.4), -14.75);
                 self.yaw = PI - 0.42;
@@ -633,18 +726,16 @@ impl Visit {
                 self.mode = Mode::Moving;
                 self.sound(Fx::DoorShut, 0.7, 0.3);
                 if let Some((_, s)) = self.ticket {
-                    self.say(format!("row {}, seat {}. walk down to the lamp", &ROWS[s.0..s.0 + 1], s.1 + 1), 5.2);
+                    self.say(format!("{}row {}, seat {}. walk down to the lamp", if on && self.stage == Stage::Film { "it's on. " } else { "" }, &ROWS[s.0..s.0 + 1], s.1 + 1), 5.2);
                 }
             }
             Dip::Out => {
-                let was = self.stage;
-                self.reset();
                 self.look.in_room = false;
-                self.out.push(Say::Stop);
+                self.seat = None;
                 let n = self.ticket.map_or(0, |t| t.0 / 3);
-                if was == Stage::Over {
-                    self.ticket = None;
-                    self.machine.seat = None;
+                // the film goes on without you. (once it's over, so is your ticket)
+                if !self.on() {
+                    self.finish();
                 }
                 let (x, z) = DOORS[n];
                 let f = if z < -7. { 1. } else { -1. };
@@ -833,7 +924,11 @@ impl Visit {
                 // nobody sits perfectly straight
                 let t = self.look.t;
                 let idle = ((t * 0.21).sin() * 0.0032 + 0.006, (t * 0.27 + 1.).sin() * 0.0022 - 0.004);
-                Pose { at, yaw: y + self.off.0 + idle.0, pitch: p + self.off.1 + idle.1, fov: lerp(60., close, ease(on)) }
+                let (yaw, pitch) = (y + self.off.0 + idle.0, p + self.off.1 + idle.1);
+                // (a head tips from the neck: look down and your eyes come out over your chest)
+                let tip = ease(clamp(-pitch / 1.1, 0., 1.));
+                let at = at + vec3(-yaw.sin(), -0.10, -yaw.cos()) * 0.215 * tip;
+                Pose { at, yaw, pitch, fov: lerp(60., close, ease(on)) }
             }
         }
     }
@@ -921,10 +1016,10 @@ impl Visit {
                 near(&mut l.house, 0.22, 0.6, dt);
                 if film.ready {
                     self.stage(Stage::Dark);
-                } else if self.told == 0 && st > 1.0 {
+                } else if self.told == 0 && st > 1.0 && self.look.in_room {
                     self.told = 1;
                     self.say("the reel is still on its way up the stairs", 6.);
-                } else if film.failed && self.told < 2 {
+                } else if film.failed && self.told < 2 && self.look.in_room {
                     self.told = 2;
                     self.say("the reel never turned up, sorry. pick another film at the machine", 9.);
                 }
@@ -945,7 +1040,11 @@ impl Visit {
                 l.curtain = 1. - clamp((st - 0.6) / 6., 0., 1.);
                 if st > 8. {
                     self.stage(Stage::Over);
-                    self.say("that's the show. mind the step on the way out", 6.);
+                    if self.look.in_room {
+                        self.say("that's the show. mind the step on the way out", 6.);
+                    } else {
+                        self.finish();
+                    }
                 }
             }
             Stage::Idle | Stage::Over => {}
@@ -969,7 +1068,7 @@ impl Visit {
     pub fn step(&mut self, dt: f32, h: &Hands, i: &Info, p: &Programme, film: &Film, spill: Option<[Vec3; 3]>) -> Vec<Say> {
         self.look.t += dt;
         let t = self.look.t;
-        let moved = h.turn.0.abs() + h.turn.1.abs() > 1e-4 || h.act || h.click || h.eat || h.back || h.fwd != 0. || h.side != 0.;
+        let moved = h.turn.0.abs() + h.turn.1.abs() > 1e-4 || h.act || h.tap || h.click || h.eat || h.back || h.fwd != 0. || h.side != 0.;
         self.idle = if moved { 0. } else { self.idle + dt };
         (self.hop, self.cheer) = (0., false);
         self.aloft = (self.aloft - dt).max(0.);
@@ -991,6 +1090,9 @@ impl Visit {
                     self.arm = 1.4;
                     self.cut(Shot::Behind, 2.4);
                     self.sound(Fx::DoorShut, 0.5, 0.);
+                    if let Some((f, s)) = self.ticket {
+                        self.say(format!("your ticket's still good. screen {}, row {}, seat {}", f / 3 + 1, &ROWS[s.0..s.0 + 1], s.1 + 1), 5.6);
+                    }
                 }
             }
             Mode::Seat => self.vel = Vec3::ZERO,
@@ -1059,7 +1161,10 @@ impl Visit {
 
         self.hint = self.could(i, p);
         // (A on a controller presses what's picked on the machine, it doesn't walk you away from it)
-        let act = h.act && !(h.press && self.mode == Mode::Machine && self.machine.panel != Panel::Take);
+        // (the mouse does the thing in front of you, but it never gets you up or takes your popcorn off you: with nothing else
+        // to do, it's a mouthful)
+        let tapped = h.tap && self.hint.as_ref().is_some_and(|h| !matches!(h.0, Do::Up | Do::PopcornBack));
+        let act = h.act && !(h.press && self.mode == Mode::Machine && self.machine.panel != Panel::Take) || tapped;
         if act || h.click && self.mode == Mode::Machine && self.machine.panel == Panel::Take {
             if let Some((d, _)) = self.hint.clone() {
                 self.act(d, i, p);
@@ -1069,14 +1174,14 @@ impl Visit {
         if h.back && self.mode == Mode::Machine && self.machine.panel != Panel::Printing && self.mix.0 > 0.6 {
             self.act(Do::Leave, i, p);
         }
-        if h.eat && self.corn > 0 && self.munch <= 0. {
+        if (h.eat || h.tap && !tapped) && self.corn > 0 && self.munch <= 0. {
             self.munch = 0.0001;
             self.sound(Fx::Rustle, 0.55, 0.05);
         }
         if self.munch > 0. {
             let was = self.munch;
-            self.munch += dt / 1.30;
-            if was < 0.56 && self.munch >= 0.56 {
+            self.munch += dt / 1.40;
+            if was < 0.66 && self.munch >= 0.66 {
                 self.corn = self.corn.saturating_sub(1);
                 self.sound(Fx::Munch, 0.75, 0.05);
                 if self.corn == 0 {
@@ -1088,9 +1193,11 @@ impl Visit {
             }
         }
 
-        if self.look.in_room {
+        // (the curtain and what's before the film wait for you. The film doesn't)
+        if self.look.in_room || self.again || matches!(self.stage, Stage::Film | Stage::End) {
             self.show(dt, h, film, spill);
-        } else {
+        }
+        if !self.look.in_room {
             self.look.amb = Vec3::ONE;
             self.look.exposure = 1.;
             // popcorn popping, louder as you get near
@@ -1148,12 +1255,13 @@ impl Visit {
             corn: (self.corn > 0 || self.munch > 0.).then_some(self.corn as f32 / 12.),
             munch: self.munch,
             eyes: self.shot == Shot::Seat && k > 0.86,
+            hold: None,
         };
 
-        self.hands(dt);
+        self.hands(dt, v);
         // a lamp at the end of your row
         self.look.lamp = match self.my_seat(i) {
-            Some((_, s, _)) if self.look.in_room && self.mode == Mode::Walk && matches!(self.stage, Stage::Idle) => Some((vec3(s.x.signum() * (i.aisle - 0.13), s.y + 0.46, -(s.z - 0.02)), 0.50 + 0.35 * (t * 3.2).sin())),
+            Some((_, s, _)) if self.look.in_room && self.mode == Mode::Walk && self.stage != Stage::Over => Some((vec3(s.x.signum() * (i.aisle - 0.13), s.y + 0.46, -(s.z - 0.02)), 0.50 + 0.35 * (t * 3.2).sin())),
             _ => None,
         };
         std::mem::take(&mut self.out)
@@ -1173,7 +1281,10 @@ impl Visit {
             Touch::Print => {
                 self.machine.panel = Panel::Printing;
                 self.slip = Some(Slip::default());
-                self.sound(Fx::Print, 0.8, -0.1);
+                // (another film: whatever was on isn't any more)
+                self.reset();
+                // he comes round to the tray, ready to take it
+                self.send([vec3(-4.47, 0., -2.10)], 1.1, Then::Stay);
                 self.out.push(Say::Paper);
                 self.out.push(Say::Ticket(self.machine.film));
                 self.cut(Shot::Tray, 1.0);
@@ -1210,49 +1321,50 @@ impl Visit {
         (x.abs() <= 0.5 && y.abs() <= 0.5).then(|| ((x + 0.5) * 900., (0.5 - y) * 1400.))
     }
 
-    /// your ticket: out of the machine, up for you to read, and into his pocket
-    fn hands(&mut self, dt: f32) {
-        let l = &self.look;
-        let q = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch, l.roll);
-        let cam = Mat4::from_rotation_translation(q, l.eye);
-        let half = (l.fov.to_radians() / 2.).tan();
-        let pocket = self.pos + Vec3::Y * 0.52;
+    /// your ticket: out of the machine and into the tray, then he takes it, holds it up for you to see, and puts it in his pocket
+    fn hands(&mut self, dt: f32, v: f32) {
         self.look.ticket = None;
         let Some(s) = &mut self.slip else { return };
-        match &mut s.grab {
-            None => {
-                s.t += dt / 1.7;
-                let k = s.t.min(1.);
-                let at = vec3(SLOT.x + 0.006 + k * 0.012, SLOT.y - 0.046 - (k * 24.).floor() / 24. * 0.085 + 0.05, SLOT.z);
-                self.look.ticket = Some(Mat4::from_rotation_translation(Quat::from_rotation_y(PI / 2.), at));
-                if k >= 1. && self.machine.panel == Panel::Printing {
-                    self.machine.panel = Panel::Take;
-                    self.out.push(Say::Machine);
-                }
+        if s.t < WAIT && s.t + dt >= WAIT {
+            self.out.push(Say::Sound(Fx::Print, 0.9, -0.05));
+        }
+        s.t += dt;
+        let Some(h) = &mut s.hold else {
+            self.look.ticket = Some(printed(s.t));
+            if self.errand.is_none() && self.mode == Mode::Machine {
+                self.face = Some((TRAY.x - self.pos.x).atan2(TRAY.z - self.pos.z));
             }
-            Some(g) => {
-                *g = (*g + dt * 1.1).min(1.);
-                let k = ease(*g);
-                let side = -(half * 0.40 * self.aspect - 0.095).clamp(0., 0.17);
-                let to = cam * Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, -0.42, 0.28, 0.10), vec3(side, -0.120, -0.40));
-                let (_, ra, pa) = s.from.to_scale_rotation_translation();
-                let (_, rb, pb) = to.to_scale_rotation_translation();
-                if *g >= 1. {
-                    s.held += dt;
-                    if s.held > 3.6 {
-                        s.off = (s.off + dt * 1.5).min(1.);
-                    }
-                }
-                let o = ease(s.off);
-                let at = pa.lerp(pb, k).lerp(pocket, o) + Vec3::Y * 0.25 * (o * PI).sin();
-                let size = 1. - 0.80 * ((s.off - 0.55) / 0.45).max(0.);
-                self.look.ticket = Some(Mat4::from_scale_rotation_translation(Vec3::splat(size), ra.slerp(rb, k) * Quat::from_rotation_y(o * 2.4), at));
-                if s.off >= 1. {
-                    self.slip = None;
-                    self.out.push(Say::Sound(Fx::Pat, 0.4, 0.));
-                }
+            if s.t > WAIT + FEED + CUT + FALL + 0.12 && self.machine.panel == Panel::Printing {
+                self.machine.panel = Panel::Take;
+                self.out.push(Say::Machine);
+            }
+            return;
+        };
+        if h.reach < 1. {
+            h.reach = (h.reach + dt / 0.26).min(1.);
+            if h.reach >= 1. {
+                self.out.push(Say::Sound(Fx::Paper, 0.8, 0.));
+                // round to you with it
+                self.face = Some(self.yaw);
+                self.look.you.cheer = true;
+            }
+        } else if h.up < 1. {
+            h.up = (h.up + dt / 0.42).min(1.);
+        } else {
+            s.held += dt;
+        }
+        // (off somewhere already: straight into the pocket)
+        if s.held > 2.6 || h.reach >= 1. && v > 0.5 && self.mode != Mode::Machine {
+            h.up = 1.;
+            h.away += dt / 0.42;
+            if h.away >= 1. {
+                self.slip = None;
+                self.out.push(Say::Sound(Fx::Pat, 0.4, 0.));
+                return;
             }
         }
+        self.look.ticket = Some(h.from);
+        self.look.you.hold = Some(*h);
     }
 }
 

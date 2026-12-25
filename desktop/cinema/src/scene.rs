@@ -42,6 +42,8 @@ pub struct Look {
     pub fade: f32,
     /// the ticket: where it is, if it's out
     pub ticket: Option<Mat4>,
+    /// popcorn between his fingers
+    pub pinch: Option<Mat4>,
     pub bucket: Option<(Mat4, f32)>,
     /// seat number and how far up it's folded (1 is up)
     pub seat: Option<(usize, f32)>,
@@ -63,7 +65,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., ticket: None, bucket: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., ticket: None, pinch: None, bucket: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -741,6 +743,11 @@ impl Scene {
                         }
                     } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
                     self.corn.tub(gl, view.view, view.proj, view.eye, m, full, &l);
+                    if let Some(p) = k.pinch {
+                        // (no brighter than the hand they're in)
+                        let l = if k.you.eyes && k.in_room { crate::doll::Light { sh: l.sh.map(|c| c * 0.62), key: l.key, lamp: l.lamp * 0.62 } } else { l };
+                        self.corn.pinch(gl, view.view, view.proj, view.eye, p, &l);
+                    }
                 }
             }
             gl.bind_vertex_array(None);

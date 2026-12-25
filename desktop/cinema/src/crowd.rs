@@ -73,8 +73,9 @@ pub struct Crowd {
     had: bool,
     ticket: bool,
     pub taken: Vec<usize>,
-    /// how far up to his face the bucket is
-    lift: f32,
+    /// your ticket, while it's in his hands; and what's between his fingers
+    pub paper: Option<Mat4>,
+    pub pinch: Option<Mat4>,
 }
 
 /// a few good outfits: skin, hair, two buttons, shirt, its edges, trousers, shoes
@@ -106,7 +107,7 @@ pub fn outfit(i: usize, picture: Option<(crate::gpu::Tex, [f32; 4])>) -> Arc<Wea
 
 impl Crowd {
     pub fn new(joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) -> Self {
-        let mut c = Self { all: vec![], rng: fastrand::Rng::new(), had: false, ticket: false, taken: vec![], lift: 0. };
+        let mut c = Self { all: vec![], rng: fastrand::Rng::new(), had: false, ticket: false, taken: vec![], paper: None, pinch: None };
         let mut add = |job: Job, at: Vec3, yaw: f32, floor: f32, look: usize, seed: u64| {
             c.all.push(Person::new(Sack::new(joints, at, yaw, outfit(look, None), seed), job, floor, at, 3.));
         };
@@ -186,35 +187,68 @@ impl Crowd {
         if p.s.act == Act::Stand && y.cheer {
             p.s.do_(Act::Hop(1));
         }
-        // the bucket: hugged, or up by your face while you're looking out of his eyes
+        // the bucket: hugged, and on his knees when he's sat (look down and there it is)
         let mut at = None;
         p.s.reach = [None; 2];
+        let me = Quat::from_rotation_y(p.s.yaw);
+        self.pinch = None;
         if let Some(full) = y.corn {
             let dip = clamp(y.munch / 0.30, 0., 1.);
-            let up = (y.munch * PI).sin();
-            self.lift += ((y.eyes && y.munch > 0.) as u8 as f32 - self.lift) * (1. - (-dt * 7.).exp());
-            let mut m = p.s.hug();
+            let m = p.s.hug();
             let q = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch, 0.);
-            if y.eyes {
-                // low in the picture: just its rim, and a mitten
-                let half = (l.fov.to_radians() / 2.).tan();
-                let d = 0.50;
-                let a = l.eye + q * vec3(half * d * 0.62, -half * d - 0.235 + self.lift * (0.055 + half * d * 0.10), -d);
-                m = Mat4::from_rotation_translation(q * Quat::from_euler(EulerRot::XYZ, 0.20, 0.5, 0.06), a);
-            }
             let hand = |x: f32, y: f32, z: f32| m.transform_point3(vec3(x, y, z));
-            let me = Quat::from_rotation_y(p.s.yaw);
             p.s.reach[0] = Some((hand(0., 0.07, 0.) + me * vec3(-0.085, 0., 0.02), 1.));
             let hold = hand(0., 0.05, 0.) + me * vec3(0.090, 0., 0.02);
-            let into = hand(0., 0.215, 0.);
-            let mouth = if y.eyes { l.eye + q * vec3(0.03, -0.10, -0.12) } else { p.s.head() + me * vec3(0.03, -0.09, 0.21) };
-            let to = if y.munch <= 0. { hold } else if y.munch < 0.30 { hold.lerp(into, dip) + Vec3::Y * 0.05 * (dip * PI).sin() } else if y.munch < 0.62 { into.lerp(mouth, smooth((y.munch - 0.30) / 0.26)) } else { mouth.lerp(hold, smooth((y.munch - 0.62) / 0.38)) };
+            let into = hand(0., 0.215 - 0.09 * (1. - full), 0.);
+            // up to his mouth. Out of his own eyes: his fingers come up into the bottom of the picture with a few in them, and in
+            let half = (l.fov.to_radians() / 2.).tan();
+            let (show, mouth) = if y.eyes {
+                (l.eye + q * vec3(-0.045, -half * 0.27 + 0.002, -0.27), l.eye + q * vec3(-0.020, -half * 0.18 - 0.085, -0.18))
+            } else {
+                let m = p.s.head() + me * vec3(0.03, -0.09, 0.21);
+                (m, m)
+            };
+            let g = |a: f32, b: f32| smooth((y.munch - a) / (b - a));
+            let to = if y.munch <= 0. { hold } else if y.munch < 0.30 { hold.lerp(into, dip) + Vec3::Y * 0.05 * (dip * PI).sin() } else if y.munch < 0.58 { into.lerp(show, g(0.30, 0.50)) } else if y.munch < 0.74 { show.lerp(mouth, g(0.58, 0.72)) } else { mouth.lerp(hold, g(0.74, 1.)) };
             p.s.reach[1] = Some((to, 1.));
-            let _ = up;
             at = Some((m, full));
         }
-        p.s.chew += ((y.munch > 0.58) as u8 as f32 - p.s.chew) * (1. - (-dt * if y.munch > 0.58 { 12. } else { 1.6 }).exp());
+        // his ticket: taken, held up for you to see, put away. (With a bucket under one arm it's the other one's job.)
+        self.paper = None;
+        if let Some(h) = y.hold {
+            let one = y.corn.is_some();
+            let show = Mat4::from_rotation_translation(me * Quat::from_euler(EulerRot::XYZ, -0.24, 0., if one { -0.10 } else { 0. }), p.s.spot(2, if one { vec3(0.205, 0.80, 0.25) } else { vec3(0., 0.815, 0.330) }));
+            let pocket = Mat4::from_scale_rotation_translation(Vec3::splat(0.55), me * Quat::from_euler(EulerRot::XYZ, 0., 1.35, 0.), p.s.spot(0, vec3(0.150, 0.40, 0.07)));
+            let mix = |a: Mat4, b: Mat4, k: f32, over: f32| {
+                let ((sa, ra, pa), (sb, rb, pb)) = (a.to_scale_rotation_translation(), b.to_scale_rotation_translation());
+                Mat4::from_scale_rotation_translation(sa.lerp(sb, k), ra.slerp(rb, k), pa.lerp(pb, k) + Vec3::Y * over * (k * PI).sin())
+            };
+            let mut m = mix(h.from, show, smooth(h.up), 0.04);
+            if h.away > 0. {
+                m = mix(m, pocket, smooth(h.away), 0.03);
+            }
+            // (a mitten's as wide as a thumb is long: from the sides, and a little behind it)
+            let edge = |x: f32, y: f32| m.transform_point3(vec3(x, y, -0.018));
+            if h.reach < 1. {
+                // to where it's lying
+                let k = smooth(h.reach);
+                p.s.reach[1] = Some((p.s.hand(1).lerp(edge(0., 0.045), k), 0.4 + 0.6 * k));
+                m = h.from;
+            } else if one || h.away > 0. {
+                p.s.reach[1] = Some((edge(0.03, -0.080), 1.));
+            } else {
+                // the second hand takes the other side as it comes up
+                p.s.reach[1] = Some((edge(0.145, -0.020), 1.));
+                p.s.reach[0] = Some((edge(-0.145, -0.020), smooth(h.up)));
+            }
+            self.paper = Some(m);
+        }
+        p.s.chew += ((y.munch > 0.68) as u8 as f32 - p.s.chew) * (1. - (-dt * if y.munch > 0.68 { 12. } else { 1.6 }).exp());
         p.s.step(dt, p.floor);
+        // (a few in his fingers on the way up)
+        if y.corn.is_some() && (0.27..0.70).contains(&y.munch) {
+            self.pinch = Some(Mat4::from_rotation_translation(me, p.s.hand(1) + Vec3::Y * 0.019 + me * vec3(-0.030, 0., if y.eyes { -0.026 } else { 0.012 })));
+        }
         for (f, v) in p.s.noise.drain(..) {
             sound(f, v, y.at);
         }

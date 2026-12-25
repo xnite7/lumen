@@ -39,6 +39,8 @@ pub struct CinemaPage {
     error: Option<String>,
     films: Vec<Meta>,
     film: Option<usize>,
+    /// row and seat on the ticket
+    seat: Option<(usize, usize)>,
     sent: Option<(bool, bool, bool, bool)>,
     rolling: bool,
     /// couch's player draws in here now
@@ -75,7 +77,7 @@ pub fn here() -> bool {
 impl CinemaPage {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         let quality = couch::state::get().core.db.get::<u8>("cinema_quality").unwrap_or(2).min(2);
-        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false }
+        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, seat: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false }
     }
 
     /// Open up: tonight's films, then the doors.
@@ -113,7 +115,17 @@ impl CinemaPage {
         cx.notify();
     }
 
-    fn start(&mut self, programme: Programme, cx: &mut Context<Self>) {
+    fn start(&mut self, mut programme: Programme, cx: &mut Context<Self>) {
+        // still got a ticket from before? That film's on, where it was, whatever else has changed
+        let kept = Kept::take().filter(|k| k.n < self.films.len());
+        if let Some(k) = &kept {
+            let n = self.films.iter().position(|m| m.id == k.film.id).unwrap_or(k.n);
+            if let Some(f) = programme.screens.get_mut(n / 3).and_then(|s| s.films.get_mut(n % 3)) {
+                *f = Showing { id: k.film.id.clone(), title: k.film.name.clone(), length: minutes(&k.film.runtime), at: f.at, ..Default::default() };
+            }
+            self.films[n] = k.film.clone();
+            (self.film, self.seat) = (Some(n), Some(k.seat));
+        }
         let st = couch::state::get();
         let Some(files) = files() else {
             self.error = Some("the cinema's files aren't here. update couch and try again".into());
@@ -138,6 +150,7 @@ impl CinemaPage {
             volume: if volume > 0. { volume } else { 100. },
             quality: self.quality,
             ads: st.core.db.get::<bool>("cinema_ads").unwrap_or(true),
+            ticket: kept.as_ref().and_then(|k| Some((self.film?, k.seat, k.pos > 0.))),
             wear: st.core.db.get::<String>("cinema_wear"),
             photo: std::fs::read(shirt()).ok().and_then(|b| squared(&b)),
         };
@@ -156,7 +169,32 @@ impl CinemaPage {
         // how the film is getting on, told to the room
         cx.observe(&playback::get(cx), |p, _, cx| p.pass_on(cx)).detach();
         self.posters(cx);
+        if let (Some(k), Some(n)) = (kept, self.film) {
+            self.book(n, k.pos, cx);
+        }
         cx.notify();
+    }
+
+    /// You're off, with some of the film still to go: the ticket's good till tomorrow, and it carries on from there.
+    fn keep(&self, cx: &mut Context<Self>) {
+        let (Some(n), Some(seat)) = (self.film, self.seat) else { return };
+        let Some(film) = self.films.get(n).cloned() else { return };
+        let pos = {
+            let p = playback::get(cx).read(cx);
+            if !p.error.is_empty() {
+                return;
+            }
+            let s = &p.state;
+            if self.rolling && s.duration > 0. {
+                if s.ended || s.pos > s.duration * 0.93 {
+                    return;
+                }
+                (s.pos - 4.).max(0.1)
+            } else {
+                0.
+            }
+        };
+        let _ = couch::state::get().core.db.set("cinema_ticket", &Kept { n, film, seat, pos, at: chrono::Local::now().timestamp() });
     }
 
     /// the films' posters, one by one as they come in
@@ -223,15 +261,20 @@ impl CinemaPage {
                         log::warn!("cinema: {e}");
                     }
                 }
-                News::Ticket(i) => self.book(i, cx),
+                News::Ticket(i) => {
+                    self.seat = None;
+                    self.book(i, 0., cx);
+                }
+                News::Seat(r, s) => self.seat = Some((r, s)),
                 News::Roll => {
                     self.rolling = true;
                     playback::get(cx).update(cx, |p, _| p.cmd("pause", json!({ "value": false })));
                     self.pass_on(cx);
                 }
                 News::Stop => {
+                    self.keep(cx);
                     self.rolling = false;
-                    self.film = None;
+                    (self.film, self.seat) = (None, None);
                     playback::get(cx).update(cx, |p, cx| if p.open { p.close(cx) });
                 }
                 News::Closed => self.closed(cx),
@@ -241,12 +284,12 @@ impl CinemaPage {
     }
 
     /// a ticket's printing: find the film now, so it's ready by the time you've sat down
-    fn book(&mut self, i: usize, cx: &mut Context<Self>) {
+    fn book(&mut self, i: usize, from: f64, cx: &mut Context<Self>) {
         let Some(m) = self.films.get(i).cloned() else { return };
         self.film = Some(i);
         self.rolling = false;
         self.sent = None;
-        cx.defer(move |cx| playback::quick_play_with(m, None, Some(0.), None, cx));
+        cx.defer(move |cx| playback::quick_play_with(m, None, Some(from), None, cx));
     }
 
     /// a picture of their own for the shirt: they pick it, couch keeps a small square of it on this computer
@@ -298,6 +341,8 @@ impl CinemaPage {
 
     fn closed(&mut self, cx: &mut Context<Self>) {
         let was = inside();
+        self.keep(cx);
+        (self.film, self.seat, self.rolling) = (None, None, false);
         INSIDE.store(false, std::sync::atomic::Ordering::Relaxed);
         self.hall = None;
         self.cursor(false);
@@ -594,7 +639,7 @@ impl Render for CinemaPage {
             .on_mouse_down(MouseButton::Left, cx.listener(|p, _, _, _| {
                 if p.menu.is_none() {
                     let point = p.pointer;
-                    p.press(|h| if point { (h.click, h.down) = (true, true) } else { h.act = true });
+                    p.press(|h| if point { (h.click, h.down) = (true, true) } else { h.tap = true });
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|p, _, _, _| p.press(|h| h.down = false)))
@@ -826,6 +871,26 @@ async fn just_out(year: i32) -> Vec<Meta> {
     }
     o.truncate(3);
     o
+}
+
+/// a ticket for a film you left before the end
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    n: usize,
+    film: Meta,
+    seat: (usize, usize),
+    /// where it had got to, in seconds (0: it hadn't begun)
+    pos: f64,
+    at: i64,
+}
+impl Kept {
+    /// (used once, and no good after half a day)
+    fn take() -> Option<Self> {
+        let db = &couch::state::get().core.db;
+        let k = db.get::<Self>("cinema_ticket");
+        let _ = db.del("cinema_ticket");
+        k.filter(|k| chrono::Local::now().timestamp() - k.at < 12 * 3600)
+    }
 }
 
 /// Tonight's four screens. The special and the season change with the date, like a real local cinema.

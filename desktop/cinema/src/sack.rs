@@ -627,6 +627,10 @@ impl Sack {
     pub fn spot(&self, bone: usize, p: Vec3) -> Vec3 {
         self.out[bone].transform_point3(p)
     }
+    /// where his hand is
+    pub fn hand(&self, i: usize) -> Vec3 {
+        self.arms[i][3]
+    }
     /// a bucket held in both arms
     pub fn hug(&self) -> Mat4 {
         self.out[1] * Mat4::from_translation(vec3(0., 0.560, 0.225)) * Mat4::from_rotation_x(0.12)
