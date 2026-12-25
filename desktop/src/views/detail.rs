@@ -1265,7 +1265,7 @@ impl Render for Detail {
                 let mine = r["who"].as_str() == Some(me.as_str());
                 let who = if mine { "You".to_string() } else { r["name"].as_str().unwrap_or("Someone").to_string() };
                 let wid = r["who"].as_str().unwrap_or("").to_string();
-                let text = r["text"].as_str().filter(|t| !t.is_empty()).map(|t| crate::playback::own_words(t, 42));
+                let text = r["text"].as_str().filter(|t| !t.is_empty()).map(|t| crate::playback::own_words(t, 34));
                 let rev = r["id"].as_str().unwrap_or("").to_string();
                 let liked = r["liked"].as_bool() == Some(true);
                 let likes = r["likes"].as_i64().unwrap_or(0);
