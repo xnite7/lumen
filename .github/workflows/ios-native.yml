@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 75
     permissions:
       contents: write
+      statuses: write
     steps:
       - uses: actions/checkout@v4
       - name: Newest Xcode
@@ -142,6 +143,20 @@ jobs:
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
             exit 0
           fi
+          # Christmas: the gift as it opens, then the snow on Home ([xmas] in the commit message)
+          if git log -1 --pretty=%B | grep -q "\[xmas\]"; then
+            at "Christmas"
+            go -demo -pretend; sleep 25; shot home-snow
+            for t in 1 2; do
+              go -demo -pretend -intro -christmas
+              for n in $(seq 1 14); do soon 20 xcrun simctl io "$DEV" screenshot "x$t-$n.png" >/dev/null 2>&1; done
+            done
+            for f in x1-*.png x2-*.png; do n=${f%.png}; sips -Z 520 -s format jpeg -s formatOptions 45 "$f" --out "$n.jpg" >/dev/null 2>&1; echo "COUCH-SHOT-BEGIN $n"; base64 -i "$n.jpg" | fold -w 200; echo "COUCH-SHOT-END $n"; done
+            go -demo -pretend -open couch://tab/settings; sleep 8; shot settings
+            soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && at "still open" || at "it CLOSED"
+            for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
+            exit 0
+          fi
           # the newest pages, with made-up friends ([new] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[new\]"; then
             at "the new pages"
@@ -156,12 +171,22 @@ jobs:
           # one film left to play, and what mpv says about it ([plays] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[plays\]"; then
             boom() { for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -1); do echo "COUCH-CRASH $1 $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; rm -f "$f"; done; }
+            # (a Mac that runs out of room stops answering and takes its log with it: how big couch is goes on the commit as it
+            # plays, and past 5 GB it's closed)
+            ( while sleep 6; do
+                L=$(ps -axo rss=,pcpu=,command= | grep "Couch.app/Couch" | grep -v grep | head -1 | awk '{printf "%d MB, %d%%", $1/1024, $2}')
+                gh api "repos/${{ github.repository }}/statuses/${{ github.sha }}" -f state=pending -f context=size -f description="$(date +%H:%M:%S) $L" >/dev/null 2>&1
+                echo "$(date +%H:%M:%S) $L" >> size.log
+                [ "$(echo "$L" | cut -d' ' -f1)" -gt 5000 ] 2>/dev/null && { echo "too big: closed" >> size.log; pkill -9 -f "Couch.app/Couch"; }
+              done ) &
+            BIG=$!
             at "a film with what friends left"
             go -demo -pretend -playCheck -moments; sleep 26; shot player-moments; sleep 14; shot player-leave
             soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && at "still open" || at "it CLOSED"
             boom moments
             at "a film left alone"
             go -demo -playCheck; sleep 20; shot plays-1; sleep 30; shot plays-2; sleep 20
+            kill $BIG; echo "COUCH-NOTE: how big it was"; cat size.log
             soon 90 xcrun simctl spawn "$DEV" log show --last 5m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL|COUCH-MPV" | sed -E 's#https?://[^ ]*##g' | cut -c1-230 > plays.log
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
             grep "COUCH-DRILL" plays.log | tail -45; grep "COUCH-MPV" plays.log | grep -v "ffmpeg/demuxer\|lavf" | head -150

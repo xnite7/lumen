@@ -2,6 +2,7 @@ pub mod pictures;
 pub use pictures::img;
 pub mod spring;
 pub mod bits;
+pub mod gloss;
 pub mod poster;
 pub mod pblur;
 pub mod zoom;

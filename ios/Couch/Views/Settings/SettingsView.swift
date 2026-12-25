@@ -429,7 +429,7 @@ struct SettingsView: View {
             Section {
                 // a grid, all of them at once
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 18) {
-                    ForEach(AppIcons.all, id: \.name) { i in
+                    ForEach(AppIcons.shown(icon), id: \.name) { i in
                         Button {
                             let want = i.asset
                             guard want != icon else { return }
@@ -505,7 +505,7 @@ struct SettingsView: View {
             }
             Section("App") {
                 NavigationLink { page("App Icon") { iconPage } } label: {
-                    SettingRow(title: "App Icon", symbol: "app.badge.fill", tint: Color(red: 0.25, green: 0.55, blue: 1), value: AppIcons.all.first { $0.asset == icon }?.name)
+                    SettingRow(title: "App Icon", symbol: "app.badge.fill", tint: Color(red: 0.25, green: 0.55, blue: 1), value: AppIcons.shown(icon).first { $0.asset == icon }?.name)
                 }
                 NavigationLink { page("Storage") { storagePage } } label: {
                     SettingRow(title: "Storage", symbol: "internaldrive.fill", tint: Color(white: 0.45), value: clipBytes)
@@ -681,6 +681,10 @@ enum AppIcons {
         ("Popcorn", "IconPopcorn", "IconPreviewPopcorn"),
         ("Meadow", "IconMeadow", "IconPreviewMeadow"),
     ]
+    /// (the one in the Santa hat is only here while it's Christmas, or while it's the one you have)
+    @MainActor static func shown(_ now: String?) -> [(name: String, asset: String?, preview: String)] {
+        Season.christmas || now == Season.icon ? all + [("Christmas", Season.icon, "IconPreviewChristmas")] : all
+    }
 }
 
 /// The server's owner: who asked for the iPhone app on the install page, oldest first.

@@ -400,7 +400,12 @@ impl Detail {
                 return 0.;
             }
         }
-        (st["timeOffset"].as_f64().unwrap_or(0.) / d).min(1.)
+        let at = st["timeOffset"].as_f64().unwrap_or(0.);
+        // (in the credits: over, not something to go back to)
+        if couch::library::over(at, d) {
+            return 0.;
+        }
+        (at / d).min(1.)
     }
 
     /// "1h 12m left" for where you stopped (in `video`, for a show), if anywhere
@@ -413,7 +418,7 @@ impl Detail {
             }
         }
         let (d, o) = (st["duration"].as_f64()?, st["timeOffset"].as_f64().unwrap_or(0.));
-        if d <= 0. || o / d < 0.02 {
+        if d <= 0. || o / d < 0.02 || couch::library::over(o, d) {
             return None;
         }
         // the library keeps milliseconds
@@ -1580,14 +1585,14 @@ impl Detail {
                 .h(px(h))
                 .child(div().absolute().top(px(page * 0.7)).bottom(px(page * 0.7)).left(px(4.)).right(px(-page)).rounded(px(2.)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(gpui::rgb(0x8d877a), 0.9), gpui::linear_color_stop(gpui::rgb(0xe9e3d3), 1.))).shadow(vec![bits::drop(8. + 8. * l, 20. + 16. * l, 0.55)]))
                 .child(
-                    div().absolute().size_full().rounded(px(4.)).bg(bits::edge(l)).child(
-                        bits::rimmed(4.)
+                    div().absolute().size_full().rounded(px(4.)).child(
+                        bits::filled(4.)
                             .bg(theme::surface2())
                             // (covers come a little narrower or wider: better a hair stretched than the author cut off)
                             .child(img(crate::net::fit(cover, w)).absolute().size_full().rounded(px(3.)).object_fit(ObjectFit::Fill))
                             .child(div().absolute().top_0().left_0().h_full().w(px(w * 0.035)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::white(0.16), 0.), gpui::linear_color_stop(theme::white(0.02), 1.))))
                             .child(div().absolute().top_0().left(px(w * 0.035)).h_full().w(px(w * 0.045)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.42), 0.), gpui::linear_color_stop(theme::black(0.), 1.))))
-                            .children(bits::shine(l, 4.)),
+                            .children(crate::ui::gloss::on(&key, spring::is_up(&key), 4.)),
                     ),
                 )
         };
@@ -1738,10 +1743,9 @@ impl Detail {
                         .w_full()
                         .h_full()
                         .rounded(px(8.))
-                        .bg(bits::edge(off))
                         .when(off > 0.01, |d| d.shadow(vec![bits::drop(12. * off, 30. * off, 0.6 * off)]))
                         .child(
-                            bits::rimmed(8.)
+                            bits::filled(8.)
                                 .bg(theme::surface2())
                                 .children(thumb.map(|u| {
                                     let alt = alt.clone().filter(|a| a != &u);
@@ -1753,7 +1757,7 @@ impl Detail {
                                 .when(seen, |d| d.child(div().absolute().size_full().rounded(px(7.)).bg(theme::black(0.42))))
                                 .children(left.map(|t| bits::glass(div()).absolute().left(px(10.)).bottom(px(12.)).h(px(24.)).px(px(9.)).rounded_full().flex().items_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t)))
                                 .when(p > 0.01, |d| d.child(div().absolute().left_0().bottom_0().w_full().h(px(3.)).bg(theme::white(0.25)).child(div().h_full().w(gpui::relative(p as f32)).bg(gpui::white()))))
-                                .children(bits::shine(off, 8.))
+                                .children(crate::ui::gloss::on(&key, spring::is_up(&key), 8.))
                         )
                         // a play button comes up with the picture
                         .when(l > 0.01 && !future, |d| {

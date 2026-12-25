@@ -623,7 +623,9 @@ impl Tv {
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .map(|v| (v.to_string(), st["timeOffset"].as_f64().unwrap_or(0.) / 1000., st["duration"].as_f64().unwrap_or(0.) / 1000.))
-                .or_else(|| (meta.kind == "movie" && st["timeOffset"].as_f64().unwrap_or(0.) > 0.).then(|| (meta.id.clone(), st["timeOffset"].as_f64().unwrap_or(0.) / 1000., st["duration"].as_f64().unwrap_or(0.) / 1000.)));
+                .or_else(|| (meta.kind == "movie" && st["timeOffset"].as_f64().unwrap_or(0.) > 0.).then(|| (meta.id.clone(), st["timeOffset"].as_f64().unwrap_or(0.) / 1000., st["duration"].as_f64().unwrap_or(0.) / 1000.)))
+                // (in the credits: over)
+                .filter(|(_, at, long)| !couch::library::over(at * 1000., long * 1000.));
             let full_meta: Option<Meta> = serde_json::from_value(full.clone()).ok();
             let _ = this.update(cx, |t, cx| {
                 if let Some(p) = t.page.as_mut().filter(|p| p.meta.id == meta.id) {

@@ -143,8 +143,8 @@ fn door(id: &'static str, name: &'static str, words: String, look: Look, go: bit
     const H: f32 = 168.;
     let (up, _) = spring::feel(id);
     let l = spring::cl(up);
-    let cover = |u: String| crate::ui::img(crate::net::fit(&u, 760.)).absolute().size_full().rounded(px(17.)).object_fit(gpui::ObjectFit::Cover);
-    let shade = |a: f32| div().absolute().size_full().rounded(px(17.)).bg(gpui::linear_gradient(0., gpui::linear_color_stop(theme::black(0.86), 0.02), gpui::linear_color_stop(theme::black(a), 0.72)));
+    let cover = |u: String| crate::ui::img(crate::net::fit(&u, 760.)).absolute().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover);
+    let shade = |a: f32| div().absolute().size_full().rounded(px(18.)).bg(gpui::linear_gradient(0., gpui::linear_color_stop(theme::black(0.86), 0.02), gpui::linear_color_stop(theme::black(a), 0.72)));
     let inside = match look {
         Look::Fan(p) => {
             // the first one's in front, at the right; the others look out from behind it, a little more as you come near
@@ -156,14 +156,14 @@ fn door(id: &'static str, name: &'static str, words: String, look: Look, go: bit
         }
         Look::Art(u) => div().absolute().size_full().children(u.map(cover)).child(shade(0.05)),
         Look::Guess(u) => div().absolute().size_full().children(u.map(cover)).child(shade(0.45)).child(div().absolute().right(px(24.)).top(px(2.)).text_size(px(104.)).line_height(px(124.)).font_weight(FontWeight::BOLD).text_color(theme::white(0.92)).child("?")),
-        Look::Lobby => div().absolute().size_full().child(crate::ui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded("cinema/lobby.jpg".into()))).absolute().size_full().rounded(px(17.)).object_fit(gpui::ObjectFit::Cover)).child(shade(0.0)),
+        Look::Lobby => div().absolute().size_full().child(crate::ui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded("cinema/lobby.jpg".into()))).absolute().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover)).child(shade(0.0)),
     };
     let d = div().id(id).relative().h(px(H)).cursor_pointer().on_click(move |_, _, cx| go(cx)).child(
-        div().absolute().top(px(bits::card_y(id))).left_0().size_full().rounded(px(18.)).bg(bits::edge(l)).child(
-            bits::rimmed(18.)
+        div().absolute().top(px(bits::card_y(id))).left_0().size_full().rounded(px(18.)).child(
+            bits::filled(18.)
                 .bg(gpui::rgb(0x1c1c1c))
                 .child(inside)
-                .children(bits::shine(l, 18.))
+                .children(crate::ui::gloss::on(id, spring::is_up(id), 18.))
                 .child(
                     div()
                         .absolute()

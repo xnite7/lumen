@@ -1,3 +1,6 @@
 // couch's icon (id 1: GPUI uses it for the window and the taskbar).
 // The manifest (DPI awareness, common controls) comes from GPUI.
 1 ICON "couch.ico"
+// the window puts on the one for the day (src/season.rs): Christmas, or any other
+2 ICON "christmas/couch.ico"
+3 ICON "classic.ico"

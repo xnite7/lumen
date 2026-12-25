@@ -328,7 +328,6 @@ impl Pick {
                     (1, _) => "1 match".to_string(),
                     (n, _) => format!("{n} matches"),
                 };
-                let l = spring::feel(&key).0;
                 bits::card(&key, 16.)
                     .flex_none()
                     .w(px(300.))
@@ -353,7 +352,7 @@ impl Pick {
                                     .child(bits::faces(&others, 32.))
                                     .child(div().min_w_0().flex().flex_col().child(div().truncate().text_size(px(15.5)).font_weight(FontWeight::SEMIBOLD).child(names)).child(div().text_size(px(13.)).text_color(theme::white(0.7)).child(line))),
                             )
-                            .children(bits::shine(l, 16.)),
+                            .children(crate::ui::gloss::on(&key, spring::is_up(&key), 16.)),
                     )
                     .into_any_element()
             })

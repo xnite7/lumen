@@ -56,13 +56,23 @@ struct CouchApp: App {
                 .overlay { TitleCardsLayer() }
                 .overlay {
                     if intro {
-                        // just midnite × couch, then straight in
-                        QuickIntro { intro = false }
+                        if Season.christmas, GiftIntro.film != nil {
+                            GiftIntro { intro = false }
+                        } else {
+                            // just midnite × couch, then straight in
+                            QuickIntro { intro = false }
+                        }
                     }
                 }
                 .preferredColorScheme(.dark)
                 .tint(.white)
                 .toggleStyle(CouchSwitch())
+                // (once you're in: iOS puts a note up when an icon changes)
+                .task(id: intro) {
+                    guard !intro else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    await Season.dress()
+                }
         }
     }
 }
