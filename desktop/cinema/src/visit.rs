@@ -1,7 +1,7 @@
 //! The visit itself: walking about, buying a ticket, finding your seat, and the show.
 use crate::scene::{Info, Look, Reel, clamp};
 use std::collections::VecDeque;
-use crate::show::{Machine, Panel, Programme, ROWS, Touch, When, seat_name};
+use crate::show::{ACROSS, DEEP, Machine, Panel, Programme, ROWS, Touch, When, seat_name};
 use crate::sound::Fx;
 use glam::{EulerRot, Mat4, Quat, Vec3, vec3};
 use std::f32::consts::PI;
@@ -336,6 +336,7 @@ pub struct Visit {
     pointed: Option<(f32, f32)>,
     rng: fastrand::Rng,
     pop: f32,
+    crack: f32,
     told: u32,
     seen_ads: bool,
     /// back to a film you walked out on: it's on already, no curtain and nothing before it
@@ -364,7 +365,9 @@ fn towards(a: Vec3, b: Vec3) -> (f32, f32) {
 }
 
 /// x from, x to, z from, z to
-const WALLS: [[f32; 4]; 27] = [
+const WALLS: [[f32; 4]; 32] = [
+    // the fire, what's round it, the lamp by the sofa
+    [-5.4, -4.90, -7.12, -4.88], [-3.92, -3.28, -5.20, -4.56], [-3.92, -3.28, -7.44, -6.80], [-4.72, -4.06, -8.20, -7.62], [4.86, 5.4, -3.94, -3.62],
     // the lobby: round the outside, the counter, the ice cream, the machines, the sofa, a plant
     [-5.7, -5.18, -12., 0.], [5.18, 5.7, -5.35, 0.], [5.18, 5.7, -12., -8.85], [-5.4, 5.4, -12.3, -11.2], [-3.55, 3.55, -12., -9.74], [3.80, 4.70, -10.45, -9.76], [-5.4, 5.4, -0.12, 0.4],
     [-5.4, -4.84, -2.0, -0.32], [4.56, 5.4, -3.62, -1.38], [4.70, 5.4, -1.0, -0.2],
@@ -377,13 +380,22 @@ const WALLS: [[f32; 4]; 27] = [
 ];
 /// the round seat in the middle
 const ROUND: (f32, f32, f32) = (0., -4.9, 1.0);
+/// how far out the stage comes
+const LIP: f32 = 1.86;
 
 /// Places to sit that aren't for a film: where, which way you'd face (0 is towards the front doors), how high
-pub const BENCHES: [(f32, f32, f32, f32); 15] = [
+pub const BENCHES: [(f32, f32, f32, f32); 17] = [
+    // (the two by the fire come first)
+    (-3.62, -4.92, -PI / 2. - 0.62, 0.42), (-3.62, -7.08, -PI / 2. + 0.62, 0.42),
     (6.80, -5.62, PI, 0.44), (7.35, -5.62, PI, 0.44), (7.90, -5.62, PI, 0.44), (14.80, -8.58, 0., 0.44), (15.35, -8.58, 0., 0.44), (15.90, -8.58, 0., 0.44),
     (4.86, -1.98, -PI / 2., 0.42), (4.86, -2.50, -PI / 2., 0.42), (4.86, -3.02, -PI / 2., 0.42),
     (0., -4.20, 0., 0.44), (0.61, -4.55, PI / 3., 0.44), (0.61, -5.25, PI * 2. / 3., 0.44), (0., -5.60, PI, 0.44), (-0.61, -5.25, -PI * 2. / 3., 0.44), (-0.61, -4.55, -PI / 3., 0.44),
 ];
+
+/// how far in front of it you stand up (the armchairs are deep)
+fn before(n: usize) -> f32 {
+    if n < 2 { 0.78 } else { 0.52 }
+}
 
 /// The cutouts: where they stand, which way they face, and whose they are
 const CUTOUTS: [(Vec3, f32); 2] = [(vec3(-4.35, 0., -8.55), 0.907), (vec3(13.35, 0., -5.97), PI)];
@@ -392,9 +404,9 @@ const BOX: f32 = 0.27;
 
 /// The floor in screen one: flat along the sides, up in steps by the walls of the seats, a step a row between them
 pub fn floor(i: &Info, x: f32, z: f32) -> f32 {
-    let (x, y) = (x.abs(), -z);
+    let (right, x, y) = (x > 0., x.abs(), -z);
     let full = i.rise * i.rows as f32;
-    if x > i.bar + 0.07 && y < i.pend {
+    if right && x > i.bar + 0.07 && y < i.pend {
         return 0.;
     }
     if x > i.aisle {
@@ -455,7 +467,7 @@ impl Visit {
         Self {
             look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
             errand: None, leap: None, ready: 0., hop: 0., aloft: 0., cheer: false, sat: false, yaw: 0., pitch: 0., to: (0., 0.), shot: Shot::Eyes, pose, from: pose, mix: (1., 1.), tall: EYES, stride: 0., bob: 0., at: MACHINES[0], snack: None, bench: None, sat_in: vec![], photo: None, busy: None,
-            off: (0., 0.), held: 0., free: false, quiet: 0., dip: None, fade: (0., 1.), idle: 0., slip: None, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., told: 0, seen_ads: false, again: false, out: vec![], aspect,
+            off: (0., 0.), held: 0., free: false, quiet: 0., dip: None, fade: (0., 1.), idle: 0., slip: None, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., crack: 0., told: 0, seen_ads: false, again: false, out: vec![], aspect,
         }
     }
 
@@ -497,6 +509,8 @@ impl Visit {
         self.fade = (1., 1.);
     }
     pub fn give(&mut self, film: usize, seat: (usize, usize)) {
+        // (a ticket from when there were more seats: the nearest there is)
+        let seat = (seat.0.min(DEEP - 1), seat.1.min(ACROSS - 1));
         self.ticket = Some((film, seat));
         self.machine.film = film;
         self.machine.seat = Some(seat);
@@ -527,32 +541,34 @@ impl Visit {
             return WALLS.iter().any(|w| x > w[0] - R && x < w[1] + R && z > w[2] - R && z < w[3] + R) || (x - ROUND.0).hypot(z - ROUND.1) < ROUND.2 + R * 0.8;
         }
         let (a, y) = (x.abs(), -z);
-        if a > i.wide - 0.24 || y < 2.90 {
+        if x > i.wide - 0.24 || x < 0.24 - i.left || y < LIP + 0.24 {
             return true;
         }
         // the wall beside the stairs, as far as it goes
-        if (i.bar - 0.17..i.bar + 0.31).contains(&a) && y > i.first - i.pitch / 2. - 0.26 && y < i.pend {
+        if (i.bar - 0.17..i.bar + 0.31).contains(&x) && y > i.first - i.pitch / 2. - 0.26 {
             return true;
         }
-        if a > i.bar + 0.1 {
-            return y > i.pend - 0.30;
+        if x > i.bar + 0.1 {
+            // (there's a plant in the corner)
+            return y > i.pend - 0.30 || (x - 4.6).hypot(y - 1.95) < 0.40;
         }
-        if y > i.deep - 0.30 {
+        // the cupboard along the back
+        if y > i.deep - if a < 1.95 { 0.66 } else { 0.30 } {
             return true;
         }
-        // a row of seats: there's just room to go along in front of them
+        // a row of armchairs: there's just room to go along in front of them
         let r = ((y - i.first) / i.pitch).floor();
-        if r >= 0. && r < i.rows as f32 && a < i.aisle + 0.24 {
-            let s = i.first + r * i.pitch + 0.65;
-            return y > s - 0.45 && y < s + 0.36;
+        if r >= 0. && r < i.rows as f32 && a < i.aisle + 0.20 {
+            let s = i.spots.get(r as usize * ACROSS).map_or(0., |s| s[1]);
+            return y > s - 0.58 && y < s + 0.57;
         }
         // (the first row's from in front)
-        a < i.aisle + 0.24 && y > i.first - 0.02 && y < i.first + 0.2
+        a < i.aisle + 0.20 && y > i.first - 0.02 && y < i.first
     }
 
     pub fn my_seat(&self, i: &Info) -> Option<(usize, Vec3, (usize, usize))> {
         let (_, s) = self.ticket?;
-        let n = s.0 * 12 + 11 - s.1;
+        let n = s.0 * ACROSS + ACROSS - 1 - s.1.min(ACROSS - 1);
         let p = i.spots.get(n)?;
         Some((n, vec3(p[0], p[2], p[1]), s))
     }
@@ -561,9 +577,7 @@ impl Visit {
     fn things(&self, i: &Info, p: &Programme) -> Vec<(Do, Vec3, f32, String)> {
         let mut v: Vec<(Do, Vec3, f32, String)> = vec![];
         if self.look.in_room {
-            for x in [-1., 1.] {
-                v.push((Do::Lobby, vec3(x * (i.bar + i.wide) / 2., 1.1, -i.pend), 1.7, "back to the hall".into()));
-            }
+            v.push((Do::Lobby, vec3((i.bar + i.wide) / 2., 1.1, -i.pend), 1.7, "back to the hall".into()));
             return v;
         }
         for z in MACHINES {
@@ -615,7 +629,7 @@ impl Visit {
                 if let Some((_, s, n)) = self.my_seat(i).filter(|_| self.look.in_room) {
                     // at either end of your row, or anywhere along it
                     let (a, y) = (self.pos.x.abs(), -self.pos.z);
-                    if (y - (s.z - LANE)).abs() < 0.62 && a < i.bar && self.pos.y > s.y - 0.30 {
+                    if (y - (s.z - LANE)).abs() < 0.70 && a < i.bar && self.pos.y > s.y - 0.30 {
                         return Some((Do::Sit, format!("sit in {}", seat_name(n))));
                     }
                 }
@@ -665,7 +679,7 @@ impl Visit {
                 self.cut(Shot::Eyes, 0.95);
             }
             Do::TakeTicket => {
-                self.ticket = Some((self.machine.film, self.machine.seat.unwrap_or((4, 5))));
+                self.ticket = Some((self.machine.film, self.machine.seat.unwrap_or((2, 2))));
                 if let Some(s) = &mut self.slip {
                     s.hold = Some(Hold { from: self.look.ticket.unwrap_or_default(), reach: 0., up: 0., away: 0. });
                 }
@@ -687,7 +701,8 @@ impl Visit {
                 let b = BENCHES[n];
                 self.mode = Mode::Moving;
                 self.bench = Some(n);
-                let front = vec3(b.0 + b.2.sin() * 0.52, 0., b.1 + b.2.cos() * 0.52);
+                let d = before(n);
+                let front = vec3(b.0 + b.2.sin() * d, 0., b.1 + b.2.cos() * d);
                 self.send([front], 1.2, Then::Bench);
             }
             Do::Cutout(n) => {
@@ -730,7 +745,7 @@ impl Visit {
             Do::Lobby => {
                 self.mode = Mode::Moving;
                 self.sound(Fx::DoorOpen, 0.8, 0.);
-                let x = (i.bar + i.wide) / 2. * self.pos.x.signum();
+                let x = (i.bar + i.wide) / 2.;
                 self.send([vec3(x, 0., -(i.pend + 0.4))], 1.3, Then::Stay);
                 self.dip = Some((0., Dip::Out));
                 self.fade.1 = 0.;
@@ -759,11 +774,11 @@ impl Visit {
                 self.to = (self.yaw + turn(self.yaw, PI), -0.05);
             }
             Do::Up if self.mode == Mode::Rest => {
-                let Some(b) = self.bench.map(|n| BENCHES[n]) else { return };
+                let Some((b, d)) = self.bench.map(|n| (BENCHES[n], before(n))) else { return };
                 self.mode = Mode::Moving;
                 self.sat = false;
                 self.hop = 1.2;
-                self.leap = Some((self.pos, vec3(b.0 + b.2.sin() * 0.52, self.pos.y, b.1 + b.2.cos() * 0.52), 0., Then::Stood));
+                self.leap = Some((self.pos, vec3(b.0 + b.2.sin() * d, self.pos.y, b.1 + b.2.cos() * d), 0., Then::Stood));
                 self.sound(Fx::Rub, 0.6, 0.);
             }
             Do::Up => {
@@ -1418,6 +1433,17 @@ impl Visit {
         if !self.look.in_room {
             self.look.amb = Vec3::ONE;
             self.look.exposure = 1.;
+            // the fire: it never sits still, and it cracks now and then
+            let f = self.look.t;
+            self.look.fire = 0.80 + 0.09 * (f * 7.3).sin() + 0.07 * (f * 11.9 + 1.).sin() + 0.06 * (f * 23.1 + 2.).sin();
+            self.crack -= dt;
+            if self.crack < 0. {
+                self.crack = 0.10 + self.rng.f32().powi(2) * 1.3;
+                let (dx, dz) = (-5.2 - self.pos.x, -6.0 - self.pos.z);
+                let d = dx.hypot(dz);
+                let loud = 0.35 + 0.5 * self.rng.f32();
+                self.sound(Fx::Crackle, loud / (1. + d * d * 0.16), (self.yaw.cos() * dx - self.yaw.sin() * dz) / (d + 0.6) * 0.8);
+            }
             // popcorn popping, louder as you get near
             self.pop -= dt;
             if self.pop < 0. {
@@ -1585,7 +1611,7 @@ impl Visit {
 }
 
 /// how far in front of a seat you walk along the row
-pub const LANE: f32 = 0.62;
+pub const LANE: f32 = 0.75;
 
 /// the ticket machine's glass: middle, way it faces, across, up
 pub static SCREEN: (Vec3, Vec3, Vec3, Vec3) = (vec3(-4.9025, 1.40715, 0.), vec3(1., 0., 0.), vec3(0., 0., -0.62), vec3(0., 0.9643, 0.));
@@ -1595,14 +1621,9 @@ mod tests {
     use super::*;
 
     fn screen_one() -> Info {
-        let (row0, pitch, rise, rows, aisle) = (5.0f32, 1.22f32, 0.34f32, 8, 4.62f32);
-        let mut spots = vec![];
-        for r in 0..rows {
-            for c in 0..12 {
-                spots.push([-aisle + 2. * aisle / 12. * (c as f32 + 0.5), row0 + r as f32 * pitch + 0.30, rise * (r + 1) as f32, r as f32, c as f32]);
-            }
-        }
-        Info { spots, sides: vec![], piv: Vec3::ZERO, up: 0., screen: [11.2, 4.76, 0.86, 1.16], booth: Vec3::ZERO, row0, pitch, rise, rows, aisle, bar: 5.76, pend: 13.0, first: row0 - 0.35, wide: 7.35, deep: 15.9 }
+        let (first, pitch, rise, rows, aisle) = (3.5f32, 1.46f32, 0.36f32, DEEP as i32, 2.72f32);
+        let spots = (0..DEEP * ACROSS).map(|n| { let (r, c) = ((n / ACROSS) as f32, (n % ACROSS) as f32); [(c - 2.) * 1.04, first + r * pitch + 0.86, rise * (r + 1.), r, c] }).collect();
+        Info { spots, sides: vec![], piv: Vec3::ZERO, up: 0., screen: [6.3, 2.68, 0.68, 0.50], booth: Vec3::ZERO, row0: first + 0.35, pitch, rise, rows, aisle, bar: 3.62, pend: 9.55, first, wide: 5.02, deep: 10.9, left: 3.62 }
     }
     /// can you get along here without walking into anything?
     fn walk(v: &Visit, i: &Info, p: &[(f32, f32)]) {
@@ -1625,17 +1646,17 @@ mod tests {
         for (n, s) in i.spots.iter().enumerate() {
             for side in [-1f32, 1.] {
                 let lane = -(s[1] - LANE);
-                walk(&v, &i, &[(6.62, -11.9), (6.62, -3.4), (side * 5.18, -3.4), (side * 5.18, lane), (s[0], lane)]);
+                walk(&v, &i, &[(4.32, -8.4), (4.32, -2.7), (4.1, -2.32), (side * 3.12, -2.32), (side * 3.12, lane), (s[0], lane)]);
             }
             assert!((floor(&i, s[0], -(s[1] - LANE)) - s[2]).abs() < 0.01, "seat {n}: the floor in front of it isn't the floor it's on");
-            assert!((floor(&i, 5.2, -(s[1] - LANE)) - s[2]).abs() < 0.18, "seat {n}: a big step in from the stairs");
+            assert!((floor(&i, 3.1, -(s[1] - LANE)) - s[2]).abs() < 0.19, "seat {n}: a big step in from the stairs");
         }
         // the wall beside the stairs is a wall, the seats are seats, and the screen's not to be walked into
-        for (x, z) in [(5.8, -8.), (0., -5.4), (0., -1.5), (7.3, -8.), (0., -15.8)] {
+        for (x, z) in [(3.7, -6.), (0., -4.4), (0., -1.2), (4.95, -6.), (0., -10.6), (-3.55, -6.)] {
             assert!(v.blocked(&i, x, z), "you can walk through {x} {z}");
         }
-        assert_eq!(floor(&i, 6.6, -12.), 0.);
-        assert!((floor(&i, 5.2, -14.5) - 2.72).abs() < 0.01);
+        assert_eq!(floor(&i, 4.3, -9.), 0.);
+        assert!((floor(&i, 3.1, -9.9) - 1.44).abs() < 0.01);
     }
 
     #[test]
@@ -1653,8 +1674,8 @@ mod tests {
         }
         walk(&v, &i, &[hall, (7.45, -7.1), (7.45, -9.6), (7.45, -11.2), (6.60, -12.16), (8.50, -12.16), (8.2, -10.97)]);
         walk(&v, &i, &[(7.45, -9.6), (6.44, -10.35), (6.44, -11.25)]);
-        for b in BENCHES {
-            let (x, z) = (b.0 + b.2.sin() * 0.52, b.1 + b.2.cos() * 0.52);
+        for (n, b) in BENCHES.iter().enumerate() {
+            let (x, z) = (b.0 + b.2.sin() * before(n), b.1 + b.2.cos() * before(n));
             assert!(!v.blocked(&i, x, z), "no room to stand up from the seat at {} {}", b.0, b.1);
         }
         for (at, way) in CUTOUTS {

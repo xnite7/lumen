@@ -55,10 +55,12 @@ pub enum Fx {
     Flush,
     /// somebody's taken your picture
     Shutter,
+    /// a log settling in the fire
+    Crackle,
 }
 /// name in the pack, how many takes there are
-const TAKES: [(Fx, &str, usize); 41] = [
-    (Fx::Pour, "pour", 0), (Fx::Slush, "slush", 0), (Fx::Lid, "lid", 0), (Fx::Sip, "sip", 3), (Fx::Crunch, "crunch", 4), (Fx::Water, "water", 0), (Fx::Dryer, "dryer", 0), (Fx::Flush, "flush", 0), (Fx::Shutter, "shutter", 0),
+const TAKES: [(Fx, &str, usize); 42] = [
+    (Fx::Crackle, "crackle", 6),    (Fx::Pour, "pour", 0), (Fx::Slush, "slush", 0), (Fx::Lid, "lid", 0), (Fx::Sip, "sip", 3), (Fx::Crunch, "crunch", 4), (Fx::Water, "water", 0), (Fx::Dryer, "dryer", 0), (Fx::Flush, "flush", 0), (Fx::Shutter, "shutter", 0),
     (Fx::Huh, "huh", 4), (Fx::Huff, "huff", 5), (Fx::Mutter, "mutter", 7), (Fx::Whimper, "whimper", 4), (Fx::Oof, "oof", 5), (Fx::Thump, "thump", 3), (Fx::Slap, "slap", 3), (Fx::Rustle, "rustle", 4),
     (Fx::Peg, "peg", 5), (Fx::Zip, "zip", 8), (Fx::Scribble, "scribble", 6), (Fx::Dice, "dice", 3), (Fx::Snip, "snip", 3),
     (Fx::Rub, "rub", 10), (Fx::Pat, "pat", 7), (Fx::Flop, "flop", 4), (Fx::Squash, "squash", 5),

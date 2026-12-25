@@ -121,8 +121,8 @@ impl Crowd {
         c.fill(joints, info, mine);
         // a few who've come early: a pair by the doors, somebody by themselves, whoever's round the middle
         let r = |c: &mut Self, v: &[usize]| v[c.rng.usize(..v.len())];
-        let (a, b, d) = (r(&mut c, &[0, 1]), r(&mut c, &[3, 5]), r(&mut c, &[6, 7]));
-        let e = r(&mut c, &[10, 11, 13, 14]);
+        let (a, b, d) = (r(&mut c, &[2, 3]), r(&mut c, &[5, 7]), r(&mut c, &[9, 0, 1]));
+        let e = r(&mut c, &[12, 13, 15, 16]);
         for (k, n) in [a, a + 1, b, d, e].into_iter().enumerate() {
             let b = visit::BENCHES[n];
             let at = vec3(b.0, 0., b.1);
@@ -135,8 +135,8 @@ impl Crowd {
 
     /// a few people in the seats
     fn fill(&mut self, joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) {
-        for k in self.all.iter().filter(|p| matches!(p.job, Job::Seat(_))).count()..3 {
-            let i = (0..20).map(|_| self.rng.usize(12..info.spots.len().max(13))).find(|i| !self.taken.contains(i) && Some(*i) != mine && !self.taken.iter().any(|t| t.abs_diff(*i) < 2));
+        for k in self.all.iter().filter(|p| matches!(p.job, Job::Seat(_))).count()..2 {
+            let i = (0..20).map(|_| self.rng.usize(5..info.spots.len().max(6))).find(|i| !self.taken.contains(i) && Some(*i) != mine && !self.taken.iter().any(|t| t.abs_diff(*i) < 2));
             let Some(i) = i else { continue };
             let s = info.spots[i];
             self.taken.push(i);
@@ -444,7 +444,7 @@ impl Crowd {
 
 const SEAT: f32 = 0.46;
 /// the middle of the picture
-const SCREEN: Vec3 = vec3(0., 3.24, -1.16);
+const SCREEN: Vec3 = vec3(0., 2.02, -0.50);
 
 impl Person {
     /// how much of the picture you're standing in front of (0 to 1), and which side of it you're more on
@@ -616,8 +616,8 @@ fn way_out(at: Vec3, you: Vec3, i: &Info) -> std::collections::VecDeque<Vec3> {
         _ if at.x < 0. => ends[0],
         _ => ends[1],
     };
-    let out = x.signum() * (i.bar + i.wide) / 2.;
-    [vec3(at.x, 0., lane), vec3(x, 0., lane), vec3(x, 0., -3.4), vec3(out, 0., -3.4), vec3(out, 0., -(i.pend - 0.2))].into()
+    let out = (i.bar + i.wide) / 2.;
+    [vec3(at.x, 0., lane), vec3(x, 0., lane), vec3(x, 0., -2.32), vec3(out - 0.2, 0., -2.32), vec3(out, 0., -(i.pend - 0.2))].into()
 }
 
 fn smooth(t: f32) -> f32 {

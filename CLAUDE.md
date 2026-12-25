@@ -88,9 +88,10 @@ branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from
 can do is what you're looking at, `things()`), `show` the programme and every screen that shows it (the ticket machines, the big one in the
 lobby, the poster frames, the signs over the doors), `crowd` everyone in there, you too, `doll` and `sack` the stuffed people and how
 they move, `corn` the popcorn and `snacks` the rest of the counter, `dress` the craft table, `run` the thread it lives on.
-The building: a lobby, a hall with four screens, restrooms (a mirror you can see yourself in), and the screen room: in at floor level with
-a wall on your right, round the end of it by the screen, up the stairs on either side. It should look like an old theatre and work like a
-new one: wood, velvet and brass, but every screen, sign, till and ticket machine is modern (Inter, dark, no chalk or letterboard).
+The building: a lobby with a fire, a hall with four screens, restrooms (a mirror you can see yourself in), and the screen room: small, five
+armchairs across and four rows (`show::ACROSS`, `DEEP`), in at floor level with a wall on your right, round the end of it by the screen, up the
+stairs on either side. Dim and cosy everywhere, before the film too: lamps with pleated shades, never bright ceilings. It should look like an
+old theatre and work like a new one: wood, velvet and brass, but every screen, sign, till and ticket machine is modern (Inter, dark, no chalk or letterboard).
 Numbers in `visit.rs` (`WALLS`, `BENCHES`, `DOORS`...) are the building's: change one with the other. Its tests walk to every seat.
 The game's own words (prompts, its menu) are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).

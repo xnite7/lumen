@@ -40,6 +40,8 @@ pub struct Look {
     pub amb: Vec3,
     pub exposure: f32,
     pub fade: f32,
+    /// the fire in the lobby: how high it's burning just now
+    pub fire: f32,
     /// a tap's running: which one (how far across)
     pub tap: Option<f32>,
     /// somebody's just taken your picture
@@ -70,7 +72,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., tap: None, flash: 0., ticket: None, pinch: None, snack: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, snack: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -122,6 +124,8 @@ pub struct Info {
     pub first: f32,
     pub wide: f32,
     pub deep: f32,
+    /// it isn't as wide on the left: how far the wall is
+    pub left: f32,
 }
 
 pub struct Scene {
@@ -390,9 +394,10 @@ impl Scene {
 
         // the seats' own light, a row of numbers each
         let r = &s["room"];
-        let mut pr: Vec<f32> = Vec::with_capacity(18 * 96 * 4);
-        let mut meter = vec![[[0f32; 8]; 6]; 96];
-        for i in 0..96 {
+        let chairs = r["info"]["spots"].as_array().map_or(0, |a| a.len());
+        let mut pr: Vec<f32> = Vec::with_capacity(18 * chairs * 4);
+        let mut meter = vec![[[0f32; 8]; 6]; chairs];
+        for i in 0..chairs {
             for k in 0..6 {
                 pr.extend(fs(&r["probe"]["H"][i][k]));
                 pr.push(1.);
@@ -403,7 +408,7 @@ impl Scene {
                 meter[i][k] = [h[0], h[1], h[2], s_[0], s_[1], s_[2], f(&r["probe"]["B"][i][k]), f(&r["probe"]["D"][i][k])];
             }
         }
-        let probe = gpu::floats(g, bytes(&pr), 18, 96, false);
+        let probe = gpu::floats(g, bytes(&pr), 18, chairs as i32, false);
 
         // popcorn: where each kernel in the lobby lies (Blender's up is away)
         let old: Vec<[f32; 8]> = s["lobby"]["kern"]["inst"].as_array().into_iter().flatten().map(|i| { let v = fs(i); [v[0], v[2], -v[1], v[3], v[4], v[5], v[6], v[7]] }).collect();
@@ -505,6 +510,7 @@ impl Scene {
             pend: f(&i["pend"]),
             wide: f(&i["hw"]),
             deep: f(&i["dep"]),
+            left: f(&i["left"]),
         };
         for m in r["mesh"].as_array().into_iter().flatten() {
             let name = r["mats"][us(&m["m"])]["name"].as_str().unwrap_or("");
@@ -521,9 +527,9 @@ impl Scene {
                 let mat = *key.get(&k).ok_or_else(|| format!("no material {k}"))?;
                 let (vao, count, ty, ..) = mesh(gl, &b, m, &[("a", 7)]);
                 let (ms, id): (Vec<Mat4>, Vec<f32>) = match kind {
-                    0 => (info.spots.iter().map(|s| stand(s)).collect(), (0..96).map(|i| i as f32).collect()),
-                    1 => (info.spots.iter().map(|s| up(s)).collect(), (0..96).map(|i| i as f32).collect()),
-                    _ => (info.sides.iter().map(|s| stand(s)).collect(), info.sides.iter().map(|s| s[3] * 12. + s[5].min(5.) + if s[4] > 0. { 6. } else { 0. }).collect()),
+                    0 => (info.spots.iter().map(|s| stand(s)).collect(), (0..chairs).map(|i| i as f32).collect()),
+                    1 => (info.spots.iter().map(|s| up(s)).collect(), (0..chairs).map(|i| i as f32).collect()),
+                    _ => (info.sides.iter().map(|s| stand(s)).collect(), info.sides.iter().map(|s| s[3] * crate::show::ACROSS as f32 + s[5]).collect()),
                 };
                 let n = ms.len() as i32;
                 let buf = unsafe { copies(gl, &ms, Some((8, 1, id)), kind == 1) };
@@ -648,7 +654,7 @@ impl Scene {
         let glow = if !k.in_room { 1. } else {
             match a.name.as_str() {
                 "cove2" => h * h * (0.4 + 0.6 * h),
-                "bulb" | "shell" => h,
+                "bulb" | "shell" | "shade" | "dome" => h,
                 "footbulb" => b,
                 "star" => (2.3 - 0.7 * h) / 1.6,
                 _ => 1.,
@@ -771,6 +777,18 @@ impl Scene {
                 gl.enable(glow::BLEND);
                 gl.depth_mask(false);
                 gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+                if k.fire > 0. && !within {
+                    // what the flames throw about
+                    self.glow_.on(gl);
+                    view.set(gl, &self.glow_, Mat4::IDENTITY);
+                    gl.bind_vertex_array(Some(self.quad));
+                    for (at, size, o) in [([-5.12, 0.36, -6.0], 1.5, 0.55), ([-4.9, 0.30, -6.0], 3.6, 0.42)] {
+                        self.glow_.set(gl, "at", &at);
+                        self.glow_.set(gl, "size", &[size * (0.94 + 0.06 * k.fire)]);
+                        self.glow_.set(gl, "o", &[o * k.fire]);
+                        gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                    }
+                }
                 if let Some(x) = k.tap {
                     let p = &self.water;
                     p.on(gl);
@@ -970,7 +988,7 @@ impl Scene {
         let i = (0..self.meter.len().min(self.info.spots.len())).min_by(|&a, &b| d(&self.info.spots[a]).total_cmp(&d(&self.info.spots[b]))).unwrap_or(0);
         let side = |j: usize| {
             let v = &self.meter[i][j];
-            (vec3(v[0], v[1], v[2]) * 1.35 + vec3(0.045, 0.031, 0.020)) * k.house + vec3(1.18, 0.78, 0.46) * v[6] * k.foot + vec3(1.1, 0.80, 0.56) * v[7] * (1. + 1.4 * (1. - k.house)) + k.spill[0] * v[3] + k.spill[1] * v[4] + k.spill[2] * v[5]
+            (vec3(v[0], v[1], v[2]) * 1.7 + vec3(0.030, 0.020, 0.012)) * k.house + vec3(1.18, 0.78, 0.46) * v[6] * k.foot + vec3(1.1, 0.80, 0.56) * v[7] * (1. + 1.4 * (1. - k.house)) + k.spill[0] * v[3] + k.spill[1] * v[4] + k.spill[2] * v[5]
         };
         // the meter's sides are Blender's: +x -x +y -y +z -z, and its +y is our -z
         crate::doll::Light::six([side(0), side(1), side(4), side(5), side(3), side(2)])

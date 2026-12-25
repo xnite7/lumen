@@ -133,7 +133,10 @@ impl Default for Machine {
     }
 }
 
-pub const ROWS: &str = "ABCDEFGH";
+/// how many seats across, and how many rows of them
+pub const ACROSS: usize = 5;
+pub const DEEP: usize = 4;
+pub const ROWS: &str = "ABCD";
 pub fn seat_name(s: (usize, usize)) -> String {
     format!("{}{}", &ROWS[s.0..s.0 + 1], s.1 + 1)
 }
@@ -231,28 +234,33 @@ impl Machine {
                 }
                 g.curve([(130., 372.), (450., 346.), (770., 372.)], 7., hex(0xfff3de));
                 g.text("inter", 24., "Screen", 450., 420., hex(FAINT), At::Mid, 0.);
-                for r in 0..8 {
-                    let y = 458. + r as f32 * 82.;
+                for r in 0..DEEP {
+                    let y = 470. + r as f32 * 160.;
                     for x in [62., 838.] {
-                        g.text("inter", 26., &ROWS[r..r + 1], x, y + 40., hex(FAINT), At::Mid, 0.);
+                        g.text("inter", 28., &ROWS[r..r + 1], x, y + 70., hex(FAINT), At::Mid, 0.);
                     }
-                    for s in 0..12 {
+                    for s in 0..ACROSS {
                         let me = Touch::Seat(r, s);
                         let mine = self.seat == Some((r, s));
-                        let (x, y) = (98. + s as f32 * 59., y + if mine { 0. } else { self.lift(me) * 0.6 });
+                        let (x, y0) = (110. + s as f32 * 142., y);
+                        let y = y0 + if mine { 0. } else { self.lift(me) };
+                        // (a lamp on the table between)
+                        if s > 0 {
+                            g.round(x - 19., y0 + 42., 12., 12., 6., 6., hex(WARM));
+                        }
                         if let Some(t) = self.taken.iter().find(|t| (t.0, t.1) == (r, s)) {
                             seat(&mut g, x, y, 0x5f7fd8);
-                            g.text("interb", 26., &t.2.chars().next().unwrap_or(' ').to_uppercase().to_string(), x + 25., y + 33., hex(TEXT), At::Mid, 0.);
+                            g.text("interb", 40., &t.2.chars().next().unwrap_or(' ').to_uppercase().to_string(), x + 58., y + 70., hex(TEXT), At::Mid, 0.);
                             continue;
                         }
                         seat(&mut g, x, y, if mine { WARM } else if self.over == Some(me) { 0x6a5f56 } else { 0x3b3430 });
                         if mine {
-                            g.text("interb", 25., &(s + 1).to_string(), x + 25., y + 33., hex(INK), At::Mid, 0.);
+                            g.text("interb", 40., &(s + 1).to_string(), x + 58., y + 70., hex(INK), At::Mid, 0.);
                         }
-                        self.hits.push(([x - 4., y - 14., 59., 82.], me));
+                        self.hits.push(([x - 12., y0 - 24., 142., 160.], me));
                     }
                 }
-                let (a, b) = self.seat.map_or(("Pick a seat".into(), "The middle of row F is the good one".into()), |s| (format!("Row {}, seat {}", &ROWS[s.0..s.0 + 1], s.1 + 1), match s.0 { 0 | 1 => "Right up at the front", 2..=4 => "In the middle of it", 5 | 6 => "The good ones", _ => "At the back" }.to_string()));
+                let (a, b) = self.seat.map_or(("Pick a seat".into(), "C3 is the good one".into()), |s| (format!("Row {}, seat {}", &ROWS[s.0..s.0 + 1], s.1 + 1), match s.0 { 0 => "Right up at the front", 1 => "In the middle of it", 2 => "The good ones", _ => "At the back, by the books" }.to_string()));
                 g.text("interb", 40., &a, 44., 1194., hex(TEXT), At::Left, 0.);
                 g.text("inter", 27., &b, 44., 1234., hex(SOFT), At::Left, 0.);
                 let me = Touch::Back;
@@ -293,10 +301,13 @@ impl Machine {
     }
 }
 
-/// a seat from above: the back, two arms, the cushion
+/// an armchair from above: its back, two arms, the cushion
 fn seat(g: &mut Page, x: f32, y: f32, c: u32) {
-    g.round(x, y, 50., 46., 15., 10., hex(c));
-    g.round(x + 6., y + 50., 38., 7., 3.5, 3.5, hex(c));
+    let c = hex(c);
+    g.round(x + 4., y + 88., 108., 24., 8., 14., c);
+    g.round(x, y + 10., 20., 92., 10., 10., c);
+    g.round(x + 96., y + 10., 20., 92., 10., 10., c);
+    g.round(x + 24., y + 14., 68., 70., 16., 10., c);
 }
 
 /// the film's poster, or until it's here (or if there is none) its name set like one

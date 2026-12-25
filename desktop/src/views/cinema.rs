@@ -90,7 +90,7 @@ impl CinemaPage {
         // (what's laid over the room, looked at without the room: a computer that can't open it)
         if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v == "menu") {
             (self.open, self.pointer, self.hint, self.skip) = (true, false, Some("take a popcorn".into()), true);
-            self.line = Some(("screen 2, row E, seat 7".into(), Instant::now(), 600.));
+            self.line = Some(("screen 2, row C, seat 3".into(), Instant::now(), 600.));
             self.menu = Some(Panel::Main);
             return cx.notify();
         }

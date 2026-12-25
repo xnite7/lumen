@@ -72,7 +72,7 @@ fn main() {
         if let Some(v) = s["at"].as_array() {
             let v: Vec<f32> = v.iter().map(|x| x.as_f64().unwrap() as f32).collect();
             if let Some(t) = s["ticket"].as_u64() {
-                hall.visit.give(t as usize, (4, 6));
+                hall.visit.give(t as usize, (2, 2));
                 // (at the machine, buying it is what sends for the film)
                 run(&["loadfile", &a[7], "replace"]);
             }

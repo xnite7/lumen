@@ -170,6 +170,8 @@ pub struct Hall {
     opened: (Instant, u32),
     /// a poster's come in: paint them again in this long
     fresh: f32,
+    /// how hot the fire is all over, since it last moved, and what makes it jump about
+    flame: (Vec<f32>, f32, fastrand::Rng),
     /// one picture instead of the film (tests)
     pub still: Option<Tex>,
 }
@@ -196,7 +198,7 @@ impl Hall {
         let spill = Spill::new(&g)?;
         let (art, done) = channel();
         let crowd = scene.people.as_ref().map(|p| crate::crowd::Crowd::new(&p.joints, &scene.info, None));
-        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0. };
+        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., fastrand::Rng::new()) };
         h.opened.1 = h.show.now;
         for n in ["x_ad_deep", "x_ad_mid", "x_ad_lamp"] {
             if let Some(m) = p.has(n).then(|| p.get(n).ok()).flatten().and_then(|b| image::load_from_memory(&b).ok()) {
@@ -250,6 +252,39 @@ impl Hall {
             if let Some(t) = tex {
                 self.scene.screens.insert(format!("ad{k}"), t);
             }
+        }
+    }
+    /// The fire: heat goes up from the logs, sideways a bit, and cools
+    fn burn(&mut self, dt: f32) {
+        const W: usize = 72;
+        const H: usize = 48;
+        self.flame.1 += dt;
+        if self.visit.look.in_room || self.flame.1 < 1. / 22. {
+            return;
+        }
+        self.flame.1 = 0.;
+        let r = &mut self.flame.2;
+        let h = &mut self.flame.0;
+        h.resize(W * H, 0.);
+        for x in 0..W {
+            let k = (x as f32 + 0.5) / W as f32 * 2. - 1.;
+            let hot = (1. - k.powi(6)) * (0.62 + 0.38 * r.f32());
+            h[x] += (hot - h[x]) * 0.55;
+        }
+        for y in (1..H).rev() {
+            for x in 0..W {
+                let from = (x as i32 + r.i32(-1..=1)).clamp(0, W as i32 - 1) as usize;
+                let edge = ((x as f32 + 0.5) / W as f32 * 2. - 1.).abs();
+                let cool = r.f32() * 0.052 * (1. + 1.8 * edge * edge);
+                h[y * W + x] = (h[(y - 1) * W + from] * 0.86 + h[(y - 1) * W + x] * 0.14 - cool).max(0.);
+            }
+        }
+        // (the bottom row's first: that's how the graphics card likes it)
+        let b: Vec<u8> = h.iter().flat_map(|&v| { let c = |a: f32, b: f32, m: f32| ((v * a - b).clamp(0., 1.) * m * 255.) as u8; [c(1.9, 0.10, 1.), c(2.0, 0.72, 0.80), c(3.0, 2.25, 0.5), 255] }).collect();
+        let mut t = self.scene.screens.get("fire").copied();
+        put(&self.g, &mut t, W as u32, H as u32, &b);
+        if let Some(t) = t {
+            self.scene.screens.insert("fire".into(), t);
         }
     }
     /// the clock on the wall
@@ -364,6 +399,7 @@ impl Hall {
             }
         }
         self.turns();
+        self.burn(dt);
         // to the craft table and back: through the dark
         self.up = clamp(self.up + dt * if self.going.is_some() { -4.5 } else { 2.6 }, 0., 1.);
         if self.up <= 0. {
@@ -451,7 +487,7 @@ impl Hall {
                 Say::Machine => self.machine(),
                 Say::Paper => {
                     if let Some((f, n)) = self.show.film(self.visit.machine.film) {
-                        let b = self.studio.ticket(f, n, self.visit.machine.seat.unwrap_or((4, 5)), &self.show.day);
+                        let b = self.studio.ticket(f, n, self.visit.machine.seat.unwrap_or((2, 2)), &self.show.day);
                         gpu::repaint(&self.g, self.scene.paper, &b, true);
                     }
                 }
@@ -573,10 +609,10 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let crawl = std::env::var("COUCH_CINEMA_CRAWL").ok();
     if crawl.as_deref() == Some("seat") && s.ticket.is_none() {
         let n = h.show.screens.iter().flat_map(|s| &s.films).position(|f| f.title.contains("Bunny")).unwrap_or(0);
-        h.visit.give(n, (4, 6));
+        h.visit.give(n, (2, 2));
         h.visit.place(true, glam::vec3(0.3, 2.5, -9.), 0.5, 0.);
         say(News::Ticket(n));
-        say(News::Seat(4, 6));
+        say(News::Seat(2, 2));
     } else if let Some((n, seat, on)) = s.ticket {
         h.visit.resume(n, seat, on);
     } else if h.wear.is_none() {
