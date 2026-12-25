@@ -1859,6 +1859,8 @@ final class CouchMPVPlayer: UIViewController {
     @objc private func addSubNote(_ n: Notification) {
         guard let path = n.userInfo?["path"] as? String else { return }
         let name = (n.userInfo?["name"] as? String) ?? "Subtitles"
+        subsHidden = false
+        command(["set", "sub-visibility", "yes"])
         command(["sub-add", path, "select", String(name.prefix(40))])
         note("Subtitles on")
     }
