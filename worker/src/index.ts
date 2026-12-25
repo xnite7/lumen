@@ -18,6 +18,7 @@
 //   GET    /v1/presence     -> { members: [...] }
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
+import { FILLERS } from "./fillers";
 import { inviteToTestFlight, shareNewestBuild, testflightReady } from "./testflight";
 import { person } from "./person";
 const LIVE_CARD = false;
@@ -747,7 +748,12 @@ export default {
       if (!/^tt\d{5,10}$/.test(id)) return json({ mood: [] });
       const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/extras?id=${id}&type=${url.searchParams.get("type") === "series" ? "series" : "movie"}`));
       const v: any = await r.json().catch(() => ({ mood: [] }));
-      return json({ tagline: v.tagline, age: v.age, reasons: v.reasons, backdrop: v.backdrop, service: v.service, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
+      return json({ tagline: v.tagline, age: v.age, reasons: v.reasons, backdrop: v.backdrop, tall: v.tall, stay: v.stay, service: v.service, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
+    }
+    // which episodes of a long-running anime aren't from the manga (and which only partly are)
+    if (url.pathname === "/fillers") {
+      const f = FILLERS[url.searchParams.get("id") ?? ""];
+      return json({ filler: f?.f ?? "", part: f?.m ?? "" }, 200, { "cache-control": "public, max-age=86400" });
     }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     // a friend's browser link (outside /v1/, so before the gate)
@@ -1296,10 +1302,11 @@ div{position:relative;padding:24px}
 h1{font:800 34px system-ui,sans-serif;letter-spacing:-.03em;margin:0}
 a{display:inline-block;margin-top:26px;padding:13px 30px;border-radius:999px;background:#F4EAF0;color:#000;text-decoration:none;font:700 15px system-ui,sans-serif}
 p{color:#9C8A96;margin:18px 0 0}
+a.q{all:unset;cursor:pointer;color:#F4EAF0;text-decoration:underline;text-underline-offset:3px}
 </style>
 <body style="${art ? `background-image:url('${esc(art)}')` : ""}">
 <div>${logoArt ? `<img class=l src="${esc(logoArt)}" alt="${esc(nm)}" onerror="this.outerHTML='<h1>${esc(esc(nm))}</h1>'">` : `<h1>${esc(nm)}</h1>`}
-<br><a href="${esc(deep)}">open in couch</a><p>no couch yet? ask in the midnite server.</p></div>
+<br><a href="${esc(deep)}">open in couch</a><p>no couch yet? <a class=q href="/install">get it here</a></p></div>
 <script>setTimeout(function(){location.href=${JSON.stringify(deep)}},350)</script>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300", "referrer-policy": "no-referrer" } });
 }

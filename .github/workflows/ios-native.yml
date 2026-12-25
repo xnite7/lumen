@@ -142,6 +142,17 @@ jobs:
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
             exit 0
           fi
+          # the newest pages, with made-up friends ([new] in the commit message)
+          if git log -1 --pretty=%B | grep -q "\[new\]"; then
+            at "the new pages"
+            go -demo -pretend -open couch://match; sleep 24; shot pick-start
+            go -demo -pretend -open couch://match/demo12345; sleep 24; shot pick-stack
+            go -demo -pretend -open couch://title/movie/tt1160419; sleep 24; shot film-friends
+            go -demo -pretend -playCheck -moments; sleep 28; shot player-moments; sleep 12; shot player-leave
+            soon 60 xcrun simctl spawn "$DEV" log show --last 2m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL" | cut -c1-200 | tail -20
+            soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open" || echo "COUCH-NOTE: it CLOSED"
+            git log -1 --pretty=%B | grep -q "\[plays\]" || exit 0
+          fi
           # one film left to play, and what mpv says about it ([plays] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[plays\]"; then
             go -demo -playCheck; sleep 25; shot plays-1; sleep 30; shot plays-2; sleep 55
@@ -303,4 +314,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798168793
+# sent 1798173841

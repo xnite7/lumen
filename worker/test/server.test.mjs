@@ -296,6 +296,20 @@ test("every page's own script can be read by a browser", async () => {
   assert.ok(n >= 6, `only ${n} scripts found`);
 });
 
+test("filler episodes: every list can be read, none is both, and an unknown show has none", async () => {
+  const eps = (t) => t.split(" ").filter(Boolean).flatMap((p) => {
+    const m = p.match(/^(\d+):([\d,-]+)$/);
+    assert.ok(m, p);
+    return m[2].split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); assert.ok(b >= a && b < 1000, p); return Array.from({ length: b - a + 1 }, (_, i) => `${m[1]}:${a + i}`); });
+  });
+  const op = (await call(null, "GET", "/fillers?id=tt0388629")).v;
+  const f = eps(op.filler), m = eps(op.part);
+  assert.ok(f.length > 80 && m.length > 30);
+  assert.equal(f.filter((x) => m.includes(x)).length, 0);
+  assert.ok(f.includes("11:53") && !f.includes("1:1"));
+  assert.deepEqual((await call(null, "GET", "/fillers?id=tt0903747")).v, { filler: "", part: "" });
+});
+
 test("the novel a title comes from: its book, the series in order, and asked for only once", async () => {
   const { book } = (await call(null, "GET", "/book?id=tt15239678")).v; // Dune: Part Two
   assert.equal(book.series, "Dune");

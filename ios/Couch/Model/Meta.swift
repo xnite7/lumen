@@ -101,8 +101,10 @@ struct MetaDetail: Codable, Hashable, Identifiable {
     /// The episode after this one (next in the season, else the next season's first).
     func after(_ id: String) -> Episode? {
         let all = seasons.filter { $0 > 0 }.flatMap { episodes($0) }
-        guard let i = all.firstIndex(where: { $0.id == id }), i + 1 < all.count else { return nil }
-        return all[i + 1].isOut ? all[i + 1] : nil
+        guard let i = all.firstIndex(where: { $0.id == id }),
+              // (over the filler, when this show's set to skip it)
+              let next = all[(i + 1)...].first(where: { !FillerList.shared.passed(self.id, $0) }) else { return nil }
+        return next.isOut ? next : nil
     }
 }
 

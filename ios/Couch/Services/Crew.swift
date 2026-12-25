@@ -62,6 +62,7 @@ final class Crew {
     private init() {}
 
     private func request(_ method: String, _ path: String, _ body: [String: Any]? = nil, anyone: Bool = false) async -> [String: Any]? {
+        if Pretend.on { return await Pretend.answer(path) }
         guard anyone || Account.shared.crew, let tok = await Account.shared.token() else { return nil }
         var r = URLRequest(url: URL(string: crewURL + path)!)
         r.httpMethod = method
@@ -74,6 +75,25 @@ final class Crew {
         }
         guard let (d, res) = try? await Net.session.data(for: r), (res as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+    }
+
+    /// Moments and Pick Together: the answer, or what the server said was wrong.
+    func ask(_ method: String, _ path: String, _ body: [String: Any]? = nil) async -> (v: [String: Any]?, why: String?) {
+        if Pretend.on { return (await Pretend.answer(path), nil) }
+        guard Account.shared.crew, let tok = await Account.shared.token(), let u = URL(string: crewURL + path) else { return (nil, "Sign in first") }
+        var r = URLRequest(url: u)
+        r.httpMethod = method
+        r.timeoutInterval = 25
+        r.cachePolicy = .reloadIgnoringLocalCacheData
+        r.setValue("Bearer \(tok)", forHTTPHeaderField: "authorization")
+        if let body {
+            r.setValue("application/json", forHTTPHeaderField: "content-type")
+            r.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        guard let (d, res) = try? await Net.session.data(for: r) else { return (nil, "You're offline") }
+        let v = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        let ok = (200..<300).contains((res as? HTTPURLResponse)?.statusCode ?? 0)
+        return (ok ? v : nil, ok ? nil : v?["error"] as? String)
     }
 
     // MARK: your profile picture

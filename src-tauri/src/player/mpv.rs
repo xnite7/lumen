@@ -8,6 +8,8 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// "Sharper picture"
+const SHARP: &str = include_str!("sharp.glsl");
 static CROP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 use std::time::{Duration, Instant};
 
@@ -1021,6 +1023,45 @@ impl Mpv {
                     let _ = mpv.set_property("background-blur-radius", 0.25f64);
                 }
                 mpv.set_property("border-background", if on { "blur" } else { "color" })
+            }
+            // a sharper picture: anything smaller than the window is doubled with drawn-in detail
+            // (it does nothing for a film that's already as big as the window)
+            "sharp" => {
+                let on = a.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+                let path = self.core.cache_dir.join("couch-sharp.glsl");
+                let p = path.to_string_lossy().to_string();
+                let _ = mpv.command("change-list", &["glsl-shaders", "remove", &p]);
+                if !on {
+                    return Ok(Value::Null);
+                }
+                std::fs::write(&path, SHARP).map_err(|e| AppError::msg(e.to_string()))?;
+                // (first: it works on the film itself, the others on the finished picture)
+                mpv.command("change-list", &["glsl-shaders", "pre", &p])
+            }
+            // everything about what's playing, for the panel of numbers
+            "numbers" => {
+                let i = |k: &str| mpv.get_property::<i64>(k).unwrap_or(0);
+                let d = |k: &str| mpv.get_property::<f64>(k).unwrap_or(0.0);
+                let t = |k: &str| mpv.get_property::<String>(k).unwrap_or_default();
+                let pix = t("video-params/pixelformat");
+                let pix = if pix.is_empty() || !pix.contains(|c: char| c.is_ascii_digit()) { t("video-params/hw-pixelformat") } else { pix };
+                let bits = if ["p010", "p10", "x2rgb10"].iter().any(|k| pix.contains(k)) { 10 } else if pix.contains("p12") || pix.contains("p012") { 12 } else if pix.is_empty() { 0 } else { 8 };
+                let vc = Some(t("current-tracks/video/codec")).filter(|c| !c.is_empty()).unwrap_or_else(|| t("video-format"));
+                return Ok(json!({
+                    "w": i("video-params/w"), "h": i("video-params/h"), "vcodec": vc,
+                    "bits": bits, "gamma": t("video-params/gamma"), "prim": t("video-params/primaries"), "dv": i("current-tracks/video/dolby-vision-profile") > 0,
+                    "fps": d("container-fps"), "vrate": d("video-bitrate"),
+                    "ow": i("osd-width"), "oh": i("osd-height"), "hz": d("display-fps"),
+                    "sharp": t("glsl-shaders").contains("couch-sharp"), "hw": t("hwdec-current"),
+                    "drops": i("frame-drop-count") + i("vo-delayed-frame-count"),
+                    "acodec": t("audio-codec-name"), "ch": i("audio-params/channel-count"), "arate": d("audio-bitrate"),
+                    "ahead": d("demuxer-cache-duration"), "net": d("cache-speed"),
+                }));
+            }
+            // frames that came too late or not at all, so far (is the graphics card keeping up?)
+            "drops" => {
+                let n = |k: &str| mpv.get_property::<i64>(k).unwrap_or(0);
+                return Ok(json!({ "n": n("frame-drop-count") + n("vo-delayed-frame-count"), "h": n("video-params/h"), "out": n("osd-height") }));
             }
             // the control bar's glass: the film behind it blurred, in its
             // rounded shape (x, y, w, h, r: fractions of the window; a: 0..1)

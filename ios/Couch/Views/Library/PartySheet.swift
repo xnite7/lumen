@@ -18,7 +18,7 @@ struct PartySheet: View {
                         Art(url: meta.posterURL).frame(width: 54, height: 81).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(meta.name).font(.headline)
-                            Text("The whole crew is invited").font(.footnote).foregroundStyle(Theme.dim)
+                            Text("Your friends are invited").font(.footnote).foregroundStyle(Theme.dim)
                         }
                     }
                 }

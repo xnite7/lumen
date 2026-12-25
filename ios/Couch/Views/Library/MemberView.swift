@@ -96,6 +96,22 @@ struct MemberView: View {
             VStack(alignment: .leading, spacing: 24) {
                 header
                 if let m = match { tasteCard(m) }
+                // can't agree on what to watch
+                if person.id != Account.shared.personId, Friends.shared.friends.contains(where: { $0.id == person.id }) {
+                    NavigationLink(value: Page.pickWith(person)) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "rectangle.stack.fill").font(.system(size: 18, weight: .semibold)).frame(width: 30)
+                            Text("Pick Something Together").font(.subheadline.weight(.semibold))
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Theme.faint)
+                        }
+                        .padding(14)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(PressScale())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, Theme.pad)
+                }
 
                 if let p = page {
                     // their game, and a dare

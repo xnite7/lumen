@@ -6,7 +6,7 @@ const API = "https://api.themoviedb.org/3";
 const KEEP = 7 * 24 * 3600_000;
 
 type Part = { id: string; type: "movie"; name: string; poster?: string; releaseInfo?: string };
-export type Extras = { tagline?: string; age?: string; reasons?: string[]; backdrop?: string; tall?: string; service?: { name: string; logo?: string; wordmark?: string; network?: number }; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
+export type Extras = { tagline?: string; age?: string; reasons?: string[]; backdrop?: string; tall?: string; /** a scene "after" the credits, "during" them, or "both" */ stay?: string; service?: { name: string; logo?: string; wordmark?: string; network?: number }; mood: string[]; collection?: { name: string; items: Part[] }; at: number };
 
 // How old you should be, the short way ("16+"), from the US rating.
 const AGES: Record<string, string> = {
@@ -85,7 +85,7 @@ function home(kind: string, full: any): { name: string; logo?: string; wordmark?
 export async function extras(storage: DurableObjectStorage, key: string | undefined, type: string, id: string): Promise<Extras> {
   const none: Extras = { mood: [], at: 0 };
   if (!key || !/^tt\d{5,10}$/.test(id)) return none;
-  const k = `ex7:${id}`;
+  const k = `ex8:${id}`;
   const have = await storage.get<Extras>(k);
   if (have && Date.now() - have.at < KEEP) return have;
   const get = async (path: string, params = ""): Promise<any | null> => {
@@ -122,7 +122,12 @@ export async function extras(storage: DurableObjectStorage, key: string | undefi
         }
         return sv;
       })(),
-      mood: words.map((w) => String(w?.name ?? "").trim().slice(0, 40)).filter(Boolean).slice(0, 12),
+      mood: words.map((w) => String(w?.name ?? "").trim().slice(0, 40)).filter((w) => w && !/creditsstinger$/i.test(w)).slice(0, 12),
+      stay: (() => {
+        const has = (t: string) => words.some((w) => String(w?.name ?? "").toLowerCase() === t);
+        const [during, after] = [has("duringcreditsstinger"), has("aftercreditsstinger")];
+        return during && after ? "both" : after ? "after" : during ? "during" : undefined;
+      })(),
       at: Date.now(),
     };
     // a film in a series of films: the others (each looked up for its IMDb id, kept for good)

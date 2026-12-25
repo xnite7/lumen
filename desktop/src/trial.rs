@@ -109,6 +109,10 @@ pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value>
         Some(v)
     }).as_ref()?;
     let key = if cmd == "crew_social" { args["path"].as_str()? } else { cmd };
+    // (one title of the list, by its id)
+    if cmd == "library_item" {
+        return all["library_list"].as_array()?.iter().find(|i| i["_id"] == args["id"]).cloned();
+    }
     let v = all.get(key).cloned()?;
     // (a scene for Clips: the same stand-in video as the billboard's)
     if v == "TESTCLIP" { std::env::var("COUCH_TEST_CLIP").ok().map(serde_json::Value::String) } else { Some(v) }

@@ -1018,6 +1018,20 @@ fn glass(d: gpui::Div) -> gpui::Div {
 }
 
 /// a button in the controls bar; lit while its menu is open
+/// a small on/off switch, for the player's own menus
+fn switch(on: bool) -> gpui::Div {
+    div()
+        .flex_none()
+        .w(px(38.))
+        .h(px(22.))
+        .rounded_full()
+        .p(px(2.))
+        .flex()
+        .when(on, |d| d.justify_end().bg(theme::text()))
+        .when(!on, |d| d.bg(theme::white(0.18)))
+        .child(div().size(px(18.)).rounded_full().bg(if on { gpui::rgb(0x000000) } else { gpui::rgb(0xffffff) }))
+}
+
 fn bar_btn(id: &'static str, child: impl IntoElement, on: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -1462,9 +1476,11 @@ impl PlayerView {
                                 // subtitles: a second language, shown over the first
                                 .when(kind == "sub" && first_on && !on, |d| {
                                     let pb = self.pb.clone();
-                                    d.child(div().flex_1()).child(
+                                    d.relative().when(two, |d| d.child(div().flex_1())).child(
                                         div()
                                             .id(SharedString::from(format!("second-{i}")))
+                                            // (on its own until it's on: the name keeps the whole row)
+                                            .when(!two, |d| d.absolute().right(px(8.)))
                                             .flex_none()
                                             .h(px(26.))
                                             .px(px(10.))
@@ -1474,7 +1490,7 @@ impl PlayerView {
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .when(two, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
-                                            .when(!two, |d| d.opacity(0.).bg(theme::white(0.12)).group_hover(group, |s| s.opacity(1.)).hover(|s| s.bg(theme::white(0.22))))
+                                            .when(!two, |d| d.opacity(0.).bg(gpui::rgb(0x3f3f43)).group_hover(group, |s| s.opacity(1.)).hover(|s| s.bg(gpui::rgb(0x55555a))))
                                             .tooltip(crate::ui::tip(if two { "Showing with the other one. Press to take it off" } else { "Show this one too, over the other" }))
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
@@ -1874,6 +1890,44 @@ impl PlayerView {
                         .child(div().h(px(1.)).my(px(6.)).bg(theme::white(0.08)))
                         .child(label("Picture", String::new()))
                         .child(picture)
+                        // a film smaller than the window, drawn sharper
+                        .child({
+                            let on = playback::sharp_on();
+                            div()
+                                .id("pl-sharp")
+                                .mt(px(4.))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .px(px(4.))
+                                .h(px(36.))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.pb.update(cx, |p, cx| p.set_sharp(!on, true, cx));
+                                    cx.notify();
+                                }))
+                                .child(div().flex().flex_col().child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Sharper picture")).child(div().text_size(px(12.)).text_color(theme::label3()).child("Finer detail on films below your screen's size")))
+                                .child(switch(on))
+                        })
+                        // what's playing, in numbers (N)
+                        .child({
+                            let on = super::numbers::on(cx);
+                            div()
+                                .id("pl-numbers")
+                                .mt(px(4.))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .px(px(4.))
+                                .h(px(36.))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    super::numbers::toggle(false, cx);
+                                    cx.notify();
+                                }))
+                                .child(div().flex().flex_col().child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("In numbers")).child(div().text_size(px(12.)).text_color(theme::label3()).child("What the picture and sound really are (N). All the keys: ?")))
+                                .child(switch(on))
+                        })
                         // immersive light: the film's colours glowing in the black bars
                         .child({
                             let on = couch::state::get().core.db.get::<bool>("gpui_immersive").unwrap_or(true);
@@ -1891,17 +1945,7 @@ impl PlayerView {
                                     cx.notify();
                                 }))
                                 .child(div().flex().flex_col().child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Ambient mode")).child(div().text_size(px(12.)).text_color(theme::label3()).child("The film's light glows into the black bars")))
-                                .child(
-                                    div()
-                                        .w(px(38.))
-                                        .h(px(22.))
-                                        .rounded_full()
-                                        .p(px(2.))
-                                        .flex()
-                                        .when(on, |d| d.justify_end().bg(theme::text()))
-                                        .when(!on, |d| d.bg(theme::white(0.18)))
-                                        .child(div().size(px(18.)).rounded_full().bg(if on { gpui::rgb(0x000000) } else { gpui::rgb(0xffffff) })),
-                                )
+                                .child(switch(on))
                         })
                         .into_any_element(),
                 )
@@ -2587,7 +2631,7 @@ impl Render for PlayerView {
             })
             .detach();
         }
-        let mut root = root.child(super::moments::get(cx)).child(self.reactions.clone()).children(denied_sign(cx, window));
+        let mut root = root.child(super::moments::get(cx)).child(super::numbers::get(cx)).child(self.reactions.clone()).children(denied_sign(cx, window));
         // held for 2×: a small sign at the top
         if boosting() {
             root = root.child(

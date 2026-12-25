@@ -241,6 +241,12 @@ impl Detail {
         if !id.starts_with("tt") {
             return;
         }
+        if self.base.kind == "series" {
+            let me = cx.entity().downgrade();
+            super::filler::ask(&id, cx, move |cx| {
+                let _ = me.update(cx, |_, cx| cx.notify());
+            });
+        }
         if let Some(b) = BOOKS.with(|b| b.borrow().get(&id).cloned()) {
             self.book_at = b.as_ref().and_then(|b| b["at"].as_u64()).unwrap_or(0) as usize;
             self.book = b;
@@ -440,7 +446,8 @@ impl Detail {
         let watched = self.watched();
         let now = chrono_now();
         let real: Vec<&Value> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).collect();
-        let next = real.iter().find(|v| !watched.iter().any(|w| Some(w.as_str()) == v["id"].as_str()) && released(v, &now)).copied();
+        let show = f["id"].as_str().unwrap_or("");
+        let next = real.iter().find(|v| !super::filler::passed(show, v) && !watched.iter().any(|w| Some(w.as_str()) == v["id"].as_str()) && released(v, &now)).copied();
         let v = next.or(real.first().copied()).or(eps.first()).cloned();
         let cont = next.is_some() && next.map(|n| n["id"].clone()) != real.first().map(|n| n["id"].clone());
         match v {
@@ -1501,6 +1508,8 @@ impl Render for Detail {
             .child(part(1).mt(px(15.)).text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.82)).child(bits::dots(facts)))
             .child(part(2).mt(px(20.)).child(acts))
             .child(part(3).child(about))
+            // back after a while: what the last few were about
+            .children(full.as_ref().zip(self.item.as_ref()).and_then(|(f, i)| super::recap::of(f, i, couch::db::now_ms())).map(|(away, eps)| part(3).mt(px(34.)).child(super::recap::view(&away, &eps, inner))))
             .children(reviews.map(|r| part(4).child(r)))
             .children(bar.map(|b| part(5).child(b)))
             .children(under.map(|u| part(6).child(u)));
@@ -1670,6 +1679,7 @@ impl Detail {
         let back_art = m.background.clone().map(|u| sized(&u, "w780"));
         // the next one to watch: its tick always shows, so marking it is one click
         let next_up: Option<String> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today)).filter_map(|v| v["id"].as_str()).find(|id| !watched.contains(&id.to_string())).map(String::from);
+        let sid = f["id"].as_str().unwrap_or(&self.base.id).to_string();
         let w = ((inner - GAP * 2.) / 3.).floor();
         let h = (w * 9. / 16.).round();
         let vh = window.viewport_size().height;
@@ -1784,8 +1794,18 @@ impl Detail {
                 .w(px(w))
                 .flex_none()
                 .when(future, |d| d.opacity(0.45))
+                .when(!future && super::filler::passed(&sid, v), |d| d.opacity(0.5))
                 .child(spring::hot(pic, &key))
-                .child(div().mt(px(10.)).truncate().text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(format!("{n}. {}", playback::episode_name(v))))
+                .child(
+                    div()
+                        .mt(px(10.))
+                        .flex()
+                        .gap(px(8.))
+                        .text_size(px(14.5))
+                        .line_height(px(20.))
+                        .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(format!("{n}. {}", playback::episode_name(v))))
+                        .children(super::filler::of(&sid, v).map(|k| div().flex_none().text_color(theme::label3()).child(if k == super::filler::Is::Filler { "Filler" } else { "Part filler" }))),
+                )
                 .children(if future { v["released"].as_str().and_then(|r| r.get(..10)).map(|r| format!("Out {}", crate::views::calendar::pretty(r))) } else { None }.or_else(|| v["overview"].as_str().or(v["description"].as_str()).map(String::from)).map(|o| {
                     div().mt(px(2.)).text_size(px(13.)).line_height(px(19.)).line_clamp(2).text_ellipsis().text_color(theme::label2()).child(o)
                 }))
@@ -1795,7 +1815,27 @@ impl Detail {
             let cards: Vec<_> = three.iter().map(|v| card(v, cx)).collect();
             grid = grid.child(crate::ui::lazy::section(format!("eps-{base}-{cur}-{i}-{}", inner as i32), &self.scroll, vh, || div().flex().gap(px(GAP)).children(cards)));
         }
-        div().children(chips).child(grid).into_any_element()
+        // a long anime: step over what isn't from the manga
+        let skip = super::filler::any(&sid).then(|| {
+            let on = super::filler::skipping(&sid);
+            let here = super::filler::count(&sid, cur);
+            let id = sid.clone();
+            div()
+                .mb(px(20.))
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(bits::pill(SharedString::from(format!("d-filler-{base}")), on.then_some("i-check"), if on { "Skipping Filler" } else { "Skip Filler" }, if on { bits::Look::White } else { bits::Look::Card }, 36.).on_click(cx.listener(move |_, _, _, cx| {
+                    super::filler::set_skip(&id, !super::filler::skipping(&id));
+                    cx.notify();
+                })))
+                .child(div().text_size(px(13.5)).text_color(theme::label3()).child(match here {
+                    0 => "None in this season. List by SkipTheFiller".to_string(),
+                    1 => "1 episode here isn't from the manga. List by SkipTheFiller".to_string(),
+                    n => format!("{n} episodes here aren't from the manga. List by SkipTheFiller"),
+                }))
+        });
+        div().children(chips).children(skip).child(grid).into_any_element()
     }
 }
 

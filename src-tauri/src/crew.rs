@@ -489,7 +489,7 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path == "/arabic";
     // the rows everyone gets (what's trending, the Top 10s, what's on each service) and a title's tagline:
     // no sign-in needed
-    if path == "/rows" || path.starts_with("/extras?") || path.starts_with("/book?") {
+    if path == "/rows" || path.starts_with("/extras?") || path.starts_with("/book?") || path.starts_with("/fillers?") {
         let base = server(core).map(|s| s.0).unwrap_or_else(|| "https://midnite.club".into());
         let res = core.http.client().get(format!("{base}{path}")).timeout(Duration::from_secs(if path.starts_with("/book?") { 40 } else { 12 })).send().await.map_err(quiet)?;
         return res.json().await.map_err(|e| AppError::msg(e.to_string()));

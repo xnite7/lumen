@@ -45,6 +45,7 @@ final class Friends {
 
     /// (status, body); status 0 = couldn't reach the server
     private func call(_ method: String, _ path: String, _ body: [String: Any]? = nil) async -> (Int, [String: Any]) {
+        if Pretend.on { return (200, await Pretend.answer("/v1/me" + path) ?? [:]) }
         guard Account.shared.isPerson, let tok = await Account.shared.token() else { return (0, [:]) }
         var r = URLRequest(url: URL(string: crewURL + "/v1/me" + path)!)
         r.httpMethod = method
