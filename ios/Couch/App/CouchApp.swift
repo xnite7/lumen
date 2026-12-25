@@ -460,6 +460,7 @@ struct RootView: View {
             #if DEBUG
             if a.contains("-drill") { await Downloads.shared.drill() }
             if a.contains("-playerDrill") { await Playback.shared.drill() }
+            if a.contains("-playCheck") { await Playback.shared.playCheck() }
             #endif
         }
         .sheet(isPresented: $router.paywall) { ProView() }

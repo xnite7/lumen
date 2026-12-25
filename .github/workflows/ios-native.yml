@@ -142,6 +142,14 @@ jobs:
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
             exit 0
           fi
+          # one film left to play, and what mpv says about it ([plays] in the commit message)
+          if git log -1 --pretty=%B | grep -q "\[plays\]"; then
+            go -demo -playCheck; sleep 25; shot plays-1; sleep 30; shot plays-2; sleep 55
+            soon 90 xcrun simctl spawn "$DEV" log show --last 5m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL|COUCH-MPV" | sed -E 's#https?://[^ ]*##g' | cut -c1-230 > plays.log
+            grep "COUCH-DRILL" plays.log | tail -45; grep "COUCH-MPV" plays.log | grep -v "ffmpeg/demuxer\|lavf" | head -150
+            soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open" || echo "COUCH-NOTE: it CLOSED"
+            exit 0
+          fi
           # the player opened and closed over and over ([player] in the commit message; -noHold is how it was
           # before the layer stayed until mpv was done, if this build still knows it)
           if git log -1 --pretty=%B | grep -q "\[player\]"; then

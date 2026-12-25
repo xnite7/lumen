@@ -44,5 +44,29 @@ extension Playback {
         say("left alone: from \(Int(a?.pos ?? -1)) to \(Int(b?.pos ?? -1)) of \(Int(b?.duration ?? -1)) s")
         say("\(opened) of 36 opened, \(played) were playing when they closed")
     }
+
+    /// `-playCheck`: one film left to play (a short one from couch's own repo, then the demo's), with what mpv says about it
+    func playCheck() async {
+        func say(_ t: String) { NSLog("COUCH-DRILL %@", t) }
+        struct R: Decodable { let streams: [Stream] }
+        guard let film = try? await Cinemeta.shared.meta(.movie, "tt1254207") else { say("no film page"); return }
+        if !Sources.shared.any { _ = try? await Sources.shared.add("https://midnite.club/demo") }
+        let mine = try? JSONDecoder().decode(R.self, from: Data(#"{"streams":[{"name":"test","title":"test","url":"https://raw.githubusercontent.com/xnite7/lumen/next/scripts/pc-look.mp4"}]}"#.utf8))
+        let demo = try? await Net.json(URL(string: "https://midnite.club/demo/stream/movie/tt1254207.json")!, as: R.self, fresh: true)
+        for (name, s) in [("short", mine?.streams.first), ("demo", demo?.streams.first)] {
+            guard let s else { say("\(name): no stream"); continue }
+            let t0 = Date()
+            await play(film, stream: s, from: 0, asked: true)
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .seconds(2.5))
+                let m = CouchMPVPlayer.current?.moment
+                say(String(format: "%@ after %.0f s: at %.1f of %.0f, %@", name, Date().timeIntervalSince(t0), m?.pos ?? -1, m?.duration ?? -1, m?.buffering == true ? "loading" : "not loading"))
+                if (m?.pos ?? 0) > 4 { break }
+            }
+            _ = CouchMPVPlayer.current?.perform(NSSelectorFromString("close"))
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+        say("play check over")
+    }
 }
 #endif
