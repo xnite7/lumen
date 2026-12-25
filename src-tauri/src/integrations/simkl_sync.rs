@@ -211,7 +211,8 @@ pub fn resume_fraction(core: &Core, imdb: &str, season: Option<u32>, episode: Op
             }
         }
         let pct = p.get("progress").and_then(|v| v.as_f64())?;
-        (2.0..95.0).contains(&pct).then_some(pct / 100.0)
+        // (past that only the credits are left: library::over)
+        (2.0..93.0).contains(&pct).then_some(pct / 100.0)
     })
 }
 

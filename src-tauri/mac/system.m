@@ -73,3 +73,11 @@ void couch_mac_stay_awake(int on) {
         g_awake = 0;
     }
 }
+
+/// The Dock icon while couch is open (a PNG); nothing: its own again.
+void couch_mac_dock_icon(const void *bytes, size_t len) {
+    NSData *d = bytes && len ? [NSData dataWithBytes:bytes length:len] : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSApp.applicationIconImage = d ? [[NSImage alloc] initWithData:d] : nil;
+    });
+}

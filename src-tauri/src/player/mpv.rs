@@ -8,6 +8,8 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// "Sharper picture"
+const SHARP: &str = include_str!("sharp.glsl");
 static CROP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 use std::time::{Duration, Instant};
 
@@ -204,6 +206,7 @@ const OBSERVED: &[(&str, Format)] = &[
     ("aid", Format::String),
     ("sid", Format::String),
     ("sub-text", Format::String),
+    ("secondary-sub-text", Format::String),
     ("sub-delay", Format::Double),
     ("eof-reached", Format::Flag),
     ("idle-active", Format::Flag),
@@ -403,6 +406,13 @@ impl Mpv {
                                     core.emit("player://sub", json!({ "text": t }));
                                     continue;
                                 }
+                                // the second line (another language, over the first)
+                                ("secondary-sub-text", PropertyData::Str(t)) => {
+                                    let t = t.to_string();
+                                    drop(s);
+                                    core.emit("player://sub2", json!({ "text": t }));
+                                    continue;
+                                }
                                 ("track-list/count", _) => {
                                     drop(s);
                                     core.emit("player://tracks", read_tracks(&mpv));
@@ -469,6 +479,8 @@ impl Mpv {
         };
         let _ = mpv.set_property("start", start_opt.as_str());
         let _ = mpv.set_property("sub-visibility", false);
+        let _ = mpv.set_property("secondary-sub-visibility", false);
+        let _ = mpv.set_property("secondary-sid", "no");
         self.apply_aspect(&mpv, &s.playback.aspect);
         {
             let mut st = self.state.lock();
@@ -494,6 +506,7 @@ impl Mpv {
         let _ = mpv.command("change-list", &["glsl-shader-opts", "add", "couch_blur=0"]);
         // headphone surround is set up again for the new film's channels
         let _ = mpv.command("af", &["remove", "@hp"]);
+        let _ = mpv.command("af", &["remove", "@voice"]);
         *ATMOS_FROM.lock() = None;
         if let Some(sv) = super::atmos::server() {
             sv.stop();
@@ -767,7 +780,7 @@ impl Mpv {
         let mut sub = None;
         for i in 0..n {
             let g = |k: &str| mpv.get_property::<String>(&format!("track-list/{i}/{k}")).ok();
-            let sel = mpv.get_property::<bool>(&format!("track-list/{i}/selected")).unwrap_or(false);
+            let sel = mpv.get_property::<bool>(&format!("track-list/{i}/selected")).unwrap_or(false) && !second(&mpv, i);
             if sel && g("type").as_deref() == Some("sub") {
                 sub = Some((g("external-filename"), mpv.get_property::<i64>(&format!("track-list/{i}/ff-index")).ok()));
             }
@@ -853,7 +866,16 @@ impl Mpv {
                 self.update_sub_mode(&mpv);
                 r
             }
-            "sub-delay" => mpv.set_property("sub-delay", num("value").unwrap_or(0.0)),
+            // two languages at once (couch draws both: mpv only reads this one out)
+            "sid2" => {
+                let v = a.get("value").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or("no".into());
+                let _ = mpv.set_property("secondary-sub-visibility", false);
+                mpv.set_property("secondary-sid", v.as_str())
+            }
+            "sub-delay" => {
+                let _ = mpv.set_property("secondary-sub-delay", num("value").unwrap_or(0.0));
+                mpv.set_property("sub-delay", num("value").unwrap_or(0.0))
+            }
             "audio-delay" => mpv.set_property("audio-delay", num("value").unwrap_or(0.0)),
             "sub-add" => {
                 let url = a.get("url").and_then(|u| u.as_str()).unwrap_or("");
@@ -964,6 +986,17 @@ impl Mpv {
                 mpv.command("af", &["add", &graph]).map_err(|e| AppError::msg(format!("mpv: {e}")))?;
                 return Ok(json!({ "on": true, "speakers": map.len() }));
             }
+            // clearer voices: before everything else that's done to the sound
+            "voices" => {
+                let on = a.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+                let _ = mpv.command("af", &["remove", "@voice"]);
+                if !on {
+                    return Ok(Value::Null);
+                }
+                let layout: String = mpv.get_property("audio-params/channels").unwrap_or_default();
+                let g = super::headphones::voices(&layout);
+                mpv.command("change-list", &["af", "pre", &format!("@voice:lavfi=graph=%{}%{g}", g.len())])
+            }
             // night mode: loud bits quieter, quiet bits (dialogue) louder, so
             // nobody's woken by an explosion. A compressor, then gentle levelling
             "night" => {
@@ -1002,6 +1035,45 @@ impl Mpv {
                     let _ = mpv.set_property("background-blur-radius", 0.25f64);
                 }
                 mpv.set_property("border-background", if on { "blur" } else { "color" })
+            }
+            // a sharper picture: anything smaller than the window is doubled with drawn-in detail
+            // (it does nothing for a film that's already as big as the window)
+            "sharp" => {
+                let on = a.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+                let path = self.core.cache_dir.join("couch-sharp.glsl");
+                let p = path.to_string_lossy().to_string();
+                let _ = mpv.command("change-list", &["glsl-shaders", "remove", &p]);
+                if !on {
+                    return Ok(Value::Null);
+                }
+                std::fs::write(&path, SHARP).map_err(|e| AppError::msg(e.to_string()))?;
+                // (first: it works on the film itself, the others on the finished picture)
+                mpv.command("change-list", &["glsl-shaders", "pre", &p])
+            }
+            // everything about what's playing, for the panel of numbers
+            "numbers" => {
+                let i = |k: &str| mpv.get_property::<i64>(k).unwrap_or(0);
+                let d = |k: &str| mpv.get_property::<f64>(k).unwrap_or(0.0);
+                let t = |k: &str| mpv.get_property::<String>(k).unwrap_or_default();
+                let pix = t("video-params/pixelformat");
+                let pix = if pix.is_empty() || !pix.contains(|c: char| c.is_ascii_digit()) { t("video-params/hw-pixelformat") } else { pix };
+                let bits = if ["p010", "p10", "x2rgb10"].iter().any(|k| pix.contains(k)) { 10 } else if pix.contains("p12") || pix.contains("p012") { 12 } else if pix.is_empty() { 0 } else { 8 };
+                let vc = Some(t("current-tracks/video/codec")).filter(|c| !c.is_empty()).unwrap_or_else(|| t("video-format"));
+                return Ok(json!({
+                    "w": i("video-params/w"), "h": i("video-params/h"), "vcodec": vc,
+                    "bits": bits, "gamma": t("video-params/gamma"), "prim": t("video-params/primaries"), "dv": i("current-tracks/video/dolby-vision-profile") > 0,
+                    "fps": d("container-fps"), "vrate": d("video-bitrate"),
+                    "ow": i("osd-width"), "oh": i("osd-height"), "hz": d("display-fps"),
+                    "sharp": t("glsl-shaders").contains("couch-sharp"), "hw": t("hwdec-current"),
+                    "drops": i("frame-drop-count") + i("vo-delayed-frame-count"),
+                    "acodec": t("audio-codec-name"), "ch": i("audio-params/channel-count"), "arate": d("audio-bitrate"),
+                    "ahead": d("demuxer-cache-duration"), "net": d("cache-speed"),
+                }));
+            }
+            // frames that came too late or not at all, so far (is the graphics card keeping up?)
+            "drops" => {
+                let n = |k: &str| mpv.get_property::<i64>(k).unwrap_or(0);
+                return Ok(json!({ "n": n("frame-drop-count") + n("vo-delayed-frame-count"), "h": n("video-params/h"), "out": n("osd-height") }));
             }
             // the control bar's glass: the film behind it blurred, in its
             // rounded shape (x, y, w, h, r: fractions of the window; a: 0..1)
@@ -1051,6 +1123,11 @@ impl Mpv {
     }
 }
 
+/// this subtitle track is on as the second one (mpv calls both of them selected)
+fn second(mpv: &libmpv2::Mpv, i: i64) -> bool {
+    mpv.get_property::<i64>(&format!("track-list/{i}/main-selection")).is_ok_and(|n| n == 1) && mpv.get_property::<String>(&format!("track-list/{i}/type")).is_ok_and(|t| t == "sub")
+}
+
 fn read_tracks(mpv: &libmpv2::Mpv) -> Value {
     let n: i64 = mpv.get_property("track-list/count").unwrap_or(0);
     let s = |i: i64, k: &str| mpv.get_property::<String>(&format!("track-list/{i}/{k}")).ok();
@@ -1063,7 +1140,8 @@ fn read_tracks(mpv: &libmpv2::Mpv) -> Value {
                 "lang": s(i, "lang"),
                 "title": s(i, "title"),
                 "codec": s(i, "codec"),
-                "selected": b(i, "selected"),
+                "selected": b(i, "selected") && !second(mpv, i),
+                "second": second(mpv, i),
                 "external": b(i, "external"),
                 "default": b(i, "default"),
                 "forced": b(i, "forced"),

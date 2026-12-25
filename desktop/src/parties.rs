@@ -1,4 +1,4 @@
-//! Watch parties: the list (Couch tab), new invites (the envelope), RSVPs.
+//! Watch parties: the list (Couch tab), new invites (the golden ticket), RSVPs.
 use crate::api;
 use gpui::{App, AppContext, Context, Entity, Global};
 use serde_json::{json, Value};
@@ -70,7 +70,7 @@ pub fn init(cx: &mut App) {
         })
         .detach();
         let mut me = Parties::default();
-        // dev: COUCH_FAKE_INVITE=1 shows a sample envelope
+        // dev: COUCH_FAKE_INVITE=1 shows a sample invite
         if std::env::var("COUCH_FAKE_INVITE").is_ok() {
             me.invites.push(json!({
                 "id": "dev1", "host": "1", "hostName": "nora", "at": now_ms() + 3. * 3600_000., "note": "bring snacks. no phones.",
@@ -105,7 +105,7 @@ impl Parties {
         })
         .detach();
     }
-    /// closed the envelope without answering: it waits on the Couch tab
+    /// closed it without answering: it waits on the Couch tab
     pub fn later(&mut self, party: &Value, cx: &mut Context<Self>) {
         let id = party["id"].as_str().unwrap_or("");
         mark_seen(id);

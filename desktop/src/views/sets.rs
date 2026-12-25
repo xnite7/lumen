@@ -3,7 +3,8 @@ use super::home::{shelves, Shelf};
 use crate::api::Meta;
 use crate::theme;
 use crate::ui::{bits, poster, spring};
-use gpui::{div, img, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 
 pub struct Sets {
     pub key: String,
@@ -136,7 +137,7 @@ impl Render for Sets {
                             .left(px(g))
                             .bottom(px(34.))
                             .w(px(560.))
-                            .child(div().text_size(px(46.)).line_height(px(50.)).font_weight(FontWeight::EXTRA_BOLD).child(self.name.clone()))
+                            .child(div().text_size(px(46.)).line_height(px(54.)).pb(px(5.)).font_weight(FontWeight::EXTRA_BOLD).child(self.name.clone()))
                             .child(div().mt(px(10.)).text_size(px(15.5)).line_height(px(23.)).text_color(theme::white(0.85)).child(self.words.clone()))
                             .when(self.key.starts_with("list/"), |d| {
                                 d.child(div().mt(px(16.)).flex().child(bits::pill("set-copy", Some("i-save"), "Save a Copy", bits::Look::White, 42.).on_click(cx.listener(|s, _, _, cx| s.copy(cx)))))

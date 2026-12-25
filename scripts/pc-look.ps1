@@ -1,5 +1,5 @@
 # Opens the test copy on this Windows computer, does what scripts/pc-look.txt says and saves pictures to looks/.
-# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | look DX DY (pixels) | wheel X Y NOTCHES (- is down)   (X, Y: 0 to 1 across the window)
+# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | hold X1 Y1 X2 Y2, then let (a drag, stopped before it lets go) | look DX DY (pixels) | wheel X Y NOTCHES (- is down)   (X, Y: 0 to 1 across the window)
 param([string]$dir)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -34,12 +34,13 @@ function Spot([double]$x, [double]$y) {
 function Go($x, $y) { $q = Spot $x $y; [U]::SetCursorPos($q.x, $q.y) | Out-Null; [U]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero) }
 function Shot($n) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  # (no see-through in it: GDI+ marks what it hasn't drawn with one near-black colour, 0D0B0C, and makes holes of ours)
+  $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
   $g = [System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $m.Save((Join-Path $out "$n.png")); $g.Dispose(); $m.Dispose()
 }
 $n = 0; $part = 0
-# each "from" opens it afresh: from door (the way in), from seat (the screening room, ticket in hand), from home (couch itself)
+# each "from" opens it afresh: from door (the way in), from seat (the screening room, ticket in hand), from home (couch itself), from intro (with the way it opens), from couch:me and the like (one page), from player (a pretend one), from couch:play:movie:tt1254207 (the demo's film, really playing)
 $parts = [System.Collections.ArrayList]@()
 foreach ($l in Get-Content scripts/pc-look.txt) {
   $a = $l.Trim() -split "\s+"
@@ -50,9 +51,10 @@ foreach ($x in $parts) {
   $part++; $t0 = Get-Date
   "==== from $($x.from)"
   $env:COUCH_CINEMA_CRAWL = $x.from
+  $page = $x.from -eq "home" -or $x.from -eq "intro" -or $x.from -eq "player" -or $x.from.StartsWith("couch:")
   # couch itself: made-up friends and lists, so the pages have something on them
-  $env:COUCH_TEST_DATA = $(if ($x.from -eq "home") { (Resolve-Path scripts/pc-look.json).Path } else { "" })
-  if ($x.from -eq "home") { $env:COUCH_TEST_CLIP = (Resolve-Path scripts/pc-look.mp4).Path } else { Remove-Item Env:COUCH_TEST_CLIP -ErrorAction SilentlyContinue }
+  $env:COUCH_TEST_DATA = $(if ($page) { (Resolve-Path scripts/pc-look.json).Path } else { "" })
+  if ($page) { $env:COUCH_TEST_CLIP = (Resolve-Path scripts/pc-look.mp4).Path } else { Remove-Item Env:COUCH_TEST_CLIP -ErrorAction SilentlyContinue }
   $p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
   for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
   $script:h = $p.MainWindowHandle
@@ -70,6 +72,8 @@ foreach ($x in $parts) {
       "look"  { $k = [Math]::Max([Math]::Abs([int]$a[1]), [Math]::Abs([int]$a[2])) / 120; $k = [Math]::Ceiling($k)
                 1..$k | ForEach-Object { $c = New-Object U+P; [U]::GetCursorPos([ref]$c) | Out-Null; [U]::SetCursorPos($c.x + [int]([int]$a[1] / $k), $c.y + [int]([int]$a[2] / $k)) | Out-Null; Start-Sleep -Milliseconds 700 } }
       "click" { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+      "hold"  { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); 1..12 | ForEach-Object { Start-Sleep -Milliseconds 60; Go ([double]$a[1] + ([double]$a[3] - [double]$a[1]) * $_ / 12) ([double]$a[2] + ([double]$a[4] - [double]$a[2]) * $_ / 12) } }
+      "let"   { [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
       "drag"  { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); 1..12 | ForEach-Object { Start-Sleep -Milliseconds 250; Go ([double]$a[1] + ([double]$a[3] - [double]$a[1]) * $_ / 12) ([double]$a[2] + ([double]$a[4] - [double]$a[2]) * $_ / 12) }; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
     }
   }

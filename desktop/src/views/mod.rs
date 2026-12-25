@@ -1,4 +1,6 @@
 pub mod home;
+pub mod after;
+pub mod moments;
 pub mod sets;
 pub mod me;
 pub mod crewx;
@@ -11,6 +13,10 @@ pub mod member;
 pub mod planner;
 pub mod invite;
 pub mod person;
+pub mod pick;
+pub mod recap;
+pub mod numbers;
+pub mod filler;
 pub mod signin;
 pub mod settings;
 pub mod couch;

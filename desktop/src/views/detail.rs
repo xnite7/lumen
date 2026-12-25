@@ -6,7 +6,8 @@ use crate::playback;
 use crate::theme;
 use crate::ui::{bits, icon, poster, spring};
 use crate::Nav;
-use gpui::{div, img, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 
 pub struct Detail {
@@ -33,6 +34,8 @@ pub struct Detail {
     studio: Option<(u64, String, Option<std::sync::Arc<gpui::Image>>, Option<String>)>,
     /// what the crew wrote about this title
     reviews: Vec<Value>,
+    /// who left moments in it for you
+    moments: Value,
     /// the "write a review" sheet
     writing: bool,
     review_text: gpui::Entity<crate::ui::input::TextInput>,
@@ -64,6 +67,7 @@ pub struct Loaded {
     rating: Option<u8>,
     studio: Option<Studio>,
     reviews: Vec<Value>,
+    moments: Value,
 }
 
 /// bumped whenever My List / a list / watched changes, so an open title page re-reads its state
@@ -116,11 +120,12 @@ pub fn prefetch(m: &Meta, cx: &mut gpui::App) {
 /// all of it at once (not one after another)
 async fn load(kind: String, id: String) -> Loaded {
     let rid = id.split(':').next().unwrap_or("").to_string();
-    let (full, extra, favs, reviews) = futures::join!(
+    let (full, extra, favs, reviews, moments) = futures::join!(
         api::call::<Value>("meta_get", json!({ "kind": kind, "id": id, "hint": Value::Null })),
         api::call::<Value>("meta_enrich", json!({ "kind": kind, "id": id })),
         api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/favs", "body": Value::Null })),
         api::call::<Value>("crew_social", json!({ "method": "GET", "path": format!("/v1/me/reviews/{}", urlencoding::encode(&rid)), "body": Value::Null })),
+        api::call::<Value>("crew_social", json!({ "method": "GET", "path": format!("/v1/moments/of/{}", urlencoding::encode(&rid)), "body": Value::Null })),
     );
     let lid = full.as_ref().ok().and_then(|f| f["id"].as_str().map(|s| s.to_string())).unwrap_or(id.clone());
     let studio_c = extra.as_ref().ok().and_then(|e| e["companies"].as_array()?.first().cloned());
@@ -155,6 +160,7 @@ async fn load(kind: String, id: String) -> Loaded {
         rating: rating.ok().and_then(|v| v["rating"].as_u64()).map(|r| r as u8),
         studio,
         reviews: reviews.ok().map(|r| r["reviews"].as_array().cloned().unwrap_or_default()).unwrap_or_default(),
+        moments: moments.unwrap_or_default(),
     }
 }
 
@@ -209,7 +215,7 @@ impl Detail {
         }
         let review_text = cx.new(|cx| crate::ui::input::TextInput::new("What did you think? (emoji welcome)", cx));
         cx.subscribe(&review_text, |d: &mut Self, _, _: &crate::ui::input::Submitted, cx| d.post_review(cx)).detach();
-        let mut me = Self { book: None, book_at: 0, part: None, theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
+        let mut me = Self { book: None, book_at: 0, part: None, theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], moments: Value::Null, writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
         if let Some(l) = ready {
             me.fill(l);
             // fresh copy in the background (your progress, ratings, reviews may have moved)
@@ -236,6 +242,12 @@ impl Detail {
         if !id.starts_with("tt") {
             return;
         }
+        if self.base.kind == "series" {
+            let me = cx.entity().downgrade();
+            super::filler::ask(&id, cx, move |cx| {
+                let _ = me.update(cx, |_, cx| cx.notify());
+            });
+        }
         if let Some(b) = BOOKS.with(|b| b.borrow().get(&id).cloned()) {
             self.book_at = b.as_ref().and_then(|b| b["at"].as_u64()).unwrap_or(0) as usize;
             self.book = b;
@@ -249,6 +261,8 @@ impl Detail {
             let quiet = book.as_ref().filter(|b| b["books"][0]["about"].is_null()).and_then(|b| b["books"][0]["link"].as_str().map(String::from));
             let _ = this.update(cx, |d, cx| {
                 d.book_at = book.as_ref().and_then(|b| b["at"].as_u64()).unwrap_or(0) as usize;
+                // (the seventh of twelve: it's in view)
+                crate::ui::rows::show(&format!("books-{}", d.base.id), d.book_at);
                 d.book = book;
                 cx.notify();
             });
@@ -281,6 +295,7 @@ impl Detail {
         self.favs = l.favs;
         self.studio = l.studio;
         self.reviews = l.reviews;
+        self.moments = l.moments;
         // open on the season you're in
         if let Some(f) = &self.full {
             let at = self.item.as_ref().and_then(|i| i["state"]["season"].as_i64());
@@ -385,7 +400,12 @@ impl Detail {
                 return 0.;
             }
         }
-        (st["timeOffset"].as_f64().unwrap_or(0.) / d).min(1.)
+        let at = st["timeOffset"].as_f64().unwrap_or(0.);
+        // (in the credits: over, not something to go back to)
+        if couch::library::over(at, d) {
+            return 0.;
+        }
+        (at / d).min(1.)
     }
 
     /// "1h 12m left" for where you stopped (in `video`, for a show), if anywhere
@@ -398,7 +418,7 @@ impl Detail {
             }
         }
         let (d, o) = (st["duration"].as_f64()?, st["timeOffset"].as_f64().unwrap_or(0.));
-        if d <= 0. || o / d < 0.02 {
+        if d <= 0. || o / d < 0.02 || couch::library::over(o, d) {
             return None;
         }
         // the library keeps milliseconds
@@ -432,7 +452,8 @@ impl Detail {
         let watched = self.watched();
         let now = chrono_now();
         let real: Vec<&Value> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).collect();
-        let next = real.iter().find(|v| !watched.iter().any(|w| Some(w.as_str()) == v["id"].as_str()) && released(v, &now)).copied();
+        let show = f["id"].as_str().unwrap_or("");
+        let next = real.iter().find(|v| !super::filler::passed(show, v) && !watched.iter().any(|w| Some(w.as_str()) == v["id"].as_str()) && released(v, &now)).copied();
         let v = next.or(real.first().copied()).or(eps.first()).cloned();
         let cont = next.is_some() && next.map(|n| n["id"].clone()) != real.first().map(|n| n["id"].clone());
         match v {
@@ -784,7 +805,7 @@ impl Render for Detail {
         };
         let th_on = matches!(self.theater, Some((_, true)));
         THEATER.with(|t| t.set(th_on));
-        let kw: Vec<String> = ex["keywords"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from).or(k["name"].as_str().map(String::from))).take(8).collect();
+        let kw: Vec<String> = ex["keywords"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from).or(k["name"].as_str().map(String::from))).filter(|k| !super::after::tag(k)).take(8).collect();
         let landed = !crate::ui::zoom::moving(&self.base.id);
         let id = self.base.id.clone();
         let rz: Vec<(f32, f32)> = (0..8).map(|i| crate::ui::zoom::rise(&id, i)).collect();
@@ -1175,6 +1196,10 @@ impl Render for Detail {
                     .flex_none()
                     .children(ex["tagline"].as_str().map(|t| div().mb(px(12.)).font_family(theme::quote()).italic().text_size(px(20.)).line_height(px(27.)).text_color(theme::white(0.93)).child(t.to_string())))
                     .children(words.map(|d| div().text_size(px(15.5)).line_height(px(24.)).line_clamp(6).text_ellipsis().text_color(theme::white(0.86)).child(d)))
+                    // friends left something in it: their faces, and that it's waiting
+                    .children(super::moments::waiting(&self.moments).map(|(faces, t)| {
+                        div().mt(px(18.)).flex().items_center().gap(px(10.)).child(bits::faces(&faces, 26.)).child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.86)).child(t))
+                    }))
                     .when(seen_it, |d| {
                         d.child(div().mt(px(20.)).child(self.stars(&m, cx))).when(self.writing, |d| {
                             d.child(
@@ -1199,6 +1224,9 @@ impl Render for Detail {
                     .children(line("Cast", cast))
                     .children(line(if m.kind == "series" { "Creator" } else { "Director" }, made))
                     .children(studio)
+                    .children(super::after::stay(&ex).map(|t| {
+                        div().flex().text_size(px(14.)).line_height(px(21.)).child(div().flex_none().w(px(76.)).font_weight(FontWeight::SEMIBOLD).child("Stay")).child(div().flex_1().min_w_0().text_color(theme::label2()).child(t))
+                    }))
                     .children(self.book.as_ref().map(|b| {
                         let one = &b["books"][0];
                         let name = b["series"].as_str().or(one["title"].as_str()).unwrap_or("").to_string();
@@ -1238,66 +1266,100 @@ impl Render for Detail {
         let said: Vec<&Value> = self.reviews.iter().filter(|r| r["text"].as_str().map_or(false, |t| !t.is_empty()) || r["rating"].is_number()).collect();
         let me = self.me_id();
         let reviews = (!said.is_empty()).then(|| {
-            div().mt(px(30.)).flex().flex_wrap().items_start().gap(px(12.)).children(said.into_iter().map(|r| {
+            let cards = said.into_iter().map(|r| {
                 let mine = r["who"].as_str() == Some(me.as_str());
                 let who = if mine { "You".to_string() } else { r["name"].as_str().unwrap_or("Someone").to_string() };
                 let wid = r["who"].as_str().unwrap_or("").to_string();
-                let text = r["text"].as_str().filter(|t| !t.is_empty()).map(String::from);
+                let text = r["text"].as_str().filter(|t| !t.is_empty()).map(|t| crate::playback::own_words(t, 34));
                 let rev = r["id"].as_str().unwrap_or("").to_string();
                 let liked = r["liked"].as_bool() == Some(true);
                 let likes = r["likes"].as_i64().unwrap_or(0);
                 let (rev2, about, about2) = (rev.clone(), wid.clone(), wid.clone());
                 let red: gpui::Hsla = gpui::rgb(0xff5d73).into();
+                let group = SharedString::from(format!("rv-g-{rev}"));
+                let heart = div()
+                    .id(SharedString::from(format!("rv-like-{rev}")))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if liked { red } else { theme::label2().into() })
+                    .when(!mine, |d| {
+                        d.cursor_pointer().hover(|s| s.opacity(0.7)).on_click(cx.listener(move |d, _, _, cx| {
+                            if !crate::ui::rows::dragged() {
+                                d.review_act(rev.clone(), about.clone(), false, !liked, cx)
+                            }
+                        }))
+                    })
+                    .child(icon(if liked { "i-heart-on" } else { "i-heart" }, 15.).text_color(if liked { red } else { theme::label2().into() }))
+                    .children((likes > 0).then(|| likes.to_string()));
+                let long = text.is_some();
+                // who, their stars under the name, and a heart: as narrow as that is
+                let head = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(bits::avatar(r["avatar"].as_str(), &who, 34.))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("rv-{rev2}")))
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| {
+                                if !crate::ui::rows::dragged() {
+                                    Nav::go(crate::Route::Member(wid.clone()), cx)
+                                }
+                            })
+                            .child(div().max_w(px(150.)).truncate().text_size(px(14.)).line_height(px(17.)).font_weight(FontWeight::SEMIBOLD).child(who))
+                            .children(r["rating"].as_i64().filter(|n| *n > 0).map(|n| crate::ui::poster::stars(n, 13.))),
+                    )
+                    // (yours, and nobody has liked it yet: no heart)
+                    .when(!mine || likes > 0, |d| d.child(div().flex_1().min_w(px(4.))).child(heart));
                 div()
-                    .w(px((inner - 24.) / 3.))
-                    .p(px(16.))
-                    .rounded(px(16.))
+                    .group(group.clone())
+                    .relative()
+                    .flex_none()
+                    .when(long, |d| d.min_w(px(210.)).max_w(px(300.)))
+                    .p(px(13.))
+                    .rounded(px(14.))
                     .bg(gpui::rgb(0x161616))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(bits::avatar(r["avatar"].as_str(), &who, 30.))
-                            .child(div().id(SharedString::from(format!("rv-{rev}"))).flex_1().min_w_0().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).cursor_pointer().on_click(move |_, _, cx| Nav::go(crate::Route::Member(wid.clone()), cx)).child(who))
-                            .children(r["rating"].as_i64().map(|n| crate::ui::poster::stars(n, 12.))),
-                    )
-                    .children(text.map(|t| div().font_family(theme::quote()).italic().text_size(px(17.)).line_height(px(23.)).text_color(theme::white(0.92)).child(crate::ui::emoji::text(&t, 17.))))
-                    // a like, and a way to report
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(16.))
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("rv-like-{rev}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .text_color(if liked { red } else { theme::label2().into() })
-                                    .when(!mine, |d| d.cursor_pointer().hover(|s| s.opacity(0.75)).on_click(cx.listener(move |d, _, _, cx| d.review_act(rev.clone(), about.clone(), false, !liked, cx))))
-                                    .child(icon(if liked { "i-heart-on" } else { "i-heart" }, 14.).text_color(if liked { red } else { theme::label2().into() }))
-                                    .child(if likes > 0 { likes.to_string() } else { "Like".to_string() }),
-                            )
-                            .when(!mine, |d| {
-                                d.child(
-                                    div()
-                                        .id(SharedString::from(format!("rv-rep-{rev2}")))
-                                        .text_color(theme::label3())
-                                        .cursor_pointer()
-                                        .hover(|s| s.text_color(theme::text()))
-                                        .on_click(cx.listener(move |d, _, _, cx| d.review_act(rev2.clone(), about2.clone(), true, false, cx)))
-                                        .child("Report"),
-                                )
-                            }),
-                    )
-            }))
+                    .gap(px(9.))
+                    .child(head)
+                    .children(text.map(|t| div().when(!crate::playback::is_rtl(&t), |d| d.font_family(theme::quote()).italic()).text_size(px(16.)).line_height(px(21.)).text_color(theme::white(0.92)).child(crate::ui::emoji::text(&t, 16.))))
+                    // a way to report what somebody wrote (once the pointer's on it)
+                    .when(long && !mine, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("rv-rep-{rev2}")))
+                                .absolute()
+                                .right(px(6.))
+                                .bottom(px(5.))
+                                .px(px(7.))
+                                .py(px(3.))
+                                .bg(gpui::rgb(0x161616))
+                                .rounded(px(7.))
+                                .text_size(px(12.))
+                                .line_height(px(14.))
+                                .text_color(theme::label3())
+                                .opacity(0.)
+                                .group_hover(group, |s| s.opacity(1.))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(theme::text()))
+                                .on_click(cx.listener(move |d, _, _, cx| d.review_act(rev2.clone(), about2.clone(), true, false, cx)))
+                                .child("Report"),
+                        )
+                    })
+                    .into_any_element()
+            });
+            let key = format!("reviews-{id}");
+            div().mt(px(30.)).mx(px(-g)).child(crate::ui::rows::scroller(key.clone(), div().id(SharedString::from(key)).overflow_x_scroll().flex().items_start().gap(px(10.)).px(px(g)).children(cards)))
         });
 
         // ------------------------------------------------- episodes, more like it, who's in it
@@ -1311,16 +1373,17 @@ impl Render for Detail {
         if m.kind == "series" && !eps.is_empty() {
             tabs.push(Part::Episodes);
         }
-        if self.book.is_some() {
-            tabs.push(Part::Novel);
-        }
         if !recs.is_empty() {
             tabs.push(Part::More);
+        }
+        // (not before the rest has come: it's never the one that opens by itself)
+        if self.book.is_some() && (self.full.is_some() || self.extra.is_some()) {
+            tabs.push(Part::Novel);
         }
         if has_cast {
             tabs.push(Part::Cast);
         }
-        let on = self.part.filter(|p| tabs.contains(p)).or(tabs.first().copied());
+        let on = self.part.filter(|p| tabs.contains(p)).or(tabs.iter().copied().find(|t| *t != Part::Novel)).or(tabs.first().copied());
         let key = format!("dt-{id}");
         let bar = (!tabs.is_empty()).then(|| {
             let at = on.and_then(|o| tabs.iter().position(|t| *t == o)).unwrap_or(0);
@@ -1377,9 +1440,9 @@ impl Render for Detail {
                         .child(match t {
                             Part::Episodes => "Episodes",
                             Part::Novel => match self.book.as_ref() {
-                                Some(b) if b["books"].as_array().map_or(0, |x| x.len()) > 1 => "The Books",
-                                Some(b) if b["kind"] == "light novel" => "The Light Novel",
-                                _ => "The Book",
+                                Some(b) if b["books"].as_array().map_or(0, |x| x.len()) > 1 => "Books",
+                                Some(b) if b["kind"] == "light novel" => "Light Novel",
+                                _ => "Book",
                             },
                             Part::More => "More Like This",
                             Part::Cast => "Cast",
@@ -1451,6 +1514,8 @@ impl Render for Detail {
             .child(part(1).mt(px(15.)).text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.82)).child(bits::dots(facts)))
             .child(part(2).mt(px(20.)).child(acts))
             .child(part(3).child(about))
+            // back after a while: what the last few were about
+            .children(full.as_ref().zip(self.item.as_ref()).and_then(|(f, i)| super::recap::of(f, i, couch::db::now_ms())).map(|(away, eps)| part(3).mt(px(34.)).child(super::recap::view(&away, &eps, inner))))
             .children(reviews.map(|r| part(4).child(r)))
             .children(bar.map(|b| part(5).child(b)))
             .children(under.map(|u| part(6).child(u)));
@@ -1520,14 +1585,14 @@ impl Detail {
                 .h(px(h))
                 .child(div().absolute().top(px(page * 0.7)).bottom(px(page * 0.7)).left(px(4.)).right(px(-page)).rounded(px(2.)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(gpui::rgb(0x8d877a), 0.9), gpui::linear_color_stop(gpui::rgb(0xe9e3d3), 1.))).shadow(vec![bits::drop(8. + 8. * l, 20. + 16. * l, 0.55)]))
                 .child(
-                    div().absolute().size_full().rounded(px(4.)).bg(bits::edge(l)).child(
-                        bits::rimmed(4.)
+                    div().absolute().size_full().rounded(px(4.)).child(
+                        bits::filled(4.)
                             .bg(theme::surface2())
                             // (covers come a little narrower or wider: better a hair stretched than the author cut off)
                             .child(img(crate::net::fit(cover, w)).absolute().size_full().rounded(px(3.)).object_fit(ObjectFit::Fill))
                             .child(div().absolute().top_0().left_0().h_full().w(px(w * 0.035)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::white(0.16), 0.), gpui::linear_color_stop(theme::white(0.02), 1.))))
                             .child(div().absolute().top_0().left(px(w * 0.035)).h_full().w(px(w * 0.045)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.42), 0.), gpui::linear_color_stop(theme::black(0.), 1.))))
-                            .children(bits::shine(l, 4.)),
+                            .children(crate::ui::gloss::on(&key, spring::is_up(&key), 4.)),
                     ),
                 )
         };
@@ -1538,12 +1603,16 @@ impl Detail {
             "book-main",
         );
         let row = (books.len() > 1).then(|| {
-            div()
+            // (it slides out under the card's edge; the room above and below is for a book coming up, and its shadow)
+            let line = div()
                 .id("book-row")
-                .mt(px(22.))
-                .pt(px(8.))
+                .overflow_x_scroll()
+                .mt(px(8.))
+                .pt(px(22.))
+                .pb(px(28.))
+                .mb(px(-28.))
+                .pr(px(24.))
                 .flex()
-                .flex_wrap()
                 .gap(px(15.))
                 .children(books.iter().enumerate().map(|(i, x)| {
                     let key = format!("book-{i}");
@@ -1559,14 +1628,17 @@ impl Detail {
                         .opacity(0.45 + 0.55 * on.max(up).clamp(0., 1.))
                         .tooltip(crate::ui::tip(x["title"].as_str().unwrap_or("").to_string()))
                         .on_click(cx.listener(move |d, _, _, cx| {
-                            d.book_at = i;
-                            cx.notify();
+                            if !crate::ui::rows::dragged() {
+                                d.book_at = i;
+                                cx.notify();
+                            }
                         }))
                         .child(stand(key.clone(), x["cover"].as_str().unwrap_or(""), 62., 94., 5.))
                         // (the one that's open)
                         .child(div().absolute().bottom(px(-11.)).left(px(25.)).w(px(12.)).h(px(3.)).rounded_full().bg(gpui::white()).opacity(spring::cl(on)));
                     spring::hot(d, &key)
-                }))
+                }));
+            crate::ui::rows::strip(format!("books-{}", self.base.id), line).mr(px(-24.))
         });
         Some(
             div()
@@ -1613,6 +1685,7 @@ impl Detail {
         let back_art = m.background.clone().map(|u| sized(&u, "w780"));
         // the next one to watch: its tick always shows, so marking it is one click
         let next_up: Option<String> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today)).filter_map(|v| v["id"].as_str()).find(|id| !watched.contains(&id.to_string())).map(String::from);
+        let sid = f["id"].as_str().unwrap_or(&self.base.id).to_string();
         let w = ((inner - GAP * 2.) / 3.).floor();
         let h = (w * 9. / 16.).round();
         let vh = window.viewport_size().height;
@@ -1670,10 +1743,9 @@ impl Detail {
                         .w_full()
                         .h_full()
                         .rounded(px(8.))
-                        .bg(bits::edge(off))
                         .when(off > 0.01, |d| d.shadow(vec![bits::drop(12. * off, 30. * off, 0.6 * off)]))
                         .child(
-                            bits::rimmed(8.)
+                            bits::filled(8.)
                                 .bg(theme::surface2())
                                 .children(thumb.map(|u| {
                                     let alt = alt.clone().filter(|a| a != &u);
@@ -1685,7 +1757,7 @@ impl Detail {
                                 .when(seen, |d| d.child(div().absolute().size_full().rounded(px(7.)).bg(theme::black(0.42))))
                                 .children(left.map(|t| bits::glass(div()).absolute().left(px(10.)).bottom(px(12.)).h(px(24.)).px(px(9.)).rounded_full().flex().items_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t)))
                                 .when(p > 0.01, |d| d.child(div().absolute().left_0().bottom_0().w_full().h(px(3.)).bg(theme::white(0.25)).child(div().h_full().w(gpui::relative(p as f32)).bg(gpui::white()))))
-                                .children(bits::shine(off, 8.))
+                                .children(crate::ui::gloss::on(&key, spring::is_up(&key), 8.))
                         )
                         // a play button comes up with the picture
                         .when(l > 0.01 && !future, |d| {
@@ -1727,8 +1799,18 @@ impl Detail {
                 .w(px(w))
                 .flex_none()
                 .when(future, |d| d.opacity(0.45))
+                .when(!future && super::filler::passed(&sid, v), |d| d.opacity(0.5))
                 .child(spring::hot(pic, &key))
-                .child(div().mt(px(10.)).truncate().text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(format!("{n}. {}", playback::episode_name(v))))
+                .child(
+                    div()
+                        .mt(px(10.))
+                        .flex()
+                        .gap(px(8.))
+                        .text_size(px(14.5))
+                        .line_height(px(20.))
+                        .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(format!("{n}. {}", playback::episode_name(v))))
+                        .children(super::filler::of(&sid, v).map(|k| div().flex_none().text_color(theme::label3()).child(if k == super::filler::Is::Filler { "Filler" } else { "Part filler" }))),
+                )
                 .children(if future { v["released"].as_str().and_then(|r| r.get(..10)).map(|r| format!("Out {}", crate::views::calendar::pretty(r))) } else { None }.or_else(|| v["overview"].as_str().or(v["description"].as_str()).map(String::from)).map(|o| {
                     div().mt(px(2.)).text_size(px(13.)).line_height(px(19.)).line_clamp(2).text_ellipsis().text_color(theme::label2()).child(o)
                 }))
@@ -1738,7 +1820,27 @@ impl Detail {
             let cards: Vec<_> = three.iter().map(|v| card(v, cx)).collect();
             grid = grid.child(crate::ui::lazy::section(format!("eps-{base}-{cur}-{i}-{}", inner as i32), &self.scroll, vh, || div().flex().gap(px(GAP)).children(cards)));
         }
-        div().children(chips).child(grid).into_any_element()
+        // a long anime: step over what isn't from the manga
+        let skip = super::filler::any(&sid).then(|| {
+            let on = super::filler::skipping(&sid);
+            let here = super::filler::count(&sid, cur);
+            let id = sid.clone();
+            div()
+                .mb(px(20.))
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(bits::pill(SharedString::from(format!("d-filler-{base}")), on.then_some("i-check"), if on { "Skipping Filler" } else { "Skip Filler" }, if on { bits::Look::White } else { bits::Look::Card }, 36.).on_click(cx.listener(move |_, _, _, cx| {
+                    super::filler::set_skip(&id, !super::filler::skipping(&id));
+                    cx.notify();
+                })))
+                .child(div().text_size(px(13.5)).text_color(theme::label3()).child(match here {
+                    0 => "None in this season. List by SkipTheFiller".to_string(),
+                    1 => "1 episode here isn't from the manga. List by SkipTheFiller".to_string(),
+                    n => format!("{n} episodes here aren't from the manga. List by SkipTheFiller"),
+                }))
+        });
+        div().children(chips).children(skip).child(grid).into_any_element()
     }
 }
 

@@ -6,7 +6,8 @@ use crate::api::{self, Meta};
 use crate::playback;
 use crate::theme;
 use crate::ui::{icon, icon_fill};
-use gpui::{div, img, prelude::*, px, App, FontWeight, ObjectFit};
+use gpui::{div, prelude::*, px, App, FontWeight, ObjectFit};
+use crate::ui::img;
 use serde_json::{json, Value};
 
 /// another of your devices that's playing something, as last heard
@@ -150,7 +151,7 @@ fn apply(c: &Value, cx: &mut App) {
                 t.update(cx, |t, cx| t.leave(cx));
             }
             pb.update(cx, |p, cx| p.close(cx));
-            let to = c["name"].as_str().filter(|n| !n.is_empty()).map(|n| format!("carrying on on {n}")).unwrap_or_else(|| "carrying on on your other device".into());
+            let to = c["name"].as_str().filter(|n| !n.is_empty()).map(|n| format!("It carries on on {n}")).unwrap_or_else(|| "It carries on on your other device".into());
             crate::Nav::toast(to, cx);
         }
         _ => {}
@@ -276,7 +277,7 @@ pub fn bar(cx: &mut App) -> Option<gpui::AnyElement> {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(0x7ee08a)).child(icon(icon_kind, 14.).text_color(gpui::rgb(0x7ee08a))).child(format!("playing on {}", o.name)))
+                            .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(theme::label2()).child(icon(icon_kind, 14.).text_color(theme::label2())).child(format!("Playing on {}", o.name)))
                             .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(match &sub {
                                 Some(s) => format!("{title} · {s}"),
                                 None => title.clone(),

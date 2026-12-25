@@ -1,11 +1,11 @@
-//! What's he wearing tonight? Somebody's craft table: he stands on a cotton reel, his clothes are pegged on a line,
+//! What's he wearing tonight? A craft table: he stands on a cotton reel, his clothes are pegged on a line,
 //! the cloth is pinned up in scraps and the wool sits in an egg box. The table and everything on it are photographs
 //! cut into pieces (each with its own shadow); he, and the clothes, are the real thing, drawn in between.
 use crate::doll::{Cloth, Guest, Light, RAIL, Wardrobe, Wear, hex};
 use crate::gpu::{self, Canvas, Gl, Gpu, Kind, Prog, Tex};
 use crate::pack::Pack;
 use crate::paint::{At, Fonts, Page as Sheet};
-use crate::sack::{Act, Sack};
+use crate::sack::{Act, Sack, Stage};
 use crate::scene::clamp;
 use crate::sound::Fx;
 use crate::visit::{Hands, Say};
@@ -100,11 +100,6 @@ struct Cut {
     at: [f32; 4],
     pivot: Vec2,
 }
-struct Ink {
-    tex: Tex,
-    at: [f32; 4],
-    long: f32,
-}
 
 /// how a cut-out is put down
 #[derive(Clone, Copy)]
@@ -158,7 +153,6 @@ const KNOTS: usize = 64;
 
 pub struct Dress {
     cuts: HashMap<String, Cut>,
-    inks: HashMap<String, Ink>,
     prints: HashMap<String, Tex>,
     snips: HashMap<String, Tex>,
     ring: Tex,
@@ -167,6 +161,7 @@ pub struct Dress {
     pic: Prog,
     ink: Prog,
     flat: Prog,
+    pen: Prog,
     wool: Prog,
     blur: Prog,
     fin: Prog,
@@ -203,7 +198,6 @@ pub struct Dress {
     t: f32,
     since: f32,
     wrote: f32,
-    scribbled: f32,
     foot: Option<usize>,
     zip: f32,
     tooth: i32,
@@ -216,6 +210,19 @@ pub struct Dress {
     photo: Option<Tex>,
     /// our words, not theirs yet: the first letter they type takes their place
     ours: bool,
+    /// what things are called, once somebody's asked: drawn, how wide for how high
+    names: HashMap<&'static str, (Tex, f32)>,
+    /// what's pointed at, and for how long
+    named: (Option<Thing>, f32),
+    /// how much he's had to put up with lately, and what he said about it (word, where, for how long)
+    hits: f32,
+    cry: Option<(&'static str, Vec2, f32)>,
+    /// where he was hit, and when
+    dent: Option<(Vec2, f32)>,
+    /// holding where it hurts: his middle (0), or that cheek (-1, 1); for how long still
+    sore: (f32, f32),
+    /// down off the reel: how long he's sat there, then on his way back up
+    fell: Option<(f32, Vec3)>,
     rng: fastrand::Rng,
     say: Vec<Say>,
 }
@@ -238,6 +245,8 @@ precision highp float;in vec2 position;uniform vec4 at,view;uniform float turn;o
 const FLAT_F: &str = "#version 300 es
 precision highp float;in vec2 vU;out vec4 o;uniform vec4 col;uniform float soft;uniform sampler2D mask;uniform float use_;uniform vec2 px;
 void main(){float a=use_>.5?texture(mask,gl_FragCoord.xy*px).r:1.-smoothstep(1.-soft,1.,length(vU));o=vec4(col.rgb*a*col.a,a*col.a);}";
+const PEN_F: &str = "#version 300 es
+precision highp float;in vec2 vU;out vec4 o;uniform sampler2D t;uniform vec4 col;void main(){float a=texture(t,vU*.5+.5).a*col.a;o=vec4(col.rgb*a,a);}";
 const WOOL_V: &str = "#version 300 es
 precision highp float;in vec2 position;in vec2 uv;uniform vec4 view;out vec2 vU;void main(){vU=uv;gl_Position=vec4(position*view.xy+view.zw,0.,1.);}";
 const WOOL_F: &str = "#version 300 es
@@ -276,7 +285,6 @@ impl Box_ {
     pub fn open(p: &Pack) -> Result<Self, String> {
         let info: Value = serde_json::from_slice(&p.get("x_dress_info")?).map_err(|e| e.to_string())?;
         let mut names: Vec<String> = info["parts"].as_object().ok_or("no craft table")?.keys().cloned().collect();
-        names.extend(info["ink"].as_object().into_iter().flatten().map(|(k, _)| format!("ink_{k}")));
         names.extend(["m_d", "m_l", "moon", "ghost_d", "ghost_l", "popcorn", "heart", "bolt", "reel_d", "reel_l", "midnite_d", "midnite_l"].map(|n| format!("print_{n}")));
         names.extend(["top", "legs", "feet", "hat", "skin"].map(|n| format!("cut_{n}")));
         names.push("ring".into());
@@ -290,7 +298,7 @@ impl Box_ {
                     while let Some((n, b)) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                         let Ok(m) = image::load_from_memory(b) else { continue };
                         let m = m.flipv().into_rgba8();
-                        let data = n.starts_with("ink_") || n.starts_with("cut_") || n == "ring";
+                        let data = n.starts_with("cut_") || n == "ring";
                         let (w, h, mut d) = (m.width(), m.height(), m.into_raw());
                         if !data && !n.starts_with("print_") {
                             solid(&mut d);
@@ -370,7 +378,7 @@ impl Dress {
     pub fn new(g: &Gpu, b: Box_, fonts: &Fonts, people: &Wardrobe, had: Option<&Value>) -> Result<Self, String> {
         let gl: &Gl = &g.gl;
         let four = |v: &Value| [0, 1, 2, 3].map(|i| v[i].as_f64().unwrap_or(0.) as f32);
-        let (mut cuts, mut inks, mut prints, mut snips) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let (mut cuts, mut prints, mut snips) = (HashMap::new(), HashMap::new(), HashMap::new());
         let (mut plate, mut ring) = (None, None);
         for (n, w, h, d, data) in b.pics {
             let tex = gpu::picture(g, &d, w, h, if data { Kind::Data } else { Kind::Color }, false, true);
@@ -378,9 +386,6 @@ impl Dress {
                 plate = Some(tex);
             } else if n == "ring" {
                 ring = Some(tex);
-            } else if let Some(k) = n.strip_prefix("ink_") {
-                let v = &b.info["ink"][k];
-                inks.insert(k.to_string(), Ink { tex, at: four(v), long: v[4].as_f64().unwrap_or(2.) as f32 });
             } else if let Some(k) = n.strip_prefix("print_") {
                 prints.insert(k.to_string(), tex);
             } else if let Some(k) = n.strip_prefix("cut_") {
@@ -461,10 +466,10 @@ impl Dress {
         let doll = Sack::new(&people.joints, vec3(REEL.x, 0., REEL.z), FACE, Arc::new(wear.clone()), 7);
         let zip = (wear.build - 0.92) / (1.35 - 0.92);
         let mut d = Self {
-            cuts, inks, prints, snips, ring: ring.ok_or("no ring")?, plate: plate.ok_or("no table")?, fonts: fonts.clone(),
-            pic: gpu::prog(g, PIC_V, PIC_F)?, ink: gpu::prog(g, INK_V, INK_F)?, flat: gpu::prog(g, FLAT_V, FLAT_F)?, wool: gpu::prog(g, WOOL_V, WOOL_F)?, blur: gpu::prog(g, BLUR_V, BLUR_F)?, fin: gpu::prog(g, BLUR_V, FIN_F)?,
-            grid, rope, holes, main: None, soft: vec![], size: (0, 0), quality: 2, page: 3, wear, style, doll, feel: HashMap::new(), hot: None, picked: None, pads: false, pointer: vec2(1., 0.2), pointer_was: vec2(1., 0.2), acting: 0., drag: None, dragged: 0., flights: vec![], yarns: vec![], slide: 2.9, old: None, t: 0., since: 0., wrote: 0., scribbled: 0.,
-            foot: None, zip, tooth: 0, dice: (0, 1.), glance: None, leave: 0., said: false, fade: 0., words: [None; 3], photo: None, ours: false, rng: fastrand::Rng::new(), say: vec![],
+            cuts, prints, snips, ring: ring.ok_or("no ring")?, plate: plate.ok_or("no table")?, fonts: fonts.clone(),
+            pic: gpu::prog(g, PIC_V, PIC_F)?, ink: gpu::prog(g, INK_V, INK_F)?, flat: gpu::prog(g, FLAT_V, FLAT_F)?, pen: gpu::prog(g, FLAT_V, PEN_F)?, wool: gpu::prog(g, WOOL_V, WOOL_F)?, blur: gpu::prog(g, BLUR_V, BLUR_F)?, fin: gpu::prog(g, BLUR_V, FIN_F)?,
+            grid, rope, holes, main: None, soft: vec![], size: (0, 0), quality: 2, page: 3, wear, style, doll, feel: HashMap::new(), hot: None, picked: None, pads: false, pointer: vec2(-0.35, 1.15), pointer_was: vec2(-0.35, 1.15), acting: 0., drag: None, dragged: 0., flights: vec![], yarns: vec![], slide: 2.9, old: None, t: 0., since: 0., wrote: 0.,
+            foot: None, zip, tooth: 0, dice: (0, 1.), glance: None, leave: 0., said: false, fade: 0., words: [None; 3], photo: None, ours: false, names: HashMap::new(), named: (None, 0.), hits: 0., cry: None, dent: None, sore: (0., 0.), fell: None, rng: fastrand::Rng::new(), say: vec![],
         };
         d.letters(g);
         d.dressed();
@@ -494,10 +499,10 @@ impl Dress {
     pub fn free(self, gl: &Gl) -> Wear {
         let keep = self.wear.decal.map(|d| d.0.id);
         unsafe {
-            for t in self.cuts.values().map(|c| c.tex).chain(self.inks.values().map(|c| c.tex)).chain(self.prints.into_values()).chain(self.snips.into_values()).chain([self.ring, self.plate]).chain(self.words.into_iter().flatten()).chain(self.photo).filter(|t| Some(t.id) != keep) {
+            for t in self.cuts.values().map(|c| c.tex).chain(self.prints.into_values()).chain(self.snips.into_values()).chain([self.ring, self.plate]).chain(self.words.into_iter().flatten()).chain(self.photo).chain(self.names.into_values().map(|n| n.0)).filter(|t| Some(t.id) != keep) {
                 gl.delete_texture(t.id);
             }
-            for p in [&self.pic, &self.ink, &self.flat, &self.wool, &self.blur, &self.fin] {
+            for p in [&self.pic, &self.ink, &self.flat, &self.pen, &self.wool, &self.blur, &self.fin] {
                 gl.delete_program(p.id);
             }
             gl.delete_vertex_array(self.grid.0);
@@ -661,6 +666,80 @@ impl Dress {
         self.glance = Some((vec3(REEL.x + 0.05, 0.55, 1.0), 1.0));
     }
 
+    /// what it says when you point at it. (nothing's labelled until then: it's a table, not a form)
+    fn name(&self, t: Thing) -> Option<&'static str> {
+        Some(match t {
+            Thing::Hung(i) => match line(self.page).get(i)?.2 {
+                "mop" => "just got up",
+                "bob" => "neat",
+                "curls" => "curly",
+                "bun" => "up in a bun",
+                "beanie" => "woolly",
+                "usher" => "don't tell the usher",
+                "tee" => "tee",
+                "jumper" => "jumper",
+                "shirt" => "the posh one",
+                "trousers" => "long ones",
+                "shorts" => "short ones",
+                _ => "just this one",
+            },
+            Thing::Scrap(i) => ["cotton", "wool", "felt", "cord", "denim"][i.min(4)],
+            Thing::Eyes(i) => ["buttons", "odd pair", "beads", "kisses"][i.min(3)],
+            Thing::Mouth(i) => ["happy", "up to something", "not impressed", "oh!"][i.min(3)],
+            Thing::Bit(i) => ["soft", "cross", "glasses", "moustache"][i.min(3)],
+            Thing::Words => "type something",
+            Thing::Photo => "your own picture",
+            Thing::Zip => "more or less stuffing",
+            Thing::Dice => "surprise me",
+            _ => return None,
+        })
+    }
+
+    /// Where on him that landed: 1 his face, 0 his middle
+    fn part(&self, p: Vec2) -> Option<u8> {
+        let head = shot(self.doll.head());
+        if ((p - head) / vec2(0.215, 0.185)).length() < 1. {
+            return Some(1);
+        }
+        let mid = shot(self.doll.spot(1, vec3(0., 0.60, 0.10)));
+        (((p - mid) / vec2(0.19 * self.wear.build, 0.22)).length() < 1.).then_some(0)
+    }
+
+    /// You hit him. He lets you, up to a point
+    fn hit(&mut self, face: bool, p: Vec2) {
+        let hard = 1. + 0.10 * self.hits.min(4.);
+        self.hits += 1.;
+        let kick = if self.rng.bool() { 1. } else { -1. };
+        // which cheek: whichever side of his face you're on
+        let way = if p.x > shot(self.doll.head()).x { -1. } else { 1. };
+        self.dent = Some((p, 0.));
+        self.glance = Some((EYE - Vec3::Y * 0.3, 1.5));
+        self.acting = 0.;
+        if self.doll.act != Act::Stand {
+            self.doll.do_(Act::Stand);
+        }
+        let above = shot(self.doll.head()) + vec2(0.30 * -way, 0.24);
+        if self.hits > 3.7 {
+            // that's enough of that
+            self.hits = 0.;
+            let v = if face { vec3(way * 2.0, 1.5, -1.9) } else { vec3(kick * 0.5, 1.4, -3.7) };
+            self.doll.knock(v, REEL.y, Stage { low: 0., reel: Some((REEL, 0.315)), wall: Some(-0.40) });
+            self.fell = Some((0., Vec3::ZERO));
+            self.sore = (0., 0.);
+            self.cry = Some(("aaah!", above, 0.));
+            return;
+        }
+        if face {
+            self.doll.slap(way, hard);
+            self.sore = (way, 1.15);
+            self.cry = Some((["ow!", "hey!", "rude.", "OW."][self.rng.usize(0..4)], above, 0.));
+        } else {
+            self.doll.punch(vec3(kick * 0.15, 0., -1.), hard);
+            self.sore = (0., 0.95);
+            self.cry = Some((["oof!", "hff!", "urk.", "why?"][self.rng.usize(0..4)], above, 0.));
+        }
+    }
+
     // ── where things are
 
     fn hung(&self, page: usize, i: usize) -> (Vec3, f32) {
@@ -805,7 +884,6 @@ impl Dress {
         self.page = page;
         self.since = 0.;
         self.wrote = 0.;
-        self.scribbled = 0.;
         self.foot = None;
         self.picked = Some(Thing::Flag(page)).filter(|_| self.pads);
         let v = 3. + self.rng.f32() * 2.;
@@ -930,6 +1008,12 @@ impl Dress {
             Thing::Zip => {}
             Thing::Dice => self.luck(g),
             Thing::Done => self.leave(),
+            Thing::Him if self.doll.down() || self.fell.is_some() => {}
+            Thing::Him if !self.pads && self.part(self.pointer).is_some() => {
+                let p = self.pointer;
+                let face = self.part(p) == Some(1);
+                self.hit(face, p);
+            }
             Thing::Him => {
                 let r = self.rng.u8(0..4);
                 self.doll.do_(match r { 0 => Act::Wave, 1 => Act::Hop(2), 2 => Act::Shy, _ => Act::Hide });
@@ -943,7 +1027,9 @@ impl Dress {
     pub fn leave(&mut self) {
         if self.leave == 0. {
             self.leave = 0.001;
-            self.doll.do_(Act::Hop(1));
+            if self.fell.is_none() {
+                self.doll.do_(Act::Hop(1));
+            }
             self.sound(Fx::Pat, 0.6, -1.7);
         }
     }
@@ -1020,18 +1106,9 @@ impl Dress {
             }
         }
 
-        // the marker writes itself out, and squeaks
+        // the marker goes round what's picked
         if self.since > 0.12 {
-            let long = self.inks.get(PAGES[self.page]).map_or(2., |i| i.long);
-            let was = self.wrote;
-            self.wrote = (self.wrote + dt / long.max(0.6) * 1.9).min(1.2);
-            self.scribbled -= dt;
-            if self.wrote < 1. && was < 1. && self.scribbled < 0. {
-                self.scribbled = 0.13 + self.rng.f32() * 0.12;
-                let x = self.rng.f32() * 2.;
-                let v = 0.22 + 0.16 * self.rng.f32();
-                self.sound(Fx::Scribble, v, x);
-            }
+            self.wrote = (self.wrote + dt * 2.7).min(1.2);
         }
 
         // pointing
@@ -1107,7 +1184,7 @@ impl Dress {
             }
         }
         let was = self.pointer_was;
-        if self.drag == Some(Thing::Him) && h.down {
+        if self.drag == Some(Thing::Him) && h.down && self.fell.is_none() {
             let dx = self.pointer.x - was.x;
             self.dragged += dx.abs();
             if self.dragged > 0.03 {
@@ -1135,6 +1212,17 @@ impl Dress {
             self.dressed();
             self.sound(Fx::Scribble, 0.35, 0.5);
         }
+
+        if hot == self.named.0 { self.named.1 += dt } else { self.named = (hot, 0.) }
+        self.hits = (self.hits - dt * 0.62).max(0.);
+        if let Some(c) = &mut self.cry {
+            c.2 += dt;
+        }
+        self.cry = self.cry.filter(|c| c.2 < 1.1);
+        if let Some(d) = &mut self.dent {
+            d.1 += dt;
+        }
+        self.dent = self.dent.filter(|d| d.1 < 0.34);
 
         // everything settles
         for (t, f) in self.feel.iter_mut() {
@@ -1170,7 +1258,7 @@ impl Dress {
                 None => { let p = under(at, 0.9); vec3(REEL.x + (p.x - REEL.x) * 0.42, 0.95 + (p.y - REEL.y - 0.95) * 0.7, 1.35) }
             })
         };
-        if self.doll.act != Act::Stand && !matches!(self.doll.act, Act::Hop(_)) {
+        if self.fell.is_none() && self.doll.act != Act::Stand && !matches!(self.doll.act, Act::Hop(_)) {
             self.acting += dt;
             if self.acting > 3.3 {
                 self.doll.do_(Act::Stand);
@@ -1178,8 +1266,50 @@ impl Dress {
         } else {
             self.acting = 0.;
         }
-        // (he stays on his reel)
-        self.doll.at = vec3(REEL.x, 0., REEL.z);
+        // where it hurts
+        self.doll.hurt += ((self.sore.1 > 0. || self.fell.is_some()) as u8 as f32 - self.doll.hurt) * soft(if self.sore.1 > 0. { 14. } else { 2.2 });
+        self.doll.reach = [None; 2];
+        if self.sore.1 > 0. {
+            self.sore.1 -= dt;
+            let k = clamp(self.sore.1 / 0.25, 0., 1.) * 0.95;
+            let q = glam::Quat::from_rotation_y(self.doll.yaw);
+            if self.sore.0 == 0. {
+                for (i, x) in [-0.045, 0.045].into_iter().enumerate() {
+                    self.doll.reach[i] = Some((self.doll.spot(1, vec3(x, 0.60, 0.185 * self.wear.build)), k));
+                }
+            } else {
+                // (his head went that way, so it's the other cheek)
+                let i = if self.sore.0 > 0. { 0 } else { 1 };
+                self.doll.reach[i] = Some((self.doll.head() + q * vec3(-self.sore.0 * 0.175, -0.05, 0.11), k));
+            }
+        }
+        // (he stays on his reel, unless you've had him off it)
+        match &mut self.fell {
+            None => self.doll.at = vec3(REEL.x, 0., REEL.z),
+            Some((t, from)) => {
+                if !self.doll.down() {
+                    let was = *t;
+                    if was == 0. {
+                        *from = self.doll.at;
+                    }
+                    *t += dt;
+                    // sits there a moment, has a think, and up he gets
+                    const THINK: f32 = 1.35;
+                    if was < THINK && *t >= THINK {
+                        self.doll.spring_up();
+                    }
+                    if *t >= THINK {
+                        let k = ease((*t - THINK) / 0.42);
+                        self.doll.at = from.lerp(vec3(REEL.x, 0., REEL.z), k);
+                    }
+                    if *t > THINK + 0.55 {
+                        self.fell = None;
+                        self.glance = Some((EYE - Vec3::Y * 0.3, 1.8));
+                        self.cry = Some((["right.", "ok. ok.", "finished?"][self.rng.usize(0..3)], shot(vec3(REEL.x, REEL.y + 1.05, REEL.z)) + vec2(0.32, 0.22), 0.));
+                    }
+                }
+            }
+        }
         self.doll.step(dt, REEL.y);
         let noise: Vec<_> = self.doll.noise.drain(..).collect();
         for (f, v) in noise {
@@ -1351,6 +1481,14 @@ impl Dress {
 
     pub fn draw(&mut self, g: &Gpu, people: &Wardrobe, onto: Option<&Canvas>, upside_down: bool) {
         let gl: &Gl = &g.gl;
+        for n in [self.named.0.and_then(|t| self.name(t)), self.cry.map(|c| c.0)].into_iter().flatten() {
+            if !self.names.contains_key(n) {
+                let w = (self.fonts.width("hand", 92., n, 0.) + 28.).ceil();
+                let mut p = Sheet::new(&self.fonts, w as u32, 128, 1.);
+                p.text("hand", 92., n, w / 2., 90., tiny_skia::Color::WHITE, At::Mid, 0.);
+                self.names.insert(n, (gpu::picture(g, &p.pixels(), w as u32, 128, Kind::Data, false, true), w / 128.));
+            }
+        }
         let (Some(main), soft) = (self.main.take(), std::mem::take(&mut self.soft)) else { return };
         let v = self.view();
         let scale = [2. / v.x, 2. / v.y, 0., 0.];
@@ -1456,10 +1594,8 @@ impl Dress {
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
             gl.depth_mask(false);
         }
-        let d = Draw { gl, s: self, scale, pv: proj * see, res: self.size };
+        let d = Draw { gl, s: self, scale, res: self.size };
         d.picture(self.plate, [-3., -1.65, 3., 1.65], vec2(0., 0.), &PUT, None);
-        d.ink("always", clamp((self.t - 0.25) / 1.7, 0., 1.2));
-        d.ink(PAGES[self.page], self.wrote);
         d.shade(soft[0].tex, 0.62);
         let show = ease((self.since - 0.02) / 0.28);
         let feel = |t: Thing| self.feel.get(&t).copied().unwrap_or_default();
@@ -1471,8 +1607,8 @@ impl Dress {
         for i in 0..7 {
             let (f, on) = (feel(Thing::Flag(i)), i == self.page);
             let n = format!("flag_{}", PAGES[i]);
-            let k = if on { 0.80 + 0.20 * ease(self.since / 0.22) + 0.05 * (self.since * 11.).sin() * (-self.since * 7.).exp() } else { 0.78 };
-            d.cut(&n, &Put { size: k * (1. + 0.05 * f.up), turn: f.a * 0.35, sway: breeze(i as f32) + vec2(f.a * 0.10, 0.), lit: if on { 1.06 } else { 0.86 + 0.16 * f.up }, ..PUT }, None);
+            let k = if on { 0.80 + 0.20 * ease(self.since / 0.22) + 0.05 * (self.since * 11.).sin() * (-self.since * 7.).exp() } else { 0.72 };
+            d.cut(&n, &Put { size: k * (1. + 0.05 * f.up), turn: f.a * 0.35, sway: breeze(i as f32) + vec2(f.a * 0.10, 0.), lit: if on { 1.06 } else { 0.80 + 0.22 * f.up }, ..PUT }, None);
         }
         let pegged = (1..=6).contains(&self.page) || self.old.is_some_and(|o| o > 0);
         if pegged {
@@ -1594,7 +1730,7 @@ impl Dress {
             gl.cull_face(glow::BACK);
             let mut who: Vec<(&Guest, Light)> = vec![(&him, light)];
             who.extend(flying.iter().chain(&near).chain(&stuck).map(|g| (g, light)));
-            people.draw(gl, &who, see, proj, EYE, self.quality.max(1), self.quality > 0, false);
+            people.draw(gl, &who, see, proj, EYE, self.quality.max(1), self.quality > 0, 0.);
             people.shown.set(0.);
             gl.disable(glow::DEPTH_TEST);
             gl.depth_mask(false);
@@ -1671,6 +1807,37 @@ impl Dress {
                 d.cut(&format!("ball{}", y.ball), &Put { to: Some(shot(e)), turn: -y.fly * 9., size: 1.05 - 0.75 * k * k, ..PUT }, None);
             }
         }
+        // what it's called, in marker, under it
+        let word = |n: &'static str, c: Vec2, size: f32, turn: f32, a: f32, col: [f32; 3]| {
+            if let Some((t, w)) = self.names.get(n) {
+                d.word(*t, c, vec2(size * w, size), turn, a, col);
+            }
+        };
+        const PEN: [f32; 3] = [0.016, 0.012, 0.015];
+        const RED: [f32; 3] = [0.47, 0.030, 0.018];
+        if let (Some(t), k) = self.named {
+            if let (Some(n), Some((_, s))) = (self.name(t).filter(|_| self.leave == 0. && self.old.is_none()), self.spots().into_iter().find(|s| s.0 == t)) {
+                let k = ease(k / 0.14);
+                let x = (s[0] + s[2]) / 2.;
+                let y = match t { Thing::Dice => s[3] + 0.075, Thing::Hung(_) => s[1] - 0.055, _ => s[1] - 0.030 };
+                word(n, vec2(clamp(x, -1.80, 1.62), y - 0.014 * (1. - k)), 0.098, 0.025 * (x * 7.).sin(), k * 0.95, PEN);
+            }
+        }
+        // and what he thinks of you
+        if let Some((n, at, t)) = self.cry {
+            let k = ease(t / 0.09);
+            let big = 1. + 0.35 * (-t * 16.).exp() * (t * 40.).cos();
+            word(n, at + vec2(0., 0.05 * ease(t / 1.1)), 0.165 * big, 0.12, k * (1. - ease((t - 0.75) / 0.35)), RED);
+        }
+        if let Some((at, t)) = self.dent {
+            let a = 1. - ease((t - 0.14) / 0.20);
+            for i in 0..9 {
+                // short strokes flying off it
+                let w = i as f32 / 9. * TAU + 0.35 + at.x * 9.;
+                let (l, o) = (0.050 + 0.022 * ((i * 5) % 3) as f32, 0.085 + 0.20 * ease(t / 0.20));
+                d.blob(at + vec2(w.cos(), w.sin()) * o, vec2(l * (1. - 0.5 * ease(t / 0.3)), 0.0065), w, RED, a * 0.95, 0.35);
+            }
+        }
         unsafe {
             gl.disable(glow::BLEND);
             main.done(gl);
@@ -1700,7 +1867,6 @@ struct Draw<'a> {
     gl: &'a Gl,
     s: &'a Dress,
     scale: [f32; 4],
-    pv: Mat4,
     res: (i32, i32),
 }
 impl Draw<'_> {
@@ -1739,21 +1905,6 @@ impl Draw<'_> {
         }
         self.go();
     }
-    fn ink(&self, n: &str, now: f32) {
-        let Some(i) = self.s.inks.get(n) else { return };
-        let (gl, q) = (self.gl, &self.s.ink);
-        q.on(gl);
-        q.tex(gl, "t", Some(i.tex.id));
-        q.set(gl, "pv", &self.pv.to_cols_array());
-        for (k, x, y) in [("a", 0, 1), ("b", 2, 1), ("c", 2, 3), ("d", 0, 3)] {
-            q.set(gl, k, &card(i.at[x], i.at[y]).to_array());
-        }
-        q.set(gl, "now", &[now]);
-        q.set(gl, "only", &[0.]);
-        q.set(gl, "dark", &[0.016, 0.012, 0.015]);
-        q.set(gl, "red", &[0.52, 0.036, 0.020]);
-        self.go();
-    }
     /// a marker ring round something
     fn ring(&self, c: Vec2, half: Vec2, now: f32) {
         let (gl, q) = (self.gl, &self.s.ink);
@@ -1789,6 +1940,17 @@ impl Draw<'_> {
         q.set(gl, "col", &[col[0], col[1], col[2], a]);
         q.set(gl, "soft", &[soft]);
         q.set(gl, "use_", &[0.]);
+        self.go();
+    }
+    /// handwriting on nothing: c is its middle
+    fn word(&self, t: Tex, c: Vec2, size: Vec2, turn: f32, a: f32, col: [f32; 3]) {
+        let (gl, q) = (self.gl, &self.s.pen);
+        q.on(gl);
+        q.tex(gl, "t", Some(t.id));
+        q.set(gl, "at", &[c.x, c.y, size.x / 2., size.y / 2.]);
+        q.set(gl, "view", &self.scale);
+        q.set(gl, "turn", &[turn]);
+        q.set(gl, "col", &[col[0], col[1], col[2], a]);
         self.go();
     }
     fn dot(&self, p: Vec3, r: f32, col: [f32; 3], a: f32, soft: f32) {

@@ -32,6 +32,18 @@ impl Calendar {
     }
 }
 
+/// The first thing of yours that's still to come: its title, and "S2 E4, tomorrow"
+pub fn first(items: &[Value]) -> Option<(Meta, String)> {
+    let today = couch::integrations::tmdb::today_str();
+    let i = items.iter().filter(|i| i["source"] != "hit" && i["date"].as_str().unwrap_or("") >= today.as_str()).min_by_key(|i| i["date"].as_str().unwrap_or("").to_string())?;
+    let t = |k: &str| i[k].as_str().map(String::from);
+    let m = Meta { id: t("imdb").or(t("id")).unwrap_or_default(), kind: t("type").unwrap_or("movie".into()), name: t("name").unwrap_or_default(), poster: t("poster"), background: t("still").or(t("background")), ..Default::default() };
+    let day = day_name(i["date"].as_str()?, &today);
+    let day = if matches!(day.as_str(), "Today" | "Tomorrow") { day.to_lowercase() } else { day };
+    let words = [m.name.clone(), [t("label").unwrap_or_default(), day].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")].join("  ·  ");
+    Some((m, words))
+}
+
 fn day_name(d: &str, today: &str) -> String {
     if d == today {
         return "Today".into();

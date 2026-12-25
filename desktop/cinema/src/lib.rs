@@ -1,5 +1,6 @@
-//! the midnite: couch's own cinema. You walk in from the street, get a ticket and some popcorn, find your
+//! The Theatre: couch's own cinema. You walk in from the street, get a ticket and some popcorn, find your
 //! seat, and the film you picked plays on the screen in front of you.
+pub mod corn;
 pub mod crowd;
 pub mod doll;
 pub mod dress;

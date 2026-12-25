@@ -4,7 +4,8 @@ use crate::api::{sized, Meta};
 use crate::theme;
 use crate::ui::{bits, spring, zoom};
 use crate::Nav;
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, FontWeight, ObjectFit, SharedString, Stateful};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, FontWeight, ObjectFit, SharedString, Stateful};
+use crate::ui::img;
 
 pub const W: f32 = 150.;
 pub const WIDE: f32 = 282.;
@@ -31,7 +32,7 @@ fn hub(m: &Meta, what: &str) -> Option<String> {
 fn face(key: &SharedString, m: &Meta, w: f32, h: f32, pic: Option<String>, over: Vec<AnyElement>, open: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static) -> Stateful<Div> {
     let (up, down) = spring::feel(key);
     let y = spring::rise(up, down, LIFT);
-    // how far off the page it is (its shadow, and the light on its edge)
+    // how far off the page it is (its shadow)
     let l = spring::cl(up - down);
     let away = zoom::hidden(key);
     let (zid, zkey, zpic) = (m.id.clone(), key.to_string(), pic.clone());
@@ -55,16 +56,15 @@ fn face(key: &SharedString, m: &Meta, w: f32, h: f32, pic: Option<String>, over:
                     .w_full()
                     .h_full()
                     .rounded(px(R))
-                    .bg(bits::edge(l))
                     .when(l > 0.01, |d| d.shadow(vec![bits::drop(14. * l, 34. * l, 0.6 * l)]))
                     .child(
-                        bits::rimmed(R)
+                        bits::filled(R)
                             .bg(theme::surface2())
                             // (its name, for the moment before the picture, or when there is none)
                             .child(div().absolute().size_full().p(px(10.)).flex().items_end().text_size(px(13.)).line_height(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child(div().line_clamp(3).text_ellipsis().child(name)))
-                            .children(pic.map(|u| img(u).absolute().top_0().left_0().size_full().rounded(px(R - 1.)).object_fit(ObjectFit::Cover)))
+                            .children(pic.map(|u| img(u).absolute().top_0().left_0().size_full().rounded(px(R)).object_fit(ObjectFit::Cover)))
                             .children(over)
-                            .children(bits::shine(l, R)),
+                            .children(crate::ui::gloss::on(key, spring::is_up(key), R)),
                     ),
             )
         })
@@ -328,8 +328,7 @@ pub fn said(m: &Meta, s: Said) -> AnyElement {
                 .child(match s.words {
                     Some(w) => div()
                         .mt(px(8.))
-                        .font_family(theme::quote())
-                        .italic()
+                        .when(!crate::playback::is_rtl(&w), |d| d.font_family(theme::quote()).italic())
                         .text_size(px(size))
                         .line_height(px(size * 1.32))
                         .line_clamp(if size > 18. { 3 } else { 4 }).text_ellipsis()
@@ -449,7 +448,7 @@ pub fn told(key: String, a: &serde_json::Value, m: &Meta, did: String) -> Option
             title: None,
             pic,
             rating: a["rating"].as_i64().filter(|r| *r > 0),
-            words: a["text"].as_str().map(str::trim).filter(|x| !x.is_empty()).map(String::from),
+            words: a["text"].as_str().map(str::trim).filter(|x| !x.is_empty()).map(|t| crate::playback::own_words(t, 32)),
             did,
         },
     ))

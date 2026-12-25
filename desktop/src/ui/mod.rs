@@ -1,5 +1,8 @@
+pub mod pictures;
+pub use pictures::img;
 pub mod spring;
 pub mod bits;
+pub mod gloss;
 pub mod poster;
 pub mod pblur;
 pub mod zoom;
@@ -8,6 +11,7 @@ pub mod badges;
 pub mod emoji;
 pub mod smooth;
 pub mod lazy;
+pub mod rank;
 pub mod rows;
 pub mod hero;
 pub mod input;
@@ -241,7 +245,7 @@ fn faces_at(key: &str, people: Vec<(Option<String>, String)>, size: f32, above: 
             .text_size(px(size * 0.42))
             .font_weight(gpui::FontWeight::BOLD)
             .child(match pic {
-                Some(u) => gpui::img(if cut { crate::net::face_cut(&u, size) } else { crate::net::face(&u, size) }).size_full().into_any_element(),
+                Some(u) => crate::ui::img(if cut { crate::net::face_cut(&u, size) } else { crate::net::face(&u, size) }).size_full().into_any_element(),
                 None => gpui::div().child(initial).into_any_element(),
             })
             // the name, above it, while pointed at
@@ -308,7 +312,7 @@ pub fn feathered(src: String, w: f32, h: f32, alpha: f32, fx: f32, fy_top: f32, 
                     .w(gpui::px(tw + 1.))
                     .h(gpui::px(th + 1.))
                     .overflow_hidden()
-                    .child(gpui::img(src.clone()).absolute().left(gpui::px(-(c as f32) * tw)).top(gpui::px(-(r as f32) * th)).w(gpui::px(w)).h(gpui::px(h)).object_fit(gpui::ObjectFit::Cover).opacity(a)),
+                    .child(crate::ui::img(src.clone()).absolute().left(gpui::px(-(c as f32) * tw)).top(gpui::px(-(r as f32) * th)).w(gpui::px(w)).h(gpui::px(h)).object_fit(gpui::ObjectFit::Cover).opacity(a)),
             );
         }
     }

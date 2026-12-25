@@ -5,7 +5,6 @@ use glam::{EulerRot, Mat3, Mat4, Quat, Vec3, Vec4, vec3};
 use glow::HasContext;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::f32::consts::PI;
 
 const HDR: u32 = glow::RGBA16F;
 
@@ -52,15 +51,19 @@ pub struct Look {
     pub booth: Option<Vec3>,
     /// seats that other people are sitting in
     pub taken: Vec<usize>,
-    /// everyone else here
+    /// everyone here
     pub guests: Vec<crate::doll::Guest>,
+    /// him: where he is and what he's up to
+    pub you: crate::visit::You,
+    /// how much the film has hold of you (0 to 1): the rest of the room steps back
+    pub focus: f32,
 }
 
 impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., ticket: None, bucket: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![],
+            amb: Vec3::ONE, exposure: 1., fade: 1., ticket: None, bucket: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -121,13 +124,11 @@ pub struct Scene {
     black: Tex,
     ids: HashMap<&'static str, usize>,
     seats: Vec<(glow::Buffer, [f32; 3])>,
-    pops: (usize, glow::Buffer),
     quad: glow::VertexArray,
     curtain: Vec<(glow::VertexArray, i32)>,
     beam: (glow::VertexArray, i32),
     dust: (glow::VertexArray, i32),
-    bucket: (glow::VertexArray, i32),
-    corn: Vec<(glow::VertexArray, i32, i32)>,
+    corn: crate::corn::Corn,
     slip: (glow::VertexArray, i32),
     glow_: Prog,
     pub info: Info,
@@ -279,10 +280,21 @@ fn mesh(gl: &Gl, b: &[u8], m: &Value, more: &[(&str, u32)]) -> (glow::VertexArra
     (v, ni as i32, if wide { glow::UNSIGNED_INT } else { glow::UNSIGNED_SHORT }, r.centre, r.radius)
 }
 
-/// Blender's z is up, here y is
-fn y_up() -> (Mat4, Mat4) {
-    let m = Mat4::from_cols(Vec4::new(1., 0., 0., 0.), Vec4::new(0., 0., -1., 0.), Vec4::new(0., 1., 0., 0.), Vec4::W);
-    (m, m.inverse())
+/// The building's shaders come out of the pack as they were made. These bits have been changed since.
+fn tuned(s: &str) -> String {
+    let mut o = s.to_string();
+    let mut swap = |a: &str, b: &str| {
+        if o.contains(a) {
+            o = o.replace(a, b);
+        }
+    };
+    // a brighter lamp in the projector: dark and middling parts of the picture come up, whites stay where they are
+    swap("(1.-dot(d,d)*.35)", "(1.-dot(d,d)*.16)");
+    swap("vec3 f=pow(clamp(raw/2.15*1.02+g*.006,0.,1.),vec3(1./2.2));", "vec3 q=clamp(raw/2.15*1.02-.0012,0.,1.);q=q*1.55/(1.+q*.55);q=mix(vec3(dot(q,vec3(.25,.65,.10))),q,1.05);vec3 f=pow(clamp(q+g*.004,0.,1.),vec3(1./2.2));");
+    // and while you're watching, the room round it goes quieter, the sides most
+    swap("uniform float t,fade,ex;", "uniform float t,fade,ex,focus;");
+    swap("if(mk>.003){", "c*=1.-focus*(.20+.28*smoothstep(.22,.50,abs(d.x)));if(mk>.003){");
+    o
 }
 
 const GLOW_V: &str = "#version 300 es\nprecision highp float;in vec3 position;in vec2 uv;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 at;uniform float size;out vec2 v;void main(){v=uv*2.-1.;vec4 p=viewMatrix*vec4(at,1.);p.xy+=position.xy*.5*size;gl_Position=projectionMatrix*p;}";
@@ -294,7 +306,7 @@ impl Scene {
         let gl: &Gl = &g.gl;
         let s: Value = serde_json::from_slice(&pack.get("scene")?).map_err(|e| e.to_string())?;
         // shaders go off to the driver first: it builds them while the pictures load
-        let building: Vec<_> = s["progs"].as_array().ok_or("no shaders")?.iter().map(|p| gpu::build(g, p[0].as_str().unwrap_or(""), p[1].as_str().unwrap_or(""))).collect::<Result<_, _>>()?;
+        let building: Vec<_> = s["progs"].as_array().ok_or("no shaders")?.iter().map(|p| gpu::build(g, p[0].as_str().unwrap_or(""), &tuned(p[1].as_str().unwrap_or("")))).collect::<Result<_, _>>()?;
         step(0.05);
         // pictures are unpacked on every core, then handed over one by one
         let list: Vec<(String, bool)> = s["tex"].as_array().ok_or("no pictures")?.iter().map(|t| (t[0].as_str().unwrap_or("").to_string(), t[1].as_u64() == Some(1))).collect();
@@ -359,6 +371,11 @@ impl Scene {
         }
         let probe = gpu::floats(g, bytes(&pr), 18, 96, false);
 
+        // popcorn: where each kernel in the lobby lies (Blender's up is away)
+        let old: Vec<[f32; 8]> = s["lobby"]["kern"]["inst"].as_array().into_iter().flatten().map(|i| { let v = fs(i); [v[0], v[2], -v[1], v[3], v[4], v[5], v[6], v[7]] }).collect();
+        let corn = crate::corn::Corn::new(g, &crate::paint::Fonts::new(pack)?, &old)?;
+        // (the tubs on the counter are the same ones)
+        texs.insert("t38".into(), corn.paper);
         // what everything is made of
         let (mut mats, mut key) = (vec![], HashMap::new());
         for (k, m) in s["mats"].as_object().ok_or("no materials")? {
@@ -391,7 +408,7 @@ impl Scene {
             mats.push(Mat { prog: us(&m["p"]), num, pic, double: m["side"].as_i64() == Some(2), name: m["name"].as_str().unwrap_or("").into(), emissive });
         }
         let mut ids = HashMap::new();
-        for n in ["kern", "ticket", "buck", "curtain", "screen", "beam", "dust", "dn", "upm", "fin"] {
+        for n in ["ticket", "curtain", "screen", "beam", "dust", "dn", "upm", "fin"] {
             ids.insert(n, *key.get(n).ok_or_else(|| format!("no {n}"))?);
         }
 
@@ -405,88 +422,7 @@ impl Scene {
             let (vao, count, ty, centre, radius) = mesh(gl, &b, m, &[("c", 4)]);
             meshes.push(Mesh { vao, count, ty, centre, radius, mat, copies: 0, group: grp as u8, glass: mats[mat].name == "glass" });
         }
-        // popcorn: thousands of corners from five kernels
-        let (y, back) = y_up();
-        let kern = &s["lobby"]["kern"];
-        let geo = |k: usize| -> (Builder, Vec<u8>, i32) {
-            let q = &kern["geo"][k];
-            let (nv, p, n, ni, i) = (us(&q[0]), us(&q[1]), us(&q[2]), us(&q[3]), us(&q[4]));
-            let turn = |o: usize| -> Vec<f32> { (0..nv).flat_map(|j| { let g = |k: usize| f32::from_le_bytes(b[o + j * 12 + k * 4..][..4].try_into().unwrap()); [g(0), g(2), -g(1)] }).collect() };
-            let mut u = Builder::new();
-            u.floats(0, 3, &turn(p));
-            u.floats(1, 3, &turn(n));
-            (u, b[i..i + ni * 2].to_vec(), ni as i32)
-        };
-        let rng = fastrand::Rng::with_seed(7);
-        let mut rng2 = rng.clone();
-        for k in 0..5 {
-            let (u, i, ni) = geo(k);
-            let vao = u.vao(gl, Some(&i));
-            let (mut ms, mut cs) = (vec![], vec![]);
-            for i in kern["inst"].as_array().into_iter().flatten().filter(|i| us(&i[7]) == k) {
-                let v = fs(i);
-                let m = Mat4::from_scale_rotation_translation(Vec3::splat(v[6]), Quat::from_euler(EulerRot::ZYX, v[5], v[4], v[3]), vec3(v[0], v[1], v[2]));
-                ms.push(y * m * back);
-                let boxed = v[2] > 1.33 && v[0] < -2.3;
-                let h = if boxed { clamp((v[2] - 1.36) / 0.24, 0., 1.) } else { clamp((v[2] - 1.24) / 0.06, 0., 1.) };
-                let l = (if boxed { 0.34 + 0.72 * h } else { 0.24 + 0.30 * h }) * (0.85 + rng2.f32() * 0.3);
-                let y = rng2.f32() > 0.35;
-                cs.extend([0.88 * l, if y { 0.72 } else { 0.62 } * l, if y { 0.42 } else { 0.22 } * l]);
-            }
-            let n = ms.len() as i32;
-            let _ = unsafe { copies(gl, &ms, Some((10, 3, cs)), false) };
-            meshes.push(Mesh { vao, count: ni, ty: glow::UNSIGNED_SHORT, centre: vec3(-2.7, 1.5, -10.), radius: 3., mat: ids["kern"], copies: n, group: 0, glass: false });
-        }
-        // the ones jumping under the lamp
-        let pops = {
-            let (u, i, ni) = geo(0);
-            let vao = u.vao(gl, Some(&i));
-            let buf = unsafe { copies(gl, &[Mat4::ZERO; 14], Some((10, 3, [1.1, 0.86, 0.48].repeat(14))), true) };
-            meshes.push(Mesh { vao, count: ni, ty: glow::UNSIGNED_SHORT, centre: vec3(-2.7, 1.7, -10.1), radius: 1., mat: ids["kern"], copies: 14, group: 0, glass: false });
-            (meshes.len() - 1, buf)
-        };
-        // the bucket you carry, full
-        let bucket = {
-            let prof = [[0.058, 0.], [0.0605, 0.004], [0.0855, 0.185], [0.0885, 0.19], [0.0855, 0.186], [0.060, 0.008f32]];
-            let n = 40;
-            let (mut p, mut nn, mut uv, mut ix) = (vec![], vec![], vec![], vec![]);
-            for i in 0..=n {
-                let a = i as f32 / n as f32 * 2. * PI;
-                for (j, q) in prof.iter().enumerate() {
-                    p.extend([q[0] * a.sin(), q[1], q[0] * a.cos()]);
-                    let (l, r) = (prof[j.saturating_sub(1)], prof[(j + 1).min(5)]);
-                    let d = glam::vec2(r[1] - l[1], l[0] - r[0]).normalize_or_zero();
-                    nn.extend([d.x * a.sin(), d.y, d.x * a.cos()]);
-                    uv.extend([i as f32 / n as f32, clamp(q[1] / 0.19, 0., 1.)]);
-                }
-            }
-            for i in 0..n as u16 {
-                for j in 0..5u16 {
-                    let a = i * 6 + j;
-                    ix.extend([a, a + 6, a + 1, a + 6, a + 7, a + 1]);
-                }
-            }
-            let mut u = Builder::new();
-            u.floats(0, 3, &p);
-            u.floats(1, 3, &nn);
-            u.floats(2, 2, &uv);
-            (u.vao(gl, Some(bytes(&ix))), ix.len() as i32)
-        };
-        let mut corn = vec![];
-        for k in 0..5 {
-            let (u, i, ni) = geo(k);
-            let vao = u.vao(gl, Some(&i));
-            let (mut ms, mut cs) = (vec![], vec![]);
-            for _ in 0..34 {
-                let (a, r) = (rng2.f32() * 7., rng2.f32().sqrt() * 0.066);
-                let p = vec3(a.cos() * r, 0.172 + (1. - (r / 0.072) * (r / 0.072)) * 0.050 * (0.5 + rng2.f32() * 0.5), a.sin() * r);
-                ms.push(Mat4::from_scale_rotation_translation(Vec3::splat(0.013 + rng2.f32() * 0.006), Quat::from_euler(EulerRot::XYZ, rng2.f32() * 6., rng2.f32() * 6., 0.), p));
-                let (b, y) = (0.40 + rng2.f32() * 0.26, rng2.f32() > 0.35);
-                cs.extend([0.88 * b, if y { 0.72 } else { 0.6 } * b, if y { 0.42 } else { 0.2 } * b]);
-            }
-            unsafe { copies(gl, &ms, Some((10, 3, cs)), false) };
-            corn.push((vao, ni, 34));
-        }
+        let mut rng2 = fastrand::Rng::with_seed(7);
         // the ticket, a slip of paper that can bend
         let slip = {
             let (mut p, mut n, mut uv, mut ix) = (vec![], vec![], vec![], vec![]);
@@ -620,7 +556,7 @@ impl Scene {
         let glow_ = gpu::prog(g, GLOW_V, GLOW_F)?;
         unsafe { gl.bind_vertex_array(None) };
         step(1.);
-        Ok(Self { progs, mats, meshes, env, probe, kiosk, paper, board: None, posters: vec![], low, black, ids, seats, pops, quad, curtain, beam, dust, bucket, corn, slip, glow_, info, out: None, folded: None, taken: vec![], drawn: (0, 0), people: pack.has("x_doll_mesh").then(|| crate::doll::Wardrobe::load(g, pack)).transpose()?, here: vec![], best: 2, meter })
+        Ok(Self { progs, mats, meshes, env, probe, kiosk, paper, board: None, posters: vec![], low, black, ids, seats, quad, curtain, beam, dust, corn, slip, glow_, info, out: None, folded: None, taken: vec![], drawn: (0, 0), people: pack.has("x_doll_mesh").then(|| crate::doll::Wardrobe::load(g, pack)).transpose()?, here: vec![], best: 2, meter })
     }
 
     pub fn resize(&mut self, g: &Gpu, w: i32, h: i32, quality: u8) {
@@ -664,7 +600,7 @@ impl Scene {
         }
         // lamps in the big room follow the house lights
         let (h, b) = (k.house, k.foot);
-        let glow = if m == self.ids["kern"] || !k.in_room { 1. } else {
+        let glow = if !k.in_room { 1. } else {
             match a.name.as_str() {
                 "bulb" | "cove2" | "shell" => h,
                 "footbulb" => b,
@@ -703,7 +639,7 @@ impl Scene {
             if k.booth.is_some() {
                 if let Some(p) = &self.people {
                     let who: Vec<_> = self.here.iter().map(|(i, l)| (&k.guests[*i], *l)).collect();
-                    p.draw(gl, &who, view.view, view.proj, view.eye, self.best, self.best > 0, false);
+                    p.draw(gl, &who, view.view, view.proj, view.eye, self.best, self.best > 0, 0.);
                 }
                 return;
             }
@@ -731,11 +667,14 @@ impl Scene {
                 calls += 1;
                 tris += m.count as u32 / 3 * m.copies.max(1) as u32;
             }
+            if !k.in_room {
+                self.corn.lobby(gl, view.view, view.proj, view.eye);
+            }
             gl.disable(glow::CULL_FACE);
             if let Some(p) = &self.people {
                 let who: Vec<_> = self.here.iter().map(|(i, l)| (&k.guests[*i], *l)).collect();
                 if !who.is_empty() {
-                    tris += p.draw(gl, &who, view.view, view.proj, view.eye, if reflected { 0 } else { self.best }, self.best > 0, !reflected && !k.in_room);
+                    tris += p.draw(gl, &who, view.view, view.proj, view.eye, if reflected { 0 } else { self.best }, self.best > 0, if reflected { 0. } else if k.in_room { 0.50 } else { 1.25 });
                 }
             }
             if k.in_room {
@@ -789,18 +728,19 @@ impl Scene {
                     gl.draw_elements(glow::TRIANGLES, self.slip.1, glow::UNSIGNED_SHORT, 0);
                 }
                 if let Some((m, full)) = k.bucket {
-                    self.dress(gl, self.ids["buck"], k, None, res, film, view);
-                    view.set(gl, &self.progs[self.mats[self.ids["buck"]].prog], m);
-                    gl.bind_vertex_array(Some(self.bucket.0));
-                    gl.draw_elements(glow::TRIANGLES, self.bucket.1, glow::UNSIGNED_SHORT, 0);
-                    let s = 0.72 + 0.28 * full;
-                    let c = m * Mat4::from_translation(vec3(0., -(1. - full) * 0.075, 0.)) * Mat4::from_scale(vec3(s, 1., s));
-                    self.dress(gl, self.ids["kern"], k, None, res, film, view);
-                    view.set(gl, &self.progs[self.mats[self.ids["kern"]].prog], c);
-                    for (v, n, k) in &self.corn {
-                        gl.bind_vertex_array(Some(*v));
-                        gl.draw_elements_instanced(glow::TRIANGLES, *n, glow::UNSIGNED_SHORT, 0, *k);
-                    }
+                    let at = m.transform_point3(vec3(0., 0.15, 0.));
+                    let l = if k.in_room {
+                        let l = self.seat_light(k, at);
+                        // up by your own face: the film lights its edge, and enough comes back off the seats to see what you're eating
+                        if k.you.eyes {
+                            let to = (vec3(0., 0.35, 0.) + Quat::from_rotation_y(k.yaw) * vec3(-0.25, 0.55, -1.)).normalize();
+                            let film = l.on(Quat::from_rotation_y(k.yaw) * vec3(0., 0.3, -0.95)).max(l.on(Vec3::Y));
+                            crate::doll::Light::lamps(&[(to, film * 2.4), (Vec3::Y, film * 0.8)], film * 0.55 + vec3(0.006, 0.0045, 0.003))
+                        } else {
+                            l
+                        }
+                    } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
+                    self.corn.tub(gl, view.view, view.proj, view.eye, m, full, &l);
                 }
             }
             gl.bind_vertex_array(None);
@@ -814,17 +754,7 @@ impl Scene {
         let Some(o) = self.out.take() else { return };
         // popcorn jumping under the lamp
         if !k.in_room {
-            let m: Vec<f32> = (0..14).flat_map(|i| {
-                let fi = i as f32;
-                let p = (k.t * (0.8 + (i % 3) as f32 * 0.13) + fi * 0.41) % 1.9;
-                let a = fi * 2.39;
-                let h = if p < 0.55 { 0.36 * 4. * (p / 0.55) * (1. - p / 0.55) } else { -1. };
-                Mat4::from_scale_rotation_translation(Vec3::splat(if h >= 0. { 0.0145 } else { 0. }), Quat::from_euler(EulerRot::XYZ, p * 9. + fi, p * 7., 0.), vec3(-2.72 + a.cos() * 0.20 * (0.3 + p), 1.62 + h * (0.6 + (i % 4) as f32 * 0.13), -10.11 + a.sin() * 0.13 * (0.3 + p))).to_cols_array()
-            }).collect();
-            unsafe {
-                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.pops.1));
-                gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, 0, bytes(&m));
-            }
+            self.corn.jump(gl, k.t);
         }
         // your seat folds down as you sit
         if self.folded != k.seat || self.taken != k.taken {
@@ -922,6 +852,7 @@ impl Scene {
             fin.set(gl, "r", &[res.0, res.1]);
             fin.set(gl, "fade", &[k.fade]);
             fin.set(gl, "ex", &[k.exposure]);
+            fin.set(gl, "focus", &[k.focus]);
             fin.set(gl, "flip", &[upside_down as u8 as f32]);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             gl.bind_vertex_array(None);

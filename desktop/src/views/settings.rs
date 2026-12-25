@@ -108,7 +108,7 @@ fn keywords(tab: Tab) -> &'static str {
         Tab::Alerts => "alerts notifications friend requests watch parties friends watching guess the scene scores bell",
         Tab::Lights => "philips hue lights bridge room ambilight dim couch mode",
         Tab::Storage => "storage cache clear space",
-        Tab::About => "about version update text smooth sharp sign out account remove uninstall intro sound profile picture avatar pfp photo google apple connect account",
+        Tab::About => "about version update text smooth sharp sign out account delete remove uninstall intro sound profile picture avatar pfp photo google apple connect account",
         _ => "",
     }
 }
@@ -512,7 +512,7 @@ impl Settings {
             .overflow_hidden()
             // a bright, busy picture: what reads on this reads on anything
             .bg(gpui::rgb(0x2a1a0c))
-            .child(gpui::img("brand/sub-preview.jpg").absolute().top_0().left_0().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover))
+            .child(crate::ui::img("brand/sub-preview.jpg").absolute().top_0().left_0().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover))
             .child(
                 div()
                     .absolute()
@@ -875,7 +875,7 @@ impl Settings {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(div().size(px(44.)).flex_none().rounded_full().overflow_hidden().bg(theme::white(0.1)).children(shown.map(|u| gpui::img(crate::net::face(&u, 44.)).size_full())))
+                    .child(div().size(px(44.)).flex_none().rounded_full().overflow_hidden().bg(theme::white(0.1)).children(shown.map(|u| crate::ui::img(crate::net::face(&u, 44.)).size_full())))
                     .child(label("Profile picture", if own.is_some() { "your own. Friends and the crew see it" } else { "the one you had. Pick your own any time" })),
             )
             .child(
@@ -1075,6 +1075,28 @@ impl Settings {
                     })
                     .detach();
                 })))
+                .into_any_element()), Some(line(0)
+                .child(label("Delete your account", "Your name, friends, reviews and history leave couch's server for good"))
+                .child(small_btn("delete-account".into(), "delete", false).on_click(cx.listener(|_, _, window, cx| {
+                    // (the test copy goes by the real couch's sign-in: it must never touch the account)
+                    if crate::trial::ON {
+                        return Nav::toast("Not in the test copy".into(), cx);
+                    }
+                    let sure = window.prompt(gpui::PromptLevel::Critical, "Delete your couch account?", Some("Your name, friends, reviews, moments and everything you've watched leave couch's server for good, on all your devices. It can't be undone."), &["Delete It", "Keep It"], cx);
+                    cx.spawn(async move |_, cx| {
+                        if sure.await != Ok(0) {
+                            return;
+                        }
+                        let r = api::call::<Value>("crew_social", json!({ "method": "DELETE", "path": "/v1/me/account", "body": Value::Null })).await;
+                        if r.is_err() {
+                            let _ = cx.update(|cx| Nav::toast("Couldn't reach couch's server. Nothing was deleted".into(), cx));
+                            return;
+                        }
+                        let _ = api::call::<Value>("sign_out", json!({})).await;
+                        let _ = cx.update(|cx| Nav::go(crate::Route::SignIn, cx));
+                    })
+                    .detach();
+                })))
                 .into_any_element())].into_iter().flatten().collect())
             .into_any_element(),
             caption("this PC").into_any_element(),
@@ -1182,6 +1204,19 @@ impl Render for Settings {
                     body.extend(self.sub_look(cx));
                     let mut rows = self.plain(Tab::Subtitles, "", &cur, cx);
                     let at = rows.len().min(4);
+                    let on = crate::playback::peeks();
+                    rows.insert(
+                        1,
+                        tap("sub-peek")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                crate::playback::set_peeks(!on);
+                                cx.notify();
+                            }))
+                            .child(label("What did they say?", "Skip back a little, or mute, and they show until you've caught up"))
+                            .child(toggle("sub-peek", on))
+                            .into_any_element(),
+                    );
+                    let at = at + 1;
                     rows.insert(at, self.slider_row("sub-opacity", "letters", "how solid the words are", "subtitles.textOpacity", 0.2, 1.0, &cur, cx));
                     body.push(group(rows).into_any_element());
                 }
@@ -1229,6 +1264,18 @@ impl Render for Settings {
                                                 }),
                                         )
                                 })))
+                                .into_any_element(),
+                        );
+                        let on = !crate::views::moments::get(cx).read(cx).off;
+                        rows.insert(
+                            1,
+                            tap("friend-moments")
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    crate::views::moments::get(cx).update(cx, |m, cx| m.set_off(on, cx));
+                                    cx.notify();
+                                }))
+                                .child(label("Moments from friends", "What they left at a second of a film comes up when you get there"))
+                                .child(toggle("friend-moments", on))
                                 .into_any_element(),
                         );
                         let on = couch::state::get().core.db.get::<bool>("gpui_immersive").unwrap_or(true);

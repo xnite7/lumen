@@ -2,7 +2,8 @@
 //! bell on the right, and Home's chips under it (they fold away as you scroll down).
 use crate::ui::{bits, icon, spring};
 use crate::{api, theme, tour, views, window_controls, Nav, Root, Route};
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString, Window, WindowControlArea};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString, Window, WindowControlArea};
+use crate::ui::img;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 
@@ -24,7 +25,7 @@ thread_local! {
 pub fn tab_of(r: &Route, me: Option<&str>) -> usize {
     match r {
         Route::Clips => 1,
-        Route::Couch | Route::Friends => 2,
+        Route::Couch | Route::Friends | Route::Pick(_) => 2,
         Route::Set(k) if k.starts_with("list/") => 2,
         Route::Member(id) => if me == Some(id.as_str()) { 3 } else { 2 },
         Route::Me | Route::Lists | Route::Calendar | Route::Settings | Route::Following | Route::Scenes | Route::Cinema | Route::Vibe | Route::Live => 3,
@@ -41,6 +42,7 @@ fn name_of(r: &Route) -> String {
         Route::Calendar => "Up Next".into(),
         Route::Couch => "My couch".into(),
         Route::Friends => "Friends".into(),
+        Route::Pick(_) => "Pick Together".into(),
         Route::Search => "Search".into(),
         Route::Settings => "Settings".into(),
         Route::Person(..) | Route::Studio(..) | Route::Catalog(_) => String::new(),
@@ -450,7 +452,7 @@ impl Root {
                         if jig.is_some() {
                             spring::more();
                         }
-                        div().flex_none().ml(px(-39. * k)).mr(px(-28. * k + 11.)).w(px(281. * k)).h(px(160. * k)).child(match jig {
+                        div().flex_none().ml(px(-39. * k)).mr(px(-28. * k + 11.)).w(px(281. * k)).h(px(160. * k)).relative().when(crate::season::flying(), |d| d.opacity(0.)).child(gpui::canvas(|b, _, _| crate::season::mark_is_at(b), |_, _, _, _| ()).absolute().size_full()).child(match jig {
                             Some(f) => img(gpui::ImageSource::Render(f)).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
                             None => img("brand/nav-mark.png").size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
                         })

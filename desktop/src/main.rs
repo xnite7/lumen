@@ -25,6 +25,7 @@ mod timer;
 mod ui;
 mod views;
 mod seen;
+mod season;
 mod tour;
 mod trial;
 mod devices;
@@ -150,13 +151,34 @@ pub fn couch_loading_frame() -> Option<std::sync::Arc<gpui::RenderImage>> {
     .map(|x| x.0.clone())
 }
 
+/// The intro over the whole window: nothing under it can be pressed.
+fn nothing_under(d: gpui::Div) -> gpui::AnyElement {
+    d.id("intro")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .on_mouse_move(|_, _, cx| cx.stop_propagation())
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+        .on_key_down(|_, _, cx| cx.stop_propagation())
+        .on_key_up(|_, _, cx| cx.stop_propagation())
+        .into_any_element()
+}
+
 /// The intro's sound (a warm swell that lands with the couch, air rushing round you into the app, a deep tail). Off with "intro sound" in settings.
-fn play_intro_sound() {
+fn play_intro_sound(file: &'static str) {
     if !couch::state::get().core.db.get::<bool>("gpui_intro_sound").unwrap_or(true) {
         return;
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = file;
     #[cfg(target_os = "windows")]
-    if let Some(b) = assets::bytes("brand/intro.wav") {
+    if let Some(b) = assets::bytes(file) {
         use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
         unsafe {
             let _ = PlaySoundW(windows::core::PCWSTR(b.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
@@ -167,9 +189,10 @@ fn play_intro_sound() {
 use api::Meta;
 use futures::StreamExt;
 use gpui::{
-    Focusable, div, img, prelude::*, px, size, App, Bounds, Context, Entity, FontWeight, Global, Image, ImageFormat, SharedString,
+    Focusable, div, prelude::*, px, size, App, Bounds, Context, Entity, FontWeight, Global, Image, ImageFormat, SharedString,
     TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions,
 };
+use crate::ui::img;
 use serde_json::json;
 use std::sync::Arc;
 use ui::icon;
@@ -204,6 +227,8 @@ pub enum Route {
     Set(String),
     /// your friends: add, answer, manage
     Friends,
+    /// Pick Together: the start of it, or one that's going
+    Pick(Option<String>),
 }
 
 /// Getting around from anywhere: `Nav::detail(&meta, cx)`.
@@ -655,6 +680,8 @@ pub struct Root {
     catalog: Option<Entity<views::catalog::Catalog>>,
     vibe: Option<Entity<views::vibe::Vibe>>,
     following: Option<Entity<views::following::Following>>,
+    pick: Option<Entity<views::pick::Pick>>,
+    pick_gen: usize,
     scenes: Option<Entity<views::scenes::Scenes>>,
     live: Option<Entity<views::live::Live>>,
     clips: Option<Entity<views::clips::Clips>>,
@@ -672,6 +699,8 @@ pub struct Root {
     last_size: gpui::Size<gpui::Pixels>,
     /// the launch intro: when it started (None once it's done)
     splash: Option<std::time::Instant>,
+    /// at Christmas couch comes out of a box instead
+    gift: Option<season::Gift>,
     /// the first-time tour's step (None: not showing)
     tour: Option<usize>,
     /// when the intro's animation started playing
@@ -730,6 +759,11 @@ impl Root {
                 pb.read(cx).cmd("pause", json!({ "value": !paused }));
             }
         }
+    }
+
+    /// An invitation is up over the page (never over a film, or signing in).
+    fn invited(&self, cx: &App) -> bool {
+        self.invite.read(cx).open() && !matches!(self.route, Route::Player | Route::Cinema | Route::SignIn)
     }
 
     /// a controller button (see pad.rs), by where you are
@@ -842,6 +876,10 @@ impl Root {
             self.menu.update(cx, |m, cx| m.close(cx));
             return;
         }
+        if k == "escape" && self.invited(cx) {
+            self.invite.update(cx, |i, cx| i.later(cx));
+            return;
+        }
         if k == "escape" && self.planner.read(cx).meta.is_some() {
             self.planner.update(cx, |p, cx| {
                 p.meta = None;
@@ -927,6 +965,14 @@ impl Root {
             // C: cut out a moment
             if k == "c" && !e.is_held && !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
                 self.player.update(cx, |p, cx| p.clip(cx));
+                return;
+            }
+            // N: the player in numbers. ?: its keys
+            let help = k == "?" || (k == "/" && e.keystroke.modifiers.shift) || e.keystroke.key_char.as_deref() == Some("?");
+            if (k == "n" || help) && !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
+                if !e.is_held {
+                    views::numbers::toggle(help, cx);
+                }
                 return;
             }
             // V, held: the walkie-talkie (on a couch with friends)
@@ -1016,6 +1062,14 @@ impl Root {
         const END: f32 = 0.15;
         const FADE: f32 = 0.7;
         let start = self.splash?;
+        if let Some(g) = &mut self.gift {
+            let now = g.view(window, || play_intro_sound("brand/gift.wav"));
+            if now.is_none() {
+                self.splash = None;
+                self.gift = None;
+            }
+            return now.map(|n| nothing_under(div().child(n)));
+        }
         let t = start.elapsed().as_secs_f32();
         let frames = INTRO.get();
         // the sound leads; the couch holds its first frame a beat longer so the
@@ -1026,7 +1080,7 @@ impl Root {
         }
         if !SOUNDED.with(|x| x.get()) && t >= HOLD && (frames.is_some() || t > 3.) {
             SOUNDED.with(|x| x.set(true));
-            play_intro_sound();
+            play_intro_sound("brand/intro.wav");
         }
         if self.intro_play.is_none() && t >= HOLD + LEAD && (frames.is_some() || t > 3.) {
             self.intro_play = Some(std::time::Instant::now());
@@ -1082,30 +1136,8 @@ impl Root {
         } else {
             stage = stage.child(pic);
         }
-        Some(
-            div()
-                .id("intro")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .occlude()
-                // black, fading out as the couch zooms away
-                .bg(theme::black((1. - e * 1.05).clamp(0., 1.)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_move(|_, _, cx| cx.stop_propagation())
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                .on_key_down(|_, _, cx| cx.stop_propagation())
-                .on_key_up(|_, _, cx| cx.stop_propagation())
-                .child(stage)
-                .into_any_element(),
-        )
+        // black, fading out as the couch zooms away
+        Some(nothing_under(div().bg(theme::black((1. - e * 1.05).clamp(0., 1.))).flex().items_center().justify_center().child(stage)))
     }
 
     /// over the mini picture: what's playing, play/pause, full size, stop
@@ -1193,11 +1225,11 @@ impl Root {
                 if f < 1. {
                     window.request_animation_frame();
                 }
-                let layer = |im: std::sync::Arc<gpui::Image>, o: f32| gpui::img(im).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(o).into_any_element();
+                let layer = |im: std::sync::Arc<gpui::Image>, o: f32| crate::ui::img(im).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(o).into_any_element();
                 prev.filter(|_| f < 1.).map(|p| layer(p, 1. - f)).into_iter().chain(now.map(|n| layer(n, f)))
             })
             // the same glass as the player's bar: grain on it, a touch of shade for the words
-            .child(gpui::img("ui/grain.png").absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.07))
+            .child(crate::ui::img("ui/grain.png").absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.07))
             .child(div().absolute().top_0().left_0().size_full().bg(gpui::linear_gradient(180., gpui::linear_color_stop(theme::black(0.12), 0.), gpui::linear_color_stop(theme::black(0.34), 1.))))
             .flex()
             .flex_col()
@@ -1444,7 +1476,7 @@ impl Root {
             let t3 = t.clone();
             col = col.child(
                 card()
-                    .child(div().flex_1().text_size(px(15.)).child(format!("waiting for {name} to let you in…")))
+                    .child(div().flex_1().text_size(px(15.)).child(format!("Waiting for {name} to let you in…")))
                     .child(
                         div()
                             .id("ask-cancel")
@@ -1548,6 +1580,20 @@ impl Root {
             Route::Scenes => self.scenes.get_or_insert_with(|| cx.new(views::scenes::Scenes::new)).clone().into_any_element(),
             Route::Live => self.live.get_or_insert_with(|| cx.new(views::live::Live::new)).clone().into_any_element(),
             Route::Clips => self.clips.get_or_insert_with(|| cx.new(views::clips::Clips::new)).clone().into_any_element(),
+            Route::Pick(id) => {
+                // (the start of one is always fresh: what's going on has moved since)
+                if self.pick.as_ref().map_or(true, |p| &p.read(cx).id != id) || views::pick::asked() || (id.is_none() && self.pick_gen != self.back.len()) {
+                    self.pick_gen = self.back.len();
+                    let id = id.clone();
+                    self.pick = Some(cx.new(|cx| views::pick::Pick::new(id, cx)));
+                }
+                let p = self.pick.clone().unwrap();
+                let f = p.read(cx).focus_handle(cx);
+                if !under && !f.contains_focused(window, cx) {
+                    window.focus(&f, cx);
+                }
+                p.into_any_element()
+            }
             Route::Following => {
                 // always fresh: you may have followed someone since
                 let f = self.following.get_or_insert_with(|| cx.new(views::following::Following::new)).clone();
@@ -1702,6 +1748,7 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         notify::IN_FRONT.store(window.is_window_active(), std::sync::atomic::Ordering::Relaxed);
         ui::video::begin_frame();
+        ui::pictures::frame(window, cx);
         let fps = FPS_ON.with(|f| f.get()).then(|| {
             // frames drawn in the last second (while it's on, it keeps drawing)
             window.request_animation_frame();
@@ -1749,7 +1796,7 @@ impl Render for Root {
             cx.defer(move |_| mini::fit(s));
         }
         // sheets and menus over the page keep the wheel for themselves
-        ui::smooth::set_overlay(self.finale.read(cx).open || self.menu.read(cx).open.is_some() || self.addto.read(cx).meta.is_some() || self.wrapped.read(cx).open || self.planner.read(cx).meta.is_some());
+        ui::smooth::set_overlay(self.finale.read(cx).open || self.menu.read(cx).open.is_some() || self.addto.read(cx).meta.is_some() || self.wrapped.read(cx).open || self.planner.read(cx).meta.is_some() || self.invited(cx));
         // the film keeps playing in the corner while you browse
         let want_mini = playback::get(cx).read(cx).open && self.route != Route::Player && self.route != Route::Cinema && !pip::is_on();
         if want_mini != mini::is_on() {
@@ -1778,7 +1825,9 @@ impl Render for Root {
         // them (it would also cover the hole their trailers show through)
         // the launch intro: nothing drawn under it until it starts fading
         // (Home's first draw, with all its pictures, stalled the animation)
-        let intro_cover = self.splash.is_some() && {
+        let intro_cover = self.splash.is_some() && if let Some(g) = &self.gift {
+            !g.lets_through()
+        } else {
             let play: f32 = INTRO.get().map_or(0., |f| f.iter().map(|x| x.1).sum());
             self.intro_play.map_or(true, |a| a.elapsed().as_secs_f32() < play + 0.15)
         };
@@ -2056,6 +2105,10 @@ fn web_link(spec: &str, cx: &mut App) -> bool {
             Nav::go(Route::Detail(Meta { kind: (*k).into(), id, ..Default::default() }), cx);
             true
         }
+        ["match", id] if id.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            Nav::go(Route::Pick(Some(id.to_string())), cx);
+            true
+        }
         ["list", id] if id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {
             open_shared(id.to_string(), ask("join"), cx);
             true
@@ -2124,6 +2177,16 @@ fn route_of(spec: &str) -> Option<Route> {
         ["shows"] => Some(Route::Shows),
         ["home"] => Some(Route::Home),
         ["movies"] => Some(Route::Movies),
+        ["me"] => Some(Route::Me),
+        ["clips"] => Some(Route::Clips),
+        ["following"] => Some(Route::Following),
+        ["scenes"] => Some(Route::Scenes),
+        ["live"] => Some(Route::Live),
+        ["vibe"] => Some(Route::Vibe),
+        ["member", id] => Some(Route::Member((*id).into())),
+        ["set", id] => Some(Route::Set((*id).into())),
+        ["pick"] => Some(Route::Pick(None)),
+        ["pick", id] => Some(Route::Pick(Some((*id).into()))),
         _ => None,
     }
 }
@@ -2257,6 +2320,9 @@ fn main() {
         }
         cx.set_http_client(net::CouchHttp::new(st.core.clone()));
         playback::init(cx);
+        ui::pictures::init(cx);
+        views::moments::init(cx);
+        views::numbers::init(cx);
         ui::video::init(cx);
         together::init(cx);
         parties::init(cx);
@@ -2310,6 +2376,7 @@ fn main() {
                             if let RawWindowHandle::Win32(w) = h.as_raw() {
                                 host.hwnd.store(w.hwnd.get(), std::sync::atomic::Ordering::Relaxed);
                                 mini::init(w.hwnd.get());
+                                season::dress(w.hwnd.get());
                             }
                         }
                     }
@@ -2320,11 +2387,14 @@ fn main() {
                         if let Ok(h) = HasWindowHandle::window_handle(window) {
                             if let RawWindowHandle::AppKit(a) = h.as_raw() {
                                 couch::player::macvideo::attach(a.ns_view.as_ptr() as isize);
+                                season::dress(0);
                             }
                         }
                     }
                     let _ = window;
                     let mark = Arc::new(Image::from_bytes(ImageFormat::Png, assets::bytes("brand/couch-mark.png").unwrap_or_default().to_vec()));
+                    // (a test copy told to go to one page goes straight to it)
+                    let opens = !trial::ON || std::env::var("COUCH_CINEMA_CRAWL").map_or(true, |v| v == "intro");
                     let root = cx.new(|cx| {
                         cx.observe(&together::get(cx), |_, _, cx| cx.notify()).detach();
                         cx.observe(&playback::get(cx), |_, _, cx| cx.notify()).detach();
@@ -2456,7 +2526,30 @@ fn main() {
                         })
                         .detach();
                         // the test copy: straight to what's being tested
-                        if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v != "home") {
+                        if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v == "player") {
+                            trial::player(cx);
+                        } else if let Some(ids) = std::env::var("COUCH_CINEMA_CRAWL").ok().filter(|_| trial::ON).and_then(|v| v.strip_prefix("walk:").map(String::from)) {
+                            // one title's page after another, saying how much is kept (does it grow for ever?)
+                            cx.spawn(async move |_, cx| {
+                                for (i, id) in ids.split(',').enumerate() {
+                                    crate::timer::after(std::time::Duration::from_millis(1900)).await;
+                                    let _ = cx.update(|cx| open_spec(&format!("couch:detail:movie:{id}"), cx));
+                                    crate::timer::after(std::time::Duration::from_millis(2600)).await;
+                                    let (n, mb) = cx.update(|cx| {
+                                        Nav::back(cx);
+                                        ui::pictures::count(cx)
+                                    });
+                                    log::info!("walk {i}: {n} pictures, {mb} MB");
+                                }
+                            })
+                            .detach();
+                        } else if let Some(spec) = std::env::var("COUCH_CINEMA_CRAWL").ok().filter(|v| trial::ON && v.starts_with("couch:")) {
+                            cx.spawn(async move |_, cx| {
+                                crate::timer::after(std::time::Duration::from_millis(1200)).await;
+                                let _ = cx.update(|cx| open_spec(&spec, cx));
+                            })
+                            .detach();
+                        } else if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v != "home" && v != "intro") {
                             cx.spawn(async move |_, cx| {
                                 crate::timer::after(std::time::Duration::from_millis(900)).await;
                                 let _ = cx.update(|cx| Nav::go(Route::Cinema, cx));
@@ -2511,6 +2604,8 @@ fn main() {
                             catalog: None,
                             vibe: None,
                             following: None,
+                            pick: None,
+                            pick_gen: usize::MAX,
                             scenes: None,
                             live: None,
                             clips: None,
@@ -2526,7 +2621,8 @@ fn main() {
                             me: me.clone(),
                             focus,
                             last_size: gpui::Size::default(),
-                            splash: (!trial::ON).then(std::time::Instant::now),
+                            splash: opens.then(std::time::Instant::now),
+                            gift: (opens && season::christmas()).then(season::Gift::wrapped),
                             tour: None,
                             intro_play: None,
                             locked: false,

@@ -21,9 +21,18 @@ impl HttpClient for CouchHttp {
         None
     }
     fn send(&self, req: http::Request<AsyncBody>) -> futures::future::BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
-        let (url, fit) = split_fit(&req.uri().to_string());
+        let asked = req.uri().to_string();
+        let (url, fit) = split_fit(&asked);
         let core = self.core.clone();
+        let core2 = self.core.clone();
         Box::pin(async move {
+            // cut down to size before: that one, as it is
+            if fit.is_some() {
+                let (core, asked) = (core2.clone(), asked.clone());
+                if let Ok(Some((bytes, ct))) = couch::rt::spawn(async move { couch::images::small(&core, &asked).await }).await {
+                    return Ok(Response::builder().status(200).header("content-type", ct).body(AsyncBody::from(bytes))?);
+                }
+            }
             let got = couch::rt::spawn(async move {
                 match couch::images::load(&core, &url).await {
                     Ok(x) => Ok(x),
@@ -43,19 +52,30 @@ impl HttpClient for CouchHttp {
             if let Some((w, k)) = fit {
                 // GPUI samples a picture with no mip levels, so a big picture drawn
                 // small shimmers on its edges: shrink it here, properly, once
-                if let Ok(Some(png)) = couch::rt::spawn_blocking({
+                // (a few at a time: a page of three hundred posters unpacked three hundred big pictures at
+                // once, which took gigabytes and every core)
+                let _turn = turns().acquire().await;
+                if let Ok(Some(cut)) = couch::rt::spawn_blocking({
                     let b = bytes.clone();
                     move || shrink(&b, w, k)
                 })
                 .await
                 {
-                    bytes = png;
-                    ct = "image/png";
+                    ct = couch::images::sniff(&cut);
+                    bytes = cut;
+                    let keep = bytes.clone();
+                    couch::rt::spawn(async move { couch::images::keep_small(&core2, &asked, &keep).await });
                 }
             }
             Ok(Response::builder().status(200).header("content-type", ct).body(AsyncBody::from(bytes))?)
         })
     }
+}
+
+/// how many pictures are cut down at the same time
+fn turns() -> &'static tokio::sync::Semaphore {
+    static T: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    T.get_or_init(|| tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(4, |n| n.get() / 2).clamp(2, 6)))
 }
 
 const FIT: &str = "couchimg=";
@@ -225,6 +245,11 @@ fn shrink(bytes: &[u8], w: u32, k: char) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::new();
+    // nothing see-through in it: a fifth of the size, and quicker to open again
+    if !im.color().has_alpha() {
+        im.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 94)).ok()?;
+        return Some(out);
+    }
     let enc = image::codecs::png::PngEncoder::new_with_quality(&mut out, image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::Sub);
     im.write_with_encoder(enc).ok()?;
     Some(out)

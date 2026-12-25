@@ -57,11 +57,18 @@ pub struct Playback {
     /// stalls since this stream got going (lag watch)
     lag: Lag,
     last_seek: std::cell::Cell<Option<std::time::Instant>>,
+    /// just skipped back a little, from here
+    back_from: std::cell::Cell<Option<f64>>,
+    /// subtitles are up for a moment (you skipped back, or muted it), until the film's here again
+    peek: Option<f64>,
+    was_muted: bool,
     pub state: State,
     pub tracks: Vec<Value>,
     /// subtitles turned off: lines still arriving are ignored
     pub subs_off: bool,
     pub sub: String,
+    /// the same line in another language, over it
+    pub sub2: String,
     pub status: String,
     /// skip segments from TheIntroDB: { intro: [{start,end}], recap, credits }
     pub segments: Value,
@@ -83,6 +90,73 @@ pub struct Playback {
     langs_pending: Option<std::time::Instant>,
     /// you waved off the next-episode countdown: no autoplay at the end either
     pub no_autonext: bool,
+}
+
+const SUB2_KEY: &str = "gpui_sub2";
+const SHARP_KEY: &str = "gpui_sharp";
+pub fn sharp_on() -> bool {
+    couch::state::get().core.db.get::<bool>(SHARP_KEY).unwrap_or(false)
+}
+
+/// The track to show as the second line: in the language you want, not the one that's already on.
+fn second_for(tracks: &[Value], want: &str) -> Option<i64> {
+    let two = |t: &str| t.to_lowercase().chars().take(2).collect::<String>();
+    if want.is_empty() {
+        return None;
+    }
+    let subs: Vec<&Value> = tracks.iter().filter(|t| t["type"] == "sub").collect();
+    let on = subs.iter().find(|t| t["selected"] == true)?;
+    if two(on["lang"].as_str().unwrap_or("")) == two(want) {
+        return None;
+    }
+    subs.iter()
+        .filter(|t| two(t["lang"].as_str().unwrap_or("")) == two(want) && t["forced"] != true)
+        // (one that's in the file fits it exactly; words only, not the ones for the hard of hearing)
+        .max_by_key(|t| ((t["external"] != true) as u8, !t["title"].as_str().unwrap_or("").to_lowercase().contains("sdh") as u8))
+        .and_then(|t| t["id"].as_i64())
+}
+
+#[cfg(test)]
+#[test]
+fn a_second_language_under_the_first() {
+    let t = |id: i64, lang: &str, sel: bool, ext: bool| json!({ "type": "sub", "id": id, "lang": lang, "selected": sel, "external": ext, "forced": false });
+    let l = [t(1, "eng", true, false), t(2, "ara", false, true), t(3, "ara", false, false)];
+    assert_eq!(second_for(&l, "ar"), Some(3), "the one in the file");
+    assert_eq!(second_for(&l, "eng"), None, "that's the first one");
+    assert_eq!(second_for(&l, ""), None);
+    assert_eq!(second_for(&[t(2, "ara", false, true)], "ara"), None, "nothing's on");
+}
+
+const PEEK_OFF: &str = "gpui_peek_off";
+/// skip back a little, or mute, and the subtitles come up until you've caught up
+pub fn peeks() -> bool {
+    !couch::state::get().core.db.get::<bool>(PEEK_OFF).unwrap_or(false)
+}
+pub fn set_peeks(on: bool) {
+    let _ = couch::state::get().core.db.set(PEEK_OFF, &!on);
+}
+
+/// The subtitles to bring up for a moment: in the first of these languages there are any in.
+fn peek_track(tracks: &[Value], want: &[String]) -> Option<i64> {
+    let two = |t: &str| t.to_lowercase().chars().take(2).collect::<String>();
+    let subs: Vec<&Value> = tracks.iter().filter(|t| t["type"] == "sub" && t["forced"] != true).collect();
+    want.iter().find_map(|w| {
+        subs.iter()
+            .filter(|t| !w.is_empty() && two(t["lang"].as_str().unwrap_or("")) == two(w))
+            .max_by_key(|t| ((t["external"] != true) as u8, !t["title"].as_str().unwrap_or("").to_lowercase().contains("sdh") as u8))
+            .and_then(|t| t["id"].as_i64())
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn subtitles_for_a_moment() {
+    let t = |id: i64, lang: &str, forced: bool, ext: bool| json!({ "type": "sub", "id": id, "lang": lang, "forced": forced, "external": ext });
+    let l = [t(1, "eng", true, false), t(2, "eng", false, true), t(3, "en", false, false), t(4, "ara", false, false)];
+    let w = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(peek_track(&l, &w(&["eng", "ara"])), Some(3));
+    assert_eq!(peek_track(&l, &w(&["jpn", "ara"])), Some(4));
+    assert_eq!(peek_track(&l, &w(&["", "jpn"])), None);
 }
 
 pub struct PlaybackHandle(pub Entity<Playback>);
@@ -110,6 +184,9 @@ pub fn init(cx: &mut App) {
         let mut st = host::listen("player://state");
         cx.spawn(async move |this, cx| {
             while let Some(v) = st.next().await {
+                if crate::trial::PRETEND.load(std::sync::atomic::Ordering::Relaxed) {
+                    continue;
+                }
                 let s = State {
                     pos: v["pos"].as_f64().unwrap_or(0.),
                     duration: v["duration"].as_f64().unwrap_or(0.),
@@ -158,6 +235,7 @@ pub fn init(cx: &mut App) {
                         }
                     }
                     p.watch_lag(&s, cx);
+                    p.watch_peek(&s);
                     // the last ten minutes, and no credits known: listen for them (once)
                     if p.open && !p.loading && s.duration > 900. && s.duration - s.pos < 600. && p.video_id.split(':').count() == 3 && p.ear_asked != p.video_id {
                         let no_credits = p.segments["credits"].as_array().map_or(true, |a| a.is_empty());
@@ -213,9 +291,13 @@ pub fn init(cx: &mut App) {
         let mut tr = host::listen("player://tracks");
         cx.spawn(async move |this, cx| {
             while let Some(v) = tr.next().await {
+                if crate::trial::PRETEND.load(std::sync::atomic::Ordering::Relaxed) {
+                    continue;
+                }
                 let _ = this.update(cx, |p, cx| {
                     p.tracks = v.as_array().cloned().unwrap_or_default();
                     p.apply_langs(cx);
+                    p.apply_second();
                     cx.notify();
                 });
             }
@@ -226,6 +308,16 @@ pub fn init(cx: &mut App) {
             while let Some(v) = sub.next().await {
                 let _ = this.update(cx, |p, cx| {
                     p.sub = if p.subs_off { String::new() } else { clean_cue(v["text"].as_str().unwrap_or("")) };
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        let mut sub2 = host::listen("player://sub2");
+        cx.spawn(async move |this, cx| {
+            while let Some(v) = sub2.next().await {
+                let _ = this.update(cx, |p, cx| {
+                    p.sub2 = if p.subs_off { String::new() } else { clean_cue(v["text"].as_str().unwrap_or("")) };
                     cx.notify();
                 });
             }
@@ -257,6 +349,9 @@ pub fn init(cx: &mut App) {
                         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                         let _ = couch::dispatch::invoke("player_cmd", json!({ "cmd": "headphones", "args": { "value": true } })).await;
                     });
+                }
+                if crate::views::player::voices_on() {
+                    voices_soon(1500);
                 }
                 if vid.is_empty() || !couch::state::get().core.settings().integrations.tidb_enabled {
                     continue;
@@ -420,6 +515,46 @@ pub fn rtl_visual(s: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Arabic in it? (The quote's slanted letters have none, and Windows makes boxes of it: those lines stay in
+/// the ordinary ones.)
+pub fn is_rtl(s: &str) -> bool {
+    s.chars().any(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
+}
+
+/// Somebody's own words (a chat line, a review, a moment), which may be Arabic: broken into lines of about
+/// `n` letters first, since a line that's been turned round can't be wrapped any more.
+pub fn own_words(s: &str, n: usize) -> String {
+    if !is_rtl(s) {
+        return s.to_string();
+    }
+    let mut lines = vec![];
+    for para in s.lines() {
+        let mut line = String::new();
+        for w in para.split_whitespace() {
+            if !line.is_empty() && line.chars().count() + 1 + w.chars().count() > n {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(w);
+        }
+        lines.push(line);
+    }
+    rtl_visual(&lines.join("\n"))
+}
+
+#[cfg(test)]
+#[test]
+fn arabic_words_are_broken_before_theyre_turned() {
+    assert_eq!(own_words("just English, as it is", 5), "just English, as it is");
+    let s = own_words("الخوف هو قاتل العقل", 10);
+    let l: Vec<&str> = s.lines().collect();
+    assert_eq!(l.len(), 2);
+    // the first two words are on the first line, and that line reads from the right: its last letter as drawn is an alef
+    assert!(l[0].trim_end_matches('\u{202C}').ends_with('\u{FE8D}') || l[0].trim_end_matches('\u{202C}').ends_with('\u{0627}'), "{:?}", l[0]);
 }
 
 /// Text that was UTF-8 but read as Windows-1252 ("â™ª" for ♪, "Ã©" for é):
@@ -732,7 +867,9 @@ impl Playback {
         }
         let list = ordered(f);
         let i = list.iter().position(|v| v["id"].as_str() == Some(self.video_id.as_str()))?;
-        let n = list.get(i + 1)?;
+        // (over the filler, when this show's set to skip it)
+        let show = f["id"].as_str().unwrap_or("");
+        let n = list[i + 1..].iter().find(|v| !crate::views::filler::passed(show, v))?;
         if n["season"].as_i64().unwrap_or(0) == 0 && list[i]["season"].as_i64().unwrap_or(0) != 0 {
             return None;
         }
@@ -800,6 +937,7 @@ impl Playback {
                 if self.tracks.iter().any(|t| t["type"] == "sub" && t["selected"] == true) {
                     self.subs_off = true;
                     self.sub.clear();
+        self.sub2.clear();
                     self.cmd("sid", json!({ "value": "no" }));
                 }
             }
@@ -845,6 +983,107 @@ impl Playback {
         }
     }
 
+    /// The sharper picture, on or off. A graphics card that can't keep up with it gets it taken off again.
+    pub fn set_sharp(&mut self, on: bool, asked: bool, cx: &mut Context<Self>) {
+        if asked {
+            let _ = couch::state::get().core.db.set(SHARP_KEY, &on);
+        }
+        self.cmd("sharp", json!({ "value": on }));
+        cx.notify();
+        if !on {
+            return;
+        }
+        let g = self.load_gen;
+        cx.spawn(async move |this, cx| {
+            let drops = || async { crate::api::call::<Value>("player_cmd", json!({ "cmd": "drops", "args": {} })).await.unwrap_or_default() };
+            crate::timer::after(std::time::Duration::from_secs(5)).await;
+            let a = drops().await;
+            if asked {
+                let (h, out) = (a["h"].as_i64().unwrap_or(0), a["out"].as_i64().unwrap_or(0));
+                if h > 0 && out > 0 && h as f64 * 1.25 > out as f64 {
+                    let _ = cx.update(|cx| crate::Nav::toast("This one's already as sharp as your screen. It'll help on smaller ones".to_string(), cx));
+                    return;
+                }
+            }
+            crate::timer::after(std::time::Duration::from_secs(10)).await;
+            let b = drops().await;
+            let late = b["n"].as_i64().unwrap_or(0) - a["n"].as_i64().unwrap_or(0);
+            let _ = this.update(cx, |p, cx| {
+                // (a quarter of the frames in ten seconds)
+                if late > 60 && p.load_gen == g && p.open && !p.state.paused {
+                    p.set_sharp(false, true, cx);
+                    crate::Nav::toast("Your graphics card can't keep up with the sharper picture, so it's off".to_string(), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The second language you like under everything (it stays on from film to film), once there's a first one on.
+    fn apply_second(&mut self) {
+        let want = couch::state::get().core.db.get::<String>(SUB2_KEY).unwrap_or_default();
+        if self.subs_off || self.tracks.iter().any(|t| t["second"] == true) {
+            return;
+        }
+        if let Some(id) = second_for(&self.tracks, &want) {
+            self.set_second(Some(id));
+        }
+    }
+
+    /// "What did they say?" Skipped back a little, or muted, with the subtitles off: they're up until
+    /// the film's back where it was (or there's sound again), and then they're gone.
+    fn watch_peek(&mut self, s: &State) {
+        let muted = s.muted || s.volume <= 0.;
+        let (hushed, back) = (muted && !self.was_muted, self.back_from.take());
+        self.was_muted = muted;
+        if self.loading || !self.open {
+            self.peek = None;
+            return;
+        }
+        if let Some(until) = self.peek {
+            let until = back.map_or(until, |b| until.max(b));
+            self.peek = Some(until);
+            // (gone somewhere else in the film: that's not what this was for)
+            let over = if until.is_infinite() { !muted } else { s.pos >= until + 0.4 || s.pos < until - 90. };
+            if over {
+                self.peek = None;
+                self.subs_off = true;
+                self.sub.clear();
+                self.sub2.clear();
+                self.cmd("sid", json!({ "value": "no" }));
+            }
+            return;
+        }
+        if !(hushed || back.is_some()) || !peeks() || self.tracks.iter().any(|t| t["type"] == "sub" && t["selected"] == true) {
+            return;
+        }
+        let set = couch::state::get().core.settings();
+        let heard = self.tracks.iter().find(|t| t["type"] == "audio" && t["selected"] == true).and_then(|t| t["lang"].as_str()).unwrap_or("").to_string();
+        let mut want = set.subtitles.languages.clone();
+        want.push(heard);
+        if let Some(id) = peek_track(&self.tracks, &want) {
+            self.peek = Some(if hushed { f64::INFINITY } else { back.unwrap_or(0.) });
+            self.subs_off = false;
+            self.cmd("sid", json!({ "value": id }));
+        }
+    }
+
+    fn set_second(&mut self, id: Option<i64>) {
+        for t in self.tracks.iter_mut().filter(|t| t["type"] == "sub") {
+            t["second"] = json!(id.is_some() && t["id"].as_i64() == id);
+        }
+        self.sub2.clear();
+        self.cmd("sid2", json!({ "value": id.map_or(json!("no"), |i| json!(i)) }));
+    }
+
+    /// You chose a second language (or took it off): the next film starts with it too.
+    pub fn pick_second(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+        let lang = id.and_then(|i| self.tracks.iter().find(|t| t["type"] == "sub" && t["id"].as_i64() == Some(i))).and_then(|t| t["lang"].as_str()).unwrap_or("").to_lowercase();
+        let _ = couch::state::get().core.db.set(SUB2_KEY, &lang);
+        self.set_second(id);
+        cx.notify();
+    }
+
     pub fn pick_track(&mut self, kind: &str, id: Option<i64>, cx: &mut Context<Self>) {
         // remembered for this show: its next episodes start the same way
         if let Some(key) = self.meta.as_ref().map(|m| m.id.clone()) {
@@ -871,13 +1110,21 @@ impl Playback {
             // you chose: nothing is put back over it now
             self.langs_pending = None;
         }
+        // (the first can't be the second as well; and no first, no second)
+        if kind != "audio" && self.tracks.iter().any(|t| t["second"] == true && (id.is_none() || t["id"].as_i64() == id)) {
+            self.set_second(None);
+        }
         for t in self.tracks.iter_mut().filter(|t| t["type"] == kind) {
             t["selected"] = json!(id.is_some() && t["id"].as_i64() == id);
         }
         if kind != "audio" {
+            self.peek = None;
             self.subs_off = id.is_none();
             if self.subs_off {
                 self.sub.clear();
+        self.sub2.clear();
+            } else {
+                self.apply_second();
             }
         }
         let cmd = if kind == "audio" { "aid" } else { "sid" };
@@ -885,6 +1132,9 @@ impl Playback {
             Some(i) => json!({ "value": i }),
             None => json!({ "value": "no" }),
         });
+        if kind == "audio" && crate::views::player::voices_on() {
+            voices_soon(1100);
+        }
         // another audio track may have other channels: headphone surround follows
         if kind == "audio" && crate::views::player::headphones_on() {
             couch::rt::spawn(async {
@@ -928,6 +1178,10 @@ impl Playback {
         let name = name.to_string();
         if name == "seek" {
             self.last_seek.set(Some(std::time::Instant::now()));
+            let by = args["to"].as_f64().unwrap_or(0.);
+            if args["relative"] == true && (-35. ..0.).contains(&by) {
+                self.back_from.set(Some(self.back_from.get().unwrap_or(0.).max(self.state.pos)));
+            }
         }
         couch::rt::spawn(async move {
             let _ = couch::dispatch::invoke("player_cmd", json!({ "cmd": name, "args": args })).await;
@@ -1068,6 +1322,9 @@ impl Playback {
                     }
                     Ok(_) => {
                         // night mode stays on from film to film (and from last time)
+                        if sharp_on() {
+                            p.set_sharp(true, false, cx);
+                        }
                         if crate::views::player::night_on() {
                             p.cmd("night", json!({ "value": true }));
                         }
@@ -1095,6 +1352,7 @@ impl Playback {
         self.error.clear();
         self.queue.clear();
         self.sub.clear();
+        self.sub2.clear();
         couch::rt::spawn(async {
             let _ = couch::dispatch::invoke("player_stop", json!({})).await;
         });
@@ -1104,6 +1362,14 @@ impl Playback {
 
 /// Play straight away: couch finds the streams, ranks them and starts the
 /// best. Shows pick up at the episode you're on.
+/// clearer voices, once it's known how many speakers this sound has
+fn voices_soon(ms: u64) {
+    couch::rt::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        let _ = couch::dispatch::invoke("player_cmd", json!({ "cmd": "voices", "args": { "value": true } })).await;
+    });
+}
+
 pub fn quick_play(base: Meta, video_id: Option<String>, start_at: Option<f64>, cx: &mut App) {
     quick_play_with(base, video_id, start_at, None, cx)
 }
@@ -1186,6 +1452,7 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
         p.tracks.clear();
         p.subs_off = false;
         p.sub.clear();
+        p.sub2.clear();
         cx.notify();
         p.load_gen
     });
@@ -1240,6 +1507,7 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
                 if let Some(n) = note {
                     crate::Nav::toast(n, cx);
                 }
+                crate::views::filler::ask(full["id"].as_str().unwrap_or(""), cx, |_| {});
                 p.full = Some(full);
                 p.video_id = vid;
                 p.episode_title = ep_title;

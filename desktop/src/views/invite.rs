@@ -1,14 +1,14 @@
-//! A watch party invite, the paper way: an envelope slides onto the screen,
-//! the wax seal cracks, the flap lifts and a ticket rises out with the film,
-//! the time and who's hosting. "I'm in" stamps it ADMITTED and it flies off;
-//! "can't make it" tucks it back in and the envelope slides away.
+//! A watch party invite: a golden ticket, tossed onto the screen. It flips over a few times and lands, and
+//! the light on the foil goes with the pointer. "I'm in" tears the stub off; "can't make it" turns it over and
+//! drops it. The foil is drawn by scripts/golden-ticket.py.
 use crate::api::sized;
 use crate::parties::{self, Parties};
 use crate::theme;
-use crate::ui::bits;
+use crate::ui::{bits, spring};
 use gpui::{
-    div, img, prelude::*, px, Context, Entity, FontWeight, ImageSource, ObjectFit, Resource, SharedString, Window,
+    div, prelude::*, px, Context, Entity, FontWeight, ImageSource, ObjectFit, Resource, SharedString, Window,
 };
+use crate::ui::img;
 use serde_json::Value;
 use std::time::Instant;
 
@@ -23,6 +23,8 @@ pub struct Invite {
     parties: Entity<Parties>,
     showing: Option<(Value, Option<Instant>)>,
     leaving: Option<(Leave, Instant)>,
+    /// before it's tossed in: since when it has been waiting, the last frame, and how many quick ones in a row
+    calm: Option<(Instant, Instant, u32)>,
 }
 
 fn art(name: &str) -> ImageSource {
@@ -38,6 +40,9 @@ fn out_cubic(t: f32) -> f32 {
 }
 fn in_cubic(t: f32) -> f32 {
     t * t * t
+}
+fn in_out(t: f32) -> f32 {
+    t * t * (3. - 2. * t)
 }
 fn out_back(t: f32) -> f32 {
     let (c1, c3) = (1.4, 2.4);
@@ -62,7 +67,17 @@ impl Invite {
         })
         .detach();
         let showing = parties.read(cx).invites.first().cloned().map(|p| (p, None));
-        Self { parties, showing, leaving: None }
+        Self { parties, showing, leaving: None, calm: None }
+    }
+
+    /// It's up over the page (nothing under it hears the mouse then).
+    pub fn open(&self) -> bool {
+        self.showing.as_ref().is_some_and(|s| s.1.is_some())
+    }
+
+    /// Esc: decide later.
+    pub fn later(&mut self, cx: &mut Context<Self>) {
+        self.leave(Leave::Later, cx);
     }
 
     fn leave(&mut self, how: Leave, cx: &mut Context<Self>) {
@@ -89,12 +104,28 @@ impl Invite {
     }
 }
 
-fn fmt_when(at_ms: f64) -> (String, String) {
+/// "TONIGHT AT 9:30 PM", "TOMORROW AT ...", "SATURDAY AT ...", "JAN 14 AT ..."
+fn when(at_ms: f64) -> String {
     use chrono::TimeZone;
-    match chrono::Local.timestamp_millis_opt(at_ms as i64).single() {
-        Some(t) => (t.format("%a %b %-d").to_string().to_uppercase(), t.format("%-I:%M %p").to_string()),
-        None => (String::new(), String::new()),
-    }
+    let Some(t) = chrono::Local.timestamp_millis_opt(at_ms as i64).single() else { return String::new() };
+    let hour = t.format("%-I:%M %p").to_string().replace(":00 ", " ");
+    let days = (t.date_naive() - chrono::Local::now().date_naive()).num_days();
+    let day = match days {
+        0 if t.format("%H").to_string().as_str() >= "17" => "tonight".to_string(),
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        2..=6 => t.format("%A").to_string(),
+        _ => t.format("%b %-d").to_string(),
+    };
+    format!("{day} at {hour}").to_uppercase()
+}
+
+/// Words pressed into the foil: dark, with the light catching their lower edge.
+fn pressed(s: f32, make: impl Fn() -> gpui::Div) -> gpui::Div {
+    div()
+        .relative()
+        .child(make().absolute().top(px(1.2 * s)).left_0().w_full().text_color(gpui::rgba(0xfff6cf99)))
+        .child(make().relative().text_color(gpui::rgb(0x2b1402)))
 }
 
 fn hash(s: &str) -> u32 {
@@ -103,11 +134,33 @@ fn hash(s: &str) -> u32 {
 
 impl Render for Invite {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // (looking at one page of the test copy: nothing over it)
+        if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v.starts_with("couch:") || v == "intro") {
+            self.showing = None;
+        }
         let Some((p, t0)) = self.showing.clone() else { return div().into_any_element() };
-        // the clock starts on the first frame actually drawn
+        // the clock starts on the first frame actually drawn: once the foil is ready
         let t0 = match t0 {
             Some(t) => t,
             None => {
+                let mut ready = true;
+                for a in ["gold-main.webp", "gold-stub.webp", "gold-back.webp", "gold-light.webp"] {
+                    ready &= crate::ui::pictures::ready(&Resource::Embedded(SharedString::from(format!("party/{a}"))), window, cx).is_some();
+                }
+                if let Some(u) = p["title"]["poster"].as_str() {
+                    let _ = crate::ui::pictures::ready(&Resource::Uri(gpui::SharedUri::from(sized(u, "w342"))), window, cx);
+                }
+                // (couch has only just opened, and everything's loading: a toss would be lost in it.
+                // Once frames come quickly, or after four seconds anyway)
+                let now = Instant::now();
+                let (since, last, n) = self.calm.unwrap_or((now, now, 0));
+                let n = if ready && now.duration_since(last).as_millis() < 45 { n + 1 } else { 0 };
+                self.calm = Some((since, now, n));
+                if !ready || (n < 12 && since.elapsed().as_secs() < 4) {
+                    window.request_animation_frame();
+                    return div().into_any_element();
+                }
+                self.calm = None;
                 let now = Instant::now();
                 if let Some(s) = self.showing.as_mut() {
                     s.1 = Some(now);
@@ -122,242 +175,174 @@ impl Render for Invite {
         // done leaving: hand over
         if let Some((k, lms)) = lv {
             let end = match k {
-                Leave::In => 1700.,
-                Leave::Out => 1250.,
-                Leave::Later => 650.,
+                Leave::In => 1750.,
+                Leave::Out => 1150.,
+                Leave::Later => 600.,
             };
             if lms >= end {
                 cx.defer_in(window, |v, _, cx| v.finish(cx));
             }
         }
-        let animating = ms < 3400. || lv.is_some();
-        if animating {
+        if ms < 2700. || lv.is_some() {
             window.request_animation_frame();
         }
 
-        // ------------------------------------------------------- geometry
-        let ew = (vw - 32.).min(620.);
-        let s = ew / 620.;
-        let eh = 388. * s;
-        let answers_h = 74.;
-        let ex = (vw - ew) / 2.;
-        let ey = ((vh - eh - answers_h) / 2.).max(140. * s) + 60. * s;
+        // ------------------------------------------------------- where it is
+        // (in the ticket's own measure: 700 by 300, the stub from 548)
+        const CUT: f32 = 548.;
+        let tw = (vw * 0.47).clamp(700., 900.).min(vw - 72.);
+        let s = tw / 700.;
+        let th = 300. * s;
+        let sp = |v: f32| px(v * s);
+        // the pointer, -1 to 1 from the middle
+        let at = window.mouse_position();
+        let mx = spring::to("inv~x", (f32::from(at.x) / vw * 2. - 1.).clamp(-1., 1.), 0.5, 1.);
+        let my = spring::to("inv~y", (f32::from(at.y) / vh * 2. - 1.).clamp(-1., 1.), 0.5, 1.);
 
-        // the envelope slides in from the right, a little high, overshooting
-        let k_in = out_back(ph(ms, 0., 1000.));
-        let mut dx = (1. - k_in) * (vw * 1.2);
-        let mut dy = (1. - k_in) * (-0.1 * vh);
+        // tossed up from below: two and a half turns, slower and slower
+        let fly = out_cubic(ph(ms, 0., 1150.));
+        let mut turn = (1. - fly) * 2.5 * std::f32::consts::TAU;
+        let mut dx = -6. * mx;
+        let mut dy = (1. - out_back(ph(ms, 0., 1000.))) * vh * 0.85 - 5. * my;
+        // the stub on its own, once it's torn off
+        let (mut sx, mut sy, mut sa) = (0., 0., 1.);
         if let Some((k, lms)) = lv {
             match k {
-                Leave::In => dy -= in_cubic(ph(lms, 950., 1650.)) * vh * 1.3,
-                Leave::Out => dx -= in_cubic(ph(lms, 550., 1200.)) * vw * 1.3,
-                Leave::Later => dx -= in_cubic(ph(lms, 0., 600.)) * vw * 1.3,
+                Leave::In => {
+                    let t = ph(lms, 90., 800.);
+                    (sx, sy, sa) = (out_cubic(ph(lms, 60., 330.)) * 46. * s, t * t * vh * 0.8, 1. - ph(lms, 500., 800.));
+                    dy -= in_cubic(ph(lms, 1050., 1700.)) * vh * 1.2;
+                }
+                Leave::Out => {
+                    turn = out_cubic(ph(lms, 0., 420.)) * std::f32::consts::PI;
+                    dy += in_cubic(ph(lms, 380., 1100.)) * vh * 1.1;
+                }
+                Leave::Later => dx -= in_cubic(ph(lms, 0., 560.)) * vw * 1.1,
             }
         }
-        let (x0, y0) = (ex + dx, ey + dy);
-
-        // seal: pops, then cracks apart
-        let pop = out_back(ph(ms, 1100., 1500.));
-        let crack = in_cubic(ph(ms, 1500., 2200.));
-        // flap: folds up (closed shrinks, then the open one grows)
-        let flap_close = 1. - out_cubic(ph(ms, 1700., 2000.));
-        let flap_open = out_cubic(ph(ms, 2000., 2300.));
-        // ticket: rises out behind the pocket, then comes in front and settles
-        let th = eh * 0.82;
-        let rise1 = out_cubic(ph(ms, 2050., 2545.));
-        let rise2 = out_cubic(ph(ms, 2545., 2950.));
-        let mut ty = -0.86 * th * rise1 + (0.86 - 0.5) * th * rise2;
-        let mut in_front = ms >= 2545.;
-        if let Some((Leave::Out, lms)) = lv {
-            let k = out_cubic(ph(lms, 0., 500.));
-            ty *= 1. - k;
-            if k > 0.05 {
-                in_front = false;
-            }
-        }
-        let answers_a = if lv.is_some() { 0. } else { ph(ms, 2850., 3350.) };
+        let face = turn.cos();
+        // (seen from the side it's thin, never nothing)
+        let wide = face.abs().max(0.02);
+        let (x0, y0) = ((vw - tw) / 2. + dx, (vh - th - 74.) / 2. + dy);
+        // the words come once it has landed (and go when it turns over)
+        let ink = if matches!(lv, Some((Leave::Out, _))) { if face > 0.2 { 1. } else { 0. } } else { ph(ms, 1020., 1300.) };
+        let answers_a = if lv.is_some() { 0. } else { ph(ms, 1500., 1900.) };
         let dim_a = if let Some((k, lms)) = lv {
-            let start = if k == Leave::Later { 300. } else { 1100. };
-            1. - ph(lms, start, start + 500.)
+            let start = match k {
+                Leave::In => 1200.,
+                Leave::Out => 600.,
+                Leave::Later => 200.,
+            };
+            1. - ph(lms, start, start + 400.)
         } else {
-            ph(ms, 0., 500.)
+            ph(ms, 0., 400.)
         };
 
-        // ------------------------------------------------------- contents
+        // ------------------------------------------------------- what's on it
         let t = &p["title"];
         let title = t["name"].as_str().unwrap_or("").to_uppercase();
         let poster = t["poster"].as_str().map(|u| sized(u, "w342"));
-        let (date, hour) = fmt_when(p["at"].as_f64().unwrap_or(0.));
+        let time = when(p["at"].as_f64().unwrap_or(0.));
         let pid = p["id"].as_str().unwrap_or("").to_string();
         let me_id = self.parties.read(cx).me.clone();
-        let seat = format!("{}{}", (b'A' + (hash(&pid) % 13) as u8) as char, hash(&format!("{pid}{me_id}")) % 18 + 1);
-        let number = format!("{:06}", hash(&format!("{pid}n")) % 1_000_000);
-        let host = p["hostName"].as_str().unwrap_or("someone").to_string();
-        let going = p["rsvp"].as_object().map_or(0, |o| o.values().filter(|r| r["yes"].as_bool() == Some(true)).count());
-        let me_name = couch::state::get().core.db.get::<Value>("couch_user").and_then(|u| u["name"].as_str().map(|s| s.to_string())).unwrap_or("you".into());
-        let meta = [t["year"].as_str().unwrap_or(""), if t["type"] == "series" { "SERIES" } else { "FEATURE" }, t["runtime"].as_str().unwrap_or("")]
-            .into_iter()
-            .filter(|x| !x.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
-            .to_uppercase();
-        let note = p["note"].as_str().filter(|n| !n.is_empty()).map(|n| n.to_string());
-        let ink = gpui::rgb(0x3b1029);
-        let pink = gpui::rgb(0xc4206f);
-        let sp = |v: f32| px(v * s);
+        let seat = format!("SEAT {}{}", (b'A' + (hash(&pid) % 13) as u8) as char, hash(&format!("{pid}{me_id}")) % 18 + 1);
+        let host = p["hostName"].as_str().unwrap_or("Someone").to_string();
+        let hid = p["host"].as_str().unwrap_or("").to_string();
+        // who else said yes, by name when there's a name
+        let others: Vec<Option<String>> = p["rsvp"].as_object().map_or(vec![], |o| o.iter().filter(|(id, r)| r["yes"].as_bool() == Some(true) && **id != hid && **id != me_id).map(|(_, r)| r["name"].as_str().map(String::from)).collect());
+        let coming = match others.as_slice() {
+            [] => None,
+            [Some(a)] => Some(format!("{a} is coming too")),
+            [Some(a), Some(b)] => Some(format!("{a} and {b} are coming too")),
+            [Some(a), rest @ ..] => Some(format!("{a} and {} more are coming", rest.len())),
+            many => Some(if many.len() == 1 { "1 more is coming".into() } else { format!("{} more are coming", many.len()) }),
+        };
+        let note = p["note"].as_str().filter(|n| !n.is_empty()).map(|n| crate::playback::own_words(&format!("\u{201c}{n}\u{201d}"), 34));
+        // the name as big as it fits: one line, or two
+        let size = match title.chars().count() {
+            0..=13 => 66.,
+            14..=17 => 54.,
+            18..=36 => 47.,
+            _ => 38.,
+        };
 
-        let tw = ew * 0.9;
-        let ticket = div()
-            .absolute()
-            .left(px(x0 + ew * 0.05))
-            .top(px(y0 + eh * 0.08 + ty))
-            .w(px(tw))
-            .h(px(th))
-            .child(img(art("ticket.webp")).absolute().top_0().left_0().size_full())
-            .child(
-                // the main part: poster, kicker, title, facts, the grid, host, note
-                div()
-                    .absolute()
-                    .left(sp(16.))
-                    .top(sp(16.))
-                    .w(px(tw * 0.765 - 26. * s))
-                    .h(px(th - 32. * s))
-                    .flex()
-                    .gap(sp(14.))
-                    .text_color(ink)
-                    .child(
-                        div().w(sp(112.)).h_full().flex_none().rounded(sp(4.)).overflow_hidden().bg(gpui::rgb(0x2a1420)).border_2().border_color(gpui::rgb(0xf7eedd)).children(poster.clone().map(|u| img(u).size_full().object_fit(ObjectFit::Cover))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(sp(4.))
-                            .child(div().flex().justify_between().text_size(sp(9.)).font_weight(FontWeight::BOLD).text_color(pink).child("MIDNITE™ COUCH").child("PRESENTS"))
-                            .child(div().h(px(1.)).bg(gpui::rgba(0x3b10294d)))
-                            .child(div().text_size(sp(30.)).line_height(sp(30.)).font_weight(FontWeight::BOLD).line_clamp(2).child(title))
-                            .child(div().text_size(sp(10.)).font_weight(FontWeight::SEMIBOLD).opacity(0.6).child(meta))
-                            .child(div().flex_1())
-                            .child(
-                                div()
-                                    .flex()
-                                    .border_t_1()
-                                    .border_b_1()
-                                    .border_color(gpui::rgba(0x3b102955))
-                                    .children([("DATE", date.clone()), ("DOORS", hour.clone()), ("SEAT", format!("COUCH {seat}"))].into_iter().enumerate().map(|(i, (k, v))| {
-                                        div()
-                                            .flex_1()
-                                            .py(sp(4.))
-                                            .px(sp(4.))
-                                            .when(i > 0, |d| d.border_l_1().border_color(gpui::rgba(0x3b102955)))
-                                            .child(div().text_size(sp(8.)).font_weight(FontWeight::SEMIBOLD).opacity(0.6).child(k))
-                                            .child(div().text_size(sp(14.)).font_weight(FontWeight::BOLD).child(v))
-                                    })),
-                            )
-                            .child(div().flex().items_center().gap(sp(6.)).text_size(sp(11.)).child(
-                                div().size(sp(16.)).rounded_full().bg(ink).text_color(gpui::rgb(0xf7eedd)).flex().items_center().justify_center().text_size(sp(9.)).font_weight(FontWeight::BOLD).child(host.chars().next().unwrap_or('?').to_string()),
-                            ).child(format!("hosted by {host}{}", if going > 1 { format!(" · {} more going", going - 1) } else { String::new() })))
-                            .children(note.map(|n| div().text_size(sp(12.)).italic().text_color(gpui::rgb(0x2a2a55)).child(format!("“{n}”")))),
-                    ),
-            )
-            .child(
-                // the stub: ADMIT ONE, the barcode, the number
-                div()
-                    .absolute()
-                    .left(px(tw * 0.765 + 8. * s))
-                    .top(sp(16.))
-                    .w(px(tw * 0.235 - 24. * s))
-                    .h(px(th - 32. * s))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(sp(10.))
-                    .text_color(pink)
-                    .child(div().text_size(sp(15.)).font_weight(FontWeight::BOLD).child("ADMIT"))
-                    .child(div().text_size(sp(15.)).font_weight(FontWeight::BOLD).child("ONE"))
-                    .child(div().flex().gap(px(1.5 * s)).h(sp(36.)).children((0..22).map(|i| {
-                        let w = 1. + ((hash(&format!("{pid}bars")) >> (i % 16)) & 3) as f32 * 0.8;
-                        div().w(px(w * s)).h_full().bg(ink)
-                    })))
-                    .child(div().text_size(sp(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(format!("№ {number}"))),
-            )
-            .when(matches!(lv, Some((Leave::In, _))), |d| {
-                let k = out_back(ph(lv.unwrap().1, 0., 420.));
-                d.child(
-                    div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(
-                        div()
-                            .px(sp(16.))
-                            .py(sp(4.))
-                            .border_3()
-                            .border_color(gpui::rgba(0xc4206fdd))
-                            .rounded(sp(6.))
-                            .text_color(gpui::rgba(0xc4206fdd))
-                            .text_size(sp(26. + (1. - k) * 40.))
-                            .font_weight(FontWeight::BOLD)
-                            .opacity(k * 0.9)
-                            .child("ADMITTED"),
-                    ),
-                )
-            });
-
-        let mut stage = div().absolute().top_0().left_0().size_full();
-        // the open flap stands above the envelope, behind everything
-        if flap_open > 0. {
-            let fh = eh * 0.56 * flap_open;
-            stage = stage.child(img(art("flap-open.webp")).absolute().left(px(x0)).top(px(y0 - fh)).w(px(ew)).h(px(fh)));
-        }
-        stage = stage.child(img(art("back.webp")).absolute().left(px(x0)).top(px(y0)).w(px(ew)).h(px(eh)));
-        let mut ticket = Some(ticket);
-        if !in_front {
-            stage = stage.child(ticket.take().unwrap());
-        }
-        // the front pocket, with the address and the stamp
-        stage = stage.child(
+        let plate = |name: &str, x: f32, w: f32| img(art(name)).absolute().left(sp(x * wide + 350. * (1. - wide))).top_0().w(sp(w * wide)).h(px(th)).object_fit(ObjectFit::Fill);
+        let mut ticket = div().absolute().left(px(x0)).top(px(y0)).w(px(tw)).h(px(th));
+        // its shadow on the page
+        ticket = ticket.child(
             div()
                 .absolute()
-                .left(px(x0))
-                .top(px(y0))
-                .w(px(ew))
-                .h(px(eh))
-                .child(img(art("front.webp")).absolute().top_0().left_0().size_full())
-                .child(div().absolute().left(px(ew * 0.09)).bottom(px(eh * 0.2)).text_size(sp(26.)).italic().text_color(gpui::rgba(0x2a2a55dd)).child(format!("to {me_name}")))
-                .child(div().absolute().left(px(ew * 0.09)).bottom(px(eh * 0.1)).text_size(sp(15.)).italic().text_color(gpui::rgba(0x2a2a5599)).child(format!("from {host}")))
-                .child(img(art("postmark.png")).absolute().right(px(ew * 0.2)).bottom(px(eh * 0.2)).w(sp(120.)).h(sp(70.)).opacity(0.8))
-                .child(
-                    div()
-                        .absolute()
-                        .right(px(ew * 0.06))
-                        .bottom(px(eh * 0.12))
-                        .w(sp(86.))
-                        .h(sp(104.))
-                        .p(sp(5.))
-                        .bg(gpui::rgb(0xfbf6ec))
-                        .shadow_md()
-                        .child(div().size_full().overflow_hidden().bg(gpui::rgb(0x34485e)).children(poster.map(|u| img(u).size_full().object_fit(ObjectFit::Cover)))),
-                ),
+                .left(sp(350. - 320. * wide))
+                .w(sp(640. * wide))
+                .top(sp(26.))
+                .bottom(sp(10.))
+                .rounded(sp(10.))
+                .shadow(vec![bits::drop(26. * s, 60. * s, 0.75)])
+                .opacity(sa),
         );
-        if flap_close > 0. {
-            stage = stage.child(img(art("flap-closed.webp")).absolute().left(px(x0)).top(px(y0)).w(px(ew)).h(px(eh * 0.56 * flap_close)));
+        if face < 0. {
+            ticket = ticket.child(plate("gold-back.webp", 0., 700.));
+        } else {
+            let torn = sx > 0.;
+            ticket = ticket.child(plate("gold-main.webp", 0., CUT + 6.)).child(
+                div().absolute().left(px(sx)).top(px(sy)).w(px(tw)).h(px(th)).opacity(sa).child(plate("gold-stub.webp", CUT - 6., 700. - CUT + 6.)).when(ink > 0., |d| {
+                    d.child(
+                        div().absolute().left(sp(CUT + 4.)).w(sp(116.)).top(sp(214.)).opacity(ink).child(pressed(s, || div().text_center().font_family("League Gothic").text_size(sp(33.)).line_height(sp(38.)).child(seat.clone()))),
+                    )
+                }),
+            );
+            if ink > 0. {
+                ticket = ticket
+                    .child(div().absolute().left(sp(46.)).top(sp(42.)).w(sp(144.)).h(sp(216.)).overflow_hidden().rounded(sp(2.)).opacity(ink).children(poster.map(|u| img(u).size_full().object_fit(ObjectFit::Cover))))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(sp(210.))
+                            .top(sp(40.))
+                            .w(sp(322.))
+                            .h(sp(220.))
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .opacity(ink)
+                            .child(pressed(s, || div().font_family("Journal").text_size(sp(25.)).line_height(sp(28.)).truncate().child(format!("{host} saved you a seat"))))
+                            .child(pressed(s, || div().mt(sp(4.)).font_family("League Gothic").text_size(sp(size)).line_height(sp(size * 0.98)).line_clamp(2).text_ellipsis().child(title.clone())))
+                            .child(pressed(s, || div().mt(sp(8.)).font_family("League Gothic").text_size(sp(29.)).line_height(sp(32.)).child(time.clone())))
+                            .children(note.map(|n| pressed(s, || div().mt(sp(5.)).font_family("Journal").text_size(sp(24.)).line_height(sp(27.)).truncate().child(n.clone()))))
+                            .children(coming.map(|c| div().mt(sp(6.)).text_size(sp(13.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(0x2b1402)).child(c))),
+                    );
+                // the light on the foil: once across as it lands, then with the pointer
+                let pass = ph(ms, 1150., 2300.);
+                let gx = if pass < 1. { spring::lerp(-420., 700. + 100., in_out(pass)) } else { 190. + 330. * mx };
+                let ga = if pass < 1. { 1. } else { spring::to("inv~g", 0.75, 0.6, 1.) } * if torn { 0. } else { 1. };
+                ticket = ticket.child(
+                    div().absolute().left(sp(33.)).top(sp(28.)).w(sp(634.)).h(sp(244.)).overflow_hidden().child(img(art("gold-light.webp")).absolute().left(sp(gx - 33.)).top_0().w(sp(320.)).h_full().object_fit(ObjectFit::Fill).opacity(ga)),
+                );
+            }
         }
-        // the wax seal, popping in then cracking apart
-        if crack < 1. && pop > 0. {
-            let sw = ew * 0.2 * (0.7 + 0.3 * pop);
-            let cxp = x0 + ew / 2. - sw / 2.;
-            let cyp = y0 + eh * 0.56 - sw / 2.;
-            let a = (1. - crack) * clamp01(pop * 2.);
-            stage = stage
-                .child(img(art("seal-l.png")).absolute().left(px(cxp - crack * 40. * s)).top(px(cyp + crack * 70. * s)).size(px(sw)).opacity(a))
-                .child(img(art("seal-r.png")).absolute().left(px(cxp + crack * 40. * s)).top(px(cyp + crack * 80. * s)).size(px(sw)).opacity(a));
-        }
-        if let Some(t) = ticket {
-            stage = stage.child(t);
+        // in: stamped
+        if let Some((Leave::In, lms)) = lv {
+            let k = out_back(ph(lms, 260., 560.));
+            if k > 0. {
+                ticket = ticket.child(
+                    div().absolute().left_0().top_0().w(sp(CUT)).h_full().flex().items_center().justify_center().child(
+                        div()
+                            .px(sp(18.))
+                            .pb(sp(2.))
+                            .border_4()
+                            .border_color(gpui::rgb(0xc01436))
+                            .rounded(sp(8.))
+                            .bg(gpui::rgba(0xffe9a8cc))
+                            .text_color(gpui::rgb(0xc01436))
+                            .font_family("Bangers")
+                            .text_size(sp(58. + (1. - k) * 60.))
+                            .opacity(spring::cl(k * 1.4))
+                            .child("YOU’RE IN!"),
+                    ),
+                );
+            }
         }
 
-        let parties = self.parties.clone();
-        let _ = parties;
         div()
             .absolute()
             .top_0()
@@ -370,17 +355,21 @@ impl Render for Invite {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .bg(gpui::rgba(0x000000c0))
+                    .bg(gpui::rgba(0x000000cc))
                     .opacity(dim_a)
+                    // (the page under it doesn't hear the mouse)
+                    .occlude()
+                    .on_mouse_move(|_, window, _| window.refresh())
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Later, cx))),
             )
-            .child(stage)
+            .child(ticket)
             .child(
                 div()
                     .absolute()
                     .left_0()
                     .w_full()
-                    .top(px(ey + eh + 26.))
+                    .top(px((vh - th - 74.) / 2. + th + 30.))
                     .flex()
                     .justify_center()
                     .gap(px(12.))
@@ -399,10 +388,9 @@ impl Render for Invite {
                             .cursor_pointer()
                             .hover(|s| s.text_color(theme::text()))
                             .on_click(cx.listener(|v, _, _, cx| v.leave(Leave::Later, cx)))
-                            .child("Decide Later"),
+                            .child("Later"),
                     ),
             )
             .into_any_element()
     }
 }
-

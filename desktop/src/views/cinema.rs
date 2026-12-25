@@ -1,4 +1,4 @@
-//! the midnite: a cinema you walk into. The building, the walking about and the picture on the screen are
+//! The Theatre: a cinema you walk into. The building, the walking about and the picture on the screen are
 //! desktop/cinema's (its own thread, its own window under this one); this page is what's laid over it
 //! (what E would do, the menu), what's on tonight, and couch's player underneath it all.
 use crate::api::{self, Meta};
@@ -7,7 +7,9 @@ use cinema::run::{Cinema, News, Setup, Tell, Window as Under};
 use cinema::show::{Programme, Screen, Showing};
 use cinema::visit::Film;
 use futures::StreamExt;
-use gpui::{Context, FontWeight, IntoElement, MouseButton, SharedString, Window, div, prelude::*, px};
+use crate::ui::spring;
+use gpui::{Context, ImageSource, IntoElement, MouseButton, ObjectFit, Resource, SharedString, Window, div, prelude::*, px};
+use crate::ui::img;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -27,8 +29,12 @@ pub struct CinemaPage {
     skip: bool,
     pointer: bool,
     seated: bool,
+    /// in your seat (space is for the film), or on your feet (space is for jumping)
+    sat: bool,
     pad: bool,
     menu: Option<Panel>,
+    /// what was on the card, while it's on its way off
+    was: Panel,
     pick: usize,
     error: Option<String>,
     films: Vec<Meta>,
@@ -64,7 +70,7 @@ pub fn here() -> bool {
 impl CinemaPage {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         let quality = couch::state::get().core.db.get::<u8>("cinema_quality").unwrap_or(2).min(2);
-        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, seated: false, pad: false, menu: None, pick: 0, error: None, films: vec![], film: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false }
+        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false }
     }
 
     /// Open up: tonight's films, then the doors.
@@ -74,6 +80,13 @@ impl CinemaPage {
         }
         *self = Self::new(cx);
         INSIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+        // (what's laid over the room, looked at without the room: a computer that can't open it)
+        if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v == "menu") {
+            (self.open, self.pointer, self.hint, self.skip) = (true, false, Some("take a popcorn".into()), true);
+            self.line = Some(("screen 2, row E, seat 7".into(), Instant::now(), 600.));
+            self.menu = Some(Panel::Main);
+            return cx.notify();
+        }
         // whatever was playing in the corner stops: this is a night out
         playback::get(cx).update(cx, |p, cx| if p.open { p.close(cx) });
         cx.spawn(async move |this, cx| {
@@ -143,12 +156,12 @@ impl CinemaPage {
 
     /// the films' posters, one by one as they come in
     fn posters(&self, cx: &mut Context<Self>) {
-        let list: Vec<(usize, String)> = self.films.iter().enumerate().filter_map(|(i, m)| m.poster.clone().map(|p| (i, api::sized(&p, "w500")))).collect();
+        let list: Vec<(usize, String)> = self.films.iter().enumerate().filter_map(|(i, m)| m.poster.clone().map(|p| (i, api::sized(&p, "w780")))).collect();
         cx.spawn(async move |this, cx| {
             let mut all = futures::stream::iter(list.into_iter().map(|(i, u)| async move {
                 let h = couch::rt::spawn(async move {
                     let (b, _) = couch::images::load(&couch::state::get().core, &u).await.ok()?;
-                    let m = image::load_from_memory(&b).ok()?.resize_to_fill(504, 672, image::imageops::FilterType::Triangle).into_rgba8();
+                    let m = image::load_from_memory(&b).ok()?.resize_to_fill(720, 1080, image::imageops::FilterType::Triangle).into_rgba8();
                     Some((m.width(), m.height(), m.into_raw()))
                 });
                 (i, h.await.ok().flatten())
@@ -191,6 +204,7 @@ impl CinemaPage {
                 News::Skip(on) => self.skip = on,
                 News::Pointer(on) => self.pointer = on,
                 News::Seated(on) => self.seated = on,
+                News::Sat(on) => self.sat = on,
                 News::Pad(on) => self.pad = on,
                 News::Menu => self.toggle(cx),
                 News::Dressing(on) => self.dressing = on,
@@ -329,7 +343,7 @@ impl CinemaPage {
     }
 
     pub fn key(&mut self, k: &str, held: bool, cx: &mut Context<Self>) {
-        if self.hall.is_none() || !self.open {
+        if self.menu.is_none() && (self.hall.is_none() || !self.open) {
             if k == "escape" {
                 self.leave(cx);
             }
@@ -374,6 +388,7 @@ impl CinemaPage {
             "escape" if self.pointer => self.press(|h| h.back = true),
             "escape" => self.toggle(cx),
             "space" if self.skip => self.press(|h| h.skip = true),
+            "space" if !self.sat => self.press(|h| h.jump = true),
             "space" if self.rolling => {
                 let pb = playback::get(cx);
                 let paused = pb.read(cx).state.paused;
@@ -483,10 +498,11 @@ impl CinemaPage {
             .pb(px(72.))
             .gap(px(10.))
             .text_color(gpui::rgb(0xeee0c4))
-            .child(div().font_family("Yellowtail").text_size(px(112.)).line_height(px(120.)).child("The midnite"))
-            .children((!list.is_empty() && self.error.is_none()).then(|| div().font_family("Old Standard TT").font_weight(FontWeight::BOLD).text_size(px(19.)).text_color(gpui::rgb(0xcdb995)).child(format!("tonight: {}", list.join(", ")))))
-            .child(div().font_family("Old Standard TT").font_weight(FontWeight::BOLD).text_size(px(17.)).text_color(gpui::rgb(0x9b876a)).child(line))
-            .child(div().mt(px(8.)).w(px(300.)).h(px(2.)).bg(gpui::rgb(0x3a2a20)).child(div().h_full().w(gpui::relative(self.step.clamp(0., 1.))).bg(gpui::rgb(0xe2aa54))))
+            .child(div().font_family("Yellowtail").text_size(px(112.)).line_height(px(120.)).child("The Theatre"))
+            .children((!list.is_empty() && self.error.is_none()).then(|| pen(27.).text_color(gpui::rgb(0xcdb995)).child(format!("tonight: {}", list.join(", ")))))
+            .child(pen(24.).text_color(gpui::rgb(0x9b876a)).child(line))
+            // a line drawn as it gets there
+            .child(div().mt(px(6.)).w(px(320.)).h(px(18.)).child(img(art("line.png")).h_full().w(gpui::relative(self.step.clamp(0.02, 1.))).object_fit(ObjectFit::Fill)))
     }
 }
 
@@ -510,10 +526,27 @@ fn squared(b: &[u8]) -> Option<(u32, Vec<u8>)> {
     Some((512, m.into_raw()))
 }
 
-const CREAM: u32 = 0xeee0c4;
+const CREAM: u32 = 0xf1e6cf;
+/// a marker on cardboard: black, and the red one
+const INK: u32 = 0x1f1613;
+const RED: u32 = 0xa62218;
 
-fn serif() -> gpui::Div {
-    div().font_family("Old Standard TT").font_weight(FontWeight::BOLD).text_color(gpui::rgb(CREAM))
+/// everything written in the cinema is written in this hand (the craft table's)
+fn pen(size: f32) -> gpui::Div {
+    div().font_family("Gochi Hand").text_size(px(size)).line_height(px(size * 1.1))
+}
+fn art(name: &str) -> ImageSource {
+    ImageSource::Resource(Resource::Embedded(SharedString::from(format!("cinema/{name}"))))
+}
+/// a key, on a scrap of paper
+fn tag(k: &str) -> gpui::Div {
+    let wide = if k.len() > 1 { 74. } else { 50. };
+    div()
+        .relative()
+        .w(px(wide))
+        .h(px(56.))
+        .child(img(art("tag.png")).absolute().inset_0().size_full().object_fit(ObjectFit::Fill))
+        .child(pen(if k.len() > 1 { 24. } else { 34. }).absolute().left_0().right(px(3.)).top(px(if k.len() > 1 { 13. } else { 7. })).text_center().text_color(gpui::rgb(RED)).child(k.to_string()))
 }
 
 impl Render for CinemaPage {
@@ -527,14 +560,19 @@ impl Render for CinemaPage {
             window.request_animation_frame();
         }
         let (w, h) = (f32::from(view.width).max(1.), f32::from(view.height).max(1.));
-        let line = self.line.as_ref().filter(|(_, at, d)| at.elapsed().as_secs_f32() < *d).map(|l| l.0.clone());
+        let line = self.line.as_ref().filter(|(_, at, d)| self.menu.is_none() && at.elapsed().as_secs_f32() < *d).map(|l| l.0.clone());
         let note = self.note.as_ref().filter(|(_, at)| at.elapsed().as_secs_f32() < 1.6).map(|n| n.0.clone());
         if note.is_some() {
             window.request_animation_frame();
         }
         let hint = self.hint.clone().filter(|_| self.menu.is_none() && self.open);
         let key = if self.pad { "A" } else { "E" };
-        let menu = self.menu.map(|p| self.menu_view(p, cx));
+        if let Some(p) = self.menu {
+            self.was = p;
+        }
+        // the card's slapped on, and pulled off again
+        let on = spring::to("cinema-menu", self.menu.is_some() as u8 as f32, if self.menu.is_some() { 0.34 } else { 0.22 }, if self.menu.is_some() { 0.74 } else { 1. });
+        let menu = (on > 0.01 || self.menu.is_some()).then(|| self.menu_view(self.was, on, (w, h), cx));
         div()
             .id("cinema")
             .absolute()
@@ -555,31 +593,32 @@ impl Render for CinemaPage {
             .on_mouse_up(MouseButton::Left, cx.listener(|p, _, _, _| p.press(|h| h.down = false)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _, _, _| p.press(|h| h.down = false)))
             .on_mouse_down(MouseButton::Right, cx.listener(|p, _, _, _| p.press(|h| h.eat = true)))
-            // the middle of where you're looking
-            .when(self.open && !self.pointer && !self.seated && self.menu.is_none(), |d| d.child(div().absolute().left(px(w / 2. - 2.)).top(px(h / 2. - 2.)).size(px(4.)).rounded_full().bg(theme::white(0.45))))
             .children(line.map(|s| {
-                div().absolute().left_0().right_0().bottom(px(h * 0.20)).flex().justify_center().child(shadowed(serif().text_size(px(20.)), s, 20.))
+                div().absolute().left_0().right_0().bottom(px(h * 0.20)).flex().justify_center().child(shadowed(s, 31.))
             }))
             .children(hint.map(|t| {
                 div().absolute().left_0().right_0().bottom(px(h * 0.105)).flex().justify_center().child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
-                        .child(shadowed(div().font_family("League Gothic").text_color(gpui::rgb(0xe8b766)).text_size(px(27.)), key.to_string(), 27.))
-                        .child(shadowed(serif().text_size(px(21.)), t, 21.)),
+                        .gap(px(10.))
+                        .child(tag(key))
+                        .child(shadowed(t, 32.)),
                 )
             }))
-            .children(note.map(|n| div().absolute().left_0().right_0().top(px(h * 0.12)).flex().justify_center().child(shadowed(serif().text_size(px(20.)), n, 20.))))
+            .children(note.map(|n| div().absolute().left_0().right_0().top(px(h * 0.12)).flex().justify_center().child(shadowed(n, 30.))))
             .when(self.skip && self.menu.is_none(), |d| {
                 d.child(
                     div()
                         .id("cinema-skip")
                         .absolute()
                         .right(px(34.))
-                        .bottom(px(30.))
-                        .py(px(8.))
-                        .child(shadowed(serif().text_size(px(17.)), if self.pad { "Y to skip to the film" } else { "space to skip to the film" }.to_string(), 17.)),
+                        .bottom(px(28.))
+                        .flex()
+                        .items_center()
+                        .gap(px(9.))
+                        .child(tag(if self.pad { "Y" } else { "space" }))
+                        .child(shadowed("skip to the film".into(), 26.)),
                 )
             })
             .children(menu)
@@ -588,26 +627,21 @@ impl Render for CinemaPage {
 }
 
 /// words over the room: a soft dark edge, so they read on anything
-fn shadowed(d: gpui::Div, s: String, size: f32) -> gpui::Div {
+fn shadowed(s: String, size: f32) -> gpui::Div {
     let s = SharedString::from(s);
-    let o = size * 0.06;
-    div()
-        .relative()
-        .whitespace_nowrap()
-        .child(div().absolute().left(px(o)).top(px(o)).child(d_like(&s, size).text_color(theme::black(0.55))))
-        .child(d.child(s))
-}
-fn d_like(s: &SharedString, size: f32) -> gpui::Div {
-    let f = if s.len() == 1 { "League Gothic" } else { "Old Standard TT" };
-    div().font_family(f).font_weight(if s.len() == 1 { FontWeight::NORMAL } else { FontWeight::BOLD }).text_size(px(size)).child(s.clone())
+    let back = |x: f32, y: f32, a: f32| pen(size).absolute().left(px(x)).top(px(y)).whitespace_nowrap().text_color(theme::black(a)).child(s.clone());
+    div().relative().whitespace_nowrap().child(back(0., size * 0.09, 0.42)).child(back(size * 0.05, size * 0.05, 0.42)).child(pen(size).relative().text_color(gpui::rgb(CREAM)).child(s.clone()))
 }
 
+/// the card the menu's written on: how wide for how high, and where on it there's room to write
+const CARD: f32 = 1356. / 1387.;
+
 impl CinemaPage {
-    fn menu_view(&mut self, panel: Panel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn menu_view(&mut self, panel: Panel, on: f32, (w, h): (f32, f32), cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let items = self.items(panel, cx);
         let pick = self.pick.min(items.len().saturating_sub(1));
         let title = match panel {
-            Panel::Main => self.film.and_then(|i| self.films.get(i)).map_or("the midnite".to_string(), |m| m.name.clone()),
+            Panel::Main => self.film.and_then(|i| self.films.get(i)).map_or("The Theatre".to_string(), |m| m.name.clone()),
             Panel::Subs => "subtitles".into(),
             Panel::Sound => "language".into(),
         };
@@ -615,42 +649,85 @@ impl CinemaPage {
             let pb = playback::get(cx);
             let s = &pb.read(cx).state;
             let m = ((s.duration - s.pos) / 60.).ceil() as i64;
-            (self.rolling && panel == Panel::Main && s.duration > 0.).then(|| format!("{m} minutes left"))
+            (self.rolling && panel == Panel::Main && s.duration > 0.).then(|| if m == 1 { "a minute left".to_string() } else { format!("{m} minutes left") })
         };
-        let from = items.len().min(pick.saturating_sub(7));
+        // everything on it goes by how big the card is
+        let ch = (h * 0.90).min(900.).min(w * 0.80 / CARD);
+        let k = ch / 900.;
+        let row = 58. * k;
+        let fits = 8;
+        let from = pick.saturating_sub(fits - 1).min(items.len().saturating_sub(fits));
+        let more = items.len() > from + fits;
+        let small = 1. - on.clamp(0., 1.);
         div()
             .id("cinema-menu")
             .absolute()
             .inset_0()
             .occlude()
-            .bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.86), 0.), gpui::linear_color_stop(theme::black(0.25), 1.)))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .pl(px(84.))
-            .child(div().font_family("League Gothic").text_size(px(62.)).line_height(px(66.)).text_color(gpui::rgb(CREAM)).max_w(px(760.)).child(title.to_uppercase()))
-            .child(serif().text_size(px(18.)).text_color(gpui::rgb(0x9b876a)).h(px(30.)).children(left))
-            .child(div().h(px(18.)))
-            .children(items.into_iter().enumerate().skip(from).take(12).map(|(i, (name, c, on))| {
+            .bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.62 * on.clamp(0., 1.)), 0.), gpui::linear_color_stop(theme::black(0.30 * on.clamp(0., 1.)), 1.)))
+            .child(
                 div()
-                    .id(("cinema-item", i))
-                    .flex()
-                    .items_center()
-                    .h(px(46.))
-                    .cursor_pointer()
-                    .on_mouse_move(cx.listener(move |p, _, _, cx| {
-                        if p.pick != i {
-                            p.pick = i;
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |p, _, _, cx| {
-                        cx.stop_propagation();
-                        p.choose(c, cx);
-                    }))
-                    .child(serif().text_size(px(if i == pick { 25. } else { 22. })).text_color(gpui::rgb(if i == pick { 0xe8b766 } else if on { CREAM } else { 0xb7a583 })).child(name))
-                    .children(on.then(|| div().ml(px(14.)).child(crate::ui::icon("check", 15.).text_color(gpui::rgb(0xe8b766)))))
-            }))
+                    .absolute()
+                    .left(px(w * 0.055 - 90. * (1. - on)))
+                    .top(px((h - ch) / 2. + 14. * (1. - on)))
+                    .w(px(ch * CARD))
+                    .h(px(ch))
+                    .opacity(1. - small * small)
+                    .child(img(art("card.webp")).absolute().inset_0().size_full().object_fit(ObjectFit::Fill))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(176. * k))
+                            .right(px(170. * k))
+                            .top(px(186. * k))
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .child(pen(if title.chars().count() > 22 { 52. } else { 70. } * k).text_color(gpui::rgb(INK)).line_clamp(2).child(title))
+                            .child(pen(30. * k).h(px(if left.is_some() { 40. } else { 6. } * k)).mt(px(2. * k)).text_color(gpui::rgb(RED)).children(left))
+                            .child(div().h(px(12. * k)))
+                            .children(items.into_iter().enumerate().skip(from).take(fits).map(|(i, (name, c, ticked))| {
+                                let key = format!("cinema-item-{i}");
+                                let p = spring::to(&key, (i == pick) as u8 as f32, 0.20, 0.86);
+                                let draw = spring::to(&format!("{key}-line"), (i == pick) as u8 as f32, 0.26, 1.);
+                                div()
+                                    .id(("cinema-item", i))
+                                    .flex()
+                                    .items_center()
+                                    .w_full()
+                                    .h(px(row))
+                                    .cursor_pointer()
+                                    .on_mouse_move(cx.listener(move |p, _, _, cx| {
+                                        if p.pick != i {
+                                            p.pick = i;
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |p, _, _, cx| {
+                                        cx.stop_propagation();
+                                        p.choose(c, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .max_w_full()
+                                            .top(px(-3. * k * p))
+                                            .child(pen(40. * k).whitespace_nowrap().text_ellipsis().text_color(gpui::rgb(if i == pick { RED } else { INK })).child(name))
+                                            // underlined as it's picked
+                                            .when(draw > 0.02, |d| {
+                                                d.child(div().absolute().left(px(-4. * k)).bottom(px(-11. * k)).h(px(17. * k)).w(gpui::relative(draw.clamp(0., 1.) * 1.03)).child(img(art("line.png")).size_full().object_fit(ObjectFit::Fill)))
+                                            }),
+                                    )
+                                    .children(ticked.then(|| img(art("tick.png")).ml(px(14. * k)).w(px(36. * k)).h(px(32. * k)).flex_none()))
+                            }))
+                            .children(more.then(|| pen(30. * k).text_color(gpui::rgb(INK)).child("..."))),
+                    )
+                    // how to get about, small, at the foot
+                    .children((panel == Panel::Main).then(|| {
+                        let words = if self.pad { "A does things and jumps, X eats, trigger runs" } else { "W A S D to walk, shift to run, space to jump, F for popcorn" };
+                        pen(25. * k).absolute().left(px(178. * k)).right(px(170. * k)).bottom(px(150. * k)).text_color(gpui::rgb(INK)).opacity(0.72).child(words)
+                    })),
+            )
     }
 }
 

@@ -65,6 +65,9 @@ jobs:
           workspaces: desktop
           cache-workspace-crates: "true"
           cache-all-crates: "true"
+      - name: The icon for the day
+        shell: bash
+        run: bash scripts/dress.sh
       - name: Fetch GPUI (Zed's official source, the tag in desktop/Cargo.toml)
         run: ./scripts/fetch-zed.sh
       - name: libmpv, ffmpeg and the bundling tools

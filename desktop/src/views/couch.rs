@@ -5,7 +5,8 @@ use crate::theme;
 use crate::ui::input::TextInput;
 use crate::ui::{bits, icon, poster, spring, zoom};
 use crate::{Nav, Route};
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -54,6 +55,7 @@ impl Couch {
             round += 1;
             let crew = api::call::<Value>("crew_list", json!({})).await.unwrap_or(json!({ "setup": false }));
             let people = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/people", "body": Value::Null })).await.unwrap_or_default();
+            crate::ui::rank::learn(&people);
             let parties = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/parties", "body": Value::Null })).await.unwrap_or_default();
             let me = api::call::<Value>("discord_me", json!({})).await.unwrap_or_default();
             let friends = me_call("GET", "/v1/me/friends", Value::Null).await.ok();
@@ -303,14 +305,13 @@ pub(super) fn live(p: &Value, w: f32, h: f32, asked: bool) -> AnyElement {
                 .w_full()
                 .h_full()
                 .rounded(px(18.))
-                .bg(bits::edge(l))
                 .shadow(vec![bits::drop(16. * l, 40. * l, 0.6 * l)])
                 .child(
-                    bits::rimmed(18.)
+                    bits::filled(18.)
                         .bg(gpui::rgb(0x1c1c1c))
-                        .children(pic.map(|u| img(u).absolute().size_full().rounded(px(17.)).object_fit(ObjectFit::Cover)))
-                        .child(div().absolute().size_full().rounded(px(17.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.))))
-                        .children(bits::shine(l, 18.)),
+                        .children(pic.map(|u| img(u).absolute().size_full().rounded(px(18.)).object_fit(ObjectFit::Cover)))
+                        .child(div().absolute().size_full().rounded(px(18.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.))))
+                        .children(crate::ui::gloss::on(&key, spring::is_up(&key), 18.)),
                 ),
         ))
         .child(
@@ -389,8 +390,8 @@ impl Couch {
         let going = p["rsvp"].as_object().map_or(0, |o| o.values().filter(|r| r["yes"].as_bool() == Some(true)).count());
         let said = p["rsvp"][self.me.as_str()]["yes"].as_bool();
         let on = at <= now_ms();
-        let by = if mine { "your party".to_string() } else { format!("hosted by {}", p["hostName"].as_str().unwrap_or("someone")) };
-        let note = p["note"].as_str().filter(|n| !n.is_empty()).map(String::from);
+        let by = if mine { "Your party".to_string() } else { format!("Hosted by {}", p["hostName"].as_str().unwrap_or("someone")) };
+        let note = p["note"].as_str().filter(|n| !n.is_empty()).map(|n| crate::playback::own_words(n, 44));
         let b = |id: String, ic: Option<&str>, t: &str, look| bits::pill(id, ic, t.to_string(), look, 34.);
         let mut acts = div().mt(px(11.)).flex().items_center().gap(px(8.));
         if mine {
@@ -456,6 +457,7 @@ impl Couch {
         let (up, down) = spring::feel(&key);
         let (k, y) = (S, spring::rise(up, down, 5.));
         let streak = crate::views::crewx::together_streak(&id);
+        let (pro, champ) = (crate::ui::rank::pro(&id), crate::ui::rank::champ(&id));
         let d = div()
             .id(SharedString::from(key.clone()))
             .flex_none()
@@ -480,6 +482,9 @@ impl Couch {
                     .justify_center()
                     .when(on, |d| d.child(div().absolute().size(px(k + 9.)).rounded_full().border_2().border_color(theme::green())))
                     .child(bits::avatar(p["avatar"].as_str(), &name, k))
+                    // Pro, and the endless crown (the star moves over for a streak)
+                    .when(pro, |d| d.child(div().absolute().bottom(px(2.)).map(|d| if streak >= 2 { d.left(px(2.)) } else { d.right(px(2.)) }).child(crate::ui::rank::star(20.))))
+                    .when(champ, |d| d.child(div().absolute().top(px(1.)).right(px(1.)).child(crate::ui::rank::crown(21.))))
                     .when(streak >= 2, |d| {
                         d.child(
                             div()
@@ -559,12 +564,13 @@ impl Couch {
         // ---- tonight
         let mut tonight: Vec<AnyElement> = vec![];
         if super::scenes::on() {
-            tonight.push(bits::place("tn-game", "film-fill", Some((0xecc66f, 0xc9963a, 0x2a1c00)), "Guess the Scene", "today's five scenes · beat your friends", Box::new(|cx| Nav::go(Route::Scenes, cx))));
+            tonight.push(bits::place("tn-game", "film-fill", Some((0xecc66f, 0xc9963a, 0x2a1c00)), "Guess the Scene", "Today's five scenes. Beat your friends", Box::new(|cx| Nav::go(Route::Scenes, cx))));
         }
-        tonight.push(bits::place("tn-next", "calendar-fill", None, "Up Next", "when new episodes of your shows come out", Box::new(|cx| Nav::go(Route::Calendar, cx))));
+        // (Up Next is on Me: this page is for things you do with people)
+        tonight.push(bits::place("tn-pick", "i-heart-on", Some((0xff7a8a, 0xe0455c, 0xffffff)), "Pick Together", "You both swipe, couch says what you both want", Box::new(|cx| Nav::go(Route::Pick(None), cx))));
         tonight.push(match crate::views::wrapped::season_year() {
-            Some(y) => bits::place("tn-wrap", "star-fill", Some((0x8a63f2, 0x5f3fd0, 0xffffff)), format!("Your {y} Wrapped"), "out now", Box::new(|cx| Nav::wrapped(cx))),
-            None => bits::place("tn-month", "star-fill", None, "Your Month", "what you watched, as a card", Box::new(|cx| Nav::month(cx))),
+            Some(y) => bits::place("tn-wrap", "star-fill", Some((0x8a63f2, 0x5f3fd0, 0xffffff)), format!("Your {y} Wrapped"), "Out now", Box::new(|cx| Nav::wrapped(cx))),
+            None => bits::place("tn-month", "star-fill", None, "Your Month", "What you watched, as a card", Box::new(|cx| Nav::month(cx))),
         });
         let tw = if full > 1000. { ((full - (tonight.len() as f32 - 1.) * 14.) / tonight.len() as f32).floor() } else { w };
         page = page.child(part("Tonight", div().flex().flex_wrap().gap(px(14.)).children(tonight.into_iter().map(|c| div().flex_none().w(px(tw)).child(c))).into_any_element()));
@@ -627,7 +633,7 @@ impl Couch {
                 .child(crate::ui::rows::scroller("couch-pals", div().id("couch-pals").overflow_x_scroll().flex().gap(px(6.)).px(px(g - 10.)).children(faces))),
         );
 
-        // ---- what they said
+        // ---- activities: what they said, scored and finished
         if !self.said.is_empty() {
             let cards = self
                 .said
@@ -635,7 +641,7 @@ impl Couch {
                 .enumerate()
                 .filter_map(|(i, a)| poster::told(format!("couch-said-{i}"), a, &meta_of(&a["title"]), ago(a["at"].as_f64().unwrap_or(0.))))
                 .collect();
-            page = page.child(run("What They Said", "couch-said", 14., cards));
+            page = page.child(run("Activities", "couch-said", 14., cards));
         }
 
         // ---- watched together
@@ -950,7 +956,7 @@ impl Couch {
                     .min_w_0()
                     .child(div().text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(line))
                     .children(Some(text(r, "why")).filter(|w| !w.is_empty()).map(|w| div().text_size(px(13.5)).line_height(px(19.)).text_color(theme::label2()).child(w.to_string())))
-                    .children(r["text"].as_str().filter(|t| !t.is_empty()).map(|t| div().mt(px(4.)).font_family(theme::quote()).italic().text_size(px(15.)).line_height(px(21.)).line_clamp(6).child(t.to_string())))
+                    .children(r["text"].as_str().filter(|t| !t.is_empty()).map(|t| div().mt(px(4.)).when(!crate::playback::is_rtl(t), |d| d.font_family(theme::quote()).italic()).text_size(px(15.)).line_height(px(21.)).line_clamp(6).child(crate::playback::own_words(t, 60))))
                     .child(div().mt(px(3.)).text_size(px(12.5)).text_color(theme::label3()).child(ago(r["at"].as_f64().unwrap_or(0.)))),
             )
             .children(review.map(|(t, id)| bits::pill(format!("rep-rm-{n}"), None, "Remove Review", bits::Look::Glass, 34.).on_click(cx.listener(move |c, _, _, cx| c.remove_review(t.clone(), id.clone(), cx)))))
@@ -972,7 +978,7 @@ pub(super) fn list_card(l: &Value) -> AnyElement {
     for (k, u) in items.iter().filter_map(poster::poster_url).take(3).enumerate().collect::<Vec<_>>().into_iter().rev() {
         fan = fan.child(img(crate::net::fit(&sized(&u, "w185"), 60.)).absolute().left(px(k as f32 * (26. + 5. * up))).top(px(k as f32 * 4.)).w(px(60. - k as f32 * 5.)).h(px(90. - k as f32 * 7.5)).rounded(px(5.)).object_fit(ObjectFit::Cover).shadow(vec![bits::drop(4., 12., 0.5)]));
     }
-    let count = format!("by {owner} · {} title{}", items.len(), if items.len() == 1 { "" } else { "s" });
+    let count = format!("By {owner} · {} title{}", items.len(), if items.len() == 1 { "" } else { "s" });
     let set = format!("list/{id}");
     super::sets::keep(&set, name.clone(), format!("A list by {owner}."), items);
     let d = div()

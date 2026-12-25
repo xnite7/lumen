@@ -5,7 +5,8 @@ use crate::theme;
 use crate::ui::input::{Submitted, TextInput};
 use crate::ui::{bits, poster, spring};
 use crate::Nav;
-use gpui::{div, img, prelude::*, px, AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 use std::time::Duration;
 

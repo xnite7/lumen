@@ -25,8 +25,11 @@ const outside = (q) => {
   if (u.startsWith("https://v3-cinemeta.strem.io/meta/movie/")) { const id = u.match(/tt\d+/)[0]; return Response.json({ meta: { name: `Film ${id}`, releaseInfo: "1999" } }); }
   if (/\/lumen\/main\/worker\/src\/(books|light-novels)\.txt$/.test(u)) return new Response(readFileSync(`src/${u.split("/").pop()}`));
   if (u.startsWith("https://openlibrary.org/")) return library.push(u), openLibrary(new URL(u));
+  if (u.startsWith("https://v3-cinemeta.strem.io/catalog/")) return stacks.push(u), Response.json({ metas: Array.from({ length: 30 }, (_, i) => { const n = 9000000 + i + (u.includes("imdbRating") ? 20 : 0); return { id: `tt${n}`, type: "movie", name: `Film ${n}`, poster: `https://images.test/${n}.jpg`, imdbRating: i === 3 ? "4.1" : "8.0", releaseInfo: "1999" }; }) });
   return new Response("no", { status: 404 });
 };
+/** the lists Pick Together asked for */
+const stacks = [];
 /** Open Library, with Dune in it (and a box of all three, which isn't a book of its own) */
 const library = [];
 const openLibrary = (u) => {
@@ -86,6 +89,8 @@ const call = async (id, method, path, body, o) => {
 };
 const watch = (id, metaId, title = metaId) => call(id, "PUT", "/v1/presence", { watching: metaId ? { metaId, title, type: "movie" } : null, pos: 60, duration: 6000 });
 const seen = async (me, them) => (await call(me, "GET", "/v1/presence")).v.members?.find((m) => m.id === them);
+/** an account with a handle, as the apps make one */
+const account = (id) => call(id, "PUT", "/v1/me/account", { handle: id.replace("go-", "") + "x", name: id.replace("go-", "") });
 const befriend = async (a, b) => {
   const r = await call(a, "POST", "/v1/me/friends/add", { id: b, handle: b.replace("go-", "") + "x" });
   const q = await call(b, "POST", "/v1/me/friends/add", { id: a, handle: a.replace("go-", "") + "x" });
@@ -186,6 +191,18 @@ test("friends: only the people you've added show", async () => {
   assert.equal((await seen("go-sultan", "go-alia")).watching.metaId, "tt1");
 });
 
+test("the Pro star: only on the people you've added who have Pro", async () => {
+  for (const [id, pro] of [["go-alia", true], ["go-mom", false]]) {
+    await call(id, "POST", "/v1/me/access", { note: "" }, { crew: false, pro: false });
+    assert.equal((await call("go-owner", "POST", "/v1/admin/decide", { id, status: "ok", pro })).status, 200);
+  }
+  const pro = (await call("go-sultan", "GET", "/v1/people")).v.pro;
+  assert.ok(pro.includes("go-alia") && !pro.includes("go-mom"), JSON.stringify(pro));
+  assert.ok(!(await call("go-mom", "GET", "/v1/people")).v.pro.includes("go-alia"), "mom hasn't added alia");
+  assert.equal((await call("go-sultan", "GET", "/v1/profile/go-alia")).v.pro, true);
+  assert.equal((await call("go-sultan", "GET", "/v1/profile/go-mom")).v.pro, false);
+});
+
 test("on a couch with someone mom hasn't added: she doesn't see it and can't join, whoever hosts", async () => {
   await watch("go-sultan", "tt1");
   assert.equal((await seen("go-mom", "go-sultan")).watching.metaId, "tt1");
@@ -277,6 +294,20 @@ test("every page's own script can be read by a browser", async () => {
     }
   }
   assert.ok(n >= 6, `only ${n} scripts found`);
+});
+
+test("filler episodes: every list can be read, none is both, and an unknown show has none", async () => {
+  const eps = (t) => t.split(" ").filter(Boolean).flatMap((p) => {
+    const m = p.match(/^(\d+):([\d,-]+)$/);
+    assert.ok(m, p);
+    return m[2].split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); assert.ok(b >= a && b < 1000, p); return Array.from({ length: b - a + 1 }, (_, i) => `${m[1]}:${a + i}`); });
+  });
+  const op = (await call(null, "GET", "/fillers?id=tt0388629")).v;
+  const f = eps(op.filler), m = eps(op.part);
+  assert.ok(f.length > 80 && m.length > 30);
+  assert.equal(f.filter((x) => m.includes(x)).length, 0);
+  assert.ok(f.includes("11:53") && !f.includes("1:1"));
+  assert.deepEqual((await call(null, "GET", "/fillers?id=tt0903747")).v, { filler: "", part: "" });
 });
 
 test("the novel a title comes from: its book, the series in order, and asked for only once", async () => {
@@ -386,4 +417,96 @@ test("a long list of yours follows you; a title's record stays small", async () 
   const got = (await lib("go-lena", { since: 0, items: [] })).v.items;
   assert.deepEqual(got.map((x) => x.id), ["list:L1"]);
   assert.equal(got[0].d.list.items.length, 180);
+});
+
+test("Moments: friends get them at their second, nobody else does", async () => {
+  for (const id of ["go-mo", "go-moa"]) await account(id);
+  await befriend("go-mo", "go-moa");
+  const left = await call("go-mo", "POST", "/v1/moments/tt5000001", { at: 61.24, emoji: "😭" });
+  assert.equal(left.status, 200);
+  await call("go-mo", "POST", "/v1/moments/tt5000001", { at: 61.9, emoji: "😭" });
+  await call("go-mo", "POST", "/v1/moments/tt5000001", { at: 10, text: "  watch   his  hands " });
+  const hers = (await call("go-moa", "GET", "/v1/moments/tt5000001")).v.moments;
+  assert.deepEqual(hers.map((x) => [x.at, x.emoji ?? x.text, x.name, x.mine]), [[10, "watch his hands", "mo", undefined], [61.2, "😭", "mo", undefined]]);
+  assert.deepEqual((await call("go-stranger", "GET", "/v1/moments/tt5000001")).v.moments, []);
+  assert.equal((await call("go-mo", "POST", "/v1/moments/tt5000001", { at: 5, emoji: "<b>" })).status, 400);
+  assert.equal((await call("go-mo", "POST", "/v1/moments/tt5000001", { at: -5, emoji: "😭" })).status, 400);
+  // an episode's: counted on the show's page, and tt500000 isn't tt5000001
+  await call("go-mo", "POST", `/v1/moments/${encodeURIComponent("tt5000002:1:2")}`, { at: 5, emoji: "🔥" });
+  assert.deepEqual((await call("go-moa", "GET", "/v1/moments/of/tt5000002")).v, { people: [{ id: "go-mo", name: "mo", n: 1, videos: { "tt5000002:1:2": 1 } }], total: 1 });
+  assert.equal((await call("go-moa", "GET", "/v1/moments/of/tt500000")).v.total, 0);
+  assert.equal((await call("go-stranger", "GET", "/v1/moments/of/tt5000002")).v.total, 0);
+  // only your own come off
+  assert.equal((await call("go-moa", "DELETE", `/v1/moments/tt5000001/${left.v.moment.n}`)).status, 404);
+  assert.equal((await call("go-mo", "DELETE", `/v1/moments/tt5000001/${left.v.moment.n}`)).status, 200);
+  assert.equal((await call("go-moa", "GET", "/v1/moments/tt5000001")).v.moments.length, 1);
+});
+
+test("Pick Together: nothing either has seen, a match when both want it, and a no is never told", async () => {
+  for (const id of ["go-pa", "go-pb"]) await account(id);
+  await befriend("go-pa", "go-pb");
+  await call("go-pb", "PUT", "/v1/profile", { watching: [], recent: [], plan: [], taste: { ids: ["tt9000001"], ratings: {}, loved: [] } });
+  assert.equal((await call("go-pa", "POST", "/v1/match", { with: ["go-stranger"], kind: "movie" })).status, 400);
+  const made = (await call("go-pa", "POST", "/v1/match", { with: ["go-pb"], kind: "movie", genre: "Comedy" })).v.match;
+  assert.ok(stacks.every((u) => u.includes("genre=Comedy")));
+  const ids = made.left.map((c) => c.id);
+  assert.ok(ids.length >= 20 && !ids.includes("tt9000001") && !ids.includes("tt9000003"), "seen ones and bad ones stay out");
+  assert.equal((await call("go-stranger", "GET", `/v1/match/${made.id}`)).status, 404);
+  const [yes, no] = [ids[20], ids[1]];
+  await call("go-pa", "POST", `/v1/match/${made.id}`, { answers: { [yes]: true, [no]: false } });
+  const his = (await call("go-pb", "GET", "/v1/match")).v.matches[0];
+  assert.equal(his.waiting, ids.length);
+  const all = (await call("go-pb", "GET", `/v1/match/${made.id}`)).v.match;
+  assert.ok(!JSON.stringify(all).includes('"said"') && all.hits.length === 0);
+  assert.equal(all.people.find((p) => p.id === "go-pa").done, 2);
+  const r = await call("go-pb", "POST", `/v1/match/${made.id}`, { answers: { [yes]: true, [no]: true } });
+  assert.deepEqual(r.v.hit.map((c) => c.id), [yes]);
+  assert.deepEqual((await call("go-pa", "GET", `/v1/match/${made.id}`)).v.match.hits.map((c) => c.id), [yes]);
+  await call("go-pb", "DELETE", `/v1/match/${made.id}`);
+  assert.deepEqual((await call("go-pa", "GET", "/v1/match")).v.matches, []);
+});
+
+test("a stranger is nowhere: every page the server answers, asked by someone they haven't added", async () => {
+  const them = "go-hidden";
+  const t = { id: "tt7000001", type: "movie", name: "Secret film" };
+  for (const id of [them, "go-nosy", "go-close"]) await account(id);
+  await befriend(them, "go-close");
+  await watch(them, t.id, t.name);
+  await report(them, t.id);
+  await call(them, "PUT", "/v1/profile", { watching: [t], recent: [t], plan: [t], taste: { ids: [t.id], ratings: {}, loved: [t] } });
+  await call(them, "POST", "/v1/activity", { kind: "review", title: t, rating: 9, text: "so good" });
+  await call(them, "POST", `/v1/me/reviews/${t.id}`, { rating: 9, text: "so very good", title: t });
+  await call(them, "POST", `/v1/moments/${t.id}`, { at: 5, text: "hidden words" });
+  await call(them, "POST", "/v1/party", { title: t, at: Date.now() + 3600_000, invite: "all" });
+  const asks = ["/v1/presence", `/v1/frame/${them}`, "/v1/people", `/v1/profile/${them}`, "/v1/activity", `/v1/reviews/${t.id}`, `/v1/me/reviews/${t.id}`, "/v1/parties", "/v1/parties/past", "/v1/together", `/v1/room/${them}`, `/v1/room/${them}/subs`, `/v1/react/${them}`, "/v1/looks", `/v1/looks?ids=${them}`, "/v1/live", `/v1/moments/${t.id}`, `/v1/moments/of/${t.id}`, "/v1/match", "/v1/game", "/v1/game/board", "/v1/game/feed", "/v1/me", "/v1/me/friends", "/v1/me/bell", "/v1/favs", `/v1/me/lists/of/${them}`, "/v1/admin/people", `/v1/inbox/${them}`];
+  // (a friend does get it, so there's something to hide)
+  for (const p of ["/v1/presence", `/v1/profile/${them}`, "/v1/activity", `/v1/reviews/${t.id}`, `/v1/moments/${t.id}`, "/v1/parties"]) {
+    const said = JSON.stringify((await call("go-close", "GET", p)).v);
+    assert.ok(/Secret film|hidden words|so good/.test(said), `${p} has nothing for a friend: ${said.slice(0, 200)}`);
+  }
+  for (const p of asks) {
+    const r = await call("go-nosy", "GET", p);
+    const said = JSON.stringify(r.v);
+    assert.ok(!said.includes(them) && !/"name":"hidden"/.test(said), `${p} told a stranger about them: ${said.slice(0, 200)}`);
+    if (p !== `/v1/me/reviews/${t.id}`) assert.ok(!said.includes("Secret film") && !said.includes("hidden words"), `${p} told a stranger what they watch: ${said.slice(0, 200)}`);
+  }
+});
+
+test("deleting an account leaves nothing of it for anybody", async () => {
+  const [me, pal] = ["go-leaver", "go-pal"];
+  for (const id of [me, pal]) await account(id);
+  await befriend(me, pal);
+  const t = { id: "tt7000002", type: "movie", name: "Leaving film" };
+  await watch(me, t.id, t.name);
+  await call(me, "PUT", "/v1/profile", { watching: [t], recent: [t], plan: [t], taste: { ids: [t.id], ratings: {}, loved: [] } });
+  await call(me, "POST", "/v1/activity", { kind: "review", title: t, rating: 9, text: "bye" });
+  await call(me, "POST", `/v1/me/reviews/${t.id}`, { rating: 9, text: "bye", title: t });
+  await call(me, "POST", `/v1/moments/${t.id}`, { at: 5, text: "bye" });
+  await call(me, "POST", "/v1/match", { with: [pal], kind: "movie" });
+  assert.equal((await call(pal, "GET", `/v1/moments/${t.id}`)).v.moments.length, 1);
+  assert.equal((await call(me, "DELETE", "/v1/me/account")).status, 200);
+  for (const p of ["/v1/presence", "/v1/people", `/v1/profile/${me}`, "/v1/activity", `/v1/reviews/${t.id}`, `/v1/me/reviews/${t.id}`, `/v1/moments/${t.id}`, "/v1/match", "/v1/me/friends"]) {
+    const said = JSON.stringify((await call(pal, "GET", p)).v);
+    assert.ok(!said.includes(me) && !said.includes("bye"), `${p} still has them: ${said.slice(0, 200)}`);
+  }
 });

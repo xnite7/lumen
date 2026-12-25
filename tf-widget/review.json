@@ -1,0 +1,20 @@
+{
+ "small": {"code": "MWN", "sees": "1.1.230 with a peach check, '3 changes' with 2 page arrows, 'TouchDebug on the main actor' over 2 lines, and 4 filled peach dots joined by 3 dashes", "worst": "the 4 dots have no labels, so their meaning rests on the large size", "fault": "none"},
+ "medium": {"code": "XQC", "sees": "'TestFlight', 1.1.230 large, a check and 'On TestFlight', 4 filled dots at the bottom left; at the right 2 changes as rows and 2 page arrows", "worst": "the page arrows sit far down at the right with empty room above them", "fault": "none"},
+ "large": {"code": "GYJ", "sees": "'couch on TestFlight', 1.1.230, a check 'Sent to TestFlight at 12:48 AM', a line of 4 filled stops labelled Queued Build Upload TestFlight, '3 changes' with a refresh icon and 3 change rows", "worst": "the 3 rows sit with wide gaps between them", "fault": "none"},
+ "extraLarge": {"code": "BVZ", "sees": "the large top, then 'Last builds, in minutes' with 6 bars on 1 base line, 18 14 20 15 24 22 over them and 208 212 214 x222 227 230 under, the faint one for 222, then 3 changes", "worst": "a band of empty room under the 3 change rows at the bottom", "fault": "none"},
+ "circular": {"code": "JWN", "sees": "a full white ring around the number 230 on the dark ground", "worst": "no word says it is TestFlight, only the build number", "fault": "none"},
+ "rectangular": {"code": "SNA", "sees": "'couch 1.1.230' bold, 'Sent to TestFlight' under it, and a full white bar at the bottom", "worst": "the bar is full with no marks of the 4 stops", "fault": "none"},
+ "inline": {"code": "GUJ", "sees": "1 line of text: 'couch 1.1.230 · Sent', centered on the dark band", "worst": "'Sent' alone does not say to where", "fault": "none"},
+ "small-later": {"code": "SHU", "sees": "the same as the first small picture: 1.1.230 with a check, '3 changes', the first change on 2 lines and 4 filled dots", "worst": "after paging it still shows the first change on page 1", "fault": "none"},
+ "medium-later": {"code": "LCS", "sees": "the same as medium: 1.1.230, 'On TestFlight', 4 dots, 2 change rows and the page arrows", "worst": "the right column has the arrows far from the rows", "fault": "none"},
+ "large-later": {"code": "LAH", "sees": "the same as large: version, 'Sent to TestFlight at 12:48 AM', 4 labelled stops, '3 changes' and 3 rows", "worst": "wide gaps between the 3 change rows", "fault": "none"},
+ "extraLarge-later": {"code": "VYK", "sees": "the same as extraLarge: version, status, 4 stops, 6 duration bars with numbers, '3 changes' and 3 rows", "worst": "empty room at the bottom under the 3 rows", "fault": "none"},
+ "circular-later": {"code": "QGY", "sees": "a full white ring around the number 230, the same as before", "worst": "no word for what the number is", "fault": "none"},
+ "rectangular-later": {"code": "LFL", "sees": "'couch 1.1.230', 'Sent to TestFlight' and a full white bar under them", "worst": "the full bar repeats what the words say", "fault": "none"},
+ "inline-later": {"code": "VXC", "sees": "1 line: 'couch 1.1.230 · Sent' on the dark band, as before", "worst": "'Sent' is short for where it went", "fault": "none"},
+ "small-dark": {"code": "HAN", "sees": "dark plum ground: 1.1.230 white with a peach check, '3 changes' in gray with arrows, the change on 2 lines, 4 peach dots", "worst": "the gray '3 changes' is a little dim on the plum", "fault": "none"},
+ "large-dark": {"code": "WYF", "sees": "dark plum ground: 'couch on TestFlight', 1.1.230, peach 'Sent to TestFlight at 12:48 AM', 4 labelled stops, '3 changes' and 3 white rows", "worst": "the gaps between the 3 rows are wide", "fault": "none"},
+ "extraWide": {"code": "LRM", "sees": "left: version, status at 12:48 AM, 4 labelled stops, 6 duration bars with numbers and build numbers; right: '3 changes', refresh and 3 rows", "worst": "the right column is empty under its 3 rows", "fault": "none"},
+ "extraWide-later": {"code": "KGD", "sees": "the same as extraWide: left status, stops and 6 bars, right '3 changes' with 3 rows and refresh", "worst": "empty lower half on the right side", "fault": "none"}
+}

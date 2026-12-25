@@ -216,6 +216,13 @@ pub fn set_all_watched(core: &Core, meta: &Value, videos: &[String], watched: bo
     Ok(item)
 }
 
+/// It's over: only the credits are left (three minutes, or the last fourteenth of it: the iPhone's rule too).
+/// Nothing to go back to there.
+pub fn over(at: f64, long: f64) -> bool {
+    // (kept in milliseconds; a spot from Simkl is a share of 100,000)
+    long > 0. && (at / long > 0.93 || (long > 600_000. && long - at < 180_000.))
+}
+
 /// In progress, newest first: started, not finished, not dismissed.
 pub fn continue_watching(core: &Core) -> AppResult<Vec<Value>> {
     let th = core.settings.read().playback.watched_threshold as f64 / 100.0;
@@ -229,7 +236,7 @@ pub fn continue_watching(core: &Core) -> AppResult<Vec<Value>> {
         .filter(|i| {
             let d = i["state"]["duration"].as_i64().unwrap_or(0);
             let t = i["state"]["timeOffset"].as_i64().unwrap_or(0);
-            d == 0 || (t as f64) < d as f64 * th
+            d == 0 || ((t as f64) < d as f64 * th && !over(t as f64, d as f64))
         })
         .collect();
     v.sort_by_key(|i| -parse_iso(i["state"]["lastWatched"].as_str().unwrap_or("")));
@@ -248,6 +255,17 @@ pub fn dismiss(core: &Core, id: &str) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_film_in_its_credits_is_over() {
+        let m = 60_000.;
+        // Deep Water: four minutes of credits left of 116
+        assert!(super::over(112. * m, 116. * m));
+        assert!(!super::over(100. * m, 116. * m));
+        // a long one with two minutes left, a short one halfway, and one not started
+        assert!(super::over(208. * m, 210. * m));
+        assert!(!super::over(2. * m, 4. * m));
+        assert!(!super::over(0., 116. * m) && !super::over(5., 0.));
+    }
     #[test]
     fn iso_roundtrip() {
         let ms = 1_793_312_117_624;

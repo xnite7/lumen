@@ -1,142 +1,30 @@
-from home
-wait 16
-key Escape
-click 0.03 0.97
+from intro
+wait 2.2
+shot gift-1
+wait 0.2
+shot gift-2
+wait 0.2
+shot gift-3
+wait 0.2
+shot gift-4
+wait 0.2
+shot gift-5
+wait 6
+shot home-snow
+wheel 0.5 0.7 -4
 wait 4
-key D4
-wait 4
-shot me
-click 0.18 0.35
-wait 4
-shot lists
-click 0.265 0.117
-wait 3
-shot your-lists
-click 0.38 0.2
-wait 4
-shot a-list
-key Escape
-wait 2
-key D4
-wait 3
-click 0.62 0.3
-wait 5
-shot game
-click 0.17 0.42
-wait 5
-shot round
-key D2
-wait 4
-shot answered
-key Escape
-wait 3
-key D1
-wait 3
-key D4
-wait 3
-key D3
-wait 7
-click 0.364 0.334
-wait 8
-shot person
-from home
-wait 14
-key Escape
-click 0.03 0.97
-wait 3
-key Oem2
-wait 3
-key S
-key I
-key N
-key T
-key E
-key L
-wait 7
-click 0.07 0.29
-wait 8
-click 0.284 0.622
-wait 16
-key Right
-wait 2
-key Right
-wait 2
-key Right
-wait 4
-move 0.30 0.945
-wait 1
-move 0.34 0.945
-wait 1
-move 0.38 0.945
-wait 1
-move 0.42 0.945
-wait 1
-move 0.46 0.945
-wait 1
-move 0.50 0.945
-wait 1
-move 0.54 0.945
-wait 1
-move 0.58 0.945
-wait 1
-move 0.62 0.945
-wait 1
-move 0.66 0.945
-wait 1
-shot bar-while-used
-wait 9
-shot bar-left-alone
-key C
-wait 3
-shot clip
-drag 0.8 0.79 0.78 0.79
-wait 3
-shot clip-moved
-key C
-wait 2
-move 0.5 0.9
-wait 1
-shot playing-controls
-key C
-wait 2
-key C
-key Escape
-wait 5
-shot small
-from home
-wait 14
-key Escape
-wait 1
-wheel 0.5 0.6 -5
-wait 3
-shot activities
-move 0.36 0.7
-wait 1
-shot poster-up
-key Oem2
-wait 3
-key D
-key U
-key N
-key E
-wait 7
-click 0.07 0.29
-wait 8
-wheel 0.5 0.7 -6
-wait 3
-shot the-book
-key Escape
-wait 3
-key Escape
-wait 3
-click 0.232 0.034
-wait 9
-key Down
-wait 3
-key Down
-wait 3
-key Down
-wait 3
-key Down
-wait 3
-shot fifth-clip
+move 0.12 0.45
+wait 0.8
+shot light-a
+wait 0.7
+shot light-b
+wait 1.5
+shot light-c
+from couch:detail:movie:tt0086456
+wait 24
+shot long-title
+from couch:me
+wait 20
+move 0.3 0.5
+wait 1.2
+shot doors

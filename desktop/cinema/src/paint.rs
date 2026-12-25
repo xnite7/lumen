@@ -36,7 +36,7 @@ impl OutlineBuilder for Pen {
 impl Fonts {
     pub fn new(p: &crate::pack::Pack) -> Result<Self, String> {
         let mut m = HashMap::new();
-        for n in ["gothic", "serif", "script", "chalk", "scrawl", "anton", "alfa", "bowlby", "ultra", "chon", "hand"] {
+        for n in ["gothic", "script", "chalk", "scrawl", "anton", "alfa", "bowlby", "ultra", "chon", "hand"] {
             let b = p.get(&format!("font_{n}"))?;
             Face::parse(&b, 0).map_err(|e| format!("{n}: {e}"))?;
             m.insert(n.to_string(), b);

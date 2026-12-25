@@ -187,27 +187,9 @@ pub fn card_y(key: &str) -> f32 {
     spring::rise(up, down, 3.)
 }
 
-/// The light on a thing, like on a glossy fridge magnet: a bright edge that runs from one shoulder over the
-/// top to the other as the thing comes up (`l`, 0 to 1). `edge` is the colour of what's one
-/// pixel bigger than the picture (`rimmed`). `shine` goes last on the picture: a breath of it on the face,
-/// and the far corner a little darker.
-pub fn edge(l: f32) -> gpui::Background {
-    let w = |a: f32| gpui::white().opacity(a);
-    linear_gradient(turn(l), linear_color_stop(w(0.07 + 0.93 * l), 0.02), linear_color_stop(w(0.), 0.3 + 0.18 * l))
-}
-fn turn(l: f32) -> f32 {
-    126. + 106. * l
-}
-/// the picture itself, inside its edge
-pub fn rimmed(r: f32) -> Div {
-    div().absolute().top(px(1.)).bottom(px(1.)).left(px(1.)).right(px(1.)).rounded(px(r - 1.)).overflow_hidden()
-}
-pub fn shine(l: f32, r: f32) -> Vec<Div> {
-    if l < 0.01 {
-        return vec![];
-    }
-    let sheet = |c: Hsla, a: f32, far: f32, at: f32| div().absolute().top_0().left_0().size_full().rounded(px(r - 1.)).bg(linear_gradient(at, linear_color_stop(c.opacity(a), 0.), linear_color_stop(c.opacity(0.), far)));
-    vec![sheet(gpui::black(), 0.22 * l, 0.6, turn(l) - 180.), sheet(gpui::white(), 0.13 * l, 0.42, turn(l))]
+/// What fills a card, cut to its corners.
+pub fn filled(r: f32) -> Div {
+    div().absolute().top_0().left_0().size_full().rounded(px(r)).overflow_hidden()
 }
 
 pub type Go = Box<dyn Fn(&mut gpui::App)>;
@@ -290,7 +272,7 @@ pub fn avatar(pic: Option<&str>, name: &str, size: f32) -> Div {
         .font_weight(FontWeight::BOLD)
         .text_color(gpui::white())
         .map(|d| match pic {
-            Some(u) => d.child(gpui::img(crate::net::face(u, size)).size_full()),
+            Some(u) => d.child(crate::ui::img(crate::net::face(u, size)).size_full()),
             None => d.bg(gpui::rgb(COLS[n])).child(name.chars().next().unwrap_or('?').to_uppercase().to_string()),
         })
 }

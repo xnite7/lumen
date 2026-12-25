@@ -5,7 +5,8 @@ use crate::ui::input::TextInput;
 use crate::ui::{bits, poster, spring};
 use crate::Nav;
 use chrono::{Datelike, Duration as CD, Local, TimeZone, Timelike};
-use gpui::{div, img, prelude::*, px, Context, Entity, FontWeight, ObjectFit, Window};
+use gpui::{div, prelude::*, px, Context, Entity, FontWeight, ObjectFit, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 
 pub struct Planner {

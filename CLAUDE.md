@@ -9,12 +9,11 @@ the branch rules below.
 | Folder | What |
 |---|---|
 | `desktop/` | Windows and Mac app: Rust + GPUI (Zed's official release only, the tag in `desktop/Cargo.toml`) |
-| `desktop/cinema/` | The midnite: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; only the test copy has a way in (Me page) |
+| `desktop/cinema/` | The Theatre: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; only the test copy has a way in (Me page) |
 | `src-tauri/` | The Rust engine the desktop app uses (playback, sign-in, sources, together). The Tauri/Svelte app around it (`src/`) is the old one |
 | `ios/Couch/` | iPhone app: SwiftUI, project made by XcodeGen (`ios/project.yml`) |
 | `worker/` | Server and website: Cloudflare Worker + one Durable Object (`Crew` in `src/index.ts`) |
 
-`README.md` describes the old app. Trust the code over it.
 
 ## Branches: pushing some of these goes LIVE
 
@@ -28,6 +27,7 @@ the branch rules below.
 | `ios-native` | iPhone compile check only (uses paid Mac minutes) |
 | `pc-test` | Makes a test copy for Windows, as a download on the run's page. Sends it to nobody |
 | `mac-test` | Builds and opens the Mac app on GitHub's Mac, keeps pictures on the run's page. Sends it to nobody |
+| `gift` | Draws the Christmas intro (`scripts/gift`) on GitHub's computers, as downloads on the run's page. Sends it to nobody |
 | `cinema-files` | Nothing. Holds `cinema.pack` and the scripts that made it. Never merge it |
 
 Never push to `main`, `gpui`, `mac` or `testflight` unless Sultan says so in
@@ -46,6 +46,29 @@ sign-in moves into their account.
 `hist:` records. The iPhone's side is `LibrarySync.swift` and `SyncExtras.swift`, the computer's
 `crew::sync_library` and `src-tauri/src/extras.rs`. Same shapes on both sides: change them together.
 
+**Newer parts, and where they are** (computer / iPhone / server)
+
+| What | Where |
+|---|---|
+| Moments: an emoji or a few words left at a second of a film, for friends who get there later | `views/moments.rs` / `Services/Moments.swift` / `src/moments.ts` (`/v1/moments`) |
+| Pick Together: everyone swipes the same stack, what you all want comes up | `views/pick.rs` / `Views/Library/PickTogether.swift` / `src/match.ts` (`/v1/match`), link `couch://match/<id>` |
+| Where were we: the last few episodes, after two weeks away | `views/recap.rs` / `Views/Detail/Recap.swift` / nothing (same rules on both) |
+| Filler guide for long anime | `views/filler.rs` / `Services/Fillers.swift` / `src/fillers.ts` (`/fillers`), made by `scripts/fillers.py` from SkipTheFiller's open list (CC BY 4.0: keep the credit on screen) |
+| A scene after the credits | `views/after.rs` / `extras.stay` / TMDB's keywords in `src/extras.ts` |
+| A second language of subtitles | `playback.rs` `sub2` / `pickSecond` in the player / nothing |
+| Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
+
+**Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
+the days the same): a gift opens at the start, a glass bauble with couch printed on it is pulled out by its thread and flies to the top left, where the print becomes the mark, a few flakes of snow at the very top of Home, and the icon
+wears a Santa hat. The gift is a film drawn by `scripts/gift` (Blender: `scene.py`, `move.py`; `hat.py` paints the icon, flat, `winicons.py` its
+sizes, `sound.py` the sound, `pack.py` makes the files the apps carry). Sultan doesn't want couch's mark in 3D or with a black outline. The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
+only with a build made in those days (`scripts/dress.sh`), so **after 2 January it needs a roll out to go back**. `COUCH_SEASON=christmas` or `none` tries it
+in the test copy, `COUCH_CINEMA_CRAWL=intro` shows the start.
+
+**Pictures on the computer** go through `ui::img` (never `gpui::img`): it keeps 240 MB of them and lets the
+longest unseen go. Anything from the web that's shown small goes through `net::fit` first (four hundred channel
+logos at full size once took 4 GB).
+
 ## Run and check
 
 **Windows app** (needs Rust, Visual Studio C++ build tools, Git Bash)
@@ -59,16 +82,20 @@ target\release\couch.exe
 Quick check: `cargo check` in `desktop/`. The full packaging steps are in
 `.github/workflows/gpui.yml`.
 
-**The midnite** needs a `cinema` folder beside `couch.exe`: `cinema.pack` (from the `cinema-files`
+**The Theatre** (never "The midnite") needs a `cinema` folder beside `couch.exe`: `cinema.pack` (from the `cinema-files`
 branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from). What's in it:
-`scene` the building, `visit` walking about, `show` the programme, `crowd` everyone else, `doll` and
-`sack` the stuffed people and how they move, `dress` the craft table, `run` the thread it lives on.
+`scene` the building, `visit` walking about (you're the stuffed one, seen from behind; in a seat you look out of
+his eyes and the film holds the view), `show` the programme, `crowd` everyone in there, you too, `doll` and
+`sack` the stuffed people and how they move, `corn` the popcorn, `dress` the craft table, `run` the thread it lives on.
+Its words are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
 The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public.
 
 **Looking at the desktop app without Windows**: `cargo build --features trial` also runs on Linux
 (Xvfb, `libxkbcommon-x11`), with `COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA=scripts/pc-look.json` for
-made-up friends and lists. No video plays there.
+made-up friends and lists (`=menu` shows The Theatre's menu, `=couch:<page>` opens a page, such as
+`couch:me`, `couch:pick:demo12345` or `couch:detail:movie:tt1160419`, and `=player` a pretend player).
+No video plays there. On the iPhone, `-pretend` uses the same made-up friends (test builds only).
 
 **A test copy** is `--features trial`: own folder (`com.midnite.couch.test`), no updates, no sign-in
 page (it reads the installed couch's sign-in and never writes there), the cinema on the Me page, and keeps
@@ -107,7 +134,8 @@ Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
 - **Show a preview and wait for a yes before committing a visual change.**
 - Animations: smooth, eased, no pop or size jump at the end.
 - **Nothing grows under the pointer** (it jitters). Things come up a few pixels and drop when pressed (`spring::rise`);
-  pictures get a light on their edge that slides to the other shoulder, like a fridge magnet (`bits::edge`, `bits::shine`).
+  pictures get the reflection a glossy fridge magnet has: a wide, see-through band a little way in from the edge, thinning
+  out inwards, that drifts slowly from the left shoulder to the right (`ui/gloss.rs`). Never on the edge itself, never quick.
   No grey outline.
 - No Apple emoji artwork, and don't redraw brand logos. Keep `/couch.png`.
 - Words are short, plain and friendly. The apps use normal capital letters; couch's

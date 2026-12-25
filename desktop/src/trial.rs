@@ -6,7 +6,7 @@ use crate::Route;
 pub const ON: bool = cfg!(feature = "trial");
 pub const ID: &str = if ON { "com.midnite.couch.test" } else { "com.midnite.couch" };
 /// (there's no way into the cinema from couch's pages yet)
-pub const TAB: &[(&str, fn() -> Route)] = if ON { &[("The midnite", || Route::Cinema)] } else { &[] };
+pub const TAB: &[(&str, fn() -> Route)] = if ON { &[("The Theatre", || Route::Cinema)] } else { &[] };
 
 /// Its settings, lists and sign-in, from the couch that's installed here.
 pub fn borrow(_to: &std::path::Path) {
@@ -109,7 +109,49 @@ pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value>
         Some(v)
     }).as_ref()?;
     let key = if cmd == "crew_social" { args["path"].as_str()? } else { cmd };
+    // (one title of the list, by its id)
+    if cmd == "library_item" {
+        return all["library_list"].as_array()?.iter().find(|i| i["_id"] == args["id"]).cloned();
+    }
     let v = all.get(key).cloned()?;
     // (a scene for Clips: the same stand-in video as the billboard's)
     if v == "TESTCLIP" { std::env::var("COUCH_TEST_CLIP").ok().map(serde_json::Value::String) } else { Some(v) }
+}
+
+/// the player's only pretend: what the real one says is ignored
+pub static PRETEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A pretend player, for looking at it where no video plays: the film in "player" of the made-up data, its clock running.
+pub fn player(cx: &mut gpui::App) {
+    #[cfg(feature = "trial")]
+    {
+        let Some(p) = pretend("player", &serde_json::Value::Null) else { return };
+        PRETEND.store(true, std::sync::atomic::Ordering::Relaxed);
+        cx.spawn(async move |cx| {
+            crate::timer::after(std::time::Duration::from_millis(900)).await;
+            let pb = cx.update(|cx| crate::playback::get(cx));
+            cx.update(|cx| {
+                pb.update(cx, |b, cx| {
+                    b.meta = serde_json::from_value(p["meta"].clone()).ok();
+                    b.full = Some(p["meta"].clone());
+                    b.video_id = p["video"].as_str().unwrap_or("").into();
+                    b.segments = p["segments"].clone();
+                    b.tracks = p["tracks"].as_array().cloned().unwrap_or_default();
+                    b.sub = crate::playback::rtl_visual(p["sub"].as_str().unwrap_or(""));
+                    b.sub2 = crate::playback::rtl_visual(p["sub2"].as_str().unwrap_or(""));
+                    (b.open, b.loading) = (true, false);
+                    b.state = crate::playback::State { pos: p["pos"].as_f64().unwrap_or(0.), duration: p["duration"].as_f64().unwrap_or(6000.), volume: 100., speed: 1., cache_ahead: 60., ..Default::default() };
+                    cx.notify();
+                });
+                crate::Nav::go(Route::Player, cx);
+            });
+            loop {
+                crate::timer::after(std::time::Duration::from_millis(250)).await;
+                cx.update(|cx| pb.update(cx, |b, cx| { b.state.pos += 0.25; cx.notify(); }));
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(feature = "trial"))]
+    let _ = cx;
 }
