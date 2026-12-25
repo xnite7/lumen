@@ -4,17 +4,17 @@ shot seat-0
 key E
 wait 60
 shot seat-1
-wait 45
+wait 5
 shot seat-2
 key F
 wait 2
 shot seat-3
-key ESCAPE
+key Escape
 wait 3
 shot menu
-key UP
+key Up
 wait 1
-key ENTER
+key Enter
 wait 8
 shot left
 click 0.59 0.033
