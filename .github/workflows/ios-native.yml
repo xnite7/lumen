@@ -155,7 +155,13 @@ jobs:
           fi
           # one film left to play, and what mpv says about it ([plays] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[plays\]"; then
-            go -demo -playCheck; sleep 25; shot plays-1; sleep 30; shot plays-2; sleep 55
+            boom() { for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -1); do echo "COUCH-CRASH $1 $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; rm -f "$f"; done; }
+            at "a film with what friends left"
+            go -demo -pretend -playCheck -moments; sleep 26; shot player-moments; sleep 14; shot player-leave
+            soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && at "still open" || at "it CLOSED"
+            boom moments
+            at "a film left alone"
+            go -demo -playCheck; sleep 20; shot plays-1; sleep 30; shot plays-2; sleep 20
             soon 90 xcrun simctl spawn "$DEV" log show --last 5m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL|COUCH-MPV" | sed -E 's#https?://[^ ]*##g' | cut -c1-230 > plays.log
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
             grep "COUCH-DRILL" plays.log | tail -45; grep "COUCH-MPV" plays.log | grep -v "ffmpeg/demuxer\|lavf" | head -150
@@ -315,4 +321,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798175940
+# sent 1798178577
