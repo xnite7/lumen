@@ -18,12 +18,13 @@ for f in fr: p.stdin.write(f.tobytes())
 z=np.zeros_like(fr[0]).tobytes()
 for _ in range(252-167): p.stdin.write(z)
 p.stdin.close(); p.wait()
-# the computer: moving pictures at five sixths the size, every frame while things fly, every other one before and after
+# the computer: moving pictures at five sixths the size, every frame while things fly, every other one before and after.
+# (each one whole: kept as changes to the one before, the dark floor came out in blocks, with white specks)
 use=[*range(0,80,2),*range(80,138),*range(138,167,2)]
 nx=use[1:]+[167]; ms=[]; t=0
 for a,b in zip(use,nx): e=round(b*1000/60); ms.append(e-t); t=e
 im=[Image.fromarray(cv2.cvtColor(cv2.resize(fr[i],(900,900),interpolation=cv2.INTER_AREA),cv2.COLOR_BGR2RGB)) for i in use]
-im[0].save(D+'gift.webp',save_all=True,append_images=im[1:],duration=ms,quality=84,method=4,loop=1,kmax=1000,kmin=999,allow_mixed=False)
+im[0].save(D+'gift.webp',save_all=True,append_images=im[1:],duration=ms,quality=80,method=6,loop=1,kmin=0,kmax=1,allow_mixed=False)
 # couch by itself
 a=Image.open(H+'hi/alone.png').convert('RGBA'); box=a.getchannel('A').point(lambda v:255 if v>8 else 0).getbbox(); c=a.crop(box); print('box',box)
 at=(box[0]/S,box[1]/S,(box[2]-box[0])/S,(box[3]-box[1])/S)

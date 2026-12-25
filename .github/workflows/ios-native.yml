@@ -25,7 +25,7 @@ env:
   COUCH_VERSION: 1.1.${{ github.run_number }}
 
 concurrency:
-  group: ios-check-${{ github.ref }}
+  group: ios-look-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -123,9 +123,23 @@ jobs:
           at "installing"
           soon 180 xcrun simctl install "$DEV" "$APP" || { at "again, from a clean one"; soon 60 xcrun simctl shutdown "$DEV"; soon 120 xcrun simctl erase "$DEV"; soon 60 xcrun simctl boot "$DEV"; soon 300 xcrun simctl bootstatus "$DEV" -b | tail -3; soon 180 xcrun simctl install "$DEV" "$APP"; }
           at "in"
+          # (these Macs sometimes stop answering and take the log with them: each picture, and how big couch is, is put
+          # where it can be read while the run goes on: a loose file in the repo, named on the commit)
+          told() { soon 20 gh api "repos/${{ github.repository }}/statuses/${{ github.sha }}" -f state=pending -f context="$1" -f description="$2" >/dev/null 2>&1; }
+          kept() {
+            base64 -i "$1.jpg" | tr -d '\n' > "$1.b64"
+            told "shot $1" "$(soon 30 gh api "repos/${{ github.repository }}/git/blobs" -f encoding=base64 -F "content=@$1.b64" -q .sha 2>/dev/null)"
+          }
+          ( while sleep 10; do
+              L=$(ps -axo rss=,pcpu=,command= | grep "Couch.app/Couch" | grep -v grep | head -1 | awk '{printf "%d MB, %d%%", $1/1024, $2}')
+              echo "$(date +%H:%M:%S) $L" >> size.log; told size "$(date +%H:%M:%S) $L, load $(sysctl -n vm.loadavg | cut -d' ' -f2), free $(memory_pressure -Q 2>/dev/null | grep -o '[0-9]*%')"
+              [ "$(echo "$L" | cut -d' ' -f1)" -gt 5000 ] 2>/dev/null && { echo "too big: closed" >> size.log; told "too big" "$L"; pkill -9 -f "Couch.app/Couch"; }
+            done ) &
+          BIG=$!
+          trap 'kill $BIG' EXIT
           shot() {
             soon 40 xcrun simctl io "$DEV" screenshot "$1.png" >/dev/null 2>&1
-            sips -Z 900 -s format jpeg -s formatOptions 45 "$1.png" --out "$1.jpg" >/dev/null 2>&1
+            sips -Z 900 -s format jpeg -s formatOptions 45 "$1.png" --out "$1.jpg" >/dev/null 2>&1; kept "$1"
             echo "COUCH-SHOT-BEGIN $1"; base64 -i "$1.jpg" | fold -w 200; echo "COUCH-SHOT-END $1"
           }
           # (a slow Mac can take minutes over the first opening: asked again until it's really there)
@@ -150,8 +164,9 @@ jobs:
             for t in 1 2; do
               go -demo -pretend -withDemo -intro -christmas $([ $t = 2 ] && echo -slowGift)
               for n in $(seq 1 $((t * 14))); do soon 20 xcrun simctl io "$DEV" screenshot "x$t-$n.png" >/dev/null 2>&1; done
+              for f in x$t-*.png; do n=${f%.png}; sips -Z 520 -s format jpeg -s formatOptions 45 "$f" --out "$n.jpg" >/dev/null 2>&1; kept "$n"; done
             done
-            for f in x1-*.png x2-*.png; do n=${f%.png}; sips -Z 520 -s format jpeg -s formatOptions 45 "$f" --out "$n.jpg" >/dev/null 2>&1; echo "COUCH-SHOT-BEGIN $n"; base64 -i "$n.jpg" | fold -w 200; echo "COUCH-SHOT-END $n"; done
+            for f in x1-*.png x2-*.png; do n=${f%.png}; echo "COUCH-SHOT-BEGIN $n"; base64 -i "$n.jpg" | fold -w 200; echo "COUCH-SHOT-END $n"; done
             go -demo -pretend -open couch://tab/settings; sleep 8; shot settings
             soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && at "still open" || at "it CLOSED"
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
@@ -171,22 +186,13 @@ jobs:
           # one film left to play, and what mpv says about it ([plays] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[plays\]"; then
             boom() { for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -1); do echo "COUCH-CRASH $1 $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; rm -f "$f"; done; }
-            # (a Mac that runs out of room stops answering and takes its log with it: how big couch is goes on the commit as it
-            # plays, and past 5 GB it's closed)
-            ( while sleep 6; do
-                L=$(ps -axo rss=,pcpu=,command= | grep "Couch.app/Couch" | grep -v grep | head -1 | awk '{printf "%d MB, %d%%", $1/1024, $2}')
-                gh api "repos/${{ github.repository }}/statuses/${{ github.sha }}" -f state=pending -f context=size -f description="$(date +%H:%M:%S) $L" >/dev/null 2>&1
-                echo "$(date +%H:%M:%S) $L" >> size.log
-                [ "$(echo "$L" | cut -d' ' -f1)" -gt 5000 ] 2>/dev/null && { echo "too big: closed" >> size.log; pkill -9 -f "Couch.app/Couch"; }
-              done ) &
-            BIG=$!
             at "a film with what friends left"
             go -demo -pretend -playCheck -moments; sleep 26; shot player-moments; sleep 14; shot player-leave
             soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && at "still open" || at "it CLOSED"
             boom moments
             at "a film left alone"
             go -demo -playCheck; sleep 20; shot plays-1; sleep 30; shot plays-2; sleep 20
-            kill $BIG; echo "COUCH-NOTE: how big it was"; cat size.log
+            echo "COUCH-NOTE: how big it was"; cat size.log
             soon 90 xcrun simctl spawn "$DEV" log show --last 5m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL|COUCH-MPV" | sed -E 's#https?://[^ ]*##g' | cut -c1-230 > plays.log
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
             grep "COUCH-DRILL" plays.log | tail -45; grep "COUCH-MPV" plays.log | grep -v "ffmpeg/demuxer\|lavf" | head -150
@@ -346,4 +352,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798183993
+# sent 1798186957

@@ -2393,8 +2393,8 @@ fn main() {
                     }
                     let _ = window;
                     let mark = Arc::new(Image::from_bytes(ImageFormat::Png, assets::bytes("brand/couch-mark.png").unwrap_or_default().to_vec()));
-                    // (the test copy goes straight in, unless it's the intro that's being looked at)
-                    let opens = !trial::ON || std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v == "intro");
+                    // (a test copy told to go to one page goes straight to it)
+                    let opens = !trial::ON || std::env::var("COUCH_CINEMA_CRAWL").map_or(true, |v| v == "intro");
                     let root = cx.new(|cx| {
                         cx.observe(&together::get(cx), |_, _, cx| cx.notify()).detach();
                         cx.observe(&playback::get(cx), |_, _, cx| cx.notify()).detach();
