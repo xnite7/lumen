@@ -17,10 +17,15 @@ wait 1
 key Enter
 wait 8
 shot left
+click 0.538 0.508
+wait 2
 click 0.59 0.033
-wait 6
+wait 7
+shot me
 click 0.87 0.32
-wait 60
+wait 50
 shot back-1
 wait 20
 shot back-2
+wait 20
+shot back-3
