@@ -34,7 +34,8 @@ function Spot([double]$x, [double]$y) {
 function Go($x, $y) { $q = Spot $x $y; [U]::SetCursorPos($q.x, $q.y) | Out-Null; [U]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero) }
 function Shot($n) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  # (no see-through in it: GDI+ marks what it hasn't drawn with one near-black colour, 0D0B0C, and makes holes of ours)
+  $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
   $g = [System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $m.Save((Join-Path $out "$n.png")); $g.Dispose(); $m.Dispose()
 }
