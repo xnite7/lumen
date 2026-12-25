@@ -113,3 +113,41 @@ pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value>
     // (a scene for Clips: the same stand-in video as the billboard's)
     if v == "TESTCLIP" { std::env::var("COUCH_TEST_CLIP").ok().map(serde_json::Value::String) } else { Some(v) }
 }
+
+/// the player's only pretend: what the real one says is ignored
+pub static PRETEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A pretend player, for looking at it where no video plays: the film in "player" of the made-up data, its clock running.
+pub fn player(cx: &mut gpui::App) {
+    #[cfg(feature = "trial")]
+    {
+        let Some(p) = pretend("player", &serde_json::Value::Null) else { return };
+        PRETEND.store(true, std::sync::atomic::Ordering::Relaxed);
+        cx.spawn(async move |cx| {
+            crate::timer::after(std::time::Duration::from_millis(900)).await;
+            let pb = cx.update(|cx| crate::playback::get(cx));
+            cx.update(|cx| {
+                pb.update(cx, |b, cx| {
+                    b.meta = serde_json::from_value(p["meta"].clone()).ok();
+                    b.full = Some(p["meta"].clone());
+                    b.video_id = p["video"].as_str().unwrap_or("").into();
+                    b.segments = p["segments"].clone();
+                    b.tracks = p["tracks"].as_array().cloned().unwrap_or_default();
+                    b.sub = p["sub"].as_str().unwrap_or("").into();
+                    b.sub2 = p["sub2"].as_str().unwrap_or("").into();
+                    (b.open, b.loading) = (true, false);
+                    b.state = crate::playback::State { pos: p["pos"].as_f64().unwrap_or(0.), duration: p["duration"].as_f64().unwrap_or(6000.), volume: 100., speed: 1., cache_ahead: 60., ..Default::default() };
+                    cx.notify();
+                });
+                crate::Nav::go(Route::Player, cx);
+            });
+            loop {
+                crate::timer::after(std::time::Duration::from_millis(250)).await;
+                cx.update(|cx| pb.update(cx, |b, cx| { b.state.pos += 0.25; cx.notify(); }));
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(feature = "trial"))]
+    let _ = cx;
+}

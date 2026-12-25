@@ -204,6 +204,7 @@ const OBSERVED: &[(&str, Format)] = &[
     ("aid", Format::String),
     ("sid", Format::String),
     ("sub-text", Format::String),
+    ("secondary-sub-text", Format::String),
     ("sub-delay", Format::Double),
     ("eof-reached", Format::Flag),
     ("idle-active", Format::Flag),
@@ -403,6 +404,13 @@ impl Mpv {
                                     core.emit("player://sub", json!({ "text": t }));
                                     continue;
                                 }
+                                // the second line (another language, over the first)
+                                ("secondary-sub-text", PropertyData::Str(t)) => {
+                                    let t = t.to_string();
+                                    drop(s);
+                                    core.emit("player://sub2", json!({ "text": t }));
+                                    continue;
+                                }
                                 ("track-list/count", _) => {
                                     drop(s);
                                     core.emit("player://tracks", read_tracks(&mpv));
@@ -469,6 +477,8 @@ impl Mpv {
         };
         let _ = mpv.set_property("start", start_opt.as_str());
         let _ = mpv.set_property("sub-visibility", false);
+        let _ = mpv.set_property("secondary-sub-visibility", false);
+        let _ = mpv.set_property("secondary-sid", "no");
         self.apply_aspect(&mpv, &s.playback.aspect);
         {
             let mut st = self.state.lock();
@@ -767,7 +777,7 @@ impl Mpv {
         let mut sub = None;
         for i in 0..n {
             let g = |k: &str| mpv.get_property::<String>(&format!("track-list/{i}/{k}")).ok();
-            let sel = mpv.get_property::<bool>(&format!("track-list/{i}/selected")).unwrap_or(false);
+            let sel = mpv.get_property::<bool>(&format!("track-list/{i}/selected")).unwrap_or(false) && !second(&mpv, i);
             if sel && g("type").as_deref() == Some("sub") {
                 sub = Some((g("external-filename"), mpv.get_property::<i64>(&format!("track-list/{i}/ff-index")).ok()));
             }
@@ -853,7 +863,16 @@ impl Mpv {
                 self.update_sub_mode(&mpv);
                 r
             }
-            "sub-delay" => mpv.set_property("sub-delay", num("value").unwrap_or(0.0)),
+            // two languages at once (couch draws both: mpv only reads this one out)
+            "sid2" => {
+                let v = a.get("value").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or("no".into());
+                let _ = mpv.set_property("secondary-sub-visibility", false);
+                mpv.set_property("secondary-sid", v.as_str())
+            }
+            "sub-delay" => {
+                let _ = mpv.set_property("secondary-sub-delay", num("value").unwrap_or(0.0));
+                mpv.set_property("sub-delay", num("value").unwrap_or(0.0))
+            }
             "audio-delay" => mpv.set_property("audio-delay", num("value").unwrap_or(0.0)),
             "sub-add" => {
                 let url = a.get("url").and_then(|u| u.as_str()).unwrap_or("");
@@ -1051,6 +1070,11 @@ impl Mpv {
     }
 }
 
+/// this subtitle track is on as the second one (mpv calls both of them selected)
+fn second(mpv: &libmpv2::Mpv, i: i64) -> bool {
+    mpv.get_property::<i64>(&format!("track-list/{i}/main-selection")).is_ok_and(|n| n == 1) && mpv.get_property::<String>(&format!("track-list/{i}/type")).is_ok_and(|t| t == "sub")
+}
+
 fn read_tracks(mpv: &libmpv2::Mpv) -> Value {
     let n: i64 = mpv.get_property("track-list/count").unwrap_or(0);
     let s = |i: i64, k: &str| mpv.get_property::<String>(&format!("track-list/{i}/{k}")).ok();
@@ -1063,7 +1087,8 @@ fn read_tracks(mpv: &libmpv2::Mpv) -> Value {
                 "lang": s(i, "lang"),
                 "title": s(i, "title"),
                 "codec": s(i, "codec"),
-                "selected": b(i, "selected"),
+                "selected": b(i, "selected") && !second(mpv, i),
+                "second": second(mpv, i),
                 "external": b(i, "external"),
                 "default": b(i, "default"),
                 "forced": b(i, "forced"),

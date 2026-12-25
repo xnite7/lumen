@@ -24,7 +24,7 @@ thread_local! {
 pub fn tab_of(r: &Route, me: Option<&str>) -> usize {
     match r {
         Route::Clips => 1,
-        Route::Couch | Route::Friends => 2,
+        Route::Couch | Route::Friends | Route::Pick(_) => 2,
         Route::Set(k) if k.starts_with("list/") => 2,
         Route::Member(id) => if me == Some(id.as_str()) { 3 } else { 2 },
         Route::Me | Route::Lists | Route::Calendar | Route::Settings | Route::Following | Route::Scenes | Route::Cinema | Route::Vibe | Route::Live => 3,
@@ -41,6 +41,7 @@ fn name_of(r: &Route) -> String {
         Route::Calendar => "Up Next".into(),
         Route::Couch => "My couch".into(),
         Route::Friends => "Friends".into(),
+        Route::Pick(_) => "Pick Together".into(),
         Route::Search => "Search".into(),
         Route::Settings => "Settings".into(),
         Route::Person(..) | Route::Studio(..) | Route::Catalog(_) => String::new(),

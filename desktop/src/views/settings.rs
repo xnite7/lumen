@@ -1231,6 +1231,18 @@ impl Render for Settings {
                                 })))
                                 .into_any_element(),
                         );
+                        let on = !crate::views::moments::get(cx).read(cx).off;
+                        rows.insert(
+                            1,
+                            tap("friend-moments")
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    crate::views::moments::get(cx).update(cx, |m, cx| m.set_off(on, cx));
+                                    cx.notify();
+                                }))
+                                .child(label("Moments from friends", "What they left at a second of a film comes up when you get there"))
+                                .child(toggle("friend-moments", on))
+                                .into_any_element(),
+                        );
                         let on = couch::state::get().core.db.get::<bool>("gpui_immersive").unwrap_or(true);
                         rows.insert(
                             1,

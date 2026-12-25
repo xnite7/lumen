@@ -83,6 +83,8 @@ pub struct PlayerView {
     /// the end of a film (or the last episode out): "watch next" counts down
     finale_cd: Option<(String, Instant)>,
     finale_off: Option<String>,
+    /// this film has a scene in or after its credits (which film, what to say, already said)
+    stay: (String, Option<&'static str>, bool),
     vol_acc: f64,
     vol_target: Option<f64>,
     /// dragging the scrub bar (hover_x is where)
@@ -222,7 +224,7 @@ impl PlayerView {
         .detach();
         let reactions = cx.new(super::reactions::Reactions::new);
         cx.observe(&reactions, |_, _, cx| cx.notify()).detach();
-        Self { pb, cut: None, menu: None, stills: Default::default(), stills_gen: 0, vol_hud: None, last_move: Instant::now(), last_mouse_pos: None, mouse_y: -1., mouse_now: -1., view_h: 0., shown: true, hover_x: None, reactions, next_hover: false, vol_acc: 0., vol_target: None, drag: false, track_w: 1., vol_open: false, click_gen: 0, vol_since: None, vol_pinned: false, next_since: None, scrub_at: std::rc::Rc::new(std::cell::Cell::new((0., 600.))), chrome_on: true, chrome_at: Instant::now(), glow: None, glow_prev: None, glow_at: Instant::now(), pause_on: false, pause_at: Instant::now(), menu_seen: None, menu_at: Instant::now(), tint: None, vol_x: Default::default(), born: Instant::now(), ms: Default::default(), aspect: match couch::state::get().core.settings().playback.aspect.as_str() { "fill" => "fill", "stretch" => "stretch", _ => "fit" }, ep_season: None, signal: None, countdown: None, countdown_off: None, finale_cd: None, finale_off: None, blur_sent: 0., ate_click: false, next_x: Default::default(), chapters: (0, vec![]), wake: (0., None) }
+        Self { pb, stay: (String::new(), None, false), cut: None, menu: None, stills: Default::default(), stills_gen: 0, vol_hud: None, last_move: Instant::now(), last_mouse_pos: None, mouse_y: -1., mouse_now: -1., view_h: 0., shown: true, hover_x: None, reactions, next_hover: false, vol_acc: 0., vol_target: None, drag: false, track_w: 1., vol_open: false, click_gen: 0, vol_since: None, vol_pinned: false, next_since: None, scrub_at: std::rc::Rc::new(std::cell::Cell::new((0., 600.))), chrome_on: true, chrome_at: Instant::now(), glow: None, glow_prev: None, glow_at: Instant::now(), pause_on: false, pause_at: Instant::now(), menu_seen: None, menu_at: Instant::now(), tint: None, vol_x: Default::default(), born: Instant::now(), ms: Default::default(), aspect: match couch::state::get().core.settings().playback.aspect.as_str() { "fill" => "fill", "stretch" => "stretch", _ => "fit" }, ep_season: None, signal: None, countdown: None, countdown_off: None, finale_cd: None, finale_off: None, blur_sent: 0., ate_click: false, next_x: Default::default(), chapters: (0, vec![]), wake: (0., None) }
     }
 
     /// the controls are tucked away (the film alone on screen)
@@ -1445,12 +1447,44 @@ impl PlayerView {
                         let pb = self.pb.clone();
                         rows.push(row_f("sub-off".into(), "Off".into(), off, None).on_click(move |_, _, cx| pb.update(cx, |p, cx| p.pick_track("sub", None, cx))).into_any_element());
                     }
+                    let first_on = list.iter().any(|t| t["selected"].as_bool() == Some(true));
                     for (i, (t, label)) in named(&list).into_iter().enumerate() {
                         let on = t["selected"].as_bool() == Some(true);
+                        let two = t["second"].as_bool() == Some(true);
                         let id = t["id"].as_i64().unwrap_or(0);
                         let pb = self.pb.clone();
                         let flag = crate::ui::badges::flag(t["lang"].as_str().unwrap_or(""));
-                        rows.push(row_f(SharedString::from(format!("{kind}-{i}")), label, on, flag).on_click(move |_, _, cx| pb.update(cx, |p, cx| p.pick_track(kind, Some(id), cx))).into_any_element());
+                        let group = SharedString::from(format!("trk-{kind}-{i}"));
+                        rows.push(
+                            row_f(SharedString::from(format!("{kind}-{i}")), label, on, flag)
+                                .group(group.clone())
+                                .on_click(move |_, _, cx| pb.update(cx, |p, cx| p.pick_track(kind, Some(id), cx)))
+                                // subtitles: a second language, shown over the first
+                                .when(kind == "sub" && first_on && !on, |d| {
+                                    let pb = self.pb.clone();
+                                    d.child(div().flex_1()).child(
+                                        div()
+                                            .id(SharedString::from(format!("second-{i}")))
+                                            .flex_none()
+                                            .h(px(26.))
+                                            .px(px(10.))
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .when(two, |d| d.bg(theme::text()).text_color(gpui::rgb(0x000000)))
+                                            .when(!two, |d| d.opacity(0.).bg(theme::white(0.12)).group_hover(group, |s| s.opacity(1.)).hover(|s| s.bg(theme::white(0.22))))
+                                            .tooltip(crate::ui::tip(if two { "Showing with the other one. Press to take it off" } else { "Show this one too, over the other" }))
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                pb.update(cx, |p, cx| p.pick_second((!two).then_some(id), cx))
+                                            })
+                                            .child(if two { "Both" } else { "+ Both" }),
+                                    )
+                                })
+                                .into_any_element(),
+                        );
                     }
                     if list.is_empty() && kind == "audio" {
                         rows.push(div().px(px(12.)).py(px(8.)).text_size(px(14.)).text_color(theme::label3()).child("Just the one").into_any_element());
@@ -2512,12 +2546,20 @@ impl Render for PlayerView {
         }
 
         // subtitles, drawn by couch, the way they're set up in settings
-        if !p.sub.is_empty() {
+        if !p.sub.is_empty() || !p.sub2.is_empty() {
             let ss = couch::state::get().core.settings().subtitles.clone();
             let vh = f32::from(window.viewport_size().height);
             // above the controls while they show; otherwise where settings put them
             let lift = if crate::pip::is_on() || f32::from(vw) < 640. { 14. } else if shown { 160f32.max(vh * ss.bottom_offset / 100.) } else { vh * ss.bottom_offset / 100. };
-            root = root.child(div().absolute().left_0().w_full().bottom(px(lift)).flex().justify_center().child(sub_block(&p.sub, f32::from(vw), &ss)));
+            root = root.child(div().absolute().left_0().w_full().bottom(px(lift)).flex().flex_col().items_center().gap(px(5.))
+                // another language over it, a little smaller and quieter
+                .when(!p.sub2.is_empty(), |d| {
+                    let mut small = ss.clone();
+                    small.size *= 0.78;
+                    small.text_opacity *= 0.82;
+                    d.child(sub_block(&p.sub2, f32::from(vw), &small))
+                })
+                .when(!p.sub.is_empty(), |d| d.child(sub_block(&p.sub, f32::from(vw), &ss))));
         }
 
         if let Some(at) = self.vol_hud.filter(|a| a.elapsed() < Duration::from_millis(1200)) {
@@ -2545,7 +2587,7 @@ impl Render for PlayerView {
             })
             .detach();
         }
-        let mut root = root.child(self.reactions.clone()).children(denied_sign(cx, window));
+        let mut root = root.child(super::moments::get(cx)).child(self.reactions.clone()).children(denied_sign(cx, window));
         // held for 2×: a small sign at the top
         if boosting() {
             root = root.child(
@@ -2684,21 +2726,36 @@ impl Render for PlayerView {
         // (or the last 30 s, or the very end) the player gives way to "watch next".
         // Checked here, before the controls: it has to happen with them hidden too.
         {
-            let p = self.pb.read(cx);
             let tg = crate::together::get(cx).read(cx);
             let (guest, hosting) = (tg.locked(), tg.hosting.is_some());
+            let p = self.pb.read(cx);
             let vid_now = p.video_id.clone();
             let credits = matches!(p.segment_at(st.pos).as_ref().map(|x| x.0.as_str()), Some("credits"));
+            let (what, last_one) = (p.meta.clone(), p.next_video().is_none());
+            // a scene after the credits: say so as they start, and stay till the very end
+            if let Some(m) = what.as_ref().filter(|m| m.kind == "movie" && self.stay.0 != vid_now && st.duration > 60.) {
+                self.stay = (vid_now.clone(), None, false);
+                let (id, v) = (m.id.clone(), vid_now.clone());
+                cx.spawn(async move |this, cx| {
+                    let ex = crate::api::call::<serde_json::Value>("meta_enrich", json!({ "kind": "movie", "id": id })).await.unwrap_or_default();
+                    let _ = this.update(cx, |me, _| if me.stay.0 == v { me.stay.1 = super::after::stay(&ex) });
+                })
+                .detach();
+            }
+            let stay = self.stay.1.filter(|_| self.stay.0 == vid_now);
+            if let Some(t) = stay.filter(|_| !self.stay.2 && !st.paused && (credits || st.duration - st.pos < 240.)) {
+                self.stay.2 = true;
+                cx.defer(move |cx| crate::Nav::toast(format!("Don't leave yet. {t}"), cx));
+            }
             let ending = !guest
                 && !hosting
-                && p.next_video().is_none()
+                && last_one
                 && st.duration > 60.
-                && (credits || st.duration - st.pos < 30. || st.ended)
+                && if stay.is_some() { st.ended || st.duration - st.pos < 1.5 } else { credits || st.duration - st.pos < 30. || st.ended }
                 && self.finale_off.as_deref() != Some(vid_now.as_str());
             if ending && (!st.paused || st.ended) && self.born.elapsed().as_secs_f32() > 3. {
-                let m = p.meta.clone();
                 self.finale_off = Some(vid_now);
-                if let Some(m) = m {
+                if let Some(m) = what {
                     crate::Nav::finale(m, cx);
                 }
             }
@@ -3266,6 +3323,7 @@ impl Render for PlayerView {
                                             cx.notify();
                                         }
                                     }))
+                            .children(super::moments::marks(tw, st.duration, st.pos, cx))
                             .child(
                                 div()
                                     .relative()
@@ -3511,9 +3569,11 @@ impl Render for PlayerView {
                                         )
                                     }),
                             )
-                            .when(super::reactions::room(cx).is_some() && self.reactions.read(cx).people.len() > 1 && !narrow2, |d| {
+                            // with people: everyone sees it now. On your own: your friends get it when they get here
+                            .when(!narrow2 && !crate::parties::get(cx).read(cx).me.is_empty(), |d| {
                                 let r = self.reactions.clone();
-                                d.child(bar_btn("pl-react", crate::ui::emoji::emoji("😂", 24.), false).on_click(cx.listener(move |v, _, _, cx| {
+                                let live = super::reactions::live(&self.reactions.read(cx).people, cx);
+                                d.child(bar_btn("pl-react", crate::ui::emoji::emoji("😂", 24.), false).tooltip(crate::ui::tip(if live { "React" } else { "Leave a moment for your friends" })).on_click(cx.listener(move |v, _, _, cx| {
                                     cx.stop_propagation();
                                     v.menu = None;
                                     v.vol_pinned = false;
