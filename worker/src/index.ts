@@ -18,12 +18,15 @@
 //   GET    /v1/presence     -> { members: [...] }
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
+import { FILLERS } from "./fillers";
 import { inviteToTestFlight, shareNewestBuild, testflightReady } from "./testflight";
 import { person } from "./person";
 const LIVE_CARD = false;
 import { WATCH_PAGE } from "./watch";
 import logo from "./logo.png";
 import { TERMS_HTML } from "./terms";
+import { Moments } from "./moments";
+import { Matches } from "./match";
 import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
 import { Social, appleSubject, googleSubject, cleanName } from "./social";
@@ -752,7 +755,12 @@ export default {
       if (!/^tt\d{5,10}$/.test(id)) return json({ mood: [] });
       const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/extras?id=${id}&type=${url.searchParams.get("type") === "series" ? "series" : "movie"}`));
       const v: any = await r.json().catch(() => ({ mood: [] }));
-      return json({ tagline: v.tagline, age: v.age, reasons: v.reasons, backdrop: v.backdrop, service: v.service, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
+      return json({ tagline: v.tagline, age: v.age, reasons: v.reasons, backdrop: v.backdrop, tall: v.tall, stay: v.stay, service: v.service, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
+    }
+    // which episodes of a long-running anime aren't from the manga (and which only partly are)
+    if (url.pathname === "/fillers") {
+      const f = FILLERS[url.searchParams.get("id") ?? ""];
+      return json({ filler: f?.f ?? "", part: f?.m ?? "" }, 200, { "cache-control": "public, max-age=86400" });
     }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     // a friend's browser link (outside /v1/, so before the gate)
@@ -1301,10 +1309,11 @@ div{position:relative;padding:24px}
 h1{font:800 34px system-ui,sans-serif;letter-spacing:-.03em;margin:0}
 a{display:inline-block;margin-top:26px;padding:13px 30px;border-radius:999px;background:#F4EAF0;color:#000;text-decoration:none;font:700 15px system-ui,sans-serif}
 p{color:#9C8A96;margin:18px 0 0}
+a.q{all:unset;cursor:pointer;color:#F4EAF0;text-decoration:underline;text-underline-offset:3px}
 </style>
 <body style="${art ? `background-image:url('${esc(art)}')` : ""}">
 <div>${logoArt ? `<img class=l src="${esc(logoArt)}" alt="${esc(nm)}" onerror="this.outerHTML='<h1>${esc(esc(nm))}</h1>'">` : `<h1>${esc(nm)}</h1>`}
-<br><a href="${esc(deep)}">open in couch</a><p>no couch yet? ask in the midnite server.</p></div>
+<br><a href="${esc(deep)}">open in couch</a><p>no couch yet? <a class=q href="/install">get it here</a></p></div>
 <script>setTimeout(function(){location.href=${JSON.stringify(deep)}},350)</script>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300", "referrer-policy": "no-referrer" } });
 }
@@ -1959,6 +1968,15 @@ export class Crew {
   game: Game;
   accounts: Social;
   access: Access;
+  moments: Moments;
+  matches: Matches;
+  /** somebody's name and picture as they are now (null: no such account any more) */
+  async faceOf(id: string): Promise<{ id: string; name: string; avatar?: string } | null> {
+    const a = await this.storage.get<{ name?: string; avatar?: string }>(`acct:${id}`);
+    const p = a ? undefined : ((await this.storage.get<Record<string, Person>>("people")) ?? {})[id];
+    const n = a?.name ?? p?.name;
+    return n ? { id, name: n, avatar: (await this.storage.get<string>(`pfp:${id}`)) ?? a?.avatar ?? p?.avatar } : null;
+  }
   constructor(state: DurableObjectState, env: Env) {
     this.storage = state.storage;
     this.env = env;
@@ -1983,6 +2001,15 @@ export class Crew {
       return p === undefined ? null : !!p;
     });
     this.game.friendsOf = (id) => this.accounts.friendIds(id);
+    const friends = (id: string) => this.accounts.friendIds(id);
+    this.moments = new Moments(state.storage, friends, (id) => this.faceOf(id), isEmoji);
+    this.matches = new Matches(
+      state.storage,
+      friends,
+      (id) => this.faceOf(id),
+      async (id) => (await this.storage.get<Profile>(`profile:${id}`))?.taste?.ids ?? [],
+      (to, title, body, link, img) => void this.notify(to, "parties", title, body, link, { cat: "MATCH", img }).catch(() => {}),
+    );
     this.game.onFinish = (r) => void this.gameDone(r);
   }
 
@@ -2043,6 +2070,11 @@ export class Crew {
   /** the Discord server's owner runs the place (reads reports); asked of Discord, kept an hour */
   owner: { id: string; at: number } | null = null;
   /** couch's owner: OWNER_IDS if set, else the one remembered (learned once from the old server, then kept) */
+  /** does this account have couch Pro? (what the star by a name says) */
+  async hasPro(id: string): Promise<boolean> {
+    const g = await this.access.get(id);
+    return g?.status === "ok" && g.pro;
+  }
   async isOwner(id: string): Promise<boolean> {
     const set = (this.env.OWNER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     if (set.length) return set.includes(id);
@@ -2064,6 +2096,7 @@ export class Crew {
   /** one account joined into another: its access, and its library (the newer copy of each title wins) */
   async joinedInto(from: string, into: string) {
     await this.access.merge(from, into);
+    await this.moments.gone(from, into);
     const a = await this.libIndex(from);
     const ids = Object.keys(a.ids);
     if (!ids.length) return;
@@ -2086,6 +2119,44 @@ export class Crew {
       if (Object.keys(puts).length) await this.storage.put(puts);
     }
     await this.storage.put(`libx:${into}`, x);
+  }
+
+  /** An account that's deleted: everything else that has them in it. (Its name, friends, reviews and lists
+   *  went in social.ts, its library and phone just before this.) */
+  async goneEverywhere(id: string) {
+    const st = this.storage;
+    const g = await this.access.get(id);
+    // (a no stays a no: deleting the account isn't a way round it. Only that is kept)
+    if (g?.tok) await st.delete(`acctok:${g.tok}`);
+    if (g && (g.status === "denied" || g.status === "revoked")) await this.access.forget(id, true);
+    else await this.access.forget(id, false);
+    // their bell on others, and others' on them
+    for (const to of (await st.get<string[]>(`bell:${id}`)) ?? []) {
+      const l = ((await st.get<string[]>(`bells:${to}`)) ?? []).filter((x) => x !== id);
+      await st.put(`bells:${to}`, l);
+    }
+    await st.delete([`profile:${id}`, `favs:${id}`, `style:${id}`, `pfp:${id}`, `live:${id}`, `ple:${id}`, `bell:${id}`, `gu:${id}:daily`, `gu:${id}:endless`]);
+    const people = (await st.get<Record<string, Person>>("people")) ?? {};
+    if (people[id]) {
+      delete people[id];
+      await st.put("people", people);
+    }
+    const feed = (await st.get<Act[]>("feed")) ?? [];
+    if (feed.some((a) => a.who === id)) await st.put("feed", feed.filter((a) => a.who !== id));
+    const parties = (await st.get<Party[]>("parties")) ?? [];
+    if (parties.some((x) => x.host === id || x.rsvp[id])) {
+      for (const x of parties) delete x.rsvp[id];
+      await st.put("parties", parties.filter((x) => x.host !== id));
+    }
+    const past = (await st.get<Past[]>("parties:past")) ?? [];
+    if (past.some((x) => x.people.some((y) => y.id === id))) await st.put("parties:past", past.map((x) => ({ ...x, people: x.people.filter((y) => y.id !== id) })).filter((x) => x.people.length > 1));
+    await this.game.gone(id);
+    await this.moments.gone(id);
+    await this.matches.gone(id);
+    this.members.delete(id);
+    this.rooms.delete(id);
+    this.frames.delete(id);
+    this.devices.delete(id);
   }
 
   /** the real source (no /manifest.json): set on the dashboard; before that, the one the owner made midnite's */
@@ -2412,7 +2483,9 @@ export class Crew {
       const people = Object.values((await this.storage.get<Record<string, Person>>("people")) ?? {}).filter((x) => fr.has(x.id)).sort((a, b) => b.at - a.at);
       // (the endless champion, for the crown by their picture: only when it's someone shown here)
       const champ = await this.game.champion();
-      return json({ people, champion: champ && fr.has(champ) ? champ : null });
+      // (and who of them has Pro, for the star)
+      const pro = (await Promise.all([...fr].map(async (id) => ((await this.hasPro(id)) ? id : "")))).filter(Boolean);
+      return json({ people, champion: champ && fr.has(champ) ? champ : null, pro });
     }
     // display-name styles for a few people at once (names drawn in their font)
     if (p === "/v1/looks" && req.method === "GET") {
@@ -2463,6 +2536,7 @@ export class Crew {
         avatar: person?.avatar,
         game,
         badges,
+        pro: await this.hasPro(id),
         profile: prof ? { ...prof, list: open ? prof.list ?? [] : undefined } : null,
         style: style ?? {},
         favs: (favs ?? []).slice(0, 30),
@@ -2530,7 +2604,11 @@ export class Crew {
     const m = p.match(/^\/v1\/reviews\/([A-Za-z0-9:._-]{1,100})$/);
     if (m) {
       const rk = `rev:${m[1]}`;
-      if (req.method === "GET") return json({ reviews: (await this.storage.get<Act[]>(rk)) ?? [] });
+      if (req.method === "GET") {
+        // (couch from before asks here: the same rule as everywhere, only yours and the people you've added)
+        const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);
+        return json({ reviews: ((await this.storage.get<Act[]>(rk)) ?? []).filter((x) => mine.has(x.who)) });
+      }
       if (req.method === "DELETE") {
         await this.storage.put(rk, ((await this.storage.get<Act[]>(rk)) ?? []).filter((x) => x.who !== who.id));
         const feed = (await this.storage.get<Act[]>("feed")) ?? [];
@@ -3009,6 +3087,7 @@ export class Crew {
         const keys = [...Object.keys(x.ids).map((id) => `lib:${who.id}:${id}`), `libx:${who.id}`, `push:${who.id}`, `bells:${who.id}`];
         for (let i = 0; i < keys.length; i += 100) await this.storage.delete(keys.slice(i, i + 100));
         this.libx.delete(who.id);
+        await this.goneEverywhere(who.id);
       }
       if (r) return r;
     }
@@ -3038,6 +3117,14 @@ export class Crew {
       return json({ url: `${url.origin}/art/${key}.gif` });
     }
 
+    if (url.pathname.startsWith("/v1/moments/")) {
+      const r = await this.moments.handle(req, url.pathname, who);
+      if (r) return r;
+    }
+    if (url.pathname.startsWith("/v1/match")) {
+      const r = await this.matches.handle(req, url.pathname, who);
+      if (r) return r;
+    }
     if (req.method === "GET" && url.pathname === "/v1/presence") {
       // only the people you've added (and you): nobody shows to anyone who hasn't added them
       const mine = new Set([who.id, ...(await this.accounts.friendIds(who.id))]);

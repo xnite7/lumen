@@ -150,4 +150,13 @@ export class Access {
     await this.storage.delete(`acc:${from}`);
     this.cache.delete(from);
   }
+
+  /** a deleted account: out of the list (`keepNo`: the no is kept, without their name or what they wrote) */
+  async forget(id: string, keepNo: boolean) {
+    const g = await this.get(id);
+    this.cache.delete(id);
+    if (!g) return;
+    if (keepNo) await this.put({ id, name: "", status: g.status, pro: false, asked: g.asked, decided: g.decided });
+    else await this.storage.delete(`acc:${id}`);
+  }
 }
