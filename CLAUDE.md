@@ -95,8 +95,8 @@ old theatre and work like a new one: wood, velvet and brass, but every screen, s
 Numbers in `visit.rs` (`WALLS`, `BENCHES`, `DOORS`...) are the building's: change one with the other. Its tests walk to every seat.
 The game's own words (prompts, its menu) are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
-The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public. The app takes every `reel-*.mp4` that's
-on the `cinema-files` branch, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
+What's on before the film (`reel-*.mp4`) is on the `cinema-files` branch, which is public. The drink ad has lx0's face in it and he's fine with that
+(Sultan, 26 December); anyone else's face needs their own yes first, and nothing of lx0 beyond that ad. The app takes every one of them, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
 Walk out of a film and it goes on without you (heard through the wall); leave The Theatre and the ticket's good for half a day, from
 where you were (`Kept` in `views/cinema.rs`). A click does what's in front of him or eats popcorn, never puts it back or gets him up.
 

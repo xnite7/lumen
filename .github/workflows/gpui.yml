@@ -94,8 +94,7 @@ jobs:
           Copy-Item src-tauri/src/player/assets/SADIE-LICENSE.txt dist/
           # trailers (YouTube) play through yt-dlp
           Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile dist/yt-dlp.exe
-          # The Theatre. What's on before the film is reel-1.mp4, if it's there (reel-2 never is: a real friend's face is in it,
-          # and these builds are for everyone)
+          # The Theatre, and what's on before the film (reel-*.mp4)
           New-Item -ItemType Directory -Force dist/cinema | Out-Null
           Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll dist/cinema/
           Get-ChildItem cinema-files/reel-*.mp4 | Copy-Item -Destination dist/cinema/

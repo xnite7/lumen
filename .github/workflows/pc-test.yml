@@ -64,6 +64,7 @@ jobs:
           Copy-Item desktop/assets/fonts/Figtree-*.ttf "$d/fonts"
           Copy-Item src-tauri/src/player/assets/SADIE-NOTICE.txt, src-tauri/src/player/assets/SADIE-LICENSE.txt $d
           Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll "$d/cinema"
+          Copy-Item cinema-files/reel-*.mp4 "$d/cinema"
           Copy-Item electron/LICENSES.chromium.html "$d/cinema/ANGLE and Chromium licences.html"
           Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile "$d/yt-dlp.exe"
           Get-ChildItem $d -Recurse -File | Select-Object Length, FullName | Format-Table -AutoSize
