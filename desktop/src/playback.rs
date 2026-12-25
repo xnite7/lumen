@@ -207,6 +207,21 @@ pub fn init(cx: &mut App) {
                     if p.loading && (s.duration <= 0. || s.buffering) {
                         p.fresh = true;
                     }
+                    if p.open && p.message_not_film(s.duration) {
+                        if let Some(cur) = p.stream.clone() {
+                            mark_bad(&cur);
+                        }
+                        if !p.try_next(cx) {
+                            p.load_gen += 1;
+                            p.loading = false;
+                            p.stream = None;
+                            p.error = "None of the places couch looks had this one ready to play. Try again in a bit.".into();
+                            couch::rt::spawn(async {
+                                let _ = couch::dispatch::invoke("player_stop", json!({})).await;
+                            });
+                        }
+                        return cx.notify();
+                    }
                     if p.loading && p.fresh && !s.buffering && s.duration > 0. {
                         p.loading = false;
                     }
@@ -624,6 +639,21 @@ fn runtime_secs(rt: &Value) -> f64 {
         return (h * 60. + num(m).unwrap_or(0.)) * 60.;
     }
     num(s.trim_end_matches("min")).map(|m| m * 60.).unwrap_or(0.)
+}
+
+/// A minute of "stream not found" where a film should be. A source that hasn't got it after all doesn't say so: it answers
+/// with a little video of the message, which plays like anything else. `long`: how long the title is (0: nobody knows).
+fn is_a_card(length: f64, long: f64) -> bool {
+    length > 0. && if long >= 20. * 60. { length < 240. } else if long > 0. { length < 90. && length < long * 0.3 } else { length < 90. }
+}
+
+#[test]
+fn a_message_isnt_the_film() {
+    let fall = runtime_secs(&json!("107 min"));
+    assert!(is_a_card(10., fall) && is_a_card(120., fall));
+    assert!(!is_a_card(6400., fall) && !is_a_card(5000., fall), "a shorter cut is still the film");
+    assert!(!is_a_card(300., 5. * 60.) && !is_a_card(130., 150.), "short films are short");
+    assert!(is_a_card(15., 0.) && !is_a_card(1300., 0.) && !is_a_card(0., fall));
 }
 
 /// Megabits per second this stream needs to play without stalling.
@@ -1195,8 +1225,21 @@ impl Playback {
         }
         let next = self.queue.remove(0);
         self.status = "that one wouldn't start, trying another…".into();
-        self.start(next, None, cx);
+        // (from where you were meant to pick up, not from the start)
+        self.start(next, self.start_hint, cx);
         true
+    }
+
+    /// What's just opened is a source's message, not the film (see `is_a_card`).
+    fn message_not_film(&self, length: f64) -> bool {
+        let Some(s) = self.stream.as_ref() else { return false };
+        if length <= 0. || length > 240. || !s["url"].as_str().is_some_and(|u| u.starts_with("http")) {
+            return false;
+        }
+        let Some(full) = self.full.as_ref() else { return false };
+        let episode = full["videos"].as_array().and_then(|v| v.iter().find(|v| v["id"].as_str() == Some(self.video_id.as_str())));
+        let long = episode.map(|v| runtime_secs(&v["runtime"])).filter(|t| *t > 0.).unwrap_or_else(|| runtime_secs(&full["runtime"]));
+        is_a_card(length, long)
     }
 
     /// On someone's couch, this file isn't the one the host plays (its length
