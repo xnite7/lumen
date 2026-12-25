@@ -702,7 +702,7 @@ impl Scene {
             let within = !k.in_room && in_rest(k.eye);
             let near = !k.in_room && k.eye.x < 13.5;
             // nearest first: what's behind is never worked out
-            let mut order: Vec<usize> = (0..self.meshes.len()).filter(|&i| { let m = &self.meshes[i]; (m.group == 2) == k.in_room && !m.glass && Some(i) != self.glass.filter(|_| reflected || wall.is_some()) && (m.group != REST || near) && (m.group != 0 || !within) && view.sees(m.centre, m.radius) }).collect();
+            let mut order: Vec<usize> = (0..self.meshes.len()).filter(|&i| { let m = &self.meshes[i]; (m.group == 2) == k.in_room && !m.glass && self.mats[m.mat].name != "fire" && Some(i) != self.glass.filter(|_| reflected || wall.is_some()) && (m.group != REST || near) && (m.group != 0 || !within) && view.sees(m.centre, m.radius) }).collect();
             if from == 1 {
                 order.retain(|&i| !matches!(self.mats[self.meshes[i].mat].name.as_str(), "checker" | "carpet"));
             }
@@ -778,6 +778,14 @@ impl Scene {
                 gl.depth_mask(false);
                 gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                 if k.fire > 0. && !within {
+                    // the flames are only light: nothing's hidden behind them
+                    gl.blend_func_separate(glow::ONE, glow::ONE, glow::ZERO, glow::ONE);
+                    for m in self.meshes.iter().filter(|m| self.mats[m.mat].name == "fire" && view.sees(m.centre, m.radius)) {
+                        self.dress(gl, m.mat, k, None, res, film, view);
+                        gl.bind_vertex_array(Some(m.vao));
+                        gl.draw_elements(glow::TRIANGLES, m.count, m.ty, 0);
+                    }
+                    gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                     // what the flames throw about
                     self.glow_.on(gl);
                     view.set(gl, &self.glow_, Mat4::IDENTITY);

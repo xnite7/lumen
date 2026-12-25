@@ -170,8 +170,8 @@ pub struct Hall {
     opened: (Instant, u32),
     /// a poster's come in: paint them again in this long
     fresh: f32,
-    /// how hot the fire is all over, since it last moved, and what makes it jump about
-    flame: (Vec<f32>, f32, fastrand::Rng),
+    /// how hot the fire is all over, since it last moved, and how long it's been going
+    flame: (Vec<f32>, f32, f32),
     /// one picture instead of the film (tests)
     pub still: Option<Tex>,
 }
@@ -198,7 +198,7 @@ impl Hall {
         let spill = Spill::new(&g)?;
         let (art, done) = channel();
         let crowd = scene.people.as_ref().map(|p| crate::crowd::Crowd::new(&p.joints, &scene.info, None));
-        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., fastrand::Rng::new()) };
+        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., 0.) };
         h.opened.1 = h.show.now;
         for n in ["x_ad_deep", "x_ad_mid", "x_ad_lamp"] {
             if let Some(m) = p.has(n).then(|| p.get(n).ok()).flatten().and_then(|b| image::load_from_memory(&b).ok()) {
@@ -254,33 +254,39 @@ impl Hall {
             }
         }
     }
-    /// The fire: heat goes up from the logs, sideways a bit, and cools
+    /// The fire: heat comes off the logs in tongues, goes up, sways, and cools
     fn burn(&mut self, dt: f32) {
         const W: usize = 72;
-        const H: usize = 48;
+        const H: usize = 56;
         self.flame.1 += dt;
-        if self.visit.look.in_room || self.flame.1 < 1. / 22. {
+        if self.visit.look.in_room || self.flame.1 < 1. / 24. {
             return;
         }
         self.flame.1 = 0.;
-        let r = &mut self.flame.2;
+        self.flame.2 += 1. / 24.;
+        let t = self.flame.2;
+        let wob = |p: f32, t: f32| 0.5 + 0.25 * (p + t * 2.1).sin() + 0.15 * (p * 2.3 - t * 3.3 + 1.).sin() + 0.10 * (p * 4.7 + t * 5.9 + 2.).sin();
         let h = &mut self.flame.0;
         h.resize(W * H, 0.);
+        let mid = |x: usize| (x as f32 + 0.5) / W as f32 * 2. - 1.;
         for x in 0..W {
-            let k = (x as f32 + 0.5) / W as f32 * 2. - 1.;
-            let hot = (1. - k.powi(6)) * (0.62 + 0.38 * r.f32());
-            h[x] += (hot - h[x]) * 0.55;
+            let hot = (1. - mid(x).abs().powf(3.2)) * (wob(x as f32 * 0.22, t) * 1.25 + 0.12).clamp(0., 1.1);
+            h[x] += (hot - h[x]) * 0.6;
         }
         for y in (1..H).rev() {
-            for x in 0..W {
-                let from = (x as i32 + r.i32(-1..=1)).clamp(0, W as i32 - 1) as usize;
-                let edge = ((x as f32 + 0.5) / W as f32 * 2. - 1.).abs();
-                let cool = r.f32() * 0.052 * (1. + 1.8 * edge * edge);
-                h[y * W + x] = (h[(y - 1) * W + from] * 0.86 + h[(y - 1) * W + x] * 0.14 - cool).max(0.);
-            }
+            let wind = 0.24 * (y as f32 * 0.21 - t * 5.2).sin() + 0.18 * (y as f32 * 0.47 - t * 8.1 + 1.).sin();
+            let row = &h[(y - 1) * W..y * W];
+            let at = |x: f32| { let x = x.clamp(0., W as f32 - 1.001); let i = x as usize; row[i] + (row[i + 1] - row[i]) * x.fract() };
+            let new: Vec<f32> = (0..W).map(|x| {
+                let p = x as f32 + wind;
+                let v = at(p) * 0.74 + (at(p - 1.) + at(p + 1.)) * 0.13;
+                let k = mid(x);
+                (v - (0.0125 + 0.018 * wob(x as f32 * 0.5 + y as f32 * 0.33, t * 3.)) * (1. + 1.5 * k * k)).max(0.)
+            }).collect();
+            h[y * W..(y + 1) * W].copy_from_slice(&new);
         }
         // (the bottom row's first: that's how the graphics card likes it)
-        let b: Vec<u8> = h.iter().flat_map(|&v| { let c = |a: f32, b: f32, m: f32| ((v * a - b).clamp(0., 1.) * m * 255.) as u8; [c(1.9, 0.10, 1.), c(2.0, 0.72, 0.80), c(3.0, 2.25, 0.5), 255] }).collect();
+        let b: Vec<u8> = h.iter().flat_map(|&v| { let c = |a: f32, b: f32, m: f32| ((v * a - b).clamp(0., 1.) * m * 255.) as u8; [c(2.5, 0.10, 1.), c(1.9, 0.42, 0.80), c(2.6, 1.95, 0.5), 255] }).collect();
         let mut t = self.scene.screens.get("fire").copied();
         put(&self.g, &mut t, W as u32, H as u32, &b);
         if let Some(t) = t {
