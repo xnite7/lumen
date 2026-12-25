@@ -462,8 +462,9 @@ fn year_and_genres(m: &Meta) -> Option<String> {
 
 /// A sign between two rows, for Clips and for the scenes game.
 fn promo(id: &'static str, pic: &'static str, title: [&'static str; 2], words: &'static str, button: &'static str, go: crate::Route) -> gpui::AnyElement {
+    // (there's a button on it: it stays put, and lights up a little)
     let (up, down) = spring::feel(id);
-    let y = spring::rise(up, down, 5.);
+    let lit = spring::cl(up - down);
     let go2 = go.clone();
     let d = div()
         .id(id)
@@ -475,7 +476,7 @@ fn promo(id: &'static str, pic: &'static str, title: [&'static str; 2], words: &
         .child(
             div()
                 .absolute()
-                .top(px(y))
+                .top_0()
                 .left_0()
                 .w_full()
                 .h_full()
@@ -483,13 +484,14 @@ fn promo(id: &'static str, pic: &'static str, title: [&'static str; 2], words: &
                 .overflow_hidden()
                 .bg(theme::surface2())
                 .child(crate::ui::img(pic).absolute().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover))
-                .child(div().absolute().size_full().rounded(px(18.)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.93), 0.16), gpui::linear_color_stop(theme::black(0.05), 0.68)))),
+                .child(div().absolute().size_full().rounded(px(18.)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.93), 0.16), gpui::linear_color_stop(theme::black(0.05), 0.68))))
+                .child(div().absolute().top_0().left_0().size_full().rounded(px(18.)).bg(theme::white(0.05 * lit))),
         )
         .child(
             div()
                 .absolute()
                 .left(px(32.))
-                .bottom(px(30. - y))
+                .bottom(px(30.))
                 .flex()
                 .flex_col()
                 .items_start()

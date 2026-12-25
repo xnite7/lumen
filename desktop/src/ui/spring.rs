@@ -130,11 +130,6 @@ pub fn rise(up: f32, down: f32, by: f32) -> f32 {
     snap(-by * up + (by + 1.) * down)
 }
 
-/// The pointer's on it, it isn't pushed in, and nothing's open over it.
-pub fn is_up(key: &str) -> bool {
-    OVER.with(|o| o.borrow().contains_key(key)) && !DOWN.with(|d| d.borrow().as_deref() == Some(key)) && !crate::views::menu::is_open()
-}
-
 pub fn is_over(key: &str) -> bool {
     OVER.with(|o| o.borrow().contains_key(key))
 }

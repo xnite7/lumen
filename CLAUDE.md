@@ -9,7 +9,7 @@ the branch rules below.
 | Folder | What |
 |---|---|
 | `desktop/` | Windows and Mac app: Rust + GPUI (Zed's official release only, the tag in `desktop/Cargo.toml`) |
-| `desktop/cinema/` | The Theatre: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`; only the test copy has a way in (Me page) |
+| `desktop/cinema/` | The Theatre: the walk-in cinema (Windows only, OpenGL ES on ANGLE). Its page in couch is `desktop/src/views/cinema.rs`, the way in is on the Me page; `gpui.yml` packs its files beside the app |
 | `src-tauri/` | The Rust engine the desktop app uses (playback, sign-in, sources, together). The Tauri/Svelte app around it (`src/`) is the old one |
 | `ios/Couch/` | iPhone app: SwiftUI, project made by XcodeGen (`ios/project.yml`) |
 | `worker/` | Server and website: Cloudflare Worker + one Durable Object (`Crew` in `src/index.ts`) |
@@ -59,9 +59,9 @@ sign-in moves into their account.
 | Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
 
 **Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
-the days the same): a gift opens at the start, a glass bauble with couch printed on it is pulled out by its thread and flies to the top left, where the print becomes the mark, a few flakes of snow at the very top of Home, and the icon
+the days the same): a gift opens at the start, a glass bauble with couch printed on it is pulled out by its thread and flies to the top left, where it stays, hanging from the window's edge in the mark's place and swinging when it's touched (`season::dangling`), a few flakes of snow at the very top of Home, and the icon
 wears a Santa hat. The gift is a film drawn by `scripts/gift` (Blender: `scene.py`, `move.py`; `hat.py` paints the icon, flat, `winicons.py` its
-sizes, `sound.py` the sound, `pack.py` makes the files the apps carry). Sultan doesn't want couch's mark in 3D or with a black outline. The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
+sizes, `sound.py` the sound, `pack.py` makes the files the apps carry, `hang.py` the hanging one). Sultan doesn't want couch's mark in 3D or with a black outline. The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
 only with a build made in those days (`scripts/dress.sh`), so **after 2 January it needs a roll out to go back**. `COUCH_SEASON=christmas` or `none` tries it
 in the test copy, `COUCH_CINEMA_CRAWL=intro` shows the start.
 
@@ -89,7 +89,7 @@ his eyes and the film holds the view), `show` the programme, `crowd` everyone in
 `sack` the stuffed people and how they move, `corn` the popcorn, `dress` the craft table, `run` the thread it lives on.
 Its words are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
-The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public.
+The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public. So the app everyone gets has no ads.
 
 **Looking at the desktop app without Windows**: `cargo build --features trial` also runs on Linux
 (Xvfb, `libxkbcommon-x11`), with `COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA=scripts/pc-look.json` for
@@ -133,10 +133,8 @@ Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
   pills, no gradient-for-no-reason.
 - **Show a preview and wait for a yes before committing a visual change.**
 - Animations: smooth, eased, no pop or size jump at the end.
-- **Nothing grows under the pointer** (it jitters). Things come up a few pixels and drop when pressed (`spring::rise`);
-  pictures get the reflection a glossy fridge magnet has: a wide, see-through band a little way in from the edge, thinning
-  out inwards, that drifts slowly from the left shoulder to the right (`ui/gloss.rs`). Never on the edge itself, never quick.
-  No grey outline.
+- **Nothing grows under the pointer** (it jitters). Things come up a few pixels and drop when pressed (`spring::rise`), with no shine
+  on them. **A card with buttons in it doesn't move at all** (people misclick): it only lights up a little.
 - No Apple emoji artwork, and don't redraw brand logos. Keep `/couch.png`.
 - Words are short, plain and friendly. The apps use normal capital letters; couch's
   web pages use lowercase.

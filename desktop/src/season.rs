@@ -66,14 +66,8 @@ pub fn dress(_: isize) {
 thread_local! {
     /// where couch's mark sits in the bar, for the bauble to land on
     static MARK: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
-    static FLYING: Cell<bool> = const { Cell::new(false) };
-}
-pub fn mark_is_at(b: Bounds<Pixels>) {
-    MARK.with(|m| m.set(Some(b)));
-}
-/// the bar's own mark waits while the other one is on its way
-pub fn flying() -> bool {
-    FLYING.with(|f| f.get())
+    /// how much of the hanging one shows (0 while the other's on its way to it)
+    static HERE: Cell<f32> = const { Cell::new(1.) };
 }
 
 /// The film (drawn by scripts/gift): in it the bauble is out of the box and hangs still from `UP`, and it's gone from the
@@ -82,23 +76,18 @@ const UP: f32 = 142. / 60.;
 const LET_GO: f32 = 145. / 60.;
 const DARK: f32 = 172. / 60.;
 const FLIGHT: f32 = 0.84;
-/// where the bauble is in the film's last frame with it, and where couch is printed on it: shares of the picture
-/// (left, top, width, height)
-type Spot = (f32, f32, f32, f32);
-const AT: (Spot, Spot) = include!("../assets/brand/gift-at.txt");
-/// and where its lines are in the bar's mark
-const IN_MARK: (f32, f32, f32, f32) = (39. / 281., 11. / 160., 216. / 281., 142. / 160.);
+/// where the bauble is in the film's last frame with it: shares of the picture (left, top, width, height)
+const AT: (f32, f32, f32, f32) = include!("../assets/brand/gift-at.txt");
 
 struct Shot {
     until: f32,
     pic: Arc<RenderImage>,
 }
 
-/// the bauble by itself, as big as it starts and twice smaller, and the bar's own mark: unpacked before the film begins, so
+/// the bauble by itself, as big as it starts and twice smaller: unpacked before the film begins, so
 /// it's there the very moment the film lets go of it
 struct Bauble {
     sizes: [Arc<RenderImage>; 3],
-    mark: Arc<RenderImage>,
 }
 impl Bauble {
     fn unpacked() -> Option<Self> {
@@ -109,7 +98,7 @@ impl Bauble {
             }
             Some(Arc::new(RenderImage::new(vec![image::Frame::new(i)])))
         };
-        Some(Self { sizes: [one("brand/gift-bauble.png")?, one("brand/gift-bauble-2.png")?, one("brand/gift-bauble-3.png")?], mark: one("brand/nav-mark.png")? })
+        Some(Self { sizes: [one("brand/gift-bauble.png")?, one("brand/gift-bauble-2.png")?, one("brand/gift-bauble-3.png")?] })
     }
 }
 
@@ -123,6 +112,7 @@ pub struct Gift {
     asked: Instant,
     /// how far into it we are, and when that was (None: not begun)
     at: Option<(f32, Instant)>,
+    landed: bool,
 }
 
 impl Gift {
@@ -148,8 +138,8 @@ impl Gift {
                 }
             }
         });
-        FLYING.with(|f| f.set(true));
-        Self { bauble, rx, next: Default::default(), on: None, all: false, asked: Instant::now(), at: None }
+        HERE.with(|k| k.set(0.));
+        Self { bauble, rx, next: Default::default(), on: None, all: false, asked: Instant::now(), at: None, landed: false }
     }
 
     /// Home may be drawn under it now (its first draw is heavy: not while the lid's coming off).
@@ -171,7 +161,7 @@ impl Gift {
                 self.at = Some((0., Instant::now()));
                 sound();
             } else if self.all || self.asked.elapsed().as_secs() > 5 {
-                FLYING.with(|f| f.set(false));
+                HERE.with(|k| k.set(1.));
                 return None;
             }
         }
@@ -194,16 +184,17 @@ impl Gift {
             }
         }
         let away = sm(DARK - 0.06, DARK + 0.42, t);
-        // (landed: the bar's own is back a moment before this one goes, or there'd be neither for a blink)
-        if t > LET_GO + FLIGHT {
-            FLYING.with(|f| f.set(false));
+        // (it came in from the right: that's what sets it swinging)
+        if t > LET_GO + FLIGHT && !self.landed {
+            self.landed = true;
+            nudge(-52.);
         }
         if t > (LET_GO + FLIGHT).max(DARK + 0.42) + 0.12 {
             let c = self.bauble.get();
-            for p in self.on.take().into_iter().chain(self.next.drain(..)).map(|s| s.pic).chain(c.into_iter().flat_map(|c| c.sizes.iter().chain([&c.mark])).cloned()) {
+            for p in self.on.take().into_iter().chain(self.next.drain(..)).map(|s| s.pic).chain(c.into_iter().flat_map(|c| c.sizes.iter()).cloned()) {
                 let _ = window.drop_image(p);
             }
-            FLYING.with(|f| f.set(false));
+            HERE.with(|k| k.set(1.));
             return None;
         }
         let v = window.viewport_size();
@@ -211,34 +202,24 @@ impl Gift {
         let s = (w * 0.9).min(h * 0.88).clamp(340., 900.);
         let (x, y) = ((w - s) / 2., (h - s) / 2.);
         let film = self.on.as_ref().filter(|_| t < DARK - 0.02).map(|f| img(gpui::ImageSource::Render(f.pic.clone())).absolute().left(px(x)).top(px(y)).size(px(s)).object_fit(ObjectFit::Fill));
-        // the bauble, from the air over the box to the corner: up first, then across. Where couch is printed on it goes
-        // exactly onto the bar's mark, and the glass clears away from round it as it gets there
+        // the bauble, from the air over the box to the corner: up first, then across, to hang there
         let bauble = self.bauble.get().filter(|_| t >= UP).map(|c| {
             let u = ((t - LET_GO) / FLIGHT).clamp(0., 1.);
-            let (whole, print) = AT;
-            let from = (x + print.0 * s, y + print.1 * s, print.2 * s, print.3 * s);
-            let to = MARK.with(|m| m.get()).map(|b| {
-                let (bx, by, bw, bh) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-                (bx + IN_MARK.0 * bw, by + IN_MARK.1 * bh, IN_MARK.2 * bw, IN_MARK.3 * bh)
-            });
+            // (its ball, then the picture round it with the ring on top, at the same scale)
+            let from = (x + (AT.0 + AT.2 / 2.) * s, y + (AT.1 + AT.3 - AT.2 / 2.) * s, AT.2 * s);
+            let to = MARK.with(|m| m.get()).map(|b| (f32::from(b.origin.x) + BALL / 2., f32::from(b.origin.y), BALL));
             let ease = |u: f32| u * u * u * (u * (u * 6. - 15.) + 10.);
             let (ex, ey) = (ease(u.powf(1.18)), ease(u.powf(0.98)));
-            let to_ = to.unwrap_or((from.0, from.1 - 10., from.2, from.3));
+            let to_ = to.unwrap_or((from.0, from.1 - 10., from.2));
             let l = |a: f32, b: f32, e: f32| a + (b - a) * e;
-            // (the print's box, then the whole bauble's round it, at the same scale)
-            let (pw, ph) = (l(from.2, to_.2, ex), l(from.3, to_.3, ex));
-            let (cx, cy) = (l(from.0 + from.2 / 2., to_.0 + to_.2 / 2., ex), l(from.1 + from.3 / 2., to_.1 + to_.3 / 2., ey));
-            let k = pw / print.2;
-            let (gw, gh) = (whole.2 * k, whole.3 * k);
-            let (gx, gy) = (cx + (whole.0 - print.0 - print.2 / 2.) * k, cy + (whole.1 - print.1 - print.3 / 2.) * k);
-            let (own, glass) = if to.is_some() { (sm(0.55, 0.88, u), 1. - sm(0.66, 0.98, u)) } else { (0., 1. - sm(0.35, 0.95, u)) };
-            let real = gw * window.scale_factor();
+            let (cx, cy, d) = (l(from.0, to_.0, ex), l(from.1, to_.1, ey), l(from.2, to_.2, ex));
+            let h = AT.3 / AT.2 * d;
+            // (the one that hangs there comes up under it as it arrives)
+            HERE.with(|k| k.set(if to.is_some() { sm(0.80, 0.93, u) } else { 0. }));
+            let seen = if to.is_some() { 1. - sm(0.90, 1., u) } else { 1. - sm(0.35, 0.95, u) };
+            let real = d * window.scale_factor();
             let pic = &c.sizes[if real > 260. { 0 } else if real > 120. { 1 } else { 2 }];
-            let show = |p: &Arc<RenderImage>| img(gpui::ImageSource::Render(p.clone()));
-            div().absolute().inset_0().child(show(pic).absolute().left(px(gx)).top(px(gy)).w(px(gw)).h(px(gh)).object_fit(ObjectFit::Fill).opacity(glass)).children(to.map(|_| {
-                let (mw, mh) = (pw / IN_MARK.2, ph / IN_MARK.3);
-                show(&c.mark).absolute().left(px(cx - pw / 2. - IN_MARK.0 * mw)).top(px(cy - ph / 2. - IN_MARK.1 * mh)).w(px(mw)).h(px(mh)).object_fit(ObjectFit::Fill).opacity(own)
-            }))
+            div().absolute().left(px(cx - d / 2.)).top(px(cy + d / 2. - h)).w(px(d)).h(px(h)).opacity(seen).child(img(gpui::ImageSource::Render(pic.clone())).size_full().object_fit(ObjectFit::Fill))
         });
         Some(div().absolute().inset_0().bg(theme::black(1. - away)).children(film).children(bauble).into_any_element())
     }
@@ -247,6 +228,138 @@ impl Gift {
 fn sm(a: f32, b: f32, x: f32) -> f32 {
     let u = ((x - a) / (b - a)).clamp(0., 1.);
     u * u * (3. - 2. * u)
+}
+
+// ------------------------------------------------------------------ the logo
+
+/// The bauble hanging in the corner in place of couch's mark: how wide the ball is, how far its middle is from the
+/// window's top edge (where its thread is tied), and the size of its pictures (scripts/gift/hang.py)
+const BALL: f32 = 46.;
+const DOWN: f32 = 41.;
+const PIC: (f32, f32) = (84., 72.);
+/// its pictures: one for every half degree, this far to each side
+const FAR: f32 = 13.;
+const EACH: f32 = 0.5;
+
+struct Swing {
+    th: f32,
+    v: f32,
+    at: Instant,
+    /// the next little breeze
+    breeze: Instant,
+}
+thread_local! {
+    static SWING: std::cell::RefCell<Swing> = std::cell::RefCell::new(Swing { th: 0., v: 0., at: Instant::now(), breeze: Instant::now() });
+    static T0: Instant = Instant::now();
+}
+
+/// A push, in degrees a second (to the right is more than 0).
+pub fn nudge(v: f32) {
+    SWING.with(|s| {
+        let mut s = s.borrow_mut();
+        s.v = (s.v + v).clamp(-70., 70.);
+    });
+}
+
+/// The pointer brushed it, or pushed it: away from the side it came from.
+pub fn touched(window: &Window) {
+    let at = window.mouse_position();
+    let side = MARK.with(|m| m.get()).map_or(0., |b| f32::from(at.x) - f32::from(b.origin.x) - BALL / 2.);
+    nudge(if side > 0. { -46. } else { 46. });
+}
+
+/// The window was dragged: it stays behind a little.
+pub fn moved(from: f32, to: f32) {
+    if christmas() {
+        nudge(((from - to) * 0.5).clamp(-9., 9.));
+    }
+}
+
+fn hanging() -> &'static std::sync::OnceLock<Vec<Arc<RenderImage>>> {
+    static ALL: std::sync::OnceLock<Vec<Arc<RenderImage>>> = std::sync::OnceLock::new();
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    ASKED.call_once(|| {
+        std::thread::spawn(|| {
+            let Some(sheet) = crate::assets::bytes("brand/hang.webp").and_then(|b| image::load_from_memory(&b).ok()).map(|i| i.to_rgba8()) else { return };
+            let n = (2. * FAR / EACH) as u32 + 1;
+            let (w, h) = (sheet.width() / 8, sheet.height() / n.div_ceil(8));
+            let all = (0..n)
+                .map(|i| {
+                    let mut p = image::imageops::crop_imm(&sheet, i % 8 * w, i / 8 * h, w, h).to_image();
+                    for c in p.chunks_exact_mut(4) {
+                        c.swap(0, 2);
+                    }
+                    Arc::new(RenderImage::new(vec![image::Frame::new(p)]))
+                })
+                .collect();
+            let _ = ALL.set(all);
+        });
+    });
+    &ALL
+}
+
+/// What the bauble wants next, so it keeps moving without the whole window being drawn for nothing.
+pub enum Next {
+    /// it's swinging: the next frame
+    Now,
+    /// only just moving in the air: thirty a second is plenty
+    Soon,
+    /// hanging still: this long until the next breeze
+    Later(std::time::Duration),
+}
+
+/// Couch's logo at Christmas, hanging from the window's top edge. Goes where the mark goes, in a box `BALL` wide whose top is
+/// `top` points under the window's edge. `air`: there's snow falling on this page, so the air never quite stops.
+pub fn dangling(top: f32, air: bool) -> (gpui::Div, Next) {
+    let (th, next) = SWING.with(|s| {
+        let mut s = s.borrow_mut();
+        let now = Instant::now();
+        let dt = now.duration_since(s.at).as_secs_f32().min(0.05);
+        s.at = now;
+        let t = T0.with(|t| t.elapsed().as_secs_f32());
+        // a pendulum, a little friction, and the air
+        let w = std::f32::consts::TAU / 1.3;
+        let lean = if air { 1.5 * (t * 0.83).sin() + 0.9 * (t * 1.37 + 1.).sin() } else { 0. };
+        let n = (dt / 0.004).ceil().max(1.);
+        for _ in 0..n as usize {
+            let a = -w * w * (s.th - lean) - 2. * 0.075 * w * s.v;
+            s.v += a * dt / n;
+            s.th += s.v * dt / n;
+        }
+        if s.th.abs() > FAR {
+            s.th = s.th.clamp(-FAR, FAR);
+            s.v *= -0.3;
+        }
+        let going = (s.th - lean).abs().max(s.v.abs() / w);
+        let next = if going > 2.2 {
+            Next::Now
+        } else if air || going > 0.25 {
+            Next::Soon
+        } else {
+            (s.th, s.v) = (0., 0.);
+            if s.breeze <= now {
+                s.breeze = now + std::time::Duration::from_secs(20);
+                s.v = if (t as u32) % 2 == 0 { 15. } else { -13. };
+                Next::Soon
+            } else {
+                Next::Later(s.breeze - now)
+            }
+        };
+        (s.th, next)
+    });
+    let here = HERE.with(|k| k.get());
+    let pics = hanging().get();
+    let x = (th + FAR) / EACH;
+    let (i, f) = (x as usize, x.fract());
+    let pane = |i: usize, a: f32| pics.and_then(|p| p.get(i)).map(|p| img(gpui::ImageSource::Render(p.clone())).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill).opacity(a));
+    let d = div().relative().flex_none().w(px(BALL)).h(px(32.)).child(canvas(
+        // (the middle of the ball: where the one out of the box flies to)
+        move |b, _, _| MARK.with(|m| m.set(Some(Bounds::new(point(b.origin.x, b.origin.y + px(DOWN - top)), size(px(BALL), px(0.)))))),
+        |_, _, _, _| (),
+    ).absolute().size_full());
+    // (two neighbours, one over the other, so it never steps)
+    let d = d.child(div().absolute().left(px((BALL - PIC.0) / 2.)).top(px(-top)).w(px(PIC.0)).h(px(PIC.1)).opacity(here).children(pane(i, 1.)).children((f > 0.02).then(|| pane(i + 1, f)).flatten()));
+    (d, next)
 }
 
 // ------------------------------------------------------------------ the snow

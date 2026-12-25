@@ -39,6 +39,64 @@ import UIKit
     }
 }
 
+/// Couch's logo at Christmas: the bauble out of the gift, hanging in the bar where the mark goes. It sways a little while
+/// the snow falls, swings when it lands, and when you tap it.
+struct HangingMark: View {
+    var on: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var pushes: [Push] = []
+    @State private var taps = 0
+
+    /// how wide the ball is, how far its middle is below the bar's, and how far up the thread goes before it's gone
+    static let ball: CGFloat = 36, down: CGFloat = 4
+    private static let thread: CGFloat = 46
+    private struct Push { let at: Date, far: Double }
+
+    var body: some View {
+        let d = Self.ball
+        // (the picture is the ball with its ring on top: 1.029 balls wide, 1.203 tall, its middle 0.683 down)
+        let tall = d * 1.203, middle = d * 0.683
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: still || !on)) { tl in
+            VStack(spacing: -1) {
+                LinearGradient(colors: [Self.gold.opacity(0), Self.gold.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+                    .frame(width: 1, height: Self.thread)
+                Image("HangBauble").resizable().frame(width: d * 1.029, height: tall)
+            }
+            .rotationEffect(.degrees(still ? 0 : angle(tl.date)), anchor: .top)
+            .offset(y: -(Self.thread - 1 + middle) + 22 + Self.down)
+        }
+        .frame(width: d, height: 44, alignment: .top)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            push(taps % 2 == 0 ? 5 : -5)
+            taps += 1
+        }
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: taps)
+        .onChange(of: LandingState.shared.markIn) { _, there in
+            // (it came in from the right)
+            if there { push(7.5) }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private static let gold = Color(red: 0.80, green: 0.66, blue: 0.45)
+
+    private func push(_ far: Double) {
+        let now = Date.now
+        pushes = pushes.filter { now.timeIntervalSince($0.at) < 14 }.suffix(3) + [Push(at: now, far: far)]
+    }
+    /// To the left is more than 0. A pendulum with a little friction for each push, and the air.
+    private func angle(_ now: Date) -> Double {
+        let t = now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 86_400)
+        var a = 1.0 * sin(t * 0.83) + 0.6 * sin(t * 1.37 + 1)
+        for p in pushes {
+            let s = max(0, now.timeIntervalSince(p.at))
+            a += p.far * exp(-0.36 * s) * sin(4.83 * s)
+        }
+        return min(12, max(-12, a))
+    }
+}
+
 /// A few flakes at the very top of Home: small, soft, slow, and gone before they reach anything.
 struct Snow: View {
     /// (nothing's drawn for it while you're further down, or somewhere else)

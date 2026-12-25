@@ -62,9 +62,14 @@ fn files() -> Option<std::path::PathBuf> {
     [std::env::var("COUCH_CINEMA").ok().map(Into::into), Some(here)].into_iter().flatten().find(|d: &std::path::PathBuf| d.join("cinema.pack").exists())
 }
 
+/// are there any ads beside it? (the copy everyone gets has none)
+fn has_ads() -> bool {
+    files().and_then(|d| std::fs::read_dir(d).ok()).is_some_and(|d| d.flatten().any(|e| e.path().extension().is_some_and(|x| x == "mp4")))
+}
+
 /// can this computer open it? (Windows, with its files there)
 pub fn here() -> bool {
-    cfg!(target_os = "windows") && files().is_some()
+    (cfg!(target_os = "windows") || crate::trial::ON) && files().is_some()
 }
 
 impl CinemaPage {
@@ -417,7 +422,9 @@ impl CinemaPage {
                 v.push(("what he's wearing".into(), Choice::Dress, false));
                 v.push((format!("picture: {}", ["light", "normal", "best"][self.quality as usize]), Choice::Quality, false));
                 let ads = couch::state::get().core.db.get::<bool>("cinema_ads").unwrap_or(true);
-                v.push((if ads { "ads before the film: on" } else { "ads before the film: off" }.into(), Choice::Ads, false));
+                if has_ads() {
+                    v.push((if ads { "ads before the film: on" } else { "ads before the film: off" }.into(), Choice::Ads, false));
+                }
                 v.push(("leave the cinema".into(), Choice::Leave, false));
                 v
             }

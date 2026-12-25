@@ -1591,8 +1591,7 @@ impl Detail {
                             // (covers come a little narrower or wider: better a hair stretched than the author cut off)
                             .child(img(crate::net::fit(cover, w)).absolute().size_full().rounded(px(3.)).object_fit(ObjectFit::Fill))
                             .child(div().absolute().top_0().left_0().h_full().w(px(w * 0.035)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::white(0.16), 0.), gpui::linear_color_stop(theme::white(0.02), 1.))))
-                            .child(div().absolute().top_0().left(px(w * 0.035)).h_full().w(px(w * 0.045)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.42), 0.), gpui::linear_color_stop(theme::black(0.), 1.))))
-                            .children(crate::ui::gloss::on(&key, spring::is_up(&key), 4.)),
+                            .child(div().absolute().top_0().left(px(w * 0.035)).h_full().w(px(w * 0.045)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.42), 0.), gpui::linear_color_stop(theme::black(0.), 1.)))),
                     ),
                 )
         };
@@ -1721,7 +1720,7 @@ impl Detail {
             let is_next = next_up.as_deref() == Some(vid.as_str());
             let key = SharedString::from(format!("ep-{vid}"));
             let (up, down) = if future { (0., 0.) } else { spring::feel(&key) };
-            let y = spring::rise(up, down, 6.);
+            // (it has its tick on it: it stays put under the pointer)
             let (l, off) = (spring::cl(up), spring::cl(up - down));
             let show = seen || is_next || l > 0.01;
             let pic = div()
@@ -1738,12 +1737,11 @@ impl Detail {
                 .child(
                     div()
                         .absolute()
-                        .top(px(y))
+                        .top_0()
                         .left_0()
                         .w_full()
                         .h_full()
                         .rounded(px(8.))
-                        .when(off > 0.01, |d| d.shadow(vec![bits::drop(12. * off, 30. * off, 0.6 * off)]))
                         .child(
                             bits::filled(8.)
                                 .bg(theme::surface2())
@@ -1754,10 +1752,10 @@ impl Detail {
                                         None => div().into_any_element(),
                                     })
                                 }))
+                                .when(off > 0.01, |d| d.child(div().absolute().size_full().rounded(px(7.)).bg(theme::white(0.07 * off))))
                                 .when(seen, |d| d.child(div().absolute().size_full().rounded(px(7.)).bg(theme::black(0.42))))
                                 .children(left.map(|t| bits::glass(div()).absolute().left(px(10.)).bottom(px(12.)).h(px(24.)).px(px(9.)).rounded_full().flex().items_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t)))
                                 .when(p > 0.01, |d| d.child(div().absolute().left_0().bottom_0().w_full().h(px(3.)).bg(theme::white(0.25)).child(div().h_full().w(gpui::relative(p as f32)).bg(gpui::white()))))
-                                .children(crate::ui::gloss::on(&key, spring::is_up(&key), 8.))
                         )
                         // a play button comes up with the picture
                         .when(l > 0.01 && !future, |d| {
