@@ -192,7 +192,11 @@ impl Gift {
             }
         }
         let away = sm(DARK - 0.06, DARK + 0.42, t);
-        if t > (LET_GO + FLIGHT).max(DARK + 0.42) + 0.02 {
+        // (landed: the bar's own is back a moment before this one goes, or there'd be neither for a blink)
+        if t > LET_GO + FLIGHT {
+            FLYING.with(|f| f.set(false));
+        }
+        if t > (LET_GO + FLIGHT).max(DARK + 0.42) + 0.12 {
             let c = self.couch.get();
             for p in self.on.take().into_iter().chain(self.next.drain(..)).map(|s| s.pic).chain(c.into_iter().flat_map(|c| c.sizes.iter().chain([&c.mark])).cloned()) {
                 let _ = window.drop_image(p);
