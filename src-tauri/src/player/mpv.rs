@@ -8,6 +8,8 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// "Sharper picture"
+const SHARP: &str = include_str!("sharp.glsl");
 static CROP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 use std::time::{Duration, Instant};
 
@@ -1021,6 +1023,25 @@ impl Mpv {
                     let _ = mpv.set_property("background-blur-radius", 0.25f64);
                 }
                 mpv.set_property("border-background", if on { "blur" } else { "color" })
+            }
+            // a sharper picture: anything smaller than the window is doubled with drawn-in detail
+            // (it does nothing for a film that's already as big as the window)
+            "sharp" => {
+                let on = a.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+                let path = self.core.cache_dir.join("couch-sharp.glsl");
+                let p = path.to_string_lossy().to_string();
+                let _ = mpv.command("change-list", &["glsl-shaders", "remove", &p]);
+                if !on {
+                    return Ok(Value::Null);
+                }
+                std::fs::write(&path, SHARP).map_err(|e| AppError::msg(e.to_string()))?;
+                // (first: it works on the film itself, the others on the finished picture)
+                mpv.command("change-list", &["glsl-shaders", "pre", &p])
+            }
+            // frames that came too late or not at all, so far (is the graphics card keeping up?)
+            "drops" => {
+                let n = |k: &str| mpv.get_property::<i64>(k).unwrap_or(0);
+                return Ok(json!({ "n": n("frame-drop-count") + n("vo-delayed-frame-count"), "h": n("video-params/h"), "out": n("osd-height") }));
             }
             // the control bar's glass: the film behind it blurred, in its
             // rounded shape (x, y, w, h, r: fractions of the window; a: 0..1)

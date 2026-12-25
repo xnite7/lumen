@@ -88,6 +88,10 @@ pub struct Playback {
 }
 
 const SUB2_KEY: &str = "gpui_sub2";
+const SHARP_KEY: &str = "gpui_sharp";
+pub fn sharp_on() -> bool {
+    couch::state::get().core.db.get::<bool>(SHARP_KEY).unwrap_or(false)
+}
 
 /// The track to show as the second line: in the language you want, not the one that's already on.
 fn second_for(tracks: &[Value], want: &str) -> Option<i64> {
@@ -896,6 +900,42 @@ impl Playback {
         }
     }
 
+    /// The sharper picture, on or off. A graphics card that can't keep up with it gets it taken off again.
+    pub fn set_sharp(&mut self, on: bool, asked: bool, cx: &mut Context<Self>) {
+        if asked {
+            let _ = couch::state::get().core.db.set(SHARP_KEY, &on);
+        }
+        self.cmd("sharp", json!({ "value": on }));
+        cx.notify();
+        if !on {
+            return;
+        }
+        let g = self.load_gen;
+        cx.spawn(async move |this, cx| {
+            let drops = || async { crate::api::call::<Value>("player_cmd", json!({ "cmd": "drops", "args": {} })).await.unwrap_or_default() };
+            crate::timer::after(std::time::Duration::from_secs(5)).await;
+            let a = drops().await;
+            if asked {
+                let (h, out) = (a["h"].as_i64().unwrap_or(0), a["out"].as_i64().unwrap_or(0));
+                if h > 0 && out > 0 && h as f64 * 1.25 > out as f64 {
+                    let _ = cx.update(|cx| crate::Nav::toast("This one's already as sharp as your screen. It'll help on smaller ones".to_string(), cx));
+                    return;
+                }
+            }
+            crate::timer::after(std::time::Duration::from_secs(10)).await;
+            let b = drops().await;
+            let late = b["n"].as_i64().unwrap_or(0) - a["n"].as_i64().unwrap_or(0);
+            let _ = this.update(cx, |p, cx| {
+                // (a quarter of the frames in ten seconds)
+                if late > 60 && p.load_gen == g && p.open && !p.state.paused {
+                    p.set_sharp(false, true, cx);
+                    crate::Nav::toast("Your graphics card can't keep up with the sharper picture, so it's off".to_string(), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The second language you like under everything (it stays on from film to film), once there's a first one on.
     fn apply_second(&mut self) {
         let want = couch::state::get().core.db.get::<String>(SUB2_KEY).unwrap_or_default();
@@ -1153,6 +1193,9 @@ impl Playback {
                     }
                     Ok(_) => {
                         // night mode stays on from film to film (and from last time)
+                        if sharp_on() {
+                            p.set_sharp(true, false, cx);
+                        }
                         if crate::views::player::night_on() {
                             p.cmd("night", json!({ "value": true }));
                         }
