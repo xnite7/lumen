@@ -44,6 +44,8 @@ struct DetailView: View {
         struct Service: Decodable { let name: String; let logo: String?; var wordmark: String? }
         var service: Service?
         let mood: [String]?
+        /// a scene "during" the credits, "after" them, or "both"
+        var stay: String?
         let collection: Collection?
     }
     enum Section: String { case episodes = "Episodes", collection = "Collection", more = "More Like This", book = "Book" }
@@ -52,6 +54,8 @@ struct DetailView: View {
     @State private var extras: Extras?
     /// the novel it comes from
     @State private var book: BookInfo?
+    /// friends left moments in it for you
+    @State private var waiting: Moments.Waiting?
     @State private var bookAlone = false
     /// "Based on" was tapped: down to the book
     @State private var toBook = 0
@@ -221,6 +225,27 @@ struct DetailView: View {
 
     // MARK: body
 
+    /// "Alia left 3 moments in here for you"
+    private func momentsWaiting(_ w: Moments.Waiting) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: -8) { ForEach(w.faces) { SmallFace(name: $0.name, avatar: $0.avatar, side: 26) } }
+            Text(w.words).font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.85))
+        }
+        .transition(.opacity)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// there's something after the credits: worth knowing before you get up
+    private func stayLine(_ stay: String) -> some View {
+        let when = stay == "during" ? "during the credits" : stay == "both" ? "during the credits, and one after" : "after the credits"
+        return HStack(spacing: 10) {
+            Image(systemName: "popcorn.fill").font(.system(size: 14)).foregroundStyle(Theme.dim).frame(width: 26)
+            Text("Stay: there's a scene \(when)").font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.85))
+        }
+        .transition(.opacity)
+        .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder
     private func content(_ m: MetaDetail) -> some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -246,6 +271,8 @@ struct DetailView: View {
                     .onTapGesture { withAnimation(.snappy) { moreText.toggle() } }
             }
             people(m)
+            if let w = waiting { momentsWaiting(w) }
+            if let stay = extras?.stay { stayLine(stay) }
             if let mood = extras?.mood, !mood.isEmpty { MoodCloud(words: mood) }
         }
         .animation(.easeOut(duration: 0.35), value: extras?.tagline)
@@ -547,6 +574,10 @@ struct DetailView: View {
             }
             if m.id.hasPrefix("tt"), let u = URL(string: "\(crewURL)/extras?id=\(m.id)&type=\(m.type.rawValue)") {
                 Task { extras = await TitleExtras.shared.get(m.preview); _ = u }
+            }
+            Task {
+                let w = await Moments.waiting(m.id)
+                withAnimation(.easeOut(duration: 0.3)) { waiting = w }
             }
             Task {
                 let b = await Books.shared.get(m.id)

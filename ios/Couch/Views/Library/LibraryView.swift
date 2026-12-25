@@ -85,6 +85,8 @@ struct LibraryView: View {
                         }
                         .buttonStyle(PressScale())
                         .foregroundStyle(.white)
+                        // can't agree on what to watch
+                        PickTile()
                         // the scenes game, under your friends (when it's on)
                         if Router.shared.scenes { ScenesCard() }
                         // what's on the phone (once there's something)

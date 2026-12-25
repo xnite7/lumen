@@ -310,6 +310,10 @@ final class Router {
             // a link to add a source (a friend sends it; nothing is added without asking)
             if let u = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value,
                u.hasPrefix("https://") || u.hasPrefix("http://") { offeredSource = u }
+        case "match":
+            // Pick Together: a friend started one, or there's something you both want
+            titles = []
+            push(.pick(parts.first))
         case "play":
             wantsPlay = true
             autoStart = parts.first ?? "daily"
@@ -460,7 +464,7 @@ struct RootView: View {
             #if DEBUG
             if a.contains("-drill") { await Downloads.shared.drill() }
             if a.contains("-playerDrill") { await Playback.shared.drill() }
-            if a.contains("-playCheck") { await Playback.shared.playCheck() }
+            if a.contains("-playCheck") { if a.contains("-moments") { await Playback.shared.momentsCheck() } else { await Playback.shared.playCheck() } }
             #endif
         }
         .sheet(isPresented: $router.paywall) { ProView() }
@@ -802,6 +806,8 @@ extension View {
                 case .downloads: DownloadsView()
                 case .person(let n): PersonView(name: n)
                 case .upNext: UpNextView()
+                case .pick(let id): if let id { PickView(id: id) } else { PickStartView() }
+                case .pickWith(let who): PickStartView(first: who)
                 }
                 }
                 .toolbar(.hidden, for: .tabBar)
@@ -835,6 +841,9 @@ enum Page: Hashable {
     case upNext
     /// what's on the phone
     case downloads
+    /// Pick Together: one that's going (its id), or starting one
+    case pick(String?)
+    case pickWith(CrewPerson)
 }
 
 /// A spot in a film or an episode that someone shared from the player.

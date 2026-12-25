@@ -86,6 +86,7 @@ struct SettingsView: View {
     @AppStorage("pref.speed") private var speed = 1.0
     @AppStorage("pref.autoIntro") private var autoIntro = false
     @AppStorage("pref.autoRecap") private var autoRecap = false
+    @AppStorage("moments.on") private var moments = true
     @AppStorage("pref.subSize") private var subSize = "medium"
     @AppStorage("pref.subStyle") private var subStyle = "outline"
     @AppStorage("pref.clipsWifi") private var clipsWifi = false
@@ -124,6 +125,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Play the next episode automatically", isOn: $autoplayNext)
                 Toggle("Keep playing in a corner when you leave", isOn: $autoPip)
+                Toggle("Moments from friends", isOn: $moments)
                 Picker("Speed", selection: $speed) {
                     Text("0.75×").tag(0.75)
                     Text("Normal").tag(1.0)

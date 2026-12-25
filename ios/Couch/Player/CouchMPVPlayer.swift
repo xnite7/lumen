@@ -115,6 +115,9 @@ private struct Track {
     let type: String
     let title: String
     let selected: Bool
+    /// the second language, at the top of the picture
+    var second = false
+    var lang = ""
 }
 
 @objc(CouchMPVPlayer)
@@ -164,6 +167,10 @@ final class CouchMPVPlayer: UIViewController {
     private let episodesButton = UIButton(type: .system)
     private let tracksButton = UIButton(type: .system)
     private let songButton = UIButton(type: .system)
+    /// leave a moment for your friends
+    private let momentButton = UIButton(type: .system)
+    private let momentMarks = MomentMarks()
+    private let momentStack = UIStackView()
     private var songCard: UIViewController?
     private let nextButton = UIButton(type: .system)
     private let optionsRow = UIStackView()
@@ -208,6 +215,7 @@ final class CouchMPVPlayer: UIViewController {
     private let finalePanel = UIView()
     private let finaleRow = UIStackView()
     private var finaleShown = false
+    private var stayTold = false
     /// seconds the skip buttons jump (Settings)
     private var skipBy: Int { config["skip"] as? Int ?? 10 }
     private var finaleItems: [[String: Any]] { (config["watchNext"] as? [[String: Any]]) ?? [] }
@@ -269,6 +277,7 @@ final class CouchMPVPlayer: UIViewController {
         Self.current = self
         buildCouch()
         NotificationCenter.default.post(name: .init("couch.player.ready"), object: nil)
+        openMoments()
         rating = config["rating"] as? Int ?? 0
         updateRating()
     }
@@ -642,6 +651,7 @@ final class CouchMPVPlayer: UIViewController {
                         self.rebuildMenus()
                         self.fixAudioLanguage()
                         self.checkSound()
+                        self.applySecond()
                         // ready to float from the start, so leaving the app just works
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.pipReadyIfWanted() }
                     }
@@ -672,11 +682,13 @@ final class CouchMPVPlayer: UIViewController {
             }
             pipSync()
             showSkipSeg()
+            if !scrubbing { Moments.shared.tick(pos, speed: speed) }
             if !scrubbing, duration > 0 { slider.value = Float(pos / duration) }
             updateTimes()
             report(force: false)
         case "duration":
             duration = d ?? duration
+            momentMarks.duration = duration
             updateTimes()
             updateNowPlaying()
         case "pause":
@@ -711,7 +723,14 @@ final class CouchMPVPlayer: UIViewController {
         if !force && abs(pos - lastReport) < 1 { return }
         lastReport = pos
         // the credits: offer what to watch next (once; not when another episode follows)
-        if !finaleShown, duration > 300, pos >= duration * 0.955, !finaleItems.isEmpty, config["hasNext"] as? Bool != true { showFinale() }
+        let stay = config["stay"] as? String
+        // a scene after the credits: say so as they start, and don't cover it
+        if let stay, !stayTold, duration > 300, pos >= duration * 0.955, !paused {
+            stayTold = true
+            note(stay == "during" ? "Don't leave yet: there's a scene during the credits" : "Don't leave yet: there's a scene after the credits")
+        }
+        let end = stay == nil ? duration * 0.955 : duration - 2
+        if !finaleShown, duration > 300, pos >= end, !finaleItems.isEmpty, config["hasNext"] as? Bool != true { showFinale() }
         checkNextUp()
         NotificationCenter.default.post(name: Note.progress, object: nil, userInfo: ["pos": pos, "duration": duration, "paused": paused])
         if force { updateNowPlaying() }
@@ -1323,6 +1342,9 @@ final class CouchMPVPlayer: UIViewController {
         nextButton.isHidden = !(cfg["hasNext"] as? Bool ?? false)
         hideFinale()
         finaleShown = false
+        stayTold = false
+        command(["set", "secondary-sid", "no"])
+        openMoments()
         hideNextUp()
         nextUpDismissed = false
         episodesButton.isHidden = episodes.isEmpty
@@ -1683,7 +1705,12 @@ final class CouchMPVPlayer: UIViewController {
         if panelHost == nil {
             panels.pickAudio = { [weak self] id in self?.command(["set", "aid", String(id)]) }
             panels.pickSub = { [weak self] id in self?.command(["set", "sid", id.map(String.init) ?? "no"]) }
-            panels.nudgeSubs = { [weak self] by in self?.command(["add", "sub-delay", String(by)]) }
+            panels.pickSecond = { [weak self] id in self?.pickSecond(id) }
+            panels.leaveMoment = { [weak self] e, t in self?.leaveMoment(e, t) }
+            panels.nudgeSubs = { [weak self] by in
+                self?.command(["add", "sub-delay", String(by)])
+                self?.command(["add", "secondary-sub-delay", String(by)])
+            }
             panels.addSubFile = { [weak self] in self?.pickSubFile() }
             panels.another = { [weak self] in
                 self?.panels.close()
@@ -1789,9 +1816,77 @@ final class CouchMPVPlayer: UIViewController {
     @objc private func tracksTapped() {
         let all = tracks()
         panels.audio = all.filter { $0.type == "audio" }.map { .init(id: $0.id, title: $0.title, on: $0.selected) }
-        panels.subs = all.filter { $0.type == "sub" }.map { .init(id: $0.id, title: $0.title, on: $0.selected) }
+        panels.subs = all.filter { $0.type == "sub" }.map { .init(id: $0.id, title: $0.title, on: $0.selected && !$0.second, second: $0.second) }
         haptic(.light)
         openPanel(.tracks)
+    }
+
+    // MARK: a second language
+
+    /// The one you chose stays on from film to film.
+    private func pickSecond(_ id: Int?) {
+        command(["set", "secondary-sid", id.map(String.init) ?? "no"])
+        let lang = id.flatMap { i in tracks().first { $0.type == "sub" && $0.id == i }?.lang } ?? ""
+        UserDefaults.standard.set(lang, forKey: "subs.second")
+    }
+    private func applySecond() {
+        let want = String((UserDefaults.standard.string(forKey: "subs.second") ?? "").prefix(2)).lowercased()
+        let subs = tracks().filter { $0.type == "sub" }
+        guard !want.isEmpty, !subs.contains(where: \.second), let first = subs.first(where: \.selected),
+              String(first.lang.prefix(2)).lowercased() != want,
+              let t = subs.first(where: { String($0.lang.prefix(2)).lowercased() == want }) else { return }
+        command(["set", "secondary-sid", String(t.id)])
+    }
+
+    // MARK: moments
+
+    private func openMoments() {
+        let m = Moments.shared
+        m.changed = { [weak self] in self?.momentMarks.set(Moments.on ? Moments.shared.list : []) }
+        m.show = { [weak self] m, left in self?.pop(m, left: left) }
+        let id = config["shareId"] as? String ?? ""
+        momentButton.isHidden = !Account.shared.crew || !(id.hasPrefix("tt") || id.hasPrefix("kitsu"))
+        m.open(id)
+        momentMarks.set(Moments.on ? m.list : [])
+    }
+    @objc private func momentTapped() {
+        haptic(.light)
+        // (you press it when it happens, and pick after: that second is the one you mean)
+        panels.momentAt = max(0, pos - 0.8)
+        openPanel(.moment)
+    }
+    private func leaveMoment(_ emoji: String, _ text: String) {
+        haptic(.rigid)
+        let at = panels.momentAt
+        closePanel()
+        Task { @MainActor [weak self] in
+            if let why = await Moments.shared.leave(at: at, emoji: emoji, text: text) { self?.note(why) }
+        }
+    }
+    /// It comes up at the bottom left, stays a few seconds, and goes.
+    private func pop(_ m: LeftMoment, left: Bool) {
+        weak var me: MomentBubble?
+        let b = MomentBubble(m, left: left) { [weak self] in
+            Moments.shared.undo(m)
+            if let me { self?.drop(me) }
+        }
+        me = b
+        while momentStack.arrangedSubviews.count > 2, let first = momentStack.arrangedSubviews.first { first.removeFromSuperview() }
+        momentStack.addArrangedSubview(b)
+        view.bringSubviewToFront(momentStack)
+        b.alpha = 0
+        b.transform = CGAffineTransform(translationX: 0, y: 18)
+        UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0) {
+            b.alpha = 1
+            b.transform = .identity
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self, weak b] in if let b { self?.drop(b) } }
+    }
+    private func drop(_ b: UIView) {
+        UIView.animate(withDuration: 0.35, animations: {
+            b.alpha = 0
+            b.transform = CGAffineTransform(translationX: 0, y: 8)
+        }) { _ in b.removeFromSuperview() }
     }
 
     @objc private func speedTapped() {
@@ -1940,8 +2035,10 @@ final class CouchMPVPlayer: UIViewController {
             let title = getString("track-list/\(i)/title") ?? ""
             let codec = getString("track-list/\(i)/codec") ?? ""
             let sel = getString("track-list/\(i)/selected") == "yes"
+            // (mpv calls both subtitles selected: the second one is 1)
+            let second = type == "sub" && sel && getString("track-list/\(i)/main-selection") == "1"
             let name = [Self.language(lang), title].filter { !$0.isEmpty }.joined(separator: " · ")
-            out.append(Track(id: id, type: type, title: name.isEmpty ? (codec.isEmpty ? "Track \(id)" : codec.uppercased()) : name, selected: sel))
+            out.append(Track(id: id, type: type, title: name.isEmpty ? (codec.isEmpty ? "Track \(id)" : codec.uppercased()) : name, selected: sel, second: second, lang: lang))
         }
         return out
     }
@@ -2246,10 +2343,15 @@ final class CouchMPVPlayer: UIViewController {
         sleepButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         sleepButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         // (no PiP button: leaving the app floats the picture by itself)
-        [closeButton, titleLabel, spacer, sleepButton, songButton, route, lockButton].forEach { topBar.addArrangedSubview($0) }
+        iconButton(momentButton, "face.smiling", point: 20, action: #selector(momentTapped))
+        momentButton.accessibilityLabel = "Leave a moment for your friends"
+        momentButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        momentButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        [closeButton, titleLabel, spacer, momentButton, sleepButton, songButton, route, lockButton].forEach { topBar.addArrangedSubview($0) }
         topBar.axis = .horizontal
         topBar.alignment = .center
         topBar.spacing = 10
+        topBar.setCustomSpacing(14, after: momentButton)
         topBar.setCustomSpacing(14, after: sleepButton)
         topBar.setCustomSpacing(14, after: songButton)
         topBar.setCustomSpacing(14, after: route)
@@ -2366,6 +2468,24 @@ final class CouchMPVPlayer: UIViewController {
         episodesTable.rowHeight = 92
         episodesPanel.addSubview(episodesTable)
         view.addSubview(episodesPanel)
+
+        // friends' faces over the bar, and what they left as it comes up
+        momentMarks.translatesAutoresizingMaskIntoConstraints = false
+        chrome.addSubview(momentMarks)
+        momentStack.axis = .vertical
+        momentStack.alignment = .leading
+        momentStack.spacing = 8
+        momentStack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(momentStack)
+        let momentFoot = momentStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -100)
+        NSLayoutConstraint.activate([
+            momentMarks.leadingAnchor.constraint(equalTo: slider.leadingAnchor),
+            momentMarks.trailingAnchor.constraint(equalTo: slider.trailingAnchor),
+            momentMarks.bottomAnchor.constraint(equalTo: slider.centerYAnchor, constant: -5),
+            momentMarks.heightAnchor.constraint(equalToConstant: MomentMarks.side),
+            momentStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
+            momentFoot,
+        ])
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(spinner)

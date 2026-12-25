@@ -163,6 +163,17 @@ jobs:
             done
             git log -1 --pretty=%B | grep -q "\[books\]" || exit 0
           fi
+          # the newest pages, with made-up friends ([new] in the commit message)
+          if git log -1 --pretty=%B | grep -q "\[new\]"; then
+            at "the new pages"
+            go -demo -pretend -open couch://match; sleep 24; shot pick-start
+            go -demo -pretend -open couch://match/demo12345; sleep 24; shot pick-stack
+            go -demo -pretend -open couch://title/movie/tt1160419; sleep 24; shot film-friends
+            go -demo -pretend -playCheck -moments; sleep 28; shot player-moments; sleep 12; shot player-leave
+            soon 60 xcrun simctl spawn "$DEV" log show --last 2m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL" | cut -c1-200 | tail -20
+            soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open" || echo "COUCH-NOTE: it CLOSED"
+            exit 0
+          fi
           # the books on a title's page, and nothing else ([books] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[books\]"; then
             at "the books"

@@ -8,11 +8,13 @@ import UIKit
 
 @MainActor @Observable
 final class PlayerPanels {
-    enum Open { case none, tracks, speed, clip }
+    enum Open { case none, tracks, speed, clip, moment }
     struct Item: Identifiable, Hashable {
         let id: Int
         let title: String
         var on: Bool
+        /// showing with the first one, at the top of the picture (a second language)
+        var second = false
     }
 
     var open: Open = .none
@@ -38,6 +40,11 @@ final class PlayerPanels {
     // what the player does for them
     var pickAudio: (Int) -> Void = { _ in }
     var pickSub: (Int?) -> Void = { _ in }
+    /// a second language at the same time (nil: just the one)
+    var pickSecond: (Int?) -> Void = { _ in }
+    /// where a moment you leave goes, and leaving it: an emoji, or words
+    var momentAt: Double = 0
+    var leaveMoment: (String, String) -> Void = { _, _ in }
     var nudgeSubs: (Double) -> Void = { _ in }
     /// your own subtitle file (from Files)
     var addSubFile: () -> Void = {}
@@ -66,6 +73,7 @@ struct PlayerPanelsView: View {
             case .tracks: TracksPanel(model: model).transition(.opacity)
             case .speed: SpeedPanel(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
             case .clip: ClipEditor(model: model).transition(.opacity)
+            case .moment: MomentPanel(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .foregroundStyle(.white)
@@ -79,7 +87,32 @@ struct PlayerPanelsView: View {
 private struct TracksPanel: View {
     let model: PlayerPanels
 
-    private func row(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+    /// A second language, on or off (it sits at the top of the picture, the first one at the foot).
+    private func second(_ t: PlayerPanels.Item) {
+        let on = !t.second
+        model.pickSecond(on ? t.id : nil)
+        for i in model.subs.indices { model.subs[i].second = on && model.subs[i].id == t.id }
+    }
+
+    /// `both`: this one can show with the first one (and whether it does)
+    private func row(_ title: String, on: Bool, both: Bool? = nil, second: @escaping () -> Void = {}, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            choice(title, on: on, action: action)
+            if let both {
+                Button(action: second) {
+                    Text(both ? "Both" : "+ Both").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(both ? .black : .white.opacity(0.75))
+                        .padding(.horizontal, 11).frame(height: 28)
+                        .background(both ? Color.white : Color.white.opacity(0.12), in: Capsule())
+                        .frame(height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(both ? "Showing with the other subtitles" : "Show with the other subtitles")
+            }
+        }
+    }
+
+    private func choice(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).opacity(on ? 1 : 0).frame(width: 24)
@@ -136,7 +169,7 @@ private struct TracksPanel: View {
                         for i in model.subs.indices { model.subs[i].on = false }
                     }
                     ForEach(model.subs) { t in
-                        row(t.title, on: t.on) {
+                        row(t.title, on: t.on, both: none || t.on ? nil : t.second, second: { second(t) }) {
                             model.pickSub(t.id)
                             for i in model.subs.indices { model.subs[i].on = model.subs[i].id == t.id }
                         }

@@ -40,7 +40,7 @@ final class Account: NSObject {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(couch), forKey: "couch.v1") }
     }
     /// who you are to other people (an old Discord sign-in joined to yours keeps its id)
-    var personId: String? { couch?.id ?? discord?.id }
+    var personId: String? { couch?.id ?? discord?.id ?? (Pretend.on ? "1" : nil) }
     var isPerson: Bool { personId != nil }
     var displayName: String? { couch?.name ?? discord?.name }
     var avatar: String? { couch?.avatar ?? discord?.avatar }
@@ -61,7 +61,7 @@ final class Account: NSObject {
     }
     var pro: Bool { serverPro || (storePro && access == "ok") }
     /// let in: the whole app, friends and watch together
-    var crew: Bool { access == "ok" }
+    var crew: Bool { access == "ok" || Pretend.on }
 
     private var session: (token: String, exp: Date)?
 

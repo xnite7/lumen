@@ -68,5 +68,25 @@ extension Playback {
         }
         say("play check over")
     }
+
+    /// `-moments`: the short one, stopped while what friends left is up, then the panel you leave one from
+    func momentsCheck() async {
+        func say(_ t: String) { NSLog("COUCH-DRILL %@", t) }
+        struct R: Decodable { let streams: [Stream] }
+        guard let film = try? await Cinemeta.shared.meta(.movie, "tt1254207"),
+              let s = try? JSONDecoder().decode(R.self, from: Data(#"{"streams":[{"name":"test","title":"test","url":"https://raw.githubusercontent.com/xnite7/lumen/next/scripts/pc-look.mp4"}]}"#.utf8)).streams.first
+        else { say("no film page"); return }
+        await play(film, stream: s, from: 0, asked: true)
+        for _ in 0..<200 {
+            try? await Task.sleep(for: .milliseconds(100))
+            if let p = CouchMPVPlayer.current, p.moment.pos > 3.2 { break }
+        }
+        let at = CouchMPVPlayer.current?.moment.pos ?? -1
+        _ = CouchMPVPlayer.current?.perform(NSSelectorFromString("togglePause"))
+        say("stopped at \(at), moments: \(Moments.shared.list.count)")
+        try? await Task.sleep(for: .seconds(22))
+        _ = CouchMPVPlayer.current?.perform(NSSelectorFromString("momentTapped"))
+        say("the panel")
+    }
 }
 #endif

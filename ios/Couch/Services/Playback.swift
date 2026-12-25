@@ -163,6 +163,8 @@ final class Playback {
         c["audioLangs"] = (Prefs.audio.isEmpty ? [] : [Prefs.audio]) + langs + ["eng"]
         c["subLangs"] = (Prefs.subs.isEmpty ? [] : [Prefs.subs]) + langs + ["eng"]
         if !Prefs.subsOn { c["subsOff"] = true }
+        // a scene after the credits (the title's page asked already)
+        if ep == nil, let stay = TitleExtras.shared.peek(m.id)?.stay { c["stay"] = stay }
         c["skip"] = Prefs.skip
         c["autoPip"] = Prefs.autoPip
         c["speed"] = Prefs.speed
