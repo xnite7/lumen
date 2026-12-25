@@ -49,8 +49,9 @@ final class Moments {
         "/v1/moments/" + (v.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? v)
     }
 
-    func open(_ v: String) {
-        guard v != video else { return }
+    /// `again`: the player's just opened (the same film too: somebody may have left something since)
+    func open(_ v: String, again: Bool = false) {
+        guard again || v != video else { return }
         video = v
         list = []
         last = 0
