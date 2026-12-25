@@ -20,7 +20,7 @@ def put(x, at, pan=0., wide=0.):
     a = (pan + 1) * np.pi / 4
     for c, g in ((0, np.cos(a)), (1, np.sin(a))):
         i = int((at + (wide if c else 0)) * SR); y = x[:max(0, N - i)]; L[i:i + len(y), c] += y * g * 1.414
-shake, lid, paper, whoosh, tick, thud, ding, vwoom = map(load, ('shake', 'lid', 'paper', 'whoosh', 'tick', 'thud', 'ding', 'vwoom'))
+shake, lid, paper, whoosh, tick, thud, ding, bell, vwoom = map(load, ('shake', 'lid', 'paper', 'whoosh', 'tick', 'thud', 'ding', 'handbell', 'vwoom'))
 F = 1 / 60; POP = 80 * F; LANDS = POP + .86; FLY = 145 * F; HOME = FLY + .84
 # something light in a stiff box: every knock a different one
 bumps = [cut(shake, 1.655, 1.86, .002, .09), cut(shake, 1.86, 1.985, .002, .05), cut(thud, .200, .262, .001, .03), cut(thud, .455, .54, .001, .05), cut(thud, .545, .66, .001, .06), cut(shake, 1.70, 1.84, .010, .07)]
@@ -32,14 +32,14 @@ for fr, db in ((54.5, -21), (58, -16), (61.5, -14), (65, -16), (68.5, -19), (72.
 put(peak(f(cut(lid, .86, 1.40, .10, .16), 70, 9000), -4.5), POP - .29, .05, .0004)
 t = np.arange(int(.32 * SR)) / SR; put(np.sin(2 * np.pi * (52 * t + 2.2 * (1 - np.exp(-t / .03)))) * np.minimum(1, t / .004) * np.exp(-t / .075) * .30, POP)
 # tissue paper, as it comes up through it
-p = f(paper, 500, 9500); put(peak(cut(p, 1.44, 1.92, .010, .10), -15.5), POP + .035, -.22, .0007); put(peak(cut(p, .82, 1.46, .05, .22), -21), POP + .34, .20, .0006); put(peak(slower(np.pad(cut(p, 1.50, 1.90, .03, .20), 600), 1.25), -26), POP + .72, -.10, .0008)
-# ding ding ding: the same note three times, short short long. One hard shake of sleigh bells, tuned to E, and the same an octave
-# down for its body; each stops when the next is struck, the last rings on
+p = f(paper, 500, 9500); put(peak(cut(p, 1.44, 1.92, .010, .10), -18), POP + .035, -.22, .0007); put(peak(cut(p, .82, 1.46, .05, .22), -24), POP + .34, .20, .0006); put(peak(slower(np.pad(cut(p, 1.50, 1.90, .03, .20), 600), 1.25), -28), POP + .72, -.10, .0008)
+# ding ding ding: the same note three times, short short long. A little brass hand bell struck once, tuned to a high E, with a
+# touch of sleigh bells on it; small and light, each stops when the next is struck, the last rings on
 BEAT = 1 / 3; FIRST = FLY - 3 * BEAT
-for i, (db, k, pan) in enumerate(((-8, 1., -.10), (-9, 1.002, .10), (-7.5, .999, 0.))):
-    n = int((1.35 if i == 2 else BEAT + .03) * SR); y = np.zeros(n)
-    for up, g, lo, hi in ((1.019, .62, 1500, 9500), (2.038, 1., 700, 6000)):
-        x = slower(np.pad(ding, (0, 4000)), up * k); x = f(x, lo, hi); x = x[np.argmax(np.abs(x) > .06 * np.abs(x).max()):][:n]; y[:len(x)] += g * x / np.abs(x).max()
+for i, (db, k, pan) in enumerate(((-10.5, 1., -.10), (-11.5, 1.002, .10), (-10, .999, 0.))):
+    n = int((1.20 if i == 2 else BEAT + .03) * SR); y = np.zeros(n)
+    for src, up, g, lo, hi in ((bell, 2.6056, 1., 1800, 9000), (ding, 1.019, .34, 2200, 8500)):
+        x = slower(np.pad(src, (0, 4000)), up * k); x = f(x, lo, hi); x = x[np.argmax(np.abs(x) > .06 * np.abs(x).max()):][:n]; y[:len(x)] += g * x / np.abs(x).max()
     y[:40] *= np.linspace(0, 1, 40); m = int((.9 if i == 2 else .06) * SR); y[-m:] *= np.linspace(1, 0, m) ** 1.5
     put(peak(y, db), FIRST + i * BEAT, pan, .0003)
 # the lid lands behind the box
