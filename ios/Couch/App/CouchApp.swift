@@ -474,6 +474,8 @@ struct RootView: View {
             #if DEBUG
             // (on their own, and once: this page's task is called off when the player covers it, and starts
             // again when it's back, so every wait was cut short and the check ran over itself)
+            // (the demo's films, for a Home with something on it)
+            if a.contains("-withDemo"), !Sources.shared.any { _ = try? await Sources.shared.add("https://midnite.club/demo") }
             if !Pretend.checking {
                 Pretend.checking = true
                 Task { @MainActor in

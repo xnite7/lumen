@@ -84,6 +84,10 @@ struct GiftIntro: View {
             player.actionAtItemEnd = .pause
             player.replaceCurrentItem(with: AVPlayerItem(url: u))
             player.play()
+            #if DEBUG
+            // (slowed down, for the pictures GitHub's Macs take of it: everything goes by the film's own clock)
+            if ProcessInfo.processInfo.arguments.contains("-slowGift") { player.rate = 0.12 }
+            #endif
             // (a film that won't start never keeps anyone out)
             let asked = Date.now
             while player.currentTime().seconds < 0.05, Date.now.timeIntervalSince(asked) < 2.5 { try? await Task.sleep(for: .milliseconds(15)) }
@@ -106,7 +110,7 @@ struct GiftIntro: View {
 
     private func reach(_ s: Double) async {
         let asked = Date.now
-        while player.currentTime().seconds < s, Date.now.timeIntervalSince(asked) < 6 { try? await Task.sleep(for: .milliseconds(8)) }
+        while player.currentTime().seconds < s, Date.now.timeIntervalSince(asked) < (player.rate < 0.5 ? 60 : 6) { try? await Task.sleep(for: .milliseconds(8)) }
     }
 
     private struct Film: UIViewRepresentable {
