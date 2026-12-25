@@ -263,6 +263,15 @@ export class Game {
     b.sort((a, z) => z.score - a.score);
     await this.storage.put(key, b.slice(0, BOARD));
   }
+  /** an account that's deleted: off every board, and its own days */
+  async gone(user: string) {
+    for (const [k, b] of await this.storage.list<Row[]>({ prefix: "gl:", limit: 800 })) {
+      if (Array.isArray(b) && b.some((x) => x.id === user)) await this.storage.put(k, b.filter((x) => x.id !== user));
+    }
+    const days = [...(await this.storage.list({ prefix: "gl:", limit: 800 })).keys()].map((k) => `gd:${k.slice(3)}:${user}`);
+    for (let i = 0; i < days.length; i += 100) await this.storage.delete(days.slice(i, i + 100));
+    await this.storage.delete(`gs:${user}`);
+  }
   private async stats(user: string): Promise<Stats> {
     return (await this.storage.get<Stats>(`gs:${user}`)) ?? { streak: 0, best: 0, last: "", run: 0, played: 0 };
   }
