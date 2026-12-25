@@ -1,5 +1,5 @@
-# The gift's sound: a real box, a lid, tissue paper and air (foley/), put where they happen in the film. No bells, no notes:
-# Sultan didn't like the chimes it had.      python sound.py OUT.wav
+# The gift's sound: a real box, a lid, tissue paper and air (foley/), put where they happen in the film, and a light shake of
+# sleigh bells as the bauble comes out. No chimes, no notes, no chords: Sultan didn't like the ones it had.      python sound.py OUT.wav
 import numpy as np, wave, sys, os, subprocess
 from scipy.signal import butter, sosfiltfilt, resample
 SR = 44100; DUR = 4.3; N = int(SR * DUR); rng = np.random.default_rng(3); HERE = os.path.dirname(os.path.abspath(__file__)) + '/foley/'
@@ -19,7 +19,7 @@ def put(x, at, pan=0., wide=0.):
     a = (pan + 1) * np.pi / 4
     for c, g in ((0, np.cos(a)), (1, np.sin(a))):
         i = int((at + (wide if c else 0)) * SR); y = x[:max(0, N - i)]; L[i:i + len(y), c] += y * g * 1.414
-shake, lid, paper, whoosh, tick, thud = map(load, ('shake', 'lid', 'paper', 'whoosh', 'tick', 'thud'))
+shake, lid, paper, whoosh, tick, thud, bells = map(load, ('shake', 'lid', 'paper', 'whoosh', 'tick', 'thud', 'bells'))
 F = 1 / 60; POP = 80 * F; LANDS = POP + .86; FLY = 145 * F; HOME = FLY + .84
 # something light in a stiff box: every knock a different one
 bumps = [cut(shake, 1.655, 1.86, .002, .09), cut(shake, 1.86, 1.985, .002, .05), cut(thud, .200, .262, .001, .03), cut(thud, .455, .54, .001, .05), cut(thud, .545, .66, .001, .06), cut(shake, 1.70, 1.84, .010, .07)]
@@ -32,6 +32,9 @@ put(peak(f(cut(lid, .86, 1.40, .10, .16), 70, 9000), -4.5), POP - .29, .05, .000
 t = np.arange(int(.32 * SR)) / SR; put(np.sin(2 * np.pi * (52 * t + 2.2 * (1 - np.exp(-t / .03)))) * np.minimum(1, t / .004) * np.exp(-t / .075) * .30, POP)
 # tissue paper, as it comes up through it
 p = f(paper, 500, 9500); put(peak(cut(p, 1.44, 1.92, .010, .10), -11.5), POP + .035, -.22, .0007); put(peak(cut(p, .82, 1.46, .05, .22), -17), POP + .34, .20, .0006); put(peak(slower(np.pad(cut(p, 1.50, 1.90, .03, .20), 600), 1.25), -21), POP + .72, -.10, .0008)
+# little sleigh bells, shaken once as it's pulled up and settling while it hangs there (a bit lower and duller than they were recorded)
+b = slower(f(cut(bells, .0, 1.02, .004, .22), 1800, 11500), 1.24); u = np.arange(len(b)) / SR; b *= np.exp(-np.maximum(0, u - .16) / 1.05)
+put(peak(b, -13.5), POP - .03, .06, .0005)
 # the lid lands behind the box
 put(peak(f(cut(thud, .0, .42, .001, .20), 60, 3600), -14), LANDS, .45)
 # and it goes: air, across to the left, and one small touch of glass as it's hung up

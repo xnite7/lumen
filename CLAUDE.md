@@ -61,7 +61,7 @@ sign-in moves into their account.
 **Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
 the days the same): a gift opens at the start, a glass bauble with couch printed on it is pulled out by its thread and flies to the top left, where it stays, hanging from the window's edge in the mark's place and swinging when it's touched (`season::dangling`), a few flakes of snow at the very top of Home, and the icon
 wears a Santa hat. The gift is a film drawn by `scripts/gift` (Blender: `scene.py`, `move.py`; `hat.py` paints the icon, flat, `winicons.py` its
-sizes, `sound.py` the sound (a real box, lid and paper from `foley/`: no bells or chimes, Sultan didn't like them), `pack.py` makes the files the apps carry, `hang.py` the hanging one). Sultan doesn't want couch's mark in 3D or with a black outline. The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
+sizes, `sound.py` the sound (a real box, lid and paper from `foley/`, and a light shake of sleigh bells as the bauble comes out: no chimes or notes, Sultan didn't like them), `pack.py` makes the files the apps carry, `hang.py` the hanging one). Sultan doesn't want couch's mark in 3D or with a black outline. The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
 only with a build made in those days (`scripts/dress.sh`), so **after 2 January it needs a roll out to go back**. `COUCH_SEASON=christmas` or `none` tries it
 in the test copy, `COUCH_CINEMA_CRAWL=intro` shows the start.
 
