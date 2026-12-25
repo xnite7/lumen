@@ -1997,9 +1997,12 @@ export class Crew {
       (id) => this.isOwner(id),
     );
     this.game = new Game(state.storage, async (id, title, year) => {
+      // (out of requests: no use asking for each film)
+      if (!handPick(id) && (await clipsOut())) return null;
       const p = await clipPick(env, id, title, year);
       return p === undefined ? null : !!p;
     });
+    this.game.saved = () => this.keptClips();
     this.game.friendsOf = (id) => this.accounts.friendIds(id);
     const friends = (id: string) => this.accounts.friendIds(id);
     this.moments = new Moments(state.storage, friends, (id) => this.faceOf(id), isEmoji);

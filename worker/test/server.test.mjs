@@ -340,11 +340,18 @@ test("the novel a title comes from: its book, the series in order, and asked for
 test("Guess the Scene starts even while ClipCafe is out of requests, without asking about every film", async () => {
   clipcafe = spent;
   asked.length = 0;
-  const none = await call("go-gamer", "POST", "/v1/game/start", { mode: "endless" });
-  assert.equal(none.status, 503, "nothing known yet: says so");
+  // one film's scene is kept on our side (its file is in the bucket): that's the one that comes up, and it plays
+  await (await mf.getR2Bucket("CLIPS")).put("tt0110357.mp4", new Uint8Array(4000).fill(7));
+  const kept = await call("go-gamer", "POST", "/v1/game/start", { mode: "endless" });
+  assert.equal(kept.status, 200, "a saved scene is enough to play");
+  assert.ok(kept.v.options.some((o) => o.title === "Film tt0110357"));
   assert.ok(asked.length <= 4, `${asked.length} requests`);
-  // three films have a scene
-  const good = ["tt0111161", "tt0068646", "tt0468569"];
+  asked.length = 0;
+  const five = await call("go-gamer", "POST", "/v1/game/start", { mode: "daily" });
+  assert.equal(five.status, 200, "today's five start with it too");
+  assert.equal(asked.length, 0, "and ClipCafe isn't asked again");
+  // three more films have a scene
+  const good = ["tt0111161", "tt0068646", "tt0468569", "tt0110357"];
   const scene = (q) => Response.json({ hits: { hits: good.includes(q.get("imdb")) ? [{ _source: { slug: `s-${q.get("imdb")}`, duration: 30, views: 1, imdb: q.get("imdb") } }] : [] } });
   const play = async (id, reveal) => {
     clipcafe = scene;
