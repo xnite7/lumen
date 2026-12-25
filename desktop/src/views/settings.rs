@@ -1182,6 +1182,19 @@ impl Render for Settings {
                     body.extend(self.sub_look(cx));
                     let mut rows = self.plain(Tab::Subtitles, "", &cur, cx);
                     let at = rows.len().min(4);
+                    let on = crate::playback::peeks();
+                    rows.insert(
+                        1,
+                        tap("sub-peek")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                crate::playback::set_peeks(!on);
+                                cx.notify();
+                            }))
+                            .child(label("What did they say?", "Skip back a little, or mute, and they show until you've caught up"))
+                            .child(toggle("sub-peek", on))
+                            .into_any_element(),
+                    );
+                    let at = at + 1;
                     rows.insert(at, self.slider_row("sub-opacity", "letters", "how solid the words are", "subtitles.textOpacity", 0.2, 1.0, &cur, cx));
                     body.push(group(rows).into_any_element());
                 }

@@ -57,6 +57,11 @@ pub struct Playback {
     /// stalls since this stream got going (lag watch)
     lag: Lag,
     last_seek: std::cell::Cell<Option<std::time::Instant>>,
+    /// just skipped back a little, from here
+    back_from: std::cell::Cell<Option<f64>>,
+    /// subtitles are up for a moment (you skipped back, or muted it), until the film's here again
+    peek: Option<f64>,
+    was_muted: bool,
     pub state: State,
     pub tracks: Vec<Value>,
     /// subtitles turned off: lines still arriving are ignored
@@ -120,6 +125,38 @@ fn a_second_language_under_the_first() {
     assert_eq!(second_for(&l, "eng"), None, "that's the first one");
     assert_eq!(second_for(&l, ""), None);
     assert_eq!(second_for(&[t(2, "ara", false, true)], "ara"), None, "nothing's on");
+}
+
+const PEEK_OFF: &str = "gpui_peek_off";
+/// skip back a little, or mute, and the subtitles come up until you've caught up
+pub fn peeks() -> bool {
+    !couch::state::get().core.db.get::<bool>(PEEK_OFF).unwrap_or(false)
+}
+pub fn set_peeks(on: bool) {
+    let _ = couch::state::get().core.db.set(PEEK_OFF, &!on);
+}
+
+/// The subtitles to bring up for a moment: in the first of these languages there are any in.
+fn peek_track(tracks: &[Value], want: &[String]) -> Option<i64> {
+    let two = |t: &str| t.to_lowercase().chars().take(2).collect::<String>();
+    let subs: Vec<&Value> = tracks.iter().filter(|t| t["type"] == "sub" && t["forced"] != true).collect();
+    want.iter().find_map(|w| {
+        subs.iter()
+            .filter(|t| !w.is_empty() && two(t["lang"].as_str().unwrap_or("")) == two(w))
+            .max_by_key(|t| ((t["external"] != true) as u8, !t["title"].as_str().unwrap_or("").to_lowercase().contains("sdh") as u8))
+            .and_then(|t| t["id"].as_i64())
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn subtitles_for_a_moment() {
+    let t = |id: i64, lang: &str, forced: bool, ext: bool| json!({ "type": "sub", "id": id, "lang": lang, "forced": forced, "external": ext });
+    let l = [t(1, "eng", true, false), t(2, "eng", false, true), t(3, "en", false, false), t(4, "ara", false, false)];
+    let w = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(peek_track(&l, &w(&["eng", "ara"])), Some(3));
+    assert_eq!(peek_track(&l, &w(&["jpn", "ara"])), Some(4));
+    assert_eq!(peek_track(&l, &w(&["", "jpn"])), None);
 }
 
 pub struct PlaybackHandle(pub Entity<Playback>);
@@ -198,6 +235,7 @@ pub fn init(cx: &mut App) {
                         }
                     }
                     p.watch_lag(&s, cx);
+                    p.watch_peek(&s);
                     // the last ten minutes, and no credits known: listen for them (once)
                     if p.open && !p.loading && s.duration > 900. && s.duration - s.pos < 600. && p.video_id.split(':').count() == 3 && p.ear_asked != p.video_id {
                         let no_credits = p.segments["credits"].as_array().map_or(true, |a| a.is_empty());
@@ -311,6 +349,9 @@ pub fn init(cx: &mut App) {
                         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                         let _ = couch::dispatch::invoke("player_cmd", json!({ "cmd": "headphones", "args": { "value": true } })).await;
                     });
+                }
+                if crate::views::player::voices_on() {
+                    voices_soon(1500);
                 }
                 if vid.is_empty() || !couch::state::get().core.settings().integrations.tidb_enabled {
                     continue;
@@ -949,6 +990,44 @@ impl Playback {
         }
     }
 
+    /// "What did they say?" Skipped back a little, or muted, with the subtitles off: they're up until
+    /// the film's back where it was (or there's sound again), and then they're gone.
+    fn watch_peek(&mut self, s: &State) {
+        let muted = s.muted || s.volume <= 0.;
+        let (hushed, back) = (muted && !self.was_muted, self.back_from.take());
+        self.was_muted = muted;
+        if self.loading || !self.open {
+            self.peek = None;
+            return;
+        }
+        if let Some(until) = self.peek {
+            let until = back.map_or(until, |b| until.max(b));
+            self.peek = Some(until);
+            // (gone somewhere else in the film: that's not what this was for)
+            let over = if until.is_infinite() { !muted } else { s.pos >= until + 0.4 || s.pos < until - 90. };
+            if over {
+                self.peek = None;
+                self.subs_off = true;
+                self.sub.clear();
+                self.sub2.clear();
+                self.cmd("sid", json!({ "value": "no" }));
+            }
+            return;
+        }
+        if !(hushed || back.is_some()) || !peeks() || self.tracks.iter().any(|t| t["type"] == "sub" && t["selected"] == true) {
+            return;
+        }
+        let set = couch::state::get().core.settings();
+        let heard = self.tracks.iter().find(|t| t["type"] == "audio" && t["selected"] == true).and_then(|t| t["lang"].as_str()).unwrap_or("").to_string();
+        let mut want = set.subtitles.languages.clone();
+        want.push(heard);
+        if let Some(id) = peek_track(&self.tracks, &want) {
+            self.peek = Some(if hushed { f64::INFINITY } else { back.unwrap_or(0.) });
+            self.subs_off = false;
+            self.cmd("sid", json!({ "value": id }));
+        }
+    }
+
     fn set_second(&mut self, id: Option<i64>) {
         for t in self.tracks.iter_mut().filter(|t| t["type"] == "sub") {
             t["second"] = json!(id.is_some() && t["id"].as_i64() == id);
@@ -999,6 +1078,7 @@ impl Playback {
             t["selected"] = json!(id.is_some() && t["id"].as_i64() == id);
         }
         if kind != "audio" {
+            self.peek = None;
             self.subs_off = id.is_none();
             if self.subs_off {
                 self.sub.clear();
@@ -1012,6 +1092,9 @@ impl Playback {
             Some(i) => json!({ "value": i }),
             None => json!({ "value": "no" }),
         });
+        if kind == "audio" && crate::views::player::voices_on() {
+            voices_soon(1100);
+        }
         // another audio track may have other channels: headphone surround follows
         if kind == "audio" && crate::views::player::headphones_on() {
             couch::rt::spawn(async {
@@ -1055,6 +1138,10 @@ impl Playback {
         let name = name.to_string();
         if name == "seek" {
             self.last_seek.set(Some(std::time::Instant::now()));
+            let by = args["to"].as_f64().unwrap_or(0.);
+            if args["relative"] == true && (-35. ..0.).contains(&by) {
+                self.back_from.set(Some(self.back_from.get().unwrap_or(0.).max(self.state.pos)));
+            }
         }
         couch::rt::spawn(async move {
             let _ = couch::dispatch::invoke("player_cmd", json!({ "cmd": name, "args": args })).await;
@@ -1235,6 +1322,14 @@ impl Playback {
 
 /// Play straight away: couch finds the streams, ranks them and starts the
 /// best. Shows pick up at the episode you're on.
+/// clearer voices, once it's known how many speakers this sound has
+fn voices_soon(ms: u64) {
+    couch::rt::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        let _ = couch::dispatch::invoke("player_cmd", json!({ "cmd": "voices", "args": { "value": true } })).await;
+    });
+}
+
 pub fn quick_play(base: Meta, video_id: Option<String>, start_at: Option<f64>, cx: &mut App) {
     quick_play_with(base, video_id, start_at, None, cx)
 }
