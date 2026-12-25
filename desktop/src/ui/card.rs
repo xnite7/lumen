@@ -2,7 +2,8 @@
 //! bottom, and the title's logo (or its name when there's no logo).
 use crate::api::{sized, Meta};
 use crate::theme;
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, ObjectFit, SharedString};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, ObjectFit, SharedString};
+use crate::ui::img;
 
 pub const W: f32 = 282.0;
 pub const H: f32 = 159.0;

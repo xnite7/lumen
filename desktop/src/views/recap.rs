@@ -2,7 +2,8 @@
 //! saw were about. Only ones you've seen to the end; nothing about the one you're in, or past it.
 
 use gpui::prelude::*;
-use gpui::{div, img, px, AnyElement, FontWeight, ObjectFit, SharedString};
+use gpui::{div, px, AnyElement, FontWeight, ObjectFit, SharedString};
+use crate::ui::img;
 use serde_json::Value;
 
 use crate::playback;

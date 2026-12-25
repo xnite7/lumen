@@ -3,7 +3,8 @@
 //! beside it, or a guide (channels down, time across). Full screen fills
 //! the window; Esc or the arrow comes back.
 use crate::{api, theme, ui::bits, ui::icon, ui::icon_fill};
-use gpui::{div, img, prelude::*, px, Context, FocusHandle, FontWeight, ObjectFit, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, FocusHandle, FontWeight, ObjectFit, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -298,7 +299,7 @@ impl Live {
                         .items_center()
                         .justify_center()
                         .gap(px(14.))
-                        .children(c.logo.clone().map(|u| img(u).h(px(70.)).max_w(px(200.)).object_fit(ObjectFit::Contain)))
+                        .children(c.logo.clone().map(|u| img(crate::net::fit(&u, 200.)).h(px(70.)).max_w(px(200.)).object_fit(ObjectFit::Contain)))
                         .child(div().text_size(px(14.)).text_color(theme::label3()).child("Tuning in…")),
                 )
             })
@@ -317,7 +318,8 @@ impl Live {
             .justify_center()
             .overflow_hidden()
             .child(match c.logo.clone() {
-                Some(u) => img(u)
+                // (their logos come 1,500 pixels wide: four hundred of them took 4 GB)
+                Some(u) => img(crate::net::fit(&u, w - 14.))
                     .w(px(w - 14.))
                     .h(px(h - 12.))
                     .object_fit(ObjectFit::Contain)

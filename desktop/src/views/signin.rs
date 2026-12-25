@@ -39,7 +39,7 @@ impl SignIn {
                         }
                     } else {
                         s.stage.clear();
-                        s.error = v["error"].as_str().unwrap_or("that didn't work. try again.").to_string();
+                        s.error = v["error"].as_str().unwrap_or("That didn't work. Try again.").to_string();
                     }
                     cx.notify();
                 });
@@ -198,7 +198,7 @@ impl Render for SignIn {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(gpui::img("brand/nav-mark.png").w(px(132.)).h(px(75.)).object_fit(gpui::ObjectFit::Contain))
+                    .child(crate::ui::img("brand/nav-mark.png").w(px(132.)).h(px(75.)).object_fit(gpui::ObjectFit::Contain))
                     .child(div().mt(px(22.)).text_size(px(44.)).line_height(px(52.)).font_weight(FontWeight::BOLD).child("midnite™ couch"))
                     .child(div().mt(px(8.)).max_w(px(460.)).text_center().text_size(px(16.5)).line_height(px(24.)).text_color(theme::label2()).child(words))
                     .children(go.map(|t| {

@@ -7,7 +7,8 @@
 use crate::api::{self, sized, Meta};
 use crate::theme;
 use crate::Nav;
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, Context, FontWeight, ObjectFit, SharedString, Window};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, Context, FontWeight, ObjectFit, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 use std::time::Instant;
 

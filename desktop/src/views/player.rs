@@ -7,8 +7,9 @@ use crate::playback::Sleep;
 use crate::theme;
 use crate::ui::{icon, icon_fill};
 use gpui::{
-    SharedString, div, img, linear_color_stop, linear_gradient, prelude::*, px, Context, Entity, FontWeight, MouseMoveEvent, ObjectFit, Pixels, Window,
+    SharedString, div, linear_color_stop, linear_gradient, prelude::*, px, Context, Entity, FontWeight, MouseMoveEvent, ObjectFit, Pixels, Window,
 };
+use crate::ui::img;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -3810,8 +3811,7 @@ fn together_overlay(cx: &mut Context<PlayerView>) -> Option<gpui::AnyElement> {
                         .border_color(theme::white(0.1))
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(div().size(px(10.)).rounded_full().bg(gpui::rgb(0xffc83d)))
-                        .child(format!("waiting for {who} to catch up… press play to carry on")),
+                        .child(format!("Waiting for {who} to catch up. Press play to carry on")),
                 )
                 .into_any_element(),
         );

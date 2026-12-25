@@ -3,7 +3,8 @@
 use crate::api::{sized, Meta};
 use crate::theme;
 use crate::ui::{bits, poster, spring};
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, ClickEvent, FontWeight, ObjectFit, Pixels, Window};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, ClickEvent, FontWeight, ObjectFit, Pixels, Window};
+use crate::ui::img;
 
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 

@@ -157,7 +157,7 @@ pub fn rise(id: &str, i: usize) -> (f32, f32) {
 /// Is this picture here, ready to draw? (None: on its way, and the page is drawn again when it comes.
 /// false: it isn't coming.)
 fn here(url: &str, window: &mut gpui::Window, cx: &mut gpui::App) -> Option<bool> {
-    window.use_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Uri(gpui::SharedUri::from(url.to_string())), cx).map(|r| r.is_ok())
+    crate::ui::pictures::ready(&gpui::Resource::Uri(gpui::SharedUri::from(url.to_string())), window, cx)
 }
 
 /// A title's picture, `c` of the way open (0: the poster in its row, 1: the page): the poster goes out of

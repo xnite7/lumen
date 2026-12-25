@@ -6,8 +6,9 @@ use crate::parties::{self, Parties};
 use crate::theme;
 use crate::ui::{bits, spring};
 use gpui::{
-    div, img, prelude::*, px, Context, Entity, FontWeight, ImageSource, ObjectFit, Resource, SharedString, Window,
+    div, prelude::*, px, Context, Entity, FontWeight, ImageSource, ObjectFit, Resource, SharedString, Window,
 };
+use crate::ui::img;
 use serde_json::Value;
 use std::time::Instant;
 
@@ -140,10 +141,10 @@ impl Render for Invite {
             None => {
                 let mut ready = true;
                 for a in ["gold-main.webp", "gold-stub.webp", "gold-back.webp", "gold-light.webp"] {
-                    ready &= window.use_asset::<gpui::ImgResourceLoader>(&Resource::Embedded(SharedString::from(format!("party/{a}"))), cx).is_some();
+                    ready &= crate::ui::pictures::ready(&Resource::Embedded(SharedString::from(format!("party/{a}"))), window, cx).is_some();
                 }
                 if let Some(u) = p["title"]["poster"].as_str() {
-                    let _ = window.use_asset::<gpui::ImgResourceLoader>(&Resource::Uri(gpui::SharedUri::from(sized(u, "w342"))), cx);
+                    let _ = crate::ui::pictures::ready(&Resource::Uri(gpui::SharedUri::from(sized(u, "w342"))), window, cx);
                 }
                 // (couch has only just opened, and everything's loading: a toss would be lost in it.
                 // Once frames come quickly, or after four seconds anyway)

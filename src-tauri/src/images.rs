@@ -20,7 +20,7 @@ fn cache_path(core: &Core, url: &str) -> PathBuf {
     core.cache_dir.join("img").join(&h[..2]).join(&h[2..])
 }
 
-fn sniff(bytes: &[u8]) -> &'static str {
+pub fn sniff(bytes: &[u8]) -> &'static str {
     match bytes {
         [0xFF, 0xD8, ..] => "image/jpeg",
         [0x89, b'P', b'N', b'G', ..] => "image/png",
@@ -82,6 +82,25 @@ pub async fn load(core: &Core, url: &str) -> AppResult<(Vec<u8>, &'static str)> 
     let _ = tokio::fs::write(&path, &bytes).await;
     let ct = sniff(&bytes);
     Ok((bytes, ct))
+}
+
+/// One that's been cut down to the size it's shown at, kept beside the whole one (`what`: the picture's
+/// address and the size), so it's only done once.
+pub async fn small(core: &Core, what: &str) -> Option<(Vec<u8>, &'static str)> {
+    let bytes = tokio::fs::read(cache_path(core, what)).await.ok().filter(|b| !b.is_empty())?;
+    let ct = sniff(&bytes);
+    Some((bytes, ct))
+}
+pub async fn keep_small(core: &Core, what: &str, bytes: &[u8]) {
+    let path = cache_path(core, what);
+    if let Some(dir) = path.parent() {
+        let _ = tokio::fs::create_dir_all(dir).await;
+    }
+    // (written whole or not at all: half a picture would stay broken)
+    let part = path.with_extension("part");
+    if tokio::fs::write(&part, bytes).await.is_ok() {
+        let _ = tokio::fs::rename(&part, &path).await;
+    }
 }
 
 pub fn decode_path(path: &str) -> Option<String> {

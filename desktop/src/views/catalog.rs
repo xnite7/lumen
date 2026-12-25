@@ -3,7 +3,8 @@
 use crate::api::{self, Meta};
 use crate::theme;
 use crate::ui::{bits, poster, spring};
-use gpui::{div, img, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, Window};
+use gpui::{div, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 
 #[derive(Clone, PartialEq, Debug, Default)]

@@ -14,7 +14,6 @@ the branch rules below.
 | `ios/Couch/` | iPhone app: SwiftUI, project made by XcodeGen (`ios/project.yml`) |
 | `worker/` | Server and website: Cloudflare Worker + one Durable Object (`Crew` in `src/index.ts`) |
 
-`README.md` describes the old app. Trust the code over it.
 
 ## Branches: pushing some of these goes LIVE
 
@@ -46,6 +45,22 @@ sign-in moves into their account.
 `hist:` records. The iPhone's side is `LibrarySync.swift` and `SyncExtras.swift`, the computer's
 `crew::sync_library` and `src-tauri/src/extras.rs`. Same shapes on both sides: change them together.
 
+**Newer parts, and where they are** (computer / iPhone / server)
+
+| What | Where |
+|---|---|
+| Moments: an emoji or a few words left at a second of a film, for friends who get there later | `views/moments.rs` / `Services/Moments.swift` / `src/moments.ts` (`/v1/moments`) |
+| Pick Together: everyone swipes the same stack, what you all want comes up | `views/pick.rs` / `Views/Library/PickTogether.swift` / `src/match.ts` (`/v1/match`), link `couch://match/<id>` |
+| Where were we: the last few episodes, after two weeks away | `views/recap.rs` / `Views/Detail/Recap.swift` / nothing (same rules on both) |
+| Filler guide for long anime | `views/filler.rs` / `Services/Fillers.swift` / `src/fillers.ts` (`/fillers`), made by `scripts/fillers.py` from SkipTheFiller's open list (CC BY 4.0: keep the credit on screen) |
+| A scene after the credits | `views/after.rs` / `extras.stay` / TMDB's keywords in `src/extras.ts` |
+| A second language of subtitles | `playback.rs` `sub2` / `pickSecond` in the player / nothing |
+| Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
+
+**Pictures on the computer** go through `ui::img` (never `gpui::img`): it keeps 240 MB of them and lets the
+longest unseen go. Anything from the web that's shown small goes through `net::fit` first (four hundred channel
+logos at full size once took 4 GB).
+
 ## Run and check
 
 **Windows app** (needs Rust, Visual Studio C++ build tools, Git Bash)
@@ -70,7 +85,9 @@ The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's
 
 **Looking at the desktop app without Windows**: `cargo build --features trial` also runs on Linux
 (Xvfb, `libxkbcommon-x11`), with `COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA=scripts/pc-look.json` for
-made-up friends and lists (`=menu` shows The Theatre's menu). No video plays there.
+made-up friends and lists (`=menu` shows The Theatre's menu, `=couch:<page>` opens a page, such as
+`couch:me`, `couch:pick:demo12345` or `couch:detail:movie:tt1160419`, and `=player` a pretend player).
+No video plays there. On the iPhone, `-pretend` uses the same made-up friends (test builds only).
 
 **A test copy** is `--features trial`: own folder (`com.midnite.couch.test`), no updates, no sign-in
 page (it reads the installed couch's sign-in and never writes there), the cinema on the Me page, and keeps

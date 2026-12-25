@@ -512,7 +512,7 @@ impl Settings {
             .overflow_hidden()
             // a bright, busy picture: what reads on this reads on anything
             .bg(gpui::rgb(0x2a1a0c))
-            .child(gpui::img("brand/sub-preview.jpg").absolute().top_0().left_0().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover))
+            .child(crate::ui::img("brand/sub-preview.jpg").absolute().top_0().left_0().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover))
             .child(
                 div()
                     .absolute()
@@ -875,7 +875,7 @@ impl Settings {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(div().size(px(44.)).flex_none().rounded_full().overflow_hidden().bg(theme::white(0.1)).children(shown.map(|u| gpui::img(crate::net::face(&u, 44.)).size_full())))
+                    .child(div().size(px(44.)).flex_none().rounded_full().overflow_hidden().bg(theme::white(0.1)).children(shown.map(|u| crate::ui::img(crate::net::face(&u, 44.)).size_full())))
                     .child(label("Profile picture", if own.is_some() { "your own. Friends and the crew see it" } else { "the one you had. Pick your own any time" })),
             )
             .child(

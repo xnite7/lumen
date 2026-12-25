@@ -1,6 +1,7 @@
 //! Who has couch Pro (a gold star) and who holds the endless crown (a purple one), by a name or on a picture:
 //! the same two marks as on the iPhone. The server says who, for the people you've added.
-use gpui::{div, img, prelude::*, px, Div};
+use gpui::{div, prelude::*, px, Div};
+use crate::ui::img;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashSet;

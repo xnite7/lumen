@@ -2,7 +2,8 @@
 //! bell on the right, and Home's chips under it (they fold away as you scroll down).
 use crate::ui::{bits, icon, spring};
 use crate::{api, theme, tour, views, window_controls, Nav, Root, Route};
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString, Window, WindowControlArea};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString, Window, WindowControlArea};
+use crate::ui::img;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 

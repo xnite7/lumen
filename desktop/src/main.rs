@@ -167,9 +167,10 @@ fn play_intro_sound() {
 use api::Meta;
 use futures::StreamExt;
 use gpui::{
-    Focusable, div, img, prelude::*, px, size, App, Bounds, Context, Entity, FontWeight, Global, Image, ImageFormat, SharedString,
+    Focusable, div, prelude::*, px, size, App, Bounds, Context, Entity, FontWeight, Global, Image, ImageFormat, SharedString,
     TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions,
 };
+use crate::ui::img;
 use serde_json::json;
 use std::sync::Arc;
 use ui::icon;
@@ -1214,11 +1215,11 @@ impl Root {
                 if f < 1. {
                     window.request_animation_frame();
                 }
-                let layer = |im: std::sync::Arc<gpui::Image>, o: f32| gpui::img(im).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(o).into_any_element();
+                let layer = |im: std::sync::Arc<gpui::Image>, o: f32| crate::ui::img(im).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(o).into_any_element();
                 prev.filter(|_| f < 1.).map(|p| layer(p, 1. - f)).into_iter().chain(now.map(|n| layer(n, f)))
             })
             // the same glass as the player's bar: grain on it, a touch of shade for the words
-            .child(gpui::img("ui/grain.png").absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.07))
+            .child(crate::ui::img("ui/grain.png").absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.07))
             .child(div().absolute().top_0().left_0().size_full().bg(gpui::linear_gradient(180., gpui::linear_color_stop(theme::black(0.12), 0.), gpui::linear_color_stop(theme::black(0.34), 1.))))
             .flex()
             .flex_col()
@@ -1465,7 +1466,7 @@ impl Root {
             let t3 = t.clone();
             col = col.child(
                 card()
-                    .child(div().flex_1().text_size(px(15.)).child(format!("waiting for {name} to let you in…")))
+                    .child(div().flex_1().text_size(px(15.)).child(format!("Waiting for {name} to let you in…")))
                     .child(
                         div()
                             .id("ask-cancel")
@@ -1737,6 +1738,7 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         notify::IN_FRONT.store(window.is_window_active(), std::sync::atomic::Ordering::Relaxed);
         ui::video::begin_frame();
+        ui::pictures::frame(window, cx);
         let fps = FPS_ON.with(|f| f.get()).then(|| {
             // frames drawn in the last second (while it's on, it keeps drawing)
             window.request_animation_frame();
@@ -2306,6 +2308,7 @@ fn main() {
         }
         cx.set_http_client(net::CouchHttp::new(st.core.clone()));
         playback::init(cx);
+        ui::pictures::init(cx);
         views::moments::init(cx);
         views::numbers::init(cx);
         ui::video::init(cx);
@@ -2509,6 +2512,21 @@ fn main() {
                         // the test copy: straight to what's being tested
                         if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v == "player") {
                             trial::player(cx);
+                        } else if let Some(ids) = std::env::var("COUCH_CINEMA_CRAWL").ok().filter(|_| trial::ON).and_then(|v| v.strip_prefix("walk:").map(String::from)) {
+                            // one title's page after another, saying how much is kept (does it grow for ever?)
+                            cx.spawn(async move |_, cx| {
+                                for (i, id) in ids.split(',').enumerate() {
+                                    crate::timer::after(std::time::Duration::from_millis(1900)).await;
+                                    let _ = cx.update(|cx| open_spec(&format!("couch:detail:movie:{id}"), cx));
+                                    crate::timer::after(std::time::Duration::from_millis(2600)).await;
+                                    let (n, mb) = cx.update(|cx| {
+                                        Nav::back(cx);
+                                        ui::pictures::count(cx)
+                                    });
+                                    log::info!("walk {i}: {n} pictures, {mb} MB");
+                                }
+                            })
+                            .detach();
                         } else if let Some(spec) = std::env::var("COUCH_CINEMA_CRAWL").ok().filter(|v| trial::ON && v.starts_with("couch:")) {
                             cx.spawn(async move |_, cx| {
                                 crate::timer::after(std::time::Duration::from_millis(1200)).await;
