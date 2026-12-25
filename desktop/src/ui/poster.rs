@@ -450,7 +450,7 @@ pub fn told(key: String, a: &serde_json::Value, m: &Meta, did: String) -> Option
             title: None,
             pic,
             rating: a["rating"].as_i64().filter(|r| *r > 0),
-            words: a["text"].as_str().map(str::trim).filter(|x| !x.is_empty()).map(String::from),
+            words: a["text"].as_str().map(str::trim).filter(|x| !x.is_empty()).map(|t| crate::playback::own_words(t, 32)),
             did,
         },
     ))

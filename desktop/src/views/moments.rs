@@ -287,8 +287,8 @@ impl Render for Moments {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(12.)).line_height(px(15.)).font_weight(FontWeight::MEDIUM).text_color(theme::label2()).child(if p.left { format!("Your friends get this at {}", clock(p.m.at)) } else { p.m.name.clone() }))
-                        .when(!p.m.text.is_empty(), |d| d.child(div().text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::MEDIUM).child(p.m.text.clone()))),
+                        .child(div().text_size(px(12.)).line_height(px(15.)).font_weight(FontWeight::MEDIUM).text_color(theme::label2()).child(if p.left { format!("Your friends get this at {}", clock(p.m.at)) } else { crate::playback::own_words(&p.m.name, 40) }))
+                        .when(!p.m.text.is_empty(), |d| d.child(div().text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::MEDIUM).child(crate::playback::own_words(&p.m.text, 46)))),
                 )
                 .when(!p.m.emoji.is_empty(), |d| d.child(emoji::emoji(&p.m.emoji, 27.)))
                 .when(p.left, |d| {

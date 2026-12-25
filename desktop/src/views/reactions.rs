@@ -396,8 +396,8 @@ impl Render for Reactions {
                         .bg(gpui::rgba(0x1c1c1fe0))
                         .border_1()
                         .border_color(theme::white(0.08))
-                        .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(if *mine { gpui::Hsla::from(theme::neon()) } else { gpui::Hsla::from(theme::label2()) }).child(name.clone()))
-                        .child(div().text_size(px(15.)).line_height(px(20.)).child(text.clone()))
+                        .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(if *mine { gpui::Hsla::from(theme::neon()) } else { gpui::Hsla::from(theme::label2()) }).child(crate::playback::own_words(name, 40)))
+                        .child(div().text_size(px(15.)).line_height(px(20.)).child(crate::playback::own_words(text, 44)))
                 }))
         });
         div().absolute().top_0().left_0().size_full().children(flies).children(chat).children(tray)

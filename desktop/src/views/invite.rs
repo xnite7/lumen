@@ -134,6 +134,10 @@ fn hash(s: &str) -> u32 {
 
 impl Render for Invite {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // (looking at one page of the test copy: nothing over it)
+        if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v.starts_with("couch:")) {
+            self.showing = None;
+        }
         let Some((p, t0)) = self.showing.clone() else { return div().into_any_element() };
         // the clock starts on the first frame actually drawn: once the foil is ready
         let t0 = match t0 {
@@ -253,7 +257,7 @@ impl Render for Invite {
             [Some(a), rest @ ..] => Some(format!("{a} and {} more are coming", rest.len())),
             many => Some(if many.len() == 1 { "1 more is coming".into() } else { format!("{} more are coming", many.len()) }),
         };
-        let note = p["note"].as_str().filter(|n| !n.is_empty()).map(|n| format!("\u{201c}{n}\u{201d}"));
+        let note = p["note"].as_str().filter(|n| !n.is_empty()).map(|n| crate::playback::own_words(&format!("\u{201c}{n}\u{201d}"), 34));
         // the name as big as it fits: one line, or two
         let size = match title.chars().count() {
             0..=13 => 66.,

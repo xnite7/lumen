@@ -72,7 +72,7 @@ pub fn toggle(keys: bool, cx: &mut App) {
 
 async fn numbers() -> Value {
     #[cfg(feature = "trial")]
-    if let Some(v) = crate::trial::pretend("numbers", &Value::Null) {
+    if let Some(v) = crate::trial::pretend("numbers", &Value::Null).filter(|_| crate::trial::PRETEND.load(std::sync::atomic::Ordering::Relaxed)) {
         return v;
     }
     crate::api::call::<Value>("player_cmd", json!({ "cmd": "numbers", "args": {} })).await.unwrap_or(Value::Null)

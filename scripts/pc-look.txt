@@ -12,6 +12,11 @@ wait 28
 wheel 0.5 0.7 -2
 wait 3
 shot film
+from couch:detail:movie:tt2582802
+wait 26
+wheel 0.5 0.7 -4
+wait 3
+shot reviews
 from couch:detail:series:tt5753856
 wait 28
 wheel 0.5 0.7 -4
