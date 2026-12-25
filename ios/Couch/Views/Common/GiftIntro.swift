@@ -1,6 +1,7 @@
-// The launch at Christmas: a real-looking present rattles, its lid comes off, couch pops up out of the tissue paper
-// and flies to its place in Home's top bar. The box is a film (gift.mp4, drawn by scripts/gift, with its sound in
-// it); from the moment couch hangs still in the air it's the app's own picture, laid exactly over the film's.
+// The launch at Christmas: a real-looking present rattles, its lid comes off, and a glass bauble with couch printed on
+// it is pulled up out of the tissue paper by its thread, then flies to Home's top bar, where the print becomes the mark
+// there. The box is a film (gift.mp4, drawn by scripts/gift, with its sound in it); from the moment the bauble hangs
+// still in the air it's the app's own picture, laid exactly over the film's.
 
 import AVFoundation
 import SwiftUI
@@ -10,12 +11,12 @@ struct GiftIntro: View {
     @State private var player = AVPlayer()
     @State private var over = false
 
-    // seconds into the film: couch is up and still; it's gone from the film; the box has gone dark
-    private static let up = 134.0 / 60, letGo = 137.0 / 60, dark = 166.0 / 60, flight = 0.84
-    /// where couch is in the film then, as shares of the picture (desktop/assets/brand/gift-at.txt has the same)
-    static let from = CGRect(x: 0.325, y: 0.18333, width: 0.35, height: 0.22870)
-    /// its dark outline stands out this far past the mark's own shapes on each side (shares of the picture)
-    private static let rim = CGSize(width: 0.032, height: 0.048)
+    // seconds into the film: the bauble is up and still; it's gone from the film; the box has gone dark
+    private static let up = 142.0 / 60, letGo = 145.0 / 60, dark = 172.0 / 60, flight = 0.84
+    /// where the bauble is in the film then, and where couch is printed on it, as shares of the picture
+    /// (desktop/assets/brand/gift-at.txt has the same)
+    static let whole = CGRect(x: 0.36019, y: 0.12685, width: 0.27870, height: 0.32963)
+    static let print = CGRect(x: 0.40158, y: 0.23707, width: 0.19807, height: 0.13177)
     /// (its last bell rings on after the app has taken over)
     private static var ringing: AVPlayer?
 
@@ -34,16 +35,17 @@ struct GiftIntro: View {
                         .offset(x: box.minX, y: box.minY)
                         .opacity(t < Self.dark - 0.02 ? 1 : 0)
                     if t >= Self.up {
-                        let r = Self.place(t, box: box)
-                        Image("GiftCouch").resizable()
+                        let u = (t - Self.letGo) / Self.flight
+                        let r = Self.place(t, box: box), g = Self.round(r)
+                        Image("GiftBauble").resizable()
+                            .frame(width: g.width, height: g.height)
+                            .offset(x: g.minX, y: g.minY)
+                            .opacity(1 - Self.step(0.66, 0.98, u))
+                        // (the glass clears away from round the print, and it's the bar's own mark)
+                        Image("Mark").resizable()
                             .frame(width: r.width, height: r.height)
                             .offset(x: r.minX, y: r.minY)
-                            .opacity(1 - Self.step(0.80, 1, (t - Self.letGo) / Self.flight))
-                        // (it turns into the bar's own mark over the last stretch)
-                        Image("Mark").resizable()
-                            .frame(width: r.width * (1 - 2 * Self.rim.width), height: r.height * (1 - 2 * Self.rim.height))
-                            .offset(x: r.minX + r.width * Self.rim.width, y: r.minY + r.height * Self.rim.height)
-                            .opacity(Self.step(0.66, 0.96, (t - Self.letGo) / Self.flight))
+                            .opacity(Self.step(0.55, 0.88, u))
                     }
                 }
             }
@@ -54,20 +56,24 @@ struct GiftIntro: View {
         .task { await open() }
     }
 
-    /// Couch, from the air over the box to its corner: up first, then across.
+    /// Where the print is, from the air over the box to the corner: up first, then across.
     private static func place(_ t: Double, box: CGRect) -> CGRect {
         let u = min(1, max(0, (t - letGo) / flight))
-        let a = CGRect(x: box.minX + from.minX * box.width, y: box.minY + from.minY * box.height, width: from.width * box.width, height: from.height * box.height)
+        let a = CGRect(x: box.minX + print.minX * box.width, y: box.minY + print.minY * box.height, width: print.width * box.width, height: print.height * box.height)
         let m = Landing.mark ?? CGRect(x: 18, y: Screen.top + 8, width: 32, height: 32)
         // (the mark is a square place with couch, 720 by 482, across the middle of it)
         let tall = m.width * 482 / 720
-        let bw = m.width / (1 - 2 * rim.width), bh = tall / (1 - 2 * rim.height)
-        let b = CGRect(x: m.midX - bw / 2, y: m.midY - bh / 2, width: bw, height: bh)
+        let b = CGRect(x: m.minX, y: m.midY - tall / 2, width: m.width, height: tall)
         let ease = { (u: Double) -> CGFloat in CGFloat(u * u * u * (u * (u * 6 - 15) + 10)) }
         let ex = ease(pow(u, 1.18)), ey = ease(pow(u, 0.98))
         let w = a.width + (b.width - a.width) * ex, h = a.height + (b.height - a.height) * ex
         let x = a.midX + (b.midX - a.midX) * ex, y = a.midY + (b.midY - a.midY) * ey
         return CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h)
+    }
+    /// The whole bauble, round where its print is.
+    private static func round(_ r: CGRect) -> CGRect {
+        let k = r.width / print.width
+        return CGRect(x: r.midX + (whole.minX - print.midX) * k, y: r.midY + (whole.minY - print.midY) * k, width: whole.width * k, height: whole.height * k)
     }
 
     static func step(_ a: Double, _ b: Double, _ x: Double) -> Double {
