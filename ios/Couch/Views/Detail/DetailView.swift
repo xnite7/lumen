@@ -270,6 +270,7 @@ struct DetailView: View {
                     .lineLimit(moreText ? nil : 4)
                     .onTapGesture { withAnimation(.snappy) { moreText.toggle() } }
             }
+            if let r = Recap(m) { r }
             people(m)
             if let w = waiting { momentsWaiting(w) }
             if let stay = extras?.stay { stayLine(stay) }

@@ -1501,6 +1501,8 @@ impl Render for Detail {
             .child(part(1).mt(px(15.)).text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.82)).child(bits::dots(facts)))
             .child(part(2).mt(px(20.)).child(acts))
             .child(part(3).child(about))
+            // back after a while: what the last few were about
+            .children(full.as_ref().zip(self.item.as_ref()).and_then(|(f, i)| super::recap::of(f, i, couch::db::now_ms())).map(|(away, eps)| part(3).mt(px(34.)).child(super::recap::view(&away, &eps, inner))))
             .children(reviews.map(|r| part(4).child(r)))
             .children(bar.map(|b| part(5).child(b)))
             .children(under.map(|u| part(6).child(u)));

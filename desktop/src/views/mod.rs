@@ -14,6 +14,7 @@ pub mod planner;
 pub mod invite;
 pub mod person;
 pub mod pick;
+pub mod recap;
 pub mod signin;
 pub mod settings;
 pub mod couch;

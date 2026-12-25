@@ -150,7 +150,8 @@
  "/v1/me/friends/activity": {
   "feed": []
  },
- "library_list": [
+ "library_list": [{"_id": "tt5753856", "type": "series", "name": "Dark", "poster": "https://images.metahub.space/poster/medium/tt5753856/img", "background": "https://images.metahub.space/background/medium/tt5753856/img", "logo": "https://images.metahub.space/logo/medium/tt5753856/img", "removed": false, "temp": false, "state": {"timeOffset": 900000.0, "duration": 3000000.0, "video_id": "tt5753856:1:6", "timesWatched": 0, "flaggedWatched": 0, "lastWatched": "2026-11-14T19:10:34.000Z", "watchedIds": ["tt5753856:1:1", "tt5753856:1:2", "tt5753856:1:3", "tt5753856:1:4", "tt5753856:1:5"]}},
+
   {
    "_id": "tt11280740",
    "type": "series",
