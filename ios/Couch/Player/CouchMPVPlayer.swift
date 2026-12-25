@@ -486,7 +486,11 @@ final class CouchMPVPlayer: UIViewController {
         }
         mpv = ctx
         hold = MPVHold(ctx, layer: metalLayer, queue: queue, pipQueue: pipQueue)
+        #if DEBUG
+        mpv_request_log_messages(ctx, ProcessInfo.processInfo.arguments.contains("-playCheck") ? "v" : "no")
+        #else
         mpv_request_log_messages(ctx, "no")
+        #endif
         mpv_set_option(ctx, "wid", MPV_FORMAT_INT64, &metalLayer)
         set("vo", "gpu-next")
         set("gpu-api", "vulkan")
@@ -616,6 +620,12 @@ final class CouchMPVPlayer: UIViewController {
                     if prop.format == MPV_FORMAT_DOUBLE, let p = prop.data { dbl = p.assumingMemoryBound(to: Double.self).pointee }
                     if prop.format == MPV_FORMAT_FLAG, let p = prop.data { flag = p.assumingMemoryBound(to: Int32.self).pointee != 0 }
                     DispatchQueue.main.async { self.property(name, dbl, flag) }
+                #if DEBUG
+                case MPV_EVENT_LOG_MESSAGE:
+                    if let m = ev.pointee.data?.assumingMemoryBound(to: mpv_event_log_message.self).pointee {
+                        NSLog("COUCH-MPV %@: %@", String(cString: m.prefix), String(cString: m.text).trimmingCharacters(in: .newlines))
+                    }
+                #endif
                 case MPV_EVENT_END_FILE:
                     guard let data = ev.pointee.data else { continue }
                     let end = data.assumingMemoryBound(to: mpv_event_end_file.self).pointee
