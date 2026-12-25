@@ -24,8 +24,6 @@ try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the scree
 New-Item -ItemType Directory -Force looks | Out-Null
 $out = (Resolve-Path looks).Path
 Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion | Format-Table | Out-String | Write-Host
-# a stand-in ad (the real ones aren't in the repo)
-if (-not (Test-Path "$dir/cinema/reel-1.mp4")) { Copy-Item scripts/pc-look.mp4 "$dir/cinema/reel-1.mp4" }
 $exe = Join-Path (Resolve-Path $dir) "midnite couch test.exe"
 function Spot([double]$x, [double]$y) {
   $r = New-Object U+R; [U]::GetClientRect($h, [ref]$r) | Out-Null

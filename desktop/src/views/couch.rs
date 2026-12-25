@@ -251,7 +251,7 @@ pub(super) fn live(p: &Value, w: f32, h: f32, asked: bool) -> AnyElement {
     let m = meta_of(wt);
     let key = format!("live-{id}");
     let (up, down) = spring::feel(&key);
-    let y = spring::rise(up, down, 5.);
+    // (Join is on it: it stays put under the pointer, and lights up a little)
     let l = spring::cl(up - down);
     let pic = poster::art_url(&m).or_else(|| poster::poster_url(&m)).map(|u| crate::net::fit(&sized(&u, "w1280"), w));
     // Stranger Things · S2:E3 · 25m in
@@ -300,18 +300,17 @@ pub(super) fn live(p: &Value, w: f32, h: f32, asked: bool) -> AnyElement {
         .when(!away, |d| d.child(
             div()
                 .absolute()
-                .top(px(y))
+                .top_0()
                 .left_0()
                 .w_full()
                 .h_full()
                 .rounded(px(18.))
-                .shadow(vec![bits::drop(16. * l, 40. * l, 0.6 * l)])
                 .child(
                     bits::filled(18.)
                         .bg(gpui::rgb(0x1c1c1c))
                         .children(pic.map(|u| img(u).absolute().size_full().rounded(px(18.)).object_fit(ObjectFit::Cover)))
-                        .child(div().absolute().size_full().rounded(px(18.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.))))
-                        .children(crate::ui::gloss::on(&key, spring::is_up(&key), 18.)),
+                        .child(div().absolute().size_full().rounded(px(18.)).bg(theme::white(0.07 * l)))
+                        .child(div().absolute().size_full().rounded(px(18.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.)))),
                 ),
         ))
         .child(
@@ -319,7 +318,7 @@ pub(super) fn live(p: &Value, w: f32, h: f32, asked: bool) -> AnyElement {
                 .absolute()
                 .left(px(18.))
                 .right(px(18.))
-                .bottom(px(16. - y))
+                .bottom(px(16.))
                 .flex()
                 .items_center()
                 .gap(px(12.))
@@ -691,10 +690,10 @@ impl Couch {
             .h(px(78.))
             .cursor_pointer()
             .on_click(move |_, _, cx| Nav::go(Route::Member(id.clone()), cx))
-            .child(bits::card(&key, 18.))
+            .child(bits::still(&key, 18.))
             .child(
                 div()
-                    .relative().top(px(bits::card_y(&key)))
+                    .relative()
                     .size_full()
                     .px(px(15.))
                     .flex()
@@ -1016,7 +1015,7 @@ pub(super) fn quiet(a: impl Into<SharedString>, b: impl Into<SharedString>) -> A
         .flex()
         .items_center()
         .gap(px(20.))
-        .child(img("brand/nav-mark.png").flex_none().w(px(74.)).h(px(42.)).object_fit(ObjectFit::Contain).opacity(0.5))
+        .child(img("brand/nav-mark-small.png").flex_none().w(px(74.)).h(px(42.)).object_fit(ObjectFit::Contain).opacity(0.5))
         .child(
             div()
                 .child(div().text_size(px(17.)).line_height(px(23.)).font_weight(FontWeight::SEMIBOLD).child(a.into()))

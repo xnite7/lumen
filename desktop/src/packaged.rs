@@ -54,7 +54,7 @@ pub async fn fetch(url: &str, name: &str) -> Option<std::path::PathBuf> {
     let path = std::env::temp_dir().join("midnite-couch").join(name);
     let p2 = path.clone();
     couch::rt::spawn(async move {
-        let r = core.http.client().get(&url).timeout(std::time::Duration::from_secs(600)).send().await.ok()?;
+        let r = core.http.client().get(&url).timeout(std::time::Duration::from_secs(1800)).send().await.ok()?;
         if !r.status().is_success() {
             return None;
         }

@@ -1,30 +1,36 @@
 from intro
-wait 2.2
+wait 3.4
 shot gift-1
-wait 0.2
+wait 0.15
 shot gift-2
-wait 0.2
+wait 0.15
 shot gift-3
-wait 0.2
+wait 0.15
 shot gift-4
-wait 0.2
+wait 0.15
 shot gift-5
+wait 5
+shot home
+move 0.036 0.05
+wait 0.35
+shot bauble-a
+wait 0.3
+shot bauble-b
+move 0.5 0.6
+wait 3
+click 0.59 0.033
 wait 6
-shot home-snow
-wheel 0.5 0.7 -4
-wait 4
-move 0.12 0.45
-wait 0.8
-shot light-a
-wait 0.7
-shot light-b
-wait 1.5
-shot light-c
-from couch:detail:movie:tt0086456
-wait 24
-shot long-title
-from couch:me
-wait 20
-move 0.3 0.5
-wait 1.2
-shot doors
+shot me
+move 0.87 0.32
+wait 1
+shot me-door
+click 0.87 0.32
+wait 45
+shot theatre-1
+wait 45
+shot theatre-2
+key E
+wait 5
+key W 3
+wait 2
+shot theatre-3

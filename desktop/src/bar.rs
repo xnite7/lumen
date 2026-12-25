@@ -240,6 +240,10 @@ impl Root {
                 let first = n.0.is_empty() && n.1.is_empty();
                 *n = (name, std::mem::take(&mut n.0));
                 spring::set("name", if first { 1. } else { 0. });
+                // (the page turning over stirs the air by the bauble)
+                if !first {
+                    crate::season::nudge(17.);
+                }
             }
             n.clone()
         });
@@ -274,7 +278,7 @@ impl Root {
             .flex()
             .items_center()
             .occlude()
-            .child(gpui::canvas(|b, _, _| CAPSULE.with(|c| c.set(f32::from(b.origin.x))), |_, _, _, _| {}).absolute().size_full())
+            .child(gpui::canvas(|b, _, _| CAPSULE.with(|c| c.set(f32::from(b.origin.x))), |_, _, _, _| {}).absolute().left_0().top_0().size_full())
             .child(tour::spot("tabs"))
             .children(thumb)
             .children(TABS.iter().enumerate().map(|(i, (label, ic))| {
@@ -288,7 +292,14 @@ impl Root {
                     .id(id.clone())
                     .relative()
                     .h(px(40.))
-                    .px(px(if small { 15. } else { 19. }))
+                    // (Home's and Clips' drawings stop short of their box: less room before them, so the word and its
+                    // picture sit in the middle of the highlight)
+                    .pl(px(match (small, i) {
+                        (true, _) => 15.,
+                        (_, 0 | 1) => 16.5,
+                        _ => 19.,
+                    }))
+                    .pr(px(if small { 15. } else { 19. }))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -314,7 +325,7 @@ impl Root {
                     .when(label == &"Me", |d| d.child(tour::spot("me")))
                     .on_click(move |_, _, cx| Nav::tab(i, cx))
                     .child(match i {
-                        2 => div().relative().top(px(y)).w(px(25.)).h(px(20.)).flex().items_center().justify_center().child(img("brand/nav-couch.png").flex_none().w(px(35.)).h(px(20.)).object_fit(gpui::ObjectFit::Contain).opacity(a)).into_any_element(),
+                        2 => div().relative().top(px(y)).w(px(25.)).h(px(20.)).flex().items_center().justify_center().child(icon(if on { "couch-on" } else { "couch-line" }, 25.).h(px(16.)).text_color(gpui::white().opacity(a))).into_any_element(),
                         3 => bits::avatar(self.me["avatar"].as_str(), self.me["name"].as_str().or(self.me["username"].as_str()).unwrap_or("You"), 22.).into_any_element(),
                         _ => div().relative().top(px(y)).size(px(20.)).flex().items_center().justify_center().child(icon(ic, 20.).text_color(gpui::white().opacity(a))).into_any_element(),
                     })
@@ -440,23 +451,30 @@ impl Root {
                     .items_center()
                     .cursor_pointer()
                     .occlude()
-                    .on_hover(cx.listener(|r, on: &bool, _, cx| {
+                    .on_hover(cx.listener(|r, on: &bool, window, cx| {
                         r.mark_hover = on.then(std::time::Instant::now);
+                        if *on {
+                            crate::season::touched(window);
+                        }
                         cx.notify();
                     }))
-                    .on_click(|_, _, cx| Nav::tab(0, cx))
-                    .child({
+                    .on_click(|_, window, cx| {
+                        crate::season::touched(window);
+                        Nav::tab(0, cx)
+                    })
+                    .when(crate::season::christmas(), |d| d.child(div().flex_none().mr(px(13.)).child(self.dangle(20., matches!(route, Route::Home) && crate::ui::card().is_none(), window, cx))))
+                    .when(!crate::season::christmas(), |d| d.child({
                         // the couch mark (281×160 canvas; the couch itself starts 39px in)
                         let k = 0.215;
                         let jig = self.mark_hover.and_then(|t| crate::couch_jiggle_frame(t.elapsed().as_secs_f32()));
                         if jig.is_some() {
                             spring::more();
                         }
-                        div().flex_none().ml(px(-39. * k)).mr(px(-28. * k + 11.)).w(px(281. * k)).h(px(160. * k)).relative().when(crate::season::flying(), |d| d.opacity(0.)).child(gpui::canvas(|b, _, _| crate::season::mark_is_at(b), |_, _, _, _| ()).absolute().size_full()).child(match jig {
+                        div().flex_none().ml(px(-39. * k)).mr(px(-28. * k + 11.)).w(px(281. * k)).h(px(160. * k)).relative().child(match jig {
                             Some(f) => img(gpui::ImageSource::Render(f)).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
-                            None => img("brand/nav-mark.png").size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
+                            None => img("brand/nav-mark-small.png").size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
                         })
-                    })
+                    }))
                     .child(
                         div()
                             .relative()
@@ -473,6 +491,36 @@ impl Root {
             .children(self.bell_sheet(cx))
             .when(!mac, |d| d.child(window_controls()))
             .into_any_element()
+    }
+
+    /// The bauble in place of the mark, and the next time it wants to be drawn.
+    fn dangle(&mut self, top: f32, air: bool, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let (d, next) = crate::season::dangling(top, air);
+        let wait = match next {
+            _ if !window.is_window_active() => None,
+            crate::season::Next::Now => {
+                spring::more();
+                None
+            }
+            crate::season::Next::Soon => Some(std::time::Duration::from_millis(33)),
+            crate::season::Next::Later(d) => Some(d),
+        };
+        let due = wait.map(|w| std::time::Instant::now() + w);
+        // (one alarm at a time: the soonest)
+        if let Some(due) = due.filter(|d| self.dangles.map_or(true, |was| was <= std::time::Instant::now() || *d + std::time::Duration::from_millis(5) < was)) {
+            self.dangles = Some(due);
+            cx.spawn(async move |this, cx| {
+                crate::timer::at(due).await;
+                let _ = this.update(cx, |r, cx| {
+                    if r.dangles == Some(due) {
+                        r.dangles = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        d
     }
 
     /// The genres, under their chip.

@@ -32,6 +32,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      # The Theatre's own files (its building, people and sounds)
+      - uses: actions/checkout@v4
+        with:
+          ref: cinema-files
+          path: cinema-files
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -48,6 +53,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/fetch-mpv.ps1
+      - name: Fetch ANGLE for The Theatre (OpenGL on Direct3D), from Electron's official build
+        shell: pwsh
+        run: |
+          $v = "43.10.1"
+          Invoke-WebRequest "https://github.com/electron/electron/releases/download/v$v/electron-v$v-win32-x64.zip" -OutFile e.zip
+          if ((Get-FileHash e.zip).Hash -ne "ff9986831bf094c492caa2cfc34c0a8a769841f0973866f23f24388b8041c15a") { throw "not the file it should be" }
+          Expand-Archive e.zip -DestinationPath electron
       - name: The icon for the day
         shell: bash
         run: bash scripts/dress.sh
@@ -82,6 +94,12 @@ jobs:
           Copy-Item src-tauri/src/player/assets/SADIE-LICENSE.txt dist/
           # trailers (YouTube) play through yt-dlp
           Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile dist/yt-dlp.exe
+          # The Theatre: no ads in it (they have real faces in them, and this repo's builds are for everyone)
+          New-Item -ItemType Directory -Force dist/cinema | Out-Null
+          Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll dist/cinema/
+          Compress-Archive electron/LICENSES.chromium.html dist/cinema/ANGLE-and-Chromium-licences.zip
+          if ((Get-Item dist/cinema/cinema.pack).Length -lt 40MB) { throw "The Theatre's files aren't all here" }
+          Get-ChildItem dist -Recurse -File | Measure-Object Length -Sum | ForEach-Object { "all of it: {0:n0} MB" -f ($_.Sum / 1MB) }
       - name: Does it open?
         # the finished app, opened like anyone would: if it can't stay open, it goes to nobody
         shell: pwsh
@@ -101,6 +119,7 @@ jobs:
           $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           $g = [System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $m.Save((Join-Path (Get-Location) "launch.png")); $g.Dispose(); $m.Dispose()
+          if (-not (Test-Path trydist/cinema/cinema.pack)) { throw "The Theatre isn't in it" }
           "still open after $up s"
           Get-Process couch -ErrorAction SilentlyContinue | Stop-Process -Force
       - uses: actions/upload-artifact@v4

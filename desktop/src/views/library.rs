@@ -488,11 +488,10 @@ impl Library {
                 let row = div()
                     .id(SharedString::from(key.clone()))
                     .relative()
-                    .child(bits::card(&key, 18.))
+                    .child(bits::still(&key, 18.))
                     .child(
                         div()
                             .relative()
-                            .top(px(bits::card_y(&key)))
                             .flex()
                             .items_center()
                             .gap(px(16.))

@@ -1,12 +1,9 @@
 //! The test copy (`--features trial`): couch with something new in it, tried on a computer that
 //! already has couch. It has its own folder and window, never updates, makes no shortcuts and takes
-//! no couch: links, and opens straight into the cinema. The engine's half is src-tauri/src/trial.rs.
-use crate::Route;
+//! no couch: links. The engine's half is src-tauri/src/trial.rs.
 
 pub const ON: bool = cfg!(feature = "trial");
 pub const ID: &str = if ON { "com.midnite.couch.test" } else { "com.midnite.couch" };
-/// (there's no way into the cinema from couch's pages yet)
-pub const TAB: &[(&str, fn() -> Route)] = if ON { &[("The Theatre", || Route::Cinema)] } else { &[] };
 
 /// Its settings, lists and sign-in, from the couch that's installed here.
 pub fn borrow(_to: &std::path::Path) {
@@ -143,7 +140,7 @@ pub fn player(cx: &mut gpui::App) {
                     b.state = crate::playback::State { pos: p["pos"].as_f64().unwrap_or(0.), duration: p["duration"].as_f64().unwrap_or(6000.), volume: 100., speed: 1., cache_ahead: 60., ..Default::default() };
                     cx.notify();
                 });
-                crate::Nav::go(Route::Player, cx);
+                crate::Nav::go(crate::Route::Player, cx);
             });
             loop {
                 crate::timer::after(std::time::Duration::from_millis(250)).await;
