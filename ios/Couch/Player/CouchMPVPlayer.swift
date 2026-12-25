@@ -216,6 +216,10 @@ final class CouchMPVPlayer: UIViewController {
     private let finaleRow = UIStackView()
     private var finaleShown = false
     private var stayTold = false
+    /// off in Settings: there, but not shown
+    private var subsHidden = false
+    /// subtitles up for a moment, until the film's at `until`
+    private var peek: (until: Double, hidden: Bool)?
     /// seconds the skip buttons jump (Settings)
     private var skipBy: Int { config["skip"] as? Int ?? 10 }
     private var finaleItems: [[String: Any]] { (config["watchNext"] as? [[String: Any]]) ?? [] }
@@ -537,7 +541,10 @@ final class CouchMPVPlayer: UIViewController {
         set("audio-channels", "7.1,5.1,stereo") // keep surround for Spatial Audio; stereo outputs get a downmix
         if let s = config["subLangs"] as? [String], !s.isEmpty { set("slang", s.joined(separator: ",")) }
         if let a = config["audioLangs"] as? [String], !a.isEmpty { set("alang", a.joined(separator: ",")) }
-        if config["subsOff"] as? Bool == true { set("sub-visibility", "no") }
+        if config["subsOff"] as? Bool == true {
+            set("sub-visibility", "no")
+            subsHidden = true
+        }
         if let h = config["headers"] as? [String: String], !h.isEmpty {
             set("http-header-fields", h.map { "\($0.key): \($0.value.replacingOccurrences(of: ",", with: "\\,"))" }.joined(separator: ","))
         }
@@ -683,6 +690,7 @@ final class CouchMPVPlayer: UIViewController {
             pipSync()
             showSkipSeg()
             if !scrubbing { Moments.shared.tick(pos, speed: speed) }
+            if let p = peek, pos >= p.until + 0.4 || pos < p.until - 90 { endPeek() }
             if !scrubbing, duration > 0 { slider.value = Float(pos / duration) }
             updateTimes()
             report(force: false)
@@ -769,8 +777,38 @@ final class CouchMPVPlayer: UIViewController {
         scheduleHide()
     }
 
+    // MARK: "What did they say?"
+
+    /// Skipped back a little with the subtitles off: they're up until the film's back where it was.
+    private func peekSubs() {
+        guard UserDefaults.standard.object(forKey: "subs.peek") as? Bool ?? true else { return }
+        if let p = peek { peek = (max(p.until, pos), p.hidden); return }
+        if subsHidden {
+            guard tracks().contains(where: { $0.type == "sub" }) else { return }
+            peek = (pos, true)
+            command(["set", "sub-visibility", "yes"])
+            return
+        }
+        let subs = tracks().filter { $0.type == "sub" }
+        guard !subs.contains(where: \.selected) else { return }
+        let two = { (s: String) in String(s.prefix(2)).lowercased() }
+        for want in config["subLangs"] as? [String] ?? [] {
+            if let t = subs.first(where: { !$0.lang.isEmpty && two($0.lang) == two(want) }) {
+                peek = (pos, false)
+                command(["set", "sid", String(t.id)])
+                return
+            }
+        }
+    }
+    private func endPeek() {
+        guard let p = peek else { return }
+        peek = nil
+        command(p.hidden ? ["set", "sub-visibility", "no"] : ["set", "sid", "no"])
+    }
+
     @objc private func skipBack() {
         haptic(.light)
+        peekSubs()
         did("seek", max(0, pos - Double(skipBy)))
         command(["seek", "-\(skipBy)", "relative"])
         scheduleHide()
@@ -1343,6 +1381,7 @@ final class CouchMPVPlayer: UIViewController {
         hideFinale()
         finaleShown = false
         stayTold = false
+        peek = nil
         command(["set", "secondary-sid", "no"])
         openMoments()
         hideNextUp()
@@ -1674,7 +1713,7 @@ final class CouchMPVPlayer: UIViewController {
     private func clipDone(_ what: String) {
         let a = panels.start, b = panels.end
         for side in ["left", "top", "right", "bottom"] { set("video-margin-ratio-\(side)", "0") }
-        set("sub-visibility", "yes")
+        set("sub-visibility", subsHidden ? "no" : "yes")
         closePanel()
         if what == "save" || what == "share" {
             // its first frame for the thumbnail: to the start, a moment to land, the picture, then back where you were
@@ -1704,7 +1743,16 @@ final class CouchMPVPlayer: UIViewController {
         hideTimer?.invalidate()
         if panelHost == nil {
             panels.pickAudio = { [weak self] id in self?.command(["set", "aid", String(id)]) }
-            panels.pickSub = { [weak self] id in self?.command(["set", "sid", id.map(String.init) ?? "no"]) }
+            panels.pickSub = { [weak self] id in
+                guard let self else { return }
+                self.peek = nil
+                // (off in Settings hides them: choosing one here is asking to see it)
+                if self.subsHidden, id != nil {
+                    self.subsHidden = false
+                    self.command(["set", "sub-visibility", "yes"])
+                }
+                self.command(["set", "sid", id.map(String.init) ?? "no"])
+            }
             panels.pickSecond = { [weak self] id in self?.pickSecond(id) }
             panels.leaveMoment = { [weak self] e, t in self?.leaveMoment(e, t) }
             panels.nudgeSubs = { [weak self] by in
@@ -1785,6 +1833,8 @@ final class CouchMPVPlayer: UIViewController {
             return
         }
         let name = url.deletingPathExtension().lastPathComponent
+        subsHidden = false
+        command(["set", "sub-visibility", "yes"])
         command(["sub-add", to.path, "select", String(name.prefix(40))])
         haptic(.light)
         note("Subtitles added")
@@ -1816,7 +1866,7 @@ final class CouchMPVPlayer: UIViewController {
     @objc private func tracksTapped() {
         let all = tracks()
         panels.audio = all.filter { $0.type == "audio" }.map { .init(id: $0.id, title: $0.title, on: $0.selected) }
-        panels.subs = all.filter { $0.type == "sub" }.map { .init(id: $0.id, title: $0.title, on: $0.selected && !$0.second, second: $0.second) }
+        panels.subs = all.filter { $0.type == "sub" }.map { .init(id: $0.id, title: $0.title, on: $0.selected && !$0.second && !subsHidden, second: $0.second) }
         haptic(.light)
         openPanel(.tracks)
     }

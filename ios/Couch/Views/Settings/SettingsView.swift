@@ -87,6 +87,7 @@ struct SettingsView: View {
     @AppStorage("pref.autoIntro") private var autoIntro = false
     @AppStorage("pref.autoRecap") private var autoRecap = false
     @AppStorage("moments.on") private var moments = true
+    @AppStorage("subs.peek") private var subPeek = true
     @AppStorage("pref.subSize") private var subSize = "medium"
     @AppStorage("pref.subStyle") private var subStyle = "outline"
     @AppStorage("pref.clipsWifi") private var clipsWifi = false
@@ -185,10 +186,11 @@ struct SettingsView: View {
                     Text("Dark box").tag("box")
                 }
                 .disabled(!subsOn)
+                Toggle("Show them when I skip back", isOn: $subPeek)
             } header: {
                 Text("Subtitles")
             } footer: {
-                Text("Applies from the next thing you play.")
+                Text("Applies from the next thing you play. Skipped back to catch what they said? The subtitles show until you've caught up.")
             }
     }
     @ViewBuilder private var browsePage: some View {
