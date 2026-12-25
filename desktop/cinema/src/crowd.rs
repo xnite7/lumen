@@ -107,6 +107,11 @@ pub fn outfit(i: usize, picture: Option<(crate::gpu::Tex, [f32; 4])>) -> Arc<Wea
     Arc::new(w)
 }
 
+/// your own seat, or a head between you and the film
+fn in_the_way(i: usize, mine: Option<usize>) -> bool {
+    mine.is_some_and(|m| i <= m && i % crate::show::ACROSS == m % crate::show::ACROSS)
+}
+
 impl Crowd {
     pub fn new(joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) -> Self {
         let mut c = Self { all: vec![], rng: fastrand::Rng::new(), had: false, ticket: false, taken: vec![], paper: None, pinch: None };
@@ -136,7 +141,7 @@ impl Crowd {
     /// a few people in the seats
     fn fill(&mut self, joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) {
         for k in self.all.iter().filter(|p| matches!(p.job, Job::Seat(_))).count()..2 {
-            let i = (0..20).map(|_| self.rng.usize(5..info.spots.len().max(6))).find(|i| !self.taken.contains(i) && Some(*i) != mine && !self.taken.iter().any(|t| t.abs_diff(*i) < 2));
+            let i = (0..20).map(|_| self.rng.usize(5..info.spots.len().max(6))).find(|i| !self.taken.contains(i) && !in_the_way(*i, mine) && !self.taken.iter().any(|t| t.abs_diff(*i) < 2));
             let Some(i) = i else { continue };
             let s = info.spots[i];
             self.taken.push(i);
@@ -170,12 +175,10 @@ impl Crowd {
         }
     }
 
-    /// they never take the seat you've just bought
+    /// they never take the seat you've just bought, or one right in front of it
     pub fn make_room(&mut self, mine: Option<usize>) {
-        if let Some(i) = mine {
-            self.all.retain(|p| p.job != Job::Seat(i));
-            self.taken.retain(|t| *t != i);
-        }
+        self.all.retain(|p| !matches!(p.job, Job::Seat(i) if in_the_way(i, mine)));
+        self.taken.retain(|i| !in_the_way(*i, mine));
     }
 
     /// You: the visit does the walking, this gives it legs. Where what you're holding is comes back

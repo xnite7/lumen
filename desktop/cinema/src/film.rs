@@ -86,6 +86,10 @@ impl Projector {
         }
         set(self.mpv, "pause", "no");
     }
+    /// how fast it plays (for drawing it to files, slower than it's watched)
+    pub fn speed(&self, v: f64) {
+        set(self.mpv, "speed", &format!("{v:.4}"));
+    }
     pub fn stop(&mut self) {
         self.command(&["stop"]);
         self.drawn = false;

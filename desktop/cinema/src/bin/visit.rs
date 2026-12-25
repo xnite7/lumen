@@ -1,6 +1,6 @@
 //! A whole visit with nobody there: follows a list of moves, writes the pictures and the sound to files.
 //! cinema-visit FILES OUT.rgb OUT.wav W H FPS FILM STEPS.json POSTERS
-use cinema::{film::Projector, gpu, pack::Pack, run::Hall, show::*, sound::Mixer, visit::*};
+use cinema::{film::Projector, gpu, pack::Pack, run::Hall, scene::Reel, show::*, sound::Mixer, visit::*};
 use libmpv2_sys as sys;
 use parking_lot::Mutex;
 use std::ffi::CString;
@@ -67,6 +67,8 @@ fn main() {
     let (dt, per) = (1. / fps, (44100. / fps) as usize);
     let (mut clock, mut rolled) = (0f32, false);
     let slow = std::env::var("REAL").is_ok();
+    let lock = std::env::var("LOCK").is_ok();
+    let (mut piece, mut wall, mut last) = ((-1, 0f64), 0.5f64, std::time::Instant::now());
     for s in steps.as_array().unwrap() {
         let f = |k: &str, d: f64| s[k].as_f64().unwrap_or(d) as f32;
         if let Some(v) = s["at"].as_array() {
@@ -118,6 +120,20 @@ fn main() {
                     _ => {}
                 }
             }
+            // LOCK: what's before the film plays slowly enough to keep step with the drawing
+            if lock && hall.visit.look.reel == Reel::Ads {
+                if let Some(a) = &hall.ads {
+                    let (n, at) = (a.get("playlist-pos").unwrap_or(0.) as i32, a.get("time-pos").unwrap_or(0.));
+                    if n != piece.0 {
+                        piece = (n, 0.);
+                    }
+                    piece.1 += dt as f64;
+                    wall = wall * 0.8 + last.elapsed().as_secs_f64().min(3.) * 0.2;
+                    a.speed(((piece.1 + dt as f64 - at) / wall).clamp(0.015, 1.5));
+                    if i % 24 == 0 { println!("{clock:6.2} piece {n} at {at:.2}, should be {:.2}", piece.1); }
+                }
+            }
+            last = std::time::Instant::now();
             hall.film.ready = hall.main.as_ref().and_then(|m| m.get("duration")).unwrap_or(0.) > 0.;
             hall.film.ended = rolled && hall.main.as_ref().is_some_and(|m| m.over());
             let mut b = vec![0f32; per * 2];
