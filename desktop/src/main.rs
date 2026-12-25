@@ -656,6 +656,8 @@ pub struct Root {
     mark: Arc<Image>,
     /// the pointer on the couch mark up top (it jiggles)
     mark_hover: Option<std::time::Instant>,
+    /// at Christmas a bauble hangs there: when it's next drawn
+    dangles: Option<std::time::Instant>,
     player: Entity<views::player::PlayerView>,
     /// the titles that are open, one in another (the one you see is the last)
     details: Vec<(String, Entity<views::detail::Detail>)>,
@@ -2412,8 +2414,9 @@ fn main() {
                                 static LAST: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>> = const { std::cell::Cell::new(None) };
                             }
                             let b = window.bounds();
-                            if LAST.with(|l| l.replace(Some(b))).map_or(false, |o| o != b) {
+                            if let Some(o) = LAST.with(|l| l.replace(Some(b))).filter(|o| *o != b) {
                                 views::player::window_moved();
+                                season::moved(f32::from(o.origin.x), f32::from(b.origin.x));
                             }
                         })
                         .detach();
@@ -2585,6 +2588,7 @@ fn main() {
                             note_n: 0,
                             mark,
                             mark_hover: None,
+                            dangles: None,
                             player: cx.new(views::player::PlayerView::new),
                             details: vec![],
                             closing: false,

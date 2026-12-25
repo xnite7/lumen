@@ -138,8 +138,8 @@ enum Look {
     Lobby,
 }
 
-/// A way in to somewhere, with a picture of it: its name and a few words at the foot
-fn door(id: &'static str, name: &'static str, words: String, look: Look, go: bits::Go) -> AnyElement {
+/// A way in to somewhere, with a picture of it: its name and a few words at the foot. `wide`: how wide it'll be
+fn door(wide: f32, id: &'static str, name: &'static str, words: String, look: Look, go: bits::Go) -> AnyElement {
     const H: f32 = 168.;
     let (up, _) = spring::feel(id);
     let l = spring::cl(up);
@@ -149,9 +149,19 @@ fn door(id: &'static str, name: &'static str, words: String, look: Look, go: bit
         Look::Fan(p) => {
             // the first one's in front, at the right; the others look out from behind it, a little more as you come near
             div().absolute().size_full().children(p.into_iter().enumerate().rev().map(move |(i, u)| {
-                let w = 88. - 9. * i as f32;
-                let x = 18. + i as f32 * (45. + 5. * l);
-                div().absolute().right(px(x)).top(px(18. + 7. * i as f32)).w(px(w)).h(px(w * 1.5)).rounded(px(7.)).shadow(vec![bits::drop(5., 14., 0.5)]).child(crate::ui::img(crate::net::fit(&u, w * 2.)).size_full().rounded(px(7.)).object_fit(gpui::ObjectFit::Cover)).child(div().absolute().size_full().rounded(px(7.)).bg(theme::black(0.24 * i as f32)))
+                let w = 84. - 5. * i as f32;
+                // (as far apart as the card has room for beside its name; all of them end above the words under it)
+                let x = 18. + i as f32 * (((wide - 194.) / 4.).clamp(26., 47.) + 2. * l);
+                div()
+                    .absolute()
+                    .right(px(x))
+                    .top(px(75. - w * 0.75))
+                    .w(px(w))
+                    .h(px(w * 1.5))
+                    .rounded(px(7.))
+                    .shadow(vec![bits::drop(5., 14., 0.5)])
+                    .child(crate::ui::img(crate::net::fit(&u, w * 2.)).size_full().rounded(px(7.)).object_fit(gpui::ObjectFit::Cover))
+                    .child(div().absolute().top_0().left_0().size_full().rounded(px(7.)).bg(theme::black(0.11 * i as f32)))
             }))
         }
         Look::Art(u) => div().absolute().size_full().children(u.map(cover)).child(shade(0.05)),
@@ -163,7 +173,6 @@ fn door(id: &'static str, name: &'static str, words: String, look: Look, go: bit
             bits::filled(18.)
                 .bg(gpui::rgb(0x1c1c1c))
                 .child(inside)
-                .children(crate::ui::gloss::on(id, spring::is_up(id), 18.))
                 .child(
                     div()
                         .absolute()
@@ -255,18 +264,21 @@ impl Render for Me {
             facts.push(format!("{} friend{}", self.friends, if self.friends == 1 { "" } else { "s" }));
         }
         let small = |m: &Meta| poster::art_url(m);
-        // the few places worth a picture
+        // the few places worth a picture, side by side
+        let cols = (2 + super::scenes::on() as usize + super::cinema::here() as usize).min(if vw > 1050. { 4 } else { 2 });
+        let w = (vw - g * 2. - (cols as f32 - 1.) * 14.) / cols as f32;
         let mut doors: Vec<AnyElement> = vec![
-            door("me-lists", "My Lists", if self.plan.is_empty() { "Save something to watch later".into() } else { format!("{} saved to watch", self.plan.len()) }, Look::Fan(self.plan.iter().filter_map(|m| m.poster.clone()).take(3).collect()), go(Route::Lists)),
-            door("me-next", "Up Next", self.next.as_ref().map_or("When new episodes come out".into(), |n| n.1.clone()), Look::Art(self.next.as_ref().map(|n| &n.0).into_iter().chain(&self.going).find_map(small)), go(Route::Calendar)),
+            door(w, "me-lists", "My Lists", if self.plan.is_empty() { "Save something to watch later".into() } else { format!("{} saved to watch", self.plan.len()) }, Look::Fan(self.plan.iter().filter_map(|m| m.poster.clone()).take(5).collect()), go(Route::Lists)),
+            door(w, "me-next", "Up Next", self.next.as_ref().map_or("When new episodes come out".into(), |n| n.1.clone()), Look::Art(self.next.as_ref().map(|n| &n.0).into_iter().chain(&self.going).find_map(small)), go(Route::Calendar)),
         ];
         if super::scenes::on() {
             // (something you've seen, so you ought to know it)
             let known = self.lately.iter().map(|l| &l.0).chain(&self.done).skip(1).find_map(small);
-            doors.push(door("me-game", "Guess the Scene", "Today's five, and the scores".into(), Look::Guess(known), go(Route::Scenes)));
+            doors.push(door(w, "me-game", "Guess the Scene", "Today's five, and the scores".into(), Look::Guess(known), go(Route::Scenes)));
         }
-        for (label, r) in crate::trial::TAB {
-            doors.push(door("me-cinema", label, "Walk in, get some popcorn, sit down".into(), Look::Lobby, go(r())));
+        // (Windows, with its files there)
+        if super::cinema::here() {
+            doors.push(door(w, "me-cinema", "The Theatre", "Walk in, get some popcorn, sit down".into(), Look::Lobby, go(Route::Cinema)));
         }
         // the rest, quietly
         let quiet: Vec<AnyElement> = vec![
@@ -279,8 +291,6 @@ impl Render for Me {
         if let Some(y) = super::wrapped::season_year().filter(|_| self.year.0.max(self.done.len()) >= 5) {
             looks.push(word("me-wrapped", "sparkles-fill", format!("Your {y}"), Box::new(|cx| Nav::wrapped(cx))));
         }
-        let cols = doors.len().min(if vw > 1050. { 4 } else { 2 });
-        let w = (vw - g * 2. - (cols as f32 - 1.) * 14.) / cols as f32;
         // what you watched last (with when), or what you've finished, when nobody kept when
         let recent: Vec<AnyElement> = if self.lately.is_empty() {
             self.done.iter().take(20).map(|m| poster::poster(format!("me/done/{}", m.id), m, poster::W)).collect()

@@ -28,12 +28,14 @@ fn hub(m: &Meta, what: &str) -> Option<String> {
 }
 
 /// The picture part of a card: it rises, drops, opens the title, and has the right-click menu.
+/// `still`: it has buttons in it, so it stays where it is (one moving under the pointer gets misclicked) and only lights up a little.
 /// `over` is drawn on the picture.
-fn face(key: &SharedString, m: &Meta, w: f32, h: f32, pic: Option<String>, over: Vec<AnyElement>, open: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static) -> Stateful<Div> {
+fn face(key: &SharedString, m: &Meta, w: f32, h: f32, pic: Option<String>, over: Vec<AnyElement>, still: bool, open: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static) -> Stateful<Div> {
     let (up, down) = spring::feel(key);
-    let y = spring::rise(up, down, LIFT);
+    let y = if still { 0. } else { spring::rise(up, down, LIFT) };
     // how far off the page it is (its shadow)
-    let l = spring::cl(up - down);
+    let l = if still { 0. } else { spring::cl(up - down) };
+    let lit = if still { spring::cl(up - down) } else { 0. };
     let away = zoom::hidden(key);
     let (zid, zkey, zpic) = (m.id.clone(), key.to_string(), pic.clone());
     let (pre, menu, name, hazy) = (m.clone(), m.clone(), m.name.clone(), pic.clone());
@@ -63,8 +65,8 @@ fn face(key: &SharedString, m: &Meta, w: f32, h: f32, pic: Option<String>, over:
                             // (its name, for the moment before the picture, or when there is none)
                             .child(div().absolute().size_full().p(px(10.)).flex().items_end().text_size(px(13.)).line_height(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::label2()).child(div().line_clamp(3).text_ellipsis().child(name)))
                             .children(pic.map(|u| img(u).absolute().top_0().left_0().size_full().rounded(px(R)).object_fit(ObjectFit::Cover)))
-                            .children(over)
-                            .children(crate::ui::gloss::on(key, spring::is_up(key), R)),
+                            .when(lit > 0.01, |d| d.child(div().absolute().size_full().rounded(px(R)).bg(theme::white(0.07 * lit))))
+                            .children(over),
                     ),
             )
         })
@@ -103,14 +105,14 @@ pub fn poster(key: impl Into<SharedString>, m: &Meta, w: f32) -> AnyElement {
     let key = key.into();
     let pic = poster_url(m).map(|u| crate::net::fit(&sized(&u, "w342"), w));
     let mm = m.clone();
-    face(&key, m, w, w * 1.5, pic, vec![], move |_, _, cx| Nav::detail(&mm, cx)).into_any_element()
+    face(&key, m, w, w * 1.5, pic, vec![], false, move |_, _, cx| Nav::detail(&mm, cx)).into_any_element()
 }
 
 /// A poster that does something else when clicked.
 pub fn poster_to(key: impl Into<SharedString>, m: &Meta, w: f32, on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static) -> AnyElement {
     let key = key.into();
     let pic = poster_url(m).map(|u| crate::net::fit(&sized(&u, "w342"), w));
-    face(&key, m, w, w * 1.5, pic, vec![], on_click).into_any_element()
+    face(&key, m, w, w * 1.5, pic, vec![], false, on_click).into_any_element()
 }
 
 /// how wide each outlined number is for its height
@@ -211,7 +213,7 @@ pub fn wide(key: impl Into<SharedString>, m: &Meta, o: Wide) -> AnyElement {
     div()
         .flex_none()
         .w(px(WIDE))
-        .child(face(&key, m, WIDE, h, pic, over, move |_, _, cx| Nav::detail(&mm, cx)))
+        .child(face(&key, m, WIDE, h, pic, over, true, move |_, _, cx| Nav::detail(&mm, cx)))
         .children(o.progress.map(|p| {
             div().mt(px(7.)).w_full().flex().justify_center().child(
                 div().w(px(WIDE * 0.6)).h(px(3.)).rounded_full().overflow_hidden().bg(theme::white(0.25)).child(div().h_full().rounded_full().bg(gpui::white()).w(gpui::relative(p.clamp(0.02, 1.)))),
@@ -274,7 +276,6 @@ pub fn said(m: &Meta, s: Said) -> AnyElement {
     let h = PW * 1.5;
     let pic = poster_url(m).map(|u| crate::net::fit(&sized(&u, "w342"), PW));
     let (up, down) = spring::feel(&key);
-    let y = spring::rise(up, down, LIFT);
     let l = spring::cl(up - down);
     let mm = m.clone();
     // only stars: they go on the poster, beside the face. Nothing to write next to it
@@ -292,14 +293,14 @@ pub fn said(m: &Meta, s: Said) -> AnyElement {
         .flex_none()
         .w(px(if bare.is_some() { PW + FACE * 0.48 + 4. } else { 270. }))
         .h(px(h + 14.))
-        .child(face(&key, m, PW, h, pic, over, move |_, _, cx| Nav::detail(&mm, cx)))
+        .child(face(&key, m, PW, h, pic, over, true, move |_, _, cx| Nav::detail(&mm, cx)))
         // their face, sitting on the poster's corner (cut out of it by a ring of the page's black)
         .child(
             div()
                 .id(SharedString::from(format!("{key}-who")))
                 .absolute()
                 .left(px(PW - FACE * 0.52))
-                .top(px(h - FACE * 0.72 + y))
+                .top(px(h - FACE * 0.72))
                 .size(px(FACE + 8.))
                 .rounded_full()
                 .bg(gpui::black())
@@ -355,7 +356,6 @@ pub struct Win {
 
 pub fn win(s: Win) -> AnyElement {
     let key: SharedString = s.key.clone().into();
-    let y = bits::card_y(&key);
     let (up, down) = spring::feel(&key);
     let l = spring::cl(up - down);
     let who = s.who.clone();
@@ -379,11 +379,10 @@ pub fn win(s: Win) -> AnyElement {
                 Nav::go(crate::Route::Scenes, cx)
             }
         })
-        .child(bits::card(&key, 18.))
+        .child(bits::still(&key, 18.))
         .child(
             div()
                 .relative()
-                .top(px(y))
                 .size_full()
                 .px(px(20.))
                 .py(px(17.))
@@ -496,6 +495,7 @@ pub fn collection(key: impl Into<SharedString>, m: &Meta, on_click: impl Fn(&gpu
                 .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::label2()).child("Collection"))
                 .into_any_element(),
         ],
+        false,
         on_click,
     )
     .into_any_element()

@@ -170,10 +170,16 @@ pub fn act(id: impl Into<SharedString>, icon: &str, label: impl Into<SharedStrin
 /// (goes first in a `relative()` parent; the parent needs `spring::hot` with the same key, and what's
 /// on the card moves with it: `.top(px(bits::card_y(key)))`)
 pub fn card(key: &str, r: f32) -> Div {
+    still(key, r).top(px(card_y(key)))
+}
+
+/// The same card for when there are buttons on it: it stays where it is (or they'd move from under the pointer) and only
+/// lights up.
+pub fn still(key: &str, r: f32) -> Div {
     let (up, _) = spring::feel(key);
     div()
         .absolute()
-        .top(px(card_y(key)))
+        .top_0()
         .left_0()
         .size_full()
         .rounded(px(r))
