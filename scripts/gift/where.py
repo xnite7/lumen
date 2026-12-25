@@ -1,5 +1,5 @@
 import sys; sys.argv=['x','/tmp','1080','1']
-exec(open('scripts/gift/scene.py').read().replace('__file__','"scripts/gift/scene.py"'))
+exec(open('scripts/gift/scene.py').read().split('import time\n')[0].replace('__file__','"scripts/gift/scene.py"'))
 from bpy_extras.object_utils import world_to_camera_view as wv
 sc.frame_set(143); bpy.context.view_layer.update()
 k=PW*BR/800; pts=[]

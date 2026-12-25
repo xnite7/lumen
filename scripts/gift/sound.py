@@ -1,7 +1,7 @@
 # the gift's sound, made here from nothing: a rattle, the lid, paper, a few glass bells as couch comes up, one as it lands
 import numpy as np, wave, sys
 from numpy.fft import rfft, irfft, rfftfreq
-SR = 44100; DUR = 4.2; N = int(SR * DUR); rng = np.random.default_rng(5)
+SR = 44100; DUR = 4.3; N = int(SR * DUR); rng = np.random.default_rng(5)
 L = np.zeros((N, 2))
 def put(x, at, gain=1., pan=0.):
     i = int(at * SR); x = x[:max(0, N - i)]
@@ -52,7 +52,7 @@ jingle(POP + .12, .016, 26, .75)
 n = int(2.4 * SR); t = np.arange(n) / SR; pad = sum(np.sin(2 * np.pi * 440 * 2 ** ((m - 69) / 12) * (1 + dt) * t + p) for m, dt, p in ((50, 0, 0), (57, .0011, 1), (62, -.0013, 2), (66, .0009, 3), (69, -.0008, 4)))
 put(pad * np.sin(np.pi * np.clip(t / 2.4, 0, 1)) ** 1.3, POP, .022)
 # home, in its corner
-LAND = 136 * F + .74
+LAND = 145 * F + .72
 note(93, LAND, .075, -.5, .8); note(98, LAND + .055, .05, -.5, .7); jingle(LAND, .007, 3)
 # the room
 m = int(1.9 * SR); t = np.arange(m) / SR; out = L.copy()

@@ -1,4 +1,4 @@
-//! Christmas in couch: the gift that opens as it starts, a little snow at the top of Home, and the icon in its
+//! Christmas in couch: the gift that opens as it starts (a bauble's pulled out of it), a little snow at the top of Home, and the icon in its
 //! Santa hat. It comes and goes by the computer's own calendar (the iPhone's side is `Services/Season.swift`:
 //! keep the days the same).
 use std::cell::Cell;
@@ -64,7 +64,7 @@ pub fn dress(_: isize) {
 // ------------------------------------------------------------------ the gift
 
 thread_local! {
-    /// where couch's mark sits in the bar, for the one out of the box to land on
+    /// where couch's mark sits in the bar, for the bauble to land on
     static MARK: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
     static FLYING: Cell<bool> = const { Cell::new(false) };
 }
@@ -76,14 +76,16 @@ pub fn flying() -> bool {
     FLYING.with(|f| f.get())
 }
 
-/// The film (drawn by scripts/gift): in it couch is out of the box and still from `UP`, and gone from it at `LET_GO`,
-/// where the app's own takes over at the same spot. By `DARK` the box has faded away.
-const UP: f32 = 134. / 60.;
-const LET_GO: f32 = 137. / 60.;
-const DARK: f32 = 166. / 60.;
+/// The film (drawn by scripts/gift): in it the bauble is out of the box and hangs still from `UP`, and it's gone from the
+/// film at `LET_GO`, where the app's own takes over at the same spot. By `DARK` the box has faded away.
+const UP: f32 = 142. / 60.;
+const LET_GO: f32 = 145. / 60.;
+const DARK: f32 = 172. / 60.;
 const FLIGHT: f32 = 0.84;
-/// where couch is in the film's last frame with it, as shares of the picture (left, top, width, height)
-const FROM: (f32, f32, f32, f32) = include!("../assets/brand/gift-at.txt");
+/// where the bauble is in the film's last frame with it, and where couch is printed on it: shares of the picture
+/// (left, top, width, height)
+type Spot = (f32, f32, f32, f32);
+const AT: (Spot, Spot) = include!("../assets/brand/gift-at.txt");
 /// and where its lines are in the bar's mark
 const IN_MARK: (f32, f32, f32, f32) = (39. / 281., 11. / 160., 216. / 281., 142. / 160.);
 
@@ -92,13 +94,13 @@ struct Shot {
     pic: Arc<RenderImage>,
 }
 
-/// couch by itself, as big as it starts and twice smaller, and the bar's own mark: unpacked before the film begins, so
+/// the bauble by itself, as big as it starts and twice smaller, and the bar's own mark: unpacked before the film begins, so
 /// it's there the very moment the film lets go of it
-struct Couch {
+struct Bauble {
     sizes: [Arc<RenderImage>; 3],
     mark: Arc<RenderImage>,
 }
-impl Couch {
+impl Bauble {
     fn unpacked() -> Option<Self> {
         let one = |f: &str| {
             let mut i = image::load_from_memory(&crate::assets::bytes(f)?).ok()?.to_rgba8();
@@ -107,13 +109,13 @@ impl Couch {
             }
             Some(Arc::new(RenderImage::new(vec![image::Frame::new(i)])))
         };
-        Some(Self { sizes: [one("brand/gift-couch.png")?, one("brand/gift-couch-2.png")?, one("brand/gift-couch-3.png")?], mark: one("brand/nav-mark.png")? })
+        Some(Self { sizes: [one("brand/gift-bauble.png")?, one("brand/gift-bauble-2.png")?, one("brand/gift-bauble-3.png")?], mark: one("brand/nav-mark.png")? })
     }
 }
 
 /// The gift, while it opens. Its pictures are unpacked a few ahead and let go once shown.
 pub struct Gift {
-    couch: Arc<std::sync::OnceLock<Couch>>,
+    bauble: Arc<std::sync::OnceLock<Bauble>>,
     rx: Receiver<Shot>,
     next: VecDeque<Shot>,
     on: Option<Shot>,
@@ -126,10 +128,10 @@ pub struct Gift {
 impl Gift {
     pub fn wrapped() -> Self {
         let (tx, rx) = sync_channel(14);
-        let couch: Arc<std::sync::OnceLock<Couch>> = Default::default();
-        let out = couch.clone();
+        let bauble: Arc<std::sync::OnceLock<Bauble>> = Default::default();
+        let out = bauble.clone();
         std::thread::spawn(move || {
-            let Some(c) = Couch::unpacked() else { return };
+            let Some(c) = Bauble::unpacked() else { return };
             let _ = out.set(c);
             use image::AnimationDecoder;
             let Some(b) = crate::assets::bytes("brand/gift.webp") else { return };
@@ -147,7 +149,7 @@ impl Gift {
             }
         });
         FLYING.with(|f| f.set(true));
-        Self { couch, rx, next: Default::default(), on: None, all: false, asked: Instant::now(), at: None }
+        Self { bauble, rx, next: Default::default(), on: None, all: false, asked: Instant::now(), at: None }
     }
 
     /// Home may be drawn under it now (its first draw is heavy: not while the lid's coming off).
@@ -174,7 +176,7 @@ impl Gift {
             }
         }
         window.request_animation_frame();
-        // (a computer that can't unpack it in time gets it slower, never couch over a box that's still shut)
+        // (a computer that can't unpack it in time gets it slower, never the bauble over a box that's still shut)
         let ready = if self.all { f32::MAX } else { self.next.back().or(self.on.as_ref()).map_or(0., |s| s.until) };
         let t = match &mut self.at {
             Some((t, was)) => {
@@ -197,7 +199,7 @@ impl Gift {
             FLYING.with(|f| f.set(false));
         }
         if t > (LET_GO + FLIGHT).max(DARK + 0.42) + 0.12 {
-            let c = self.couch.get();
+            let c = self.bauble.get();
             for p in self.on.take().into_iter().chain(self.next.drain(..)).map(|s| s.pic).chain(c.into_iter().flat_map(|c| c.sizes.iter().chain([&c.mark])).cloned()) {
                 let _ = window.drop_image(p);
             }
@@ -209,12 +211,13 @@ impl Gift {
         let s = (w * 0.9).min(h * 0.88).clamp(340., 900.);
         let (x, y) = ((w - s) / 2., (h - s) / 2.);
         let film = self.on.as_ref().filter(|_| t < DARK - 0.02).map(|f| img(gpui::ImageSource::Render(f.pic.clone())).absolute().left(px(x)).top(px(y)).size(px(s)).object_fit(ObjectFit::Fill));
-        // couch, from the air over the box to its corner: up first, then across
-        let couch = self.couch.get().filter(|_| t >= UP).map(|c| {
+        // the bauble, from the air over the box to the corner: up first, then across. Where couch is printed on it goes
+        // exactly onto the bar's mark, and the glass clears away from round it as it gets there
+        let bauble = self.bauble.get().filter(|_| t >= UP).map(|c| {
             let u = ((t - LET_GO) / FLIGHT).clamp(0., 1.);
-            let from = (x + FROM.0 * s, y + FROM.1 * s, FROM.2 * s, FROM.3 * s);
-            let mark = MARK.with(|m| m.get());
-            let to = mark.map(|b| {
+            let (whole, print) = AT;
+            let from = (x + print.0 * s, y + print.1 * s, print.2 * s, print.3 * s);
+            let to = MARK.with(|m| m.get()).map(|b| {
                 let (bx, by, bw, bh) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
                 (bx + IN_MARK.0 * bw, by + IN_MARK.1 * bh, IN_MARK.2 * bw, IN_MARK.3 * bh)
             });
@@ -222,24 +225,22 @@ impl Gift {
             let (ex, ey) = (ease(u.powf(1.18)), ease(u.powf(0.98)));
             let to_ = to.unwrap_or((from.0, from.1 - 10., from.2, from.3));
             let l = |a: f32, b: f32, e: f32| a + (b - a) * e;
-            let (cw, ch) = (l(from.2, to_.2, ex), l(from.3, to_.3, ex));
+            // (the print's box, then the whole bauble's round it, at the same scale)
+            let (pw, ph) = (l(from.2, to_.2, ex), l(from.3, to_.3, ex));
             let (cx, cy) = (l(from.0 + from.2 / 2., to_.0 + to_.2 / 2., ex), l(from.1 + from.3 / 2., to_.1 + to_.3 / 2., ey));
-            // it turns into the bar's own drawing over the last stretch
-            let own = if to.is_some() { sm(0.66, 0.96, u) } else { 0. };
-            let solid = if to.is_some() { 1. - sm(0.80, 1., u) } else { 1. - sm(0.35, 0.95, u) };
-            let real = cw * window.scale_factor();
-            let pic = &c.sizes[if real > 300. { 0 } else if real > 130. { 1 } else { 2 }];
+            let k = pw / print.2;
+            let (gw, gh) = (whole.2 * k, whole.3 * k);
+            let (gx, gy) = (cx + (whole.0 - print.0 - print.2 / 2.) * k, cy + (whole.1 - print.1 - print.3 / 2.) * k);
+            let (own, glass) = if to.is_some() { (sm(0.55, 0.88, u), 1. - sm(0.66, 0.98, u)) } else { (0., 1. - sm(0.35, 0.95, u)) };
+            let real = gw * window.scale_factor();
+            let pic = &c.sizes[if real > 260. { 0 } else if real > 120. { 1 } else { 2 }];
             let show = |p: &Arc<RenderImage>| img(gpui::ImageSource::Render(p.clone()));
-            div()
-                .absolute()
-                .inset_0()
-                .child(show(pic).absolute().left(px(cx - cw / 2.)).top(px(cy - ch / 2.)).w(px(cw)).h(px(ch)).object_fit(ObjectFit::Fill).opacity(solid))
-                .children(to.map(|_| {
-                    let (mw, mh) = (cw / IN_MARK.2, ch / IN_MARK.3);
-                    show(&c.mark).absolute().left(px(cx - cw / 2. - IN_MARK.0 * mw)).top(px(cy - ch / 2. - IN_MARK.1 * mh)).w(px(mw)).h(px(mh)).object_fit(ObjectFit::Fill).opacity(own)
-                }))
+            div().absolute().inset_0().child(show(pic).absolute().left(px(gx)).top(px(gy)).w(px(gw)).h(px(gh)).object_fit(ObjectFit::Fill).opacity(glass)).children(to.map(|_| {
+                let (mw, mh) = (pw / IN_MARK.2, ph / IN_MARK.3);
+                show(&c.mark).absolute().left(px(cx - pw / 2. - IN_MARK.0 * mw)).top(px(cy - ph / 2. - IN_MARK.1 * mh)).w(px(mw)).h(px(mh)).object_fit(ObjectFit::Fill).opacity(own)
+            }))
         });
-        Some(div().absolute().inset_0().bg(theme::black(1. - away)).children(film).children(couch).into_any_element())
+        Some(div().absolute().inset_0().bg(theme::black(1. - away)).children(film).children(bauble).into_any_element())
     }
 }
 
