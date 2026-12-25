@@ -148,19 +148,32 @@ export class Game {
     }
   }
 
+  /** films whose scene is kept on our side: they play whatever ClipCafe says, and nothing's asked */
+  saved: () => Promise<string[]> = async () => [];
+
   /** a film on this shelf that has a scene; ones without are remembered */
   private async pick(order: string[], used: string[]): Promise<string | null> {
     const good = (await this.storage.get<string[]>("gok")) ?? [];
+    const saved = new Set(await this.saved());
     let quiet = 0;
+    // (a film known to have a scene we haven't got: only when there's no saved one, since it may not load)
+    let maybe: string | null = null;
     for (const id of order) {
       if (used.includes(id)) continue;
+      if (saved.has(id)) {
+        if (await this.title(id)) return id;
+        continue;
+      }
       // ClipCafe isn't telling (out of requests for now): the films known to have a scene, without asking.
       // (It used to ask about every film on the shelf, one after the other, and the app gave up waiting)
       if (quiet >= 2 && !good.includes(id)) continue;
       if ((await this.storage.get(`gx2:${id}`)) === true) continue;
       const t = await this.title(id);
       if (!t) continue;
-      if (quiet >= 2) return id;
+      if (quiet >= 2) {
+        maybe ??= id;
+        continue;
+      }
       const has = await this.hasClip(id, t.n, t.y);
       if (has) {
         if (!good.includes(id)) await this.storage.put("gok", [...good, id]);
@@ -169,8 +182,10 @@ export class Game {
       if (has === false) await this.storage.put(`gx2:${id}`, true);
       else quiet++;
     }
-    // (none after those two: any known one from the start of the shelf)
-    return quiet >= 2 ? (order.find((x) => good.includes(x) && !used.includes(x)) ?? null) : null;
+    if (quiet < 2) return null;
+    // (none saved on this shelf: a saved one from another, then any known one)
+    for (const id of POOL.flat()) if (saved.has(id) && !used.includes(id) && (await this.title(id))) return id;
+    return maybe ?? order.find((x) => good.includes(x) && !used.includes(x)) ?? null;
   }
 
   /** today's five and tomorrow's (so their scenes can be fetched ahead) */
