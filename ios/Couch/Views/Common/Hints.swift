@@ -34,7 +34,7 @@ struct BellTip: Tip {
 }
 
 enum Hints {
-    /// once, at launch
+    /// once, when the launch is over
     static func start() {
         // (not on the screenshot runs)
         guard Intro.wanted else { return }
