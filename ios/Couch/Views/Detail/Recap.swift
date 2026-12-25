@@ -17,9 +17,14 @@ struct Recap: View {
         let all = m.seasons.filter { $0 > 0 }.flatMap { m.episodes($0) }
         let seen = { (e: Episode) in Library.shared.isWatched(e.id) }
         // where you are: the one you're in the middle of, or the first after the last one you've seen
-        let half = p.finished || Library.shared.isWatched(p.videoId) ? nil : all.firstIndex { $0.id == p.videoId }
-        guard let here = half ?? all.lastIndex(where: seen).map({ $0 + 1 }), here < all.count else { return nil }
-        let last = Array(all[..<here].reversed().filter { seen($0) && ($0.about?.count ?? 0) > 24 }.prefix(3).reversed())
+        var at: Int?
+        if !p.finished, !Library.shared.isWatched(p.videoId) { at = all.firstIndex { $0.id == p.videoId } }
+        if at == nil, let done = all.lastIndex(where: { seen($0) }) { at = done + 1 }
+        guard let here = at, here < all.count else { return nil }
+        var last: [Episode] = []
+        for e in all[..<here].reversed() where last.count < 3 && seen(e) {
+            if let a = e.about, a.count > 24 { last.insert(e, at: 0) }
+        }
         guard !last.isEmpty else { return nil }
         episodes = last
         away = switch days {

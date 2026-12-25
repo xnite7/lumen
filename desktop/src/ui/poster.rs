@@ -4,7 +4,8 @@ use crate::api::{sized, Meta};
 use crate::theme;
 use crate::ui::{bits, spring, zoom};
 use crate::Nav;
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, FontWeight, ObjectFit, SharedString, Stateful};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, FontWeight, ObjectFit, SharedString, Stateful};
+use crate::ui::img;
 
 pub const W: f32 = 150.;
 pub const WIDE: f32 = 282.;

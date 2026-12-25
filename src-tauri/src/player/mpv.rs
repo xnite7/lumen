@@ -506,6 +506,7 @@ impl Mpv {
         let _ = mpv.command("change-list", &["glsl-shader-opts", "add", "couch_blur=0"]);
         // headphone surround is set up again for the new film's channels
         let _ = mpv.command("af", &["remove", "@hp"]);
+        let _ = mpv.command("af", &["remove", "@voice"]);
         *ATMOS_FROM.lock() = None;
         if let Some(sv) = super::atmos::server() {
             sv.stop();
@@ -984,6 +985,17 @@ impl Mpv {
                 let graph = format!("@hp:lavfi=graph=%{}%{g}", g.len());
                 mpv.command("af", &["add", &graph]).map_err(|e| AppError::msg(format!("mpv: {e}")))?;
                 return Ok(json!({ "on": true, "speakers": map.len() }));
+            }
+            // clearer voices: before everything else that's done to the sound
+            "voices" => {
+                let on = a.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+                let _ = mpv.command("af", &["remove", "@voice"]);
+                if !on {
+                    return Ok(Value::Null);
+                }
+                let layout: String = mpv.get_property("audio-params/channels").unwrap_or_default();
+                let g = super::headphones::voices(&layout);
+                mpv.command("change-list", &["af", "pre", &format!("@voice:lavfi=graph=%{}%{g}", g.len())])
             }
             // night mode: loud bits quieter, quiet bits (dialogue) louder, so
             // nobody's woken by an explosion. A compressor, then gentle levelling

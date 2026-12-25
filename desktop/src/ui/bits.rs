@@ -290,7 +290,7 @@ pub fn avatar(pic: Option<&str>, name: &str, size: f32) -> Div {
         .font_weight(FontWeight::BOLD)
         .text_color(gpui::white())
         .map(|d| match pic {
-            Some(u) => d.child(gpui::img(crate::net::face(u, size)).size_full()),
+            Some(u) => d.child(crate::ui::img(crate::net::face(u, size)).size_full()),
             None => d.bg(gpui::rgb(COLS[n])).child(name.chars().next().unwrap_or('?').to_uppercase().to_string()),
         })
 }

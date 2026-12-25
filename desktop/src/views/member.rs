@@ -5,7 +5,8 @@ use crate::api::{self, sized, Meta};
 use crate::theme;
 use crate::ui::{bits, icon, poster, spring};
 use crate::{Nav, Route};
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 
 pub struct Member {

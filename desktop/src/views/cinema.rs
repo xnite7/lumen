@@ -8,7 +8,8 @@ use cinema::show::{Programme, Screen, Showing};
 use cinema::visit::Film;
 use futures::StreamExt;
 use crate::ui::spring;
-use gpui::{Context, ImageSource, IntoElement, MouseButton, ObjectFit, Resource, SharedString, Window, div, img, prelude::*, px};
+use gpui::{Context, ImageSource, IntoElement, MouseButton, ObjectFit, Resource, SharedString, Window, div, prelude::*, px};
+use crate::ui::img;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 

@@ -3,7 +3,8 @@ use super::home::{shelves, Shelf};
 use crate::api::Meta;
 use crate::theme;
 use crate::ui::{bits, poster, spring};
-use gpui::{div, img, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 
 pub struct Sets {
     pub key: String,

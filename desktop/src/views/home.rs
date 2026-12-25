@@ -480,7 +480,7 @@ fn promo(id: &'static str, pic: &'static str, title: [&'static str; 2], words: &
                 .rounded(px(18.))
                 .overflow_hidden()
                 .bg(theme::surface2())
-                .child(gpui::img(pic).absolute().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover))
+                .child(crate::ui::img(pic).absolute().size_full().rounded(px(18.)).object_fit(gpui::ObjectFit::Cover))
                 .child(div().absolute().size_full().rounded(px(18.)).bg(gpui::linear_gradient(90., gpui::linear_color_stop(theme::black(0.93), 0.16), gpui::linear_color_stop(theme::black(0.05), 0.68)))),
         )
         .child(

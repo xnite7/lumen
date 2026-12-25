@@ -39,7 +39,7 @@ function Shot($n) {
   $m.Save((Join-Path $out "$n.png")); $g.Dispose(); $m.Dispose()
 }
 $n = 0; $part = 0
-# each "from" opens it afresh: from door (the way in), from seat (the screening room, ticket in hand), from home (couch itself)
+# each "from" opens it afresh: from door (the way in), from seat (the screening room, ticket in hand), from home (couch itself), from couch:me and the like (one page), from player (a pretend one), from couch:play:movie:tt1254207 (the demo's film, really playing)
 $parts = [System.Collections.ArrayList]@()
 foreach ($l in Get-Content scripts/pc-look.txt) {
   $a = $l.Trim() -split "\s+"
@@ -50,9 +50,10 @@ foreach ($x in $parts) {
   $part++; $t0 = Get-Date
   "==== from $($x.from)"
   $env:COUCH_CINEMA_CRAWL = $x.from
+  $page = $x.from -eq "home" -or $x.from -eq "player" -or $x.from.StartsWith("couch:")
   # couch itself: made-up friends and lists, so the pages have something on them
-  $env:COUCH_TEST_DATA = $(if ($x.from -eq "home") { (Resolve-Path scripts/pc-look.json).Path } else { "" })
-  if ($x.from -eq "home") { $env:COUCH_TEST_CLIP = (Resolve-Path scripts/pc-look.mp4).Path } else { Remove-Item Env:COUCH_TEST_CLIP -ErrorAction SilentlyContinue }
+  $env:COUCH_TEST_DATA = $(if ($page) { (Resolve-Path scripts/pc-look.json).Path } else { "" })
+  if ($page) { $env:COUCH_TEST_CLIP = (Resolve-Path scripts/pc-look.mp4).Path } else { Remove-Item Env:COUCH_TEST_CLIP -ErrorAction SilentlyContinue }
   $p = Start-Process $exe -WorkingDirectory (Resolve-Path $dir) -PassThru
   for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
   $script:h = $p.MainWindowHandle

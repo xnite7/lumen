@@ -5,7 +5,8 @@ use crate::theme;
 use crate::ui::input::TextInput;
 use crate::ui::{bits, icon, poster, spring, zoom};
 use crate::{Nav, Route};
-use gpui::{div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -390,7 +391,7 @@ impl Couch {
         let going = p["rsvp"].as_object().map_or(0, |o| o.values().filter(|r| r["yes"].as_bool() == Some(true)).count());
         let said = p["rsvp"][self.me.as_str()]["yes"].as_bool();
         let on = at <= now_ms();
-        let by = if mine { "your party".to_string() } else { format!("hosted by {}", p["hostName"].as_str().unwrap_or("someone")) };
+        let by = if mine { "Your party".to_string() } else { format!("Hosted by {}", p["hostName"].as_str().unwrap_or("someone")) };
         let note = p["note"].as_str().filter(|n| !n.is_empty()).map(String::from);
         let b = |id: String, ic: Option<&str>, t: &str, look| bits::pill(id, ic, t.to_string(), look, 34.);
         let mut acts = div().mt(px(11.)).flex().items_center().gap(px(8.));
@@ -564,13 +565,13 @@ impl Couch {
         // ---- tonight
         let mut tonight: Vec<AnyElement> = vec![];
         if super::scenes::on() {
-            tonight.push(bits::place("tn-game", "film-fill", Some((0xecc66f, 0xc9963a, 0x2a1c00)), "Guess the Scene", "today's five scenes · beat your friends", Box::new(|cx| Nav::go(Route::Scenes, cx))));
+            tonight.push(bits::place("tn-game", "film-fill", Some((0xecc66f, 0xc9963a, 0x2a1c00)), "Guess the Scene", "Today's five scenes. Beat your friends", Box::new(|cx| Nav::go(Route::Scenes, cx))));
         }
         // (Up Next is on Me: this page is for things you do with people)
-        tonight.push(bits::place("tn-pick", "i-heart-on", Some((0xff7a8a, 0xe0455c, 0xffffff)), "Pick Together", "you both swipe, couch says what you both want", Box::new(|cx| Nav::go(Route::Pick(None), cx))));
+        tonight.push(bits::place("tn-pick", "i-heart-on", Some((0xff7a8a, 0xe0455c, 0xffffff)), "Pick Together", "You both swipe, couch says what you both want", Box::new(|cx| Nav::go(Route::Pick(None), cx))));
         tonight.push(match crate::views::wrapped::season_year() {
-            Some(y) => bits::place("tn-wrap", "star-fill", Some((0x8a63f2, 0x5f3fd0, 0xffffff)), format!("Your {y} Wrapped"), "out now", Box::new(|cx| Nav::wrapped(cx))),
-            None => bits::place("tn-month", "star-fill", None, "Your Month", "what you watched, as a card", Box::new(|cx| Nav::month(cx))),
+            Some(y) => bits::place("tn-wrap", "star-fill", Some((0x8a63f2, 0x5f3fd0, 0xffffff)), format!("Your {y} Wrapped"), "Out now", Box::new(|cx| Nav::wrapped(cx))),
+            None => bits::place("tn-month", "star-fill", None, "Your Month", "What you watched, as a card", Box::new(|cx| Nav::month(cx))),
         });
         let tw = if full > 1000. { ((full - (tonight.len() as f32 - 1.) * 14.) / tonight.len() as f32).floor() } else { w };
         page = page.child(part("Tonight", div().flex().flex_wrap().gap(px(14.)).children(tonight.into_iter().map(|c| div().flex_none().w(px(tw)).child(c))).into_any_element()));
@@ -978,7 +979,7 @@ pub(super) fn list_card(l: &Value) -> AnyElement {
     for (k, u) in items.iter().filter_map(poster::poster_url).take(3).enumerate().collect::<Vec<_>>().into_iter().rev() {
         fan = fan.child(img(crate::net::fit(&sized(&u, "w185"), 60.)).absolute().left(px(k as f32 * (26. + 5. * up))).top(px(k as f32 * 4.)).w(px(60. - k as f32 * 5.)).h(px(90. - k as f32 * 7.5)).rounded(px(5.)).object_fit(ObjectFit::Cover).shadow(vec![bits::drop(4., 12., 0.5)]));
     }
-    let count = format!("by {owner} · {} title{}", items.len(), if items.len() == 1 { "" } else { "s" });
+    let count = format!("By {owner} · {} title{}", items.len(), if items.len() == 1 { "" } else { "s" });
     let set = format!("list/{id}");
     super::sets::keep(&set, name.clone(), format!("A list by {owner}."), items);
     let d = div()

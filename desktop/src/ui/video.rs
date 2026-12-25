@@ -4,7 +4,8 @@
 //! Elsewhere (and as a fallback) it's one mpv rendered in software and shown
 //! like an image. Whoever asked last owns it.
 use futures::StreamExt;
-use gpui::{canvas, div, img, prelude::*, px, AnyElement, App, AppContext, Bounds, Context, Entity, Global, ObjectFit, Pixels, RenderImage, Window};
+use gpui::{canvas, div, prelude::*, px, AnyElement, App, AppContext, Bounds, Context, Entity, Global, ObjectFit, Pixels, RenderImage, Window};
+use crate::ui::img;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Instant;

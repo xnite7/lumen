@@ -6,7 +6,8 @@ use crate::playback;
 use crate::theme;
 use crate::ui::{bits, icon, poster, spring};
 use crate::Nav;
-use gpui::{div, img, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 
 pub struct Detail {

@@ -1,15 +1,42 @@
-from door
-wait 45
-key Escape
-wait 9
-shot lobby
-key Escape
-wait 2
-shot menu
-from seat
-wait 55
-key E
-wait 36
-key Space
-wait 12
+from couch:couch
+wait 32
+shot couch
+from couch:pick:demo12345
+wait 28
+shot pick
+key Right
+wait 4
+shot pick-next
+from couch:detail:movie:tt1160419
+wait 28
+wheel 0.5 0.7 -2
+wait 3
 shot film
+from couch:detail:series:tt5753856
+wait 28
+wheel 0.5 0.7 -4
+wait 3
+shot recap
+from couch:detail:series:tt0409591
+wait 28
+wheel 0.5 0.7 -6
+wait 4
+shot filler
+from player
+wait 20
+move 0.5 0.6
+wait 1
+shot player
+key N
+wait 2
+shot numbers
+from couch:live
+wait 40
+shot live
+from couch:play:movie:tt1254207
+wait 50
+key N
+wait 3
+shot playing
+wait 6
+shot playing-on

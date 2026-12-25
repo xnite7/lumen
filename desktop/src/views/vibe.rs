@@ -4,7 +4,8 @@ use crate::api::{self, sized, Meta};
 use crate::theme;
 use crate::ui::{bits, input::{Submitted, TextInput}};
 use crate::Nav;
-use gpui::{div, img, prelude::*, px, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, Entity, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
+use crate::ui::img;
 use serde_json::{json, Value};
 
 pub struct Vibe {

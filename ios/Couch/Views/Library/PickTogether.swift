@@ -19,8 +19,13 @@ struct PickCard: Identifiable, Equatable {
         about = v["about"] as? String ?? ""
         meta = MetaPreview(id: i, type: kind, name: n, poster: v["poster"] as? String, background: v["background"] as? String, logo: v["logo"] as? String,
                            description: about, releaseInfo: year, imdbRating: rating, genres: genres)
-        facts = [kind == .series ? "Series" : nil, year.isEmpty ? nil : year, rating.isEmpty ? nil : "★ \(rating)", v["runtime"] as? String,
-                 genres.isEmpty ? nil : genres.prefix(2).joined(separator: ", ")].compactMap { $0 }.joined(separator: "  ·  ")
+        var bits: [String] = []
+        if kind == .series { bits.append("Series") }
+        if !year.isEmpty { bits.append(year) }
+        if !rating.isEmpty { bits.append("★ " + rating) }
+        if let r = v["runtime"] as? String, !r.isEmpty { bits.append(r) }
+        if !genres.isEmpty { bits.append(genres.prefix(2).joined(separator: ", ")) }
+        facts = bits.joined(separator: "  ·  ")
     }
     /// (the medium one is soft at this size)
     var bigPoster: URL? { meta.poster.map { $0.replacingOccurrences(of: "/poster/medium/", with: "/poster/big/") }.flatMap(URL.init(string:)) ?? meta.posterURL }
