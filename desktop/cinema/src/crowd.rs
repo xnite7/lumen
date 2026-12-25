@@ -2,7 +2,7 @@
 use crate::doll::{Cloth, Guest, Wear, hex};
 use crate::sack::{Act, Sack};
 use crate::scene::{Info, Look, clamp};
-use crate::visit;
+use crate::visit::{self, Snack};
 use crate::sound::Fx;
 use glam::{EulerRot, Mat4, Quat, Vec3, vec3};
 use std::f32::consts::PI;
@@ -16,6 +16,8 @@ enum Job {
     Doors,
     /// here for the film
     Seat(usize),
+    /// waiting for theirs, on a bench
+    Wait(usize),
     /// you
     You,
 }
@@ -112,11 +114,22 @@ impl Crowd {
             c.all.push(Person::new(Sack::new(joints, at, yaw, outfit(look, None), seed), job, floor, at, 3.));
         };
         // (on a box: the counter is taller than they are)
-        add(Job::Counter, vec3(-1.15, 0., -10.86), 0.1, 0.44, 5, 3);
-        add(Job::Doors, vec3(5.75, 0., -7.55), -1.2, 0., 6, 4);
+        add(Job::Counter, vec3(0.42, 0., -10.80), 0.1, 0.44, 5, 3);
+        add(Job::Doors, vec3(5.95, 0., -8.40), -1.3, 0., 6, 4);
         // you, in whatever's to hand until you've been dressed
         c.all.push(Person::new(Sack::new(joints, vec3(0., 0., -0.9), PI, Arc::new(Wear::default()), 9), Job::You, 0., Vec3::ZERO, 0.));
         c.fill(joints, info, mine);
+        // a few who've come early: a pair by the doors, somebody by themselves, whoever's round the middle
+        let r = |c: &mut Self, v: &[usize]| v[c.rng.usize(..v.len())];
+        let (a, b, d) = (r(&mut c, &[0, 1]), r(&mut c, &[3, 5]), r(&mut c, &[6, 7]));
+        let e = r(&mut c, &[10, 11, 13, 14]);
+        for (k, n) in [a, a + 1, b, d, e].into_iter().enumerate() {
+            let b = visit::BENCHES[n];
+            let at = vec3(b.0, 0., b.1);
+            let mut p = Sack::new(joints, at, b.2, outfit([2, 4, 1, 6, 3][k], None), 60 + k as u64);
+            p.do_(if k % 2 == 1 { Act::Munch(SEAT) } else { Act::Sit(SEAT) });
+            c.all.push(Person::new(p, Job::Wait(n), 0., at, 3. + 2. * k as f32));
+        }
         c
     }
 
@@ -132,6 +145,11 @@ impl Crowd {
             p.look = Some(SCREEN);
             self.all.push(Person::new(p, Job::Seat(i), s[2], s_at(s), 2. + k as f32 * 3.));
         }
+    }
+
+    /// which places to sit are gone
+    pub fn sat(&self) -> Vec<usize> {
+        self.all.iter().filter_map(|p| if let Job::Wait(n) = p.job { Some(n) } else { None }).collect()
     }
 
     /// someone in this very seat (tests)
@@ -160,8 +178,8 @@ impl Crowd {
         }
     }
 
-    /// you: the visit does the walking, this gives it legs. Where the bucket is comes back
-    fn you(&mut self, dt: f32, l: &Look, sound: &mut dyn FnMut(Fx, f32, Vec3)) -> Option<(Mat4, f32)> {
+    /// You: the visit does the walking, this gives it legs. Where what you're holding is comes back
+    fn you(&mut self, dt: f32, l: &Look, sound: &mut dyn FnMut(Fx, f32, Vec3)) -> Option<(Snack, Mat4, f32)> {
         let y = l.you;
         let p = self.all.iter_mut().find(|p| p.job == Job::You)?;
         let from = y.at - vec3(y.vel.x, 0., y.vel.z) * dt;
@@ -174,6 +192,9 @@ impl Crowd {
         p.s.at = vec3(from.x, 0., from.z);
         p.s.drive = Some(vec3(y.vel.x, 0., y.vel.z));
         p.s.face = y.face;
+        if let Some(f) = y.face.filter(|_| y.eyes) {
+            p.s.yaw = f;
+        }
         p.s.pace = 1.45;
         p.s.look = y.look;
         if y.hop > 0. {
@@ -187,38 +208,82 @@ impl Crowd {
         if p.s.act == Act::Stand && y.cheer {
             p.s.do_(Act::Hop(1));
         }
-        // the bucket: hugged, and on his knees when he's sat (look down and there it is)
         let mut at = None;
         p.s.reach = [None; 2];
         let me = Quat::from_rotation_y(p.s.yaw);
         self.pinch = None;
-        if let Some(full) = y.corn {
-            let dip = clamp(y.munch / 0.30, 0., 1.);
-            let m = p.s.hug();
-            let q = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch, 0.);
-            let hand = |x: f32, y: f32, z: f32| m.transform_point3(vec3(x, y, z));
-            p.s.reach[0] = Some((hand(0., 0.07, 0.) + me * vec3(-0.085, 0., 0.02), 1.));
-            let hold = hand(0., 0.05, 0.) + me * vec3(0.090, 0., 0.02);
-            let into = hand(0., 0.215 - 0.09 * (1. - full), 0.);
-            // up to his mouth. Out of his own eyes: his fingers come up into the bottom of the picture with a few in them, and in
-            let half = (l.fov.to_radians() / 2.).tan();
-            let (show, mouth) = if y.eyes {
-                (l.eye + q * vec3(-0.045, -half * 0.27 + 0.002, -0.27), l.eye + q * vec3(-0.020, -half * 0.18 - 0.085, -0.18))
+        let q = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch, 0.);
+        let half = (l.fov.to_radians() / 2.).tan();
+        let g = |a: f32, b: f32| smooth((y.munch - a) / (b - a));
+        if let Some((what, full)) = y.snack.filter(|_| y.eyes) {
+            // sat down it's on his knees; on his feet it's held out in front, low and to one side, and comes round with him
+            let hug = p.s.hug();
+            let m = if y.sat && what == Snack::Corn {
+                hug
             } else {
-                let m = p.s.head() + me * vec3(0.03, -0.09, 0.21);
-                (m, m)
+                let lag = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch * if l.pitch < 0. { 0.35 } else { 0.8 }, 0.);
+                let t = l.t * 1.3;
+                let sway = vec3(0.0022 * t.sin(), 0.0026 * (t * 1.7).sin(), 0.);
+                let (o, lean) = match what {
+                    Snack::Corn => (vec3(0.17, -0.430, -0.47), 0.14),
+                    Snack::Nachos => (vec3(0.13, -0.285, -0.43), 0.50),
+                    Snack::Sweets => (vec3(0.17, -0.335, -0.42), 0.20),
+                    Snack::HotDog => (vec3(0.18, -0.300, -0.41), 0.30),
+                    Snack::Choc => (vec3(0.18, -0.275, -0.39), 0.24),
+                    _ => (vec3(0.19, -0.370, -0.43), 0.12),
+                };
+                let o = if y.sat { o + vec3(0.02, -0.05, 0.02) } else { o };
+                let rest = Mat4::from_rotation_translation(lag * Quat::from_rotation_x(lean), l.eye + lag * (o + sway));
+                if what.picked() {
+                    rest
+                } else {
+                    // up to his mouth and back
+                    let up = if y.munch <= 0. { 0. } else if y.munch < 0.60 { g(0.04, 0.38) } else { 1. - g(0.60, 0.94) };
+                    let top = match what { Snack::HotDog => 0.165 * full.max(0.25), Snack::Choc => 0.17 * full.max(0.3), _ => 0.235 };
+                    let r = q * Quat::from_rotation_x(1.0);
+                    let there = Mat4::from_rotation_translation(r, l.eye + q * vec3(0.012, -half * 0.17 - if what.drunk() { 0.004 } else { 0.020 }, -0.17) - r * Vec3::Y * top);
+                    let ((_, ra, pa), (_, rb, pb)) = (rest.to_scale_rotation_translation(), there.to_scale_rotation_translation());
+                    Mat4::from_rotation_translation(ra.slerp(rb, up), pa.lerp(pb, up))
+                }
             };
-            let g = |a: f32, b: f32| smooth((y.munch - a) / (b - a));
-            let to = if y.munch <= 0. { hold } else if y.munch < 0.30 { hold.lerp(into, dip) + Vec3::Y * 0.05 * (dip * PI).sin() } else if y.munch < 0.58 { into.lerp(show, g(0.30, 0.50)) } else if y.munch < 0.74 { show.lerp(mouth, g(0.58, 0.72)) } else { mouth.lerp(hold, g(0.74, 1.)) };
-            p.s.reach[1] = Some((to, 1.));
-            at = Some((m, full));
+            let on = |x: f32, y: f32, z: f32| m.transform_point3(vec3(x, y, z));
+            // how wide it is where you'd hold it, how high that is, and where your fingers go in
+            let (w, h, dip) = match what {
+                Snack::Corn => (0.088, 0.070, 0.215 - 0.09 * (1. - full)),
+                Snack::Nachos => (0.100, 0.022, 0.075),
+                Snack::Sweets => (0.046, 0.070, 0.150),
+                Snack::HotDog => (0.038, 0.024, 0.),
+                Snack::Choc => (0.030, 0.012, 0.),
+                _ => (0.046, 0.075, 0.),
+            };
+            let sat = y.sat && what == Snack::Corn;
+            let side = |x: f32, h: f32| if sat { on(0., h, 0.) + me * vec3(x, 0., 0.02) } else { on(x, h, 0.02) };
+            if what.picked() {
+                let k = if sat { 1. } else { -1. };
+                p.s.reach[if sat { 0 } else { 0 }] = Some((side(-w * k, h), 1.));
+                let hold = side(w * k, h * 0.75);
+                let into = on(0., dip, 0.);
+                let k = clamp(y.munch / 0.30, 0., 1.);
+                // up into the bottom of the picture with a few in his fingers, and in
+                let (show, mouth) = (l.eye + q * vec3(-0.045, -half * 0.27 + 0.002, -0.27), l.eye + q * vec3(-0.020, -half * 0.18 - 0.085, -0.18));
+                let to = if y.munch <= 0. { hold } else if y.munch < 0.30 { hold.lerp(into, k) + Vec3::Y * 0.05 * (k * PI).sin() } else if y.munch < 0.58 { into.lerp(show, g(0.30, 0.50)) } else if y.munch < 0.74 { show.lerp(mouth, g(0.58, 0.72)) } else { mouth.lerp(hold, g(0.74, 1.)) };
+                p.s.reach[1] = Some((to, 1.));
+            } else {
+                p.s.reach[0] = Some((on(w, h, -0.012), 1.));
+            }
+            at = Some((what, m, full));
         }
-        // his ticket: taken, held up for you to see, put away. (With a bucket under one arm it's the other one's job.)
+        // both hands out to a tap
+        if let Some(r) = y.reach {
+            p.s.reach = [Some((r[0], 1.)), Some((r[1], 1.))];
+            at = None;
+        }
+        // his ticket: taken, held up for you to see, put away. (With something in one hand it's the other one's job.)
         self.paper = None;
         if let Some(h) = y.hold {
-            let one = y.corn.is_some();
-            let show = Mat4::from_rotation_translation(me * Quat::from_euler(EulerRot::XYZ, -0.24, 0., if one { -0.10 } else { 0. }), p.s.spot(2, if one { vec3(0.205, 0.80, 0.25) } else { vec3(0., 0.815, 0.330) }));
-            let pocket = Mat4::from_scale_rotation_translation(Vec3::splat(0.55), me * Quat::from_euler(EulerRot::XYZ, 0., 1.35, 0.), p.s.spot(0, vec3(0.150, 0.40, 0.07)));
+            let one = y.snack.is_some();
+            let show = Mat4::from_rotation_translation(q * Quat::from_euler(EulerRot::XYZ, -0.10, 0., if one { 0.06 } else { 0. }), l.eye + q * vec3(if one { -0.10 } else { 0. }, -half * 0.36 * 0.40, -0.36));
+            let pocket = Mat4::from_scale_rotation_translation(Vec3::splat(0.7), q * Quat::from_euler(EulerRot::XYZ, -0.9, 0.5, 0.), l.eye + Quat::from_rotation_y(l.yaw) * vec3(-0.14, -0.62, -0.16));
             let mix = |a: Mat4, b: Mat4, k: f32, over: f32| {
                 let ((sa, ra, pa), (sb, rb, pb)) = (a.to_scale_rotation_translation(), b.to_scale_rotation_translation());
                 Mat4::from_scale_rotation_translation(sa.lerp(sb, k), ra.slerp(rb, k), pa.lerp(pb, k) + Vec3::Y * over * (k * PI).sin())
@@ -235,19 +300,19 @@ impl Crowd {
                 p.s.reach[1] = Some((p.s.hand(1).lerp(edge(0., 0.045), k), 0.4 + 0.6 * k));
                 m = h.from;
             } else if one || h.away > 0. {
-                p.s.reach[1] = Some((edge(0.03, -0.080), 1.));
+                p.s.reach[1] = Some((edge(-0.115, -0.045), 1.));
             } else {
                 // the second hand takes the other side as it comes up
-                p.s.reach[1] = Some((edge(0.145, -0.020), 1.));
-                p.s.reach[0] = Some((edge(-0.145, -0.020), smooth(h.up)));
+                p.s.reach[1] = Some((edge(-0.118, -0.030), 1.));
+                p.s.reach[0] = Some((edge(0.118, -0.030), smooth(h.up)));
             }
             self.paper = Some(m);
         }
         p.s.chew += ((y.munch > 0.68) as u8 as f32 - p.s.chew) * (1. - (-dt * if y.munch > 0.68 { 12. } else { 1.6 }).exp());
         p.s.step(dt, p.floor);
         // (a few in his fingers on the way up)
-        if y.corn.is_some() && (0.27..0.70).contains(&y.munch) {
-            self.pinch = Some(Mat4::from_rotation_translation(me, p.s.hand(1) + Vec3::Y * 0.019 + me * vec3(-0.030, 0., if y.eyes { -0.026 } else { 0.012 })));
+        if y.snack.is_some_and(|s| s.0.picked()) && y.eyes && (0.27..0.70).contains(&y.munch) {
+            self.pinch = Some(Mat4::from_rotation_translation(me, p.s.reach[1].map_or(p.s.hand(1), |r| r.0) + Vec3::Y * 0.019 + me * vec3(-0.030, 0., -0.026)));
         }
         for (f, v) in p.s.noise.drain(..) {
             sound(f, v, y.at);
@@ -255,11 +320,11 @@ impl Crowd {
         at
     }
 
-    pub fn step(&mut self, dt: f32, l: &Look, info: &Info, sound: &mut dyn FnMut(Fx, f32, Vec3)) -> Option<(Mat4, f32)> {
+    pub fn step(&mut self, dt: f32, l: &Look, info: &Info, sound: &mut dyn FnMut(Fx, f32, Vec3)) -> Option<(Snack, Mat4, f32)> {
         let y = l.you;
-        let corn = y.corn.is_some() && !self.had;
+        let corn = y.snack.is_some() && !self.had;
         let ticket = l.ticket.is_some() && !self.ticket;
-        self.had |= y.corn.is_some();
+        self.had = y.snack.is_some();
         self.ticket |= l.ticket.is_some();
         let bucket = self.you(dt, l, sound);
         let me = self.all.iter().find(|p| p.job == Job::You).map_or(y.at + Vec3::Y * 1.05, |p| p.s.head());
@@ -278,6 +343,20 @@ impl Crowd {
                     // somebody always nods off, but only once it's dark
                     p.s.do_(if r < 0.55 { Act::Munch(SEAT) } else if r < 0.70 && l.house < 0.3 { Act::Doze(SEAT) } else { Act::Sit(SEAT) });
                     p.next = 6. + 14. * self.rng.f32();
+                }
+            } else if let Job::Wait(n) = p.job {
+                let b = visit::BENCHES[n];
+                let out = p.s.at + vec3(b.2.sin(), 0.8, b.2.cos());
+                if near < 2.6 && !p.met {
+                    p.met = true;
+                    p.busy = 2.2;
+                }
+                // you, when you come by; whoever's next to them; or nothing much
+                let turn = (l.t * 0.13 + n as f32 * 0.7).fract();
+                p.s.look = Some(if p.busy > 0. { me } else if turn < 0.40 { out + vec3(b.2.cos(), 0., -b.2.sin()) * if n % 2 == 0 { 0.8 } else { -0.8 } } else { out });
+                if p.next < 0. {
+                    p.s.do_(if r < 0.45 { Act::Munch(SEAT) } else if r < 0.60 { Act::Doze(SEAT) } else { Act::Sit(SEAT) });
+                    p.next = 7. + 12. * self.rng.f32();
                 }
             } else {
                 p.s.look = (near < 5.2).then_some(me);
@@ -330,27 +409,42 @@ impl Crowd {
     }
 
     pub fn guests(&self, l: &Look) -> Vec<Guest> {
-        // (too close to see round: he's not drawn, unless you're looking out of his eyes)
-        let near = !l.you.eyes && l.eye.distance(l.you.at + Vec3::Y * 0.9) < 0.62;
-        self.all
-            .iter()
-            .filter(|p| if p.job == Job::You { !near } else { matches!(p.job, Job::Seat(_)) == l.in_room })
-            .map(|p| {
-                let mut g = p.s.guest(p.floor);
-                if p.job == Job::You && l.you.eyes {
-                    // you can't see your own head
-                    let neck = p.s.spot(2, vec3(0., 0.80, -0.05));
-                    g.bones[3] = Mat4::from_scale_rotation_translation(Vec3::splat(1e-4), Quat::IDENTITY, neck);
+        let mut v: Vec<Guest> = self.all.iter().filter(|p| p.job == Job::You || matches!(p.job, Job::Seat(_)) == l.in_room).map(|p| {
+            let mut g = p.s.guest(p.floor);
+            if p.job == Job::You && l.you.eyes {
+                // (in a mirror he's as tall as you feel: his eyes where yours are)
+                let foot = vec3(l.you.at.x, p.floor, l.you.at.z);
+                let m = Mat4::from_translation(foot) * Mat4::from_scale(Vec3::splat(1.38)) * Mat4::from_translation(-foot);
+                g.bones = g.bones.map(|b| m * b);
+                g.seen = 2;
+            }
+            g
+        }).collect();
+        if let Some(p) = self.all.iter().find(|p| p.job == Job::You && l.you.eyes) {
+            // you can't see your own head
+            let mut g = p.s.guest(p.floor);
+            let neck = p.s.spot(2, vec3(0., 0.80, -0.05));
+            g.bones[3] = Mat4::from_scale_rotation_translation(Vec3::splat(1e-4), Quat::IDENTITY, neck);
+            // (his arms are short. From in here they're as long as they need to be: yarn gives)
+            for i in 0..2 {
+                if let Some((to, w)) = p.s.reach[i] {
+                    let d = (to - p.s.hand(i)) * w;
+                    for (k, give) in [0.45, 0.8, 1.].into_iter().enumerate() {
+                        let b = &mut g.bones[4 + i * 3 + k];
+                        *b = Mat4::from_translation(d * give) * *b;
+                    }
                 }
-                g
-            })
-            .collect()
+            }
+            g.seen = 1;
+            v.push(g);
+        }
+        v
     }
 }
 
 const SEAT: f32 = 0.46;
 /// the middle of the picture
-const SCREEN: Vec3 = vec3(0., 2.82, -0.32);
+const SCREEN: Vec3 = vec3(0., 3.24, -1.16);
 
 impl Person {
     /// how much of the picture you're standing in front of (0 to 1), and which side of it you're more on
@@ -468,7 +562,7 @@ impl Person {
             }
             Mood::Going => {
                 self.s.pout += (1. - self.s.pout) * (1. - (-dt * 3.).exp());
-                let g = visit::floor(info, self.s.at.z);
+                let g = visit::floor(info, self.s.at.x, self.s.at.z);
                 self.floor += (g - self.floor) * (1. - (-dt * 9.).exp());
                 // muttering all the way: what does he think he's doing, honestly
                 if self.hum < -0.35 - 0.5 * r {
@@ -511,20 +605,19 @@ impl Person {
     }
 }
 
-/// along the row, up the aisle, out of the door: the side you're not standing on, if it can be helped
+/// along the row, down the stairs, round the end of the wall and out: the side you're not standing on, if it can be helped
 fn way_out(at: Vec3, you: Vec3, i: &Info) -> std::collections::VecDeque<Vec3> {
-    let lane = at.z + 0.27;
-    let s = if at.x < 0. { -1. } else { 1. };
-    let (mid, wall) = (s * (i.aisle - 0.22), s * (i.aisle + 4.45));
+    let lane = at.z + visit::LANE - 0.15;
+    let ends = [-(i.aisle + 0.55), i.aisle + 0.55];
     let shut = |x: f32| (you.z - lane).abs() < 0.45 && (you.x - at.x) * (x - at.x) > 0. && (you.x - at.x).abs() < (x - at.x).abs() + 0.2;
-    let x = match (shut(mid), shut(wall)) {
-        (true, false) => wall,
-        (false, true) => mid,
-        _ if (at.x - mid).abs() <= (at.x - wall).abs() => mid,
-        _ => wall,
+    let x = match (shut(ends[0]), shut(ends[1])) {
+        (true, false) => ends[1],
+        (false, true) => ends[0],
+        _ if at.x < 0. => ends[0],
+        _ => ends[1],
     };
-    let door = 3.35 * s;
-    [vec3(at.x, 0., lane), vec3(x, 0., lane), vec3(x, 0., -14.0), vec3(door, 0., -14.4), vec3(door, 0., -15.0)].into()
+    let out = x.signum() * (i.bar + i.wide) / 2.;
+    [vec3(at.x, 0., lane), vec3(x, 0., lane), vec3(x, 0., -3.4), vec3(out, 0., -3.4), vec3(out, 0., -(i.pend - 0.2))].into()
 }
 
 fn smooth(t: f32) -> f32 {

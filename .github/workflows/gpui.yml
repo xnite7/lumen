@@ -98,7 +98,7 @@ jobs:
           # and these builds are for everyone)
           New-Item -ItemType Directory -Force dist/cinema | Out-Null
           Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll dist/cinema/
-          if (Test-Path cinema-files/reel-1.mp4) { Copy-Item cinema-files/reel-1.mp4 dist/cinema/ }
+          Get-ChildItem cinema-files/reel-*.mp4 | Copy-Item -Destination dist/cinema/
           Compress-Archive electron/LICENSES.chromium.html dist/cinema/ANGLE-and-Chromium-licences.zip
           if ((Get-Item dist/cinema/cinema.pack).Length -lt 40MB) { throw "The Theatre's files aren't all here" }
           Get-ChildItem dist -Recurse -File | Measure-Object Length -Sum | ForEach-Object { "all of it: {0:n0} MB" -f ($_.Sum / 1MB) }

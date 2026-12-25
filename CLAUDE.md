@@ -84,13 +84,18 @@ Quick check: `cargo check` in `desktop/`. The full packaging steps are in
 
 **The Theatre** (never "The midnite") needs a `cinema` folder beside `couch.exe`: `cinema.pack` (from the `cinema-files`
 branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from). What's in it:
-`scene` the building, `visit` walking about (you're the stuffed one, seen from behind; in a seat you look out of
-his eyes and the film holds the view), `show` the programme, `crowd` everyone in there, you too, `doll` and
-`sack` the stuffed people and how they move, `corn` the popcorn, `dress` the craft table, `run` the thread it lives on.
-Its words are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
+`scene` the building, `visit` walking about (out of his own eyes from the door on; in your seat the film holds the view; what you
+can do is what you're looking at, `things()`), `show` the programme and every screen that shows it (the ticket machines, the big one in the
+lobby, the poster frames, the signs over the doors), `crowd` everyone in there, you too, `doll` and `sack` the stuffed people and how
+they move, `corn` the popcorn and `snacks` the rest of the counter, `dress` the craft table, `run` the thread it lives on.
+The building: a lobby, a hall with four screens, restrooms (a mirror you can see yourself in), and the screen room: in at floor level with
+a wall on your right, round the end of it by the screen, up the stairs on either side. It should look like an old theatre and work like a
+new one: wood, velvet and brass, but every screen, sign, till and ticket machine is modern (Inter, dark, no chalk or letterboard).
+Numbers in `visit.rs` (`WALLS`, `BENCHES`, `DOORS`...) are the building's: change one with the other. Its tests walk to every seat.
+The game's own words (prompts, its menu) are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
-The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public. The app everyone gets has at most `reel-1.mp4`
-(no one's face, sounds we may share), from the `cinema-files` branch.
+The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public. The app takes every `reel-*.mp4` that's
+on the `cinema-files` branch, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
 Walk out of a film and it goes on without you (heard through the wall); leave The Theatre and the ticket's good for half a day, from
 where you were (`Kept` in `views/cinema.rs`). A click does what's in front of him or eats popcorn, never puts it back or gets him up.
 

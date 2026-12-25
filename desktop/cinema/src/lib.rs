@@ -14,5 +14,6 @@ pub mod run;
 pub mod sack;
 pub mod scene;
 pub mod show;
+pub mod snacks;
 pub mod sound;
 pub mod visit;

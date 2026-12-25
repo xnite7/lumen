@@ -648,6 +648,10 @@ impl Render for CinemaPage {
             .children(line.map(|s| {
                 div().absolute().left_0().right_0().bottom(px(h * 0.20)).flex().justify_center().child(shadowed(s, 31.))
             }))
+            // where he's looking, when there's something there to do
+            .when(hint.is_some() && !self.pointer && !self.sat, |d| {
+                d.child(div().absolute().inset_0().flex().items_center().justify_center().child(div().size(px(5.)).rounded_full().bg(gpui::rgb(CREAM)).opacity(0.75)))
+            })
             .children(hint.map(|t| {
                 div().absolute().left_0().right_0().bottom(px(h * 0.105)).flex().justify_center().child(
                     div()
@@ -934,6 +938,6 @@ async fn tonight() -> (Programme, Vec<Meta>) {
         screens.push(Screen { name: name.into(), note: note.into(), films: l.iter().map(|m| Showing { id: m.id.clone(), title: m.name.clone(), length: minutes(&m.runtime), ..Default::default() }).collect() });
         films.extend(l);
     }
-    let p = Programme { screens, foot: "horror night fri  ·  after midnight sat  ·  anime sunday  ·  90s rental shelf wed".into(), day: now.format("%a %-d %b").to_string().to_lowercase() };
+    let p = Programme { screens, foot: "horror night fri  ·  after midnight sat  ·  anime sunday  ·  90s rental shelf wed".into(), day: now.format("%a %-d %b").to_string().to_lowercase(), now: 0 };
     (p.timed(now.hour() * 60 + now.minute()), films)
 }

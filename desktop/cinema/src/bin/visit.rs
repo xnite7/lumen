@@ -17,6 +17,7 @@ fn main() {
         screens: names.iter().map(|(n, t, f)| Screen { name: n.to_string(), note: t.to_string(), films: f.iter().map(|(t, l)| Showing { title: t.to_string(), length: *l, ..Default::default() }).collect() }).collect(),
         foot: "horror night fridays  ·  after midnight sat  ·  anime sunday  ·  90s rental shelf wed".into(),
         day: "wed 23 dec".into(),
+        now: 0,
     }.timed(20 * 60 + 41);
     let mut ads: Vec<_> = std::fs::read_dir(&a[1]).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "mp4")).collect();
     ads.sort();
@@ -97,7 +98,7 @@ fn main() {
                 // (a place on the ticket machine's screen, turned into a place in the window)
                 let (x, y) = (p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32);
                 let (c, _, u, v) = SCREEN;
-                let q = c + u * (x / 900. - 0.5) + v * (0.5 - y / 1400.);
+                let q = c + glam::Vec3::Z * -1.62 + u * (x / 900. - 0.5) + v * (0.5 - y / 1400.);
                 let l = &hall.visit.look;
                 let r = glam::Quat::from_euler(glam::EulerRot::YXZ, l.yaw, l.pitch, 0.).inverse() * (q - l.eye);
                 let t = (l.fov.to_radians() / 2.).tan();
