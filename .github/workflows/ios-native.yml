@@ -127,7 +127,11 @@ jobs:
             sips -Z 900 -s format jpeg -s formatOptions 45 "$1.png" --out "$1.jpg" >/dev/null 2>&1
             echo "COUCH-SHOT-BEGIN $1"; base64 -i "$1.jpg" | fold -w 200; echo "COUCH-SHOT-END $1"
           }
-          go() { soon 30 xcrun simctl terminate "$DEV" com.midnite.couch >/dev/null 2>&1; soon 60 xcrun simctl launch "$DEV" com.midnite.couch "$@" >/dev/null; }
+          # (a slow Mac can take minutes over the first opening: asked again until it's really there)
+          go() {
+            soon 30 xcrun simctl terminate "$DEV" com.midnite.couch >/dev/null 2>&1
+            for n in 1 2 3; do soon 150 xcrun simctl launch "$DEV" com.midnite.couch "$@" >/dev/null && return; at "it didn't open ($n)"; done
+          }
           grep -n "AppIcon" Couch.xcodeproj/project.pbxproj | head -5
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist" 2>&1 | head -12
           # downloads, put through it ([drill] in the commit message: only this, the pictures are skipped)
@@ -291,4 +295,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798157597
+# sent 1798158688
