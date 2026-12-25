@@ -130,7 +130,7 @@ pub fn player(cx: &mut gpui::App) {
             cx.update(|cx| {
                 pb.update(cx, |b, cx| {
                     b.meta = serde_json::from_value(p["meta"].clone()).ok();
-                    b.full = Some(p["meta"].clone());
+                    b.full = Some(std::sync::Arc::new(p["meta"].clone()));
                     b.video_id = p["video"].as_str().unwrap_or("").into();
                     b.segments = p["segments"].clone();
                     b.tracks = p["tracks"].as_array().cloned().unwrap_or_default();
