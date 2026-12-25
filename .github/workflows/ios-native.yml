@@ -161,16 +161,12 @@ jobs:
           if git log -1 --pretty=%B | grep -q "\[xmas\]"; then
             at "Christmas"
             go -demo -pretend -withDemo; sleep 45; shot home-snow
-            for t in 1 2; do
-              go -demo -pretend -withDemo -intro -christmas $([ $t = 2 ] && echo -slowGift)
-              for n in $(seq 1 $((t * 14))); do soon 20 xcrun simctl io "$DEV" screenshot "x$t-$n.png" >/dev/null 2>&1; done
-              for f in x$t-*.png; do n=${f%.png}; sips -Z 520 -s format jpeg -s formatOptions 45 "$f" --out "$n.jpg" >/dev/null 2>&1; kept "$n"; done
-            done
-            for f in x1-*.png x2-*.png; do n=${f%.png}; echo "COUCH-SHOT-BEGIN $n"; base64 -i "$n.jpg" | fold -w 200; echo "COUCH-SHOT-END $n"; done
+            for t in 1.6 2.3 2.6 2.75 2.9 3.02; do go -demo -pretend -withDemo -intro -christmas -holdGift $t; sleep 14; shot "gift-$t"; done
+            go -demo -pretend -withDemo -intro -christmas; sleep 20; shot gift-over
             go -demo -pretend -open couch://tab/settings; sleep 8; shot settings
             soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && at "still open" || at "it CLOSED"
             for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; done
-            exit 0
+            git log -1 --pretty=%B | grep -q "\[plays\]" || exit 0
           fi
           # the newest pages, with made-up friends ([new] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[new\]"; then
@@ -352,4 +348,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798186957
+# sent 1798188712

@@ -85,8 +85,13 @@ struct GiftIntro: View {
             player.replaceCurrentItem(with: AVPlayerItem(url: u))
             player.play()
             #if DEBUG
-            // (slowed down, for the pictures GitHub's Macs take of it: everything goes by the film's own clock)
-            if ProcessInfo.processInfo.arguments.contains("-slowGift") { player.rate = 0.12 }
+            // (held at one moment, for the pictures GitHub's Macs take of it: everything goes by the film's own clock)
+            let a = ProcessInfo.processInfo.arguments
+            if let i = a.firstIndex(of: "-holdGift"), i + 1 < a.count, let s = Double(a[i + 1]) {
+                player.rate = 0.05
+                await player.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                player.rate = 0
+            }
             #endif
             // (a film that won't start never keeps anyone out)
             let asked = Date.now

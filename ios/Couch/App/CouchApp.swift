@@ -14,7 +14,6 @@ struct CouchApp: App {
         Store.shared.start()
         Devices.shared.start()
         Together.shared.listen()
-        Hints.start()
         // (the app's tint is white: a chosen segment is white, so its words go black to stay readable)
         let seg = UISegmentedControl.appearance()
         seg.selectedSegmentTintColor = .white
@@ -70,7 +69,10 @@ struct CouchApp: App {
                 // (once you're in: iOS puts a note up when an icon changes)
                 .task(id: intro) {
                     guard !intro else { return }
-                    try? await Task.sleep(for: .seconds(2))
+                    // (the tips too: one came up over the launch while it was still going)
+                    try? await Task.sleep(for: .seconds(1))
+                    Hints.start()
+                    try? await Task.sleep(for: .seconds(1))
                     await Season.dress()
                 }
         }
