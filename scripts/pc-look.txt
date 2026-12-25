@@ -1,47 +1,28 @@
 from couch:couch
-wait 32
-shot couch
-from couch:pick:demo12345
-wait 28
-shot pick
-key Right
-wait 4
-shot pick-next
-from couch:detail:movie:tt1160419
-wait 28
-wheel 0.5 0.7 -2
+wait 26
+wheel 0.5 0.7 -5
 wait 3
-shot film
+shot activities
 from couch:detail:movie:tt2582802
 wait 26
 wheel 0.5 0.7 -4
 wait 3
 shot reviews
-from couch:detail:series:tt5753856
-wait 28
-wheel 0.5 0.7 -4
-wait 3
-shot recap
-from couch:detail:series:tt0409591
-wait 28
-wheel 0.5 0.7 -6
-wait 4
-shot filler
 from player
-wait 20
-move 0.5 0.6
+wait 9.5
+shot moment
+wait 1.5
+shot moment-arabic
+move 0.795 0.945
 wait 1
-shot player
-key N
+click 0.795 0.945
 wait 2
-shot numbers
-from couch:live
-wait 40
-shot live
+shot volume
 from couch:play:movie:tt1254207
-wait 50
+wait 45
 key N
-wait 3
+wait 5
 shot playing
-wait 6
+key OemQuestion
+wait 2
 shot playing-on

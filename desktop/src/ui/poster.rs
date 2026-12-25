@@ -329,8 +329,7 @@ pub fn said(m: &Meta, s: Said) -> AnyElement {
                 .child(match s.words {
                     Some(w) => div()
                         .mt(px(8.))
-                        .font_family(theme::quote())
-                        .italic()
+                        .when(!crate::playback::is_rtl(&w), |d| d.font_family(theme::quote()).italic())
                         .text_size(px(size))
                         .line_height(px(size * 1.32))
                         .line_clamp(if size > 18. { 3 } else { 4 }).text_ellipsis()

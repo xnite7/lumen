@@ -957,7 +957,7 @@ impl Couch {
                     .min_w_0()
                     .child(div().text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(line))
                     .children(Some(text(r, "why")).filter(|w| !w.is_empty()).map(|w| div().text_size(px(13.5)).line_height(px(19.)).text_color(theme::label2()).child(w.to_string())))
-                    .children(r["text"].as_str().filter(|t| !t.is_empty()).map(|t| div().mt(px(4.)).font_family(theme::quote()).italic().text_size(px(15.)).line_height(px(21.)).line_clamp(6).child(crate::playback::own_words(t, 60))))
+                    .children(r["text"].as_str().filter(|t| !t.is_empty()).map(|t| div().mt(px(4.)).when(!crate::playback::is_rtl(t), |d| d.font_family(theme::quote()).italic()).text_size(px(15.)).line_height(px(21.)).line_clamp(6).child(crate::playback::own_words(t, 60))))
                     .child(div().mt(px(3.)).text_size(px(12.5)).text_color(theme::label3()).child(ago(r["at"].as_f64().unwrap_or(0.)))),
             )
             .children(review.map(|(t, id)| bits::pill(format!("rep-rm-{n}"), None, "Remove Review", bits::Look::Glass, 34.).on_click(cx.listener(move |c, _, _, cx| c.remove_review(t.clone(), id.clone(), cx)))))

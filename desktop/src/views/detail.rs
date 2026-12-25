@@ -1327,7 +1327,7 @@ impl Render for Detail {
                     .flex_col()
                     .gap(px(9.))
                     .child(head)
-                    .children(text.map(|t| div().font_family(theme::quote()).italic().text_size(px(16.)).line_height(px(21.)).text_color(theme::white(0.92)).child(crate::ui::emoji::text(&t, 16.))))
+                    .children(text.map(|t| div().when(!crate::playback::is_rtl(&t), |d| d.font_family(theme::quote()).italic()).text_size(px(16.)).line_height(px(21.)).text_color(theme::white(0.92)).child(crate::ui::emoji::text(&t, 16.))))
                     // a way to report what somebody wrote (once the pointer's on it)
                     .when(long && !mine, |d| {
                         d.child(

@@ -517,10 +517,16 @@ pub fn rtl_visual(s: &str) -> String {
         .join("\n")
 }
 
+/// Arabic in it? (The quote's slanted letters have none, and Windows makes boxes of it: those lines stay in
+/// the ordinary ones.)
+pub fn is_rtl(s: &str) -> bool {
+    s.chars().any(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
+}
+
 /// Somebody's own words (a chat line, a review, a moment), which may be Arabic: broken into lines of about
 /// `n` letters first, since a line that's been turned round can't be wrapped any more.
 pub fn own_words(s: &str, n: usize) -> String {
-    if !s.chars().any(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)) {
+    if !is_rtl(s) {
         return s.to_string();
     }
     let mut lines = vec![];
