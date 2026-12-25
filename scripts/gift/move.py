@@ -1,5 +1,5 @@
 # how it all moves (60 a second)
-POP, T1, END = 80, 136, 166
+POP, T1, END = 80, 144, 172
 cam_d = bpy.data.cameras.new('cam'); cam_d.lens = 66; cam = bpy.data.objects.new('cam', cam_d); COL.objects.link(cam); sc.camera = cam
 cam.location = (0, -8.8, 3.1); cam.rotation_euler = (Vector((0, 0, 1.52)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
 world_box = bpy.data.objects.new('box', None); COL.objects.link(world_box)
@@ -68,9 +68,17 @@ for f in range(-1, END + 2):
     # the tissue comes up after it
     ti = spring(t - .01, .42, .5)
     key(tis_rig, f, scale=(.97 + .03 * ti, .97 + .03 * ti, .60 + .42 * ti))
-    # couch
-    up = spring(t - .015, .62, .56); turn = spring(t - .03, .78, .62)
-    key(rig, f, (0, -.05 * up, .66 + 1.86 * up), (face.x + math.radians(-26) * (1 - turn), math.radians(-13) * (1 - turn), math.radians(38) * (1 - turn)))
+    # the bauble: pulled up by its thread, turning to show couch, swinging a little from where it's held
+    up = spring(t - .03, .86, .72); turn = spring(t - .02, .92, .80)
+    sw = math.radians(8.5) * math.exp(-3.6 * max(0, t - .05)) * math.sin(math.tau * max(0, t - .05) / .62) if t > .05 else 0
+    hang = 1.32 * BR
+    lift_ = spring(t - .005, .40, .86)                           # (it lay on its side in there: the thread stands it up)
+    c_ = Vector((0, -.05 * up, .675 + 1.735 * up))
+    # (it swings about its ring, not its middle)
+    c_ += Vector((math.sin(sw) * hang, 0, (1 - math.cos(sw)) * hang * -1))
+    q = face.to_quaternion() @ Euler((0, 0, sw + math.radians(82) * (1 - lift_))).to_quaternion() @ Euler((0, math.radians(-105) * (1 - turn), 0)).to_quaternion()
+    rig.rotation_mode = 'QUATERNION'; rig.rotation_quaternion = q; rig.keyframe_insert('rotation_quaternion', frame=f); key(rig, f, c_)
+    THREAD.default_value = sm(.05, .28, t) * (1 - sm(T1 - 9, T1 - 1, f)); THREAD.keyframe_insert('default_value', frame=f)
     # the bits
     for o, p0, v0, drag, spin, wait in bits:
         u = max(0, t - wait); e = (1 - math.exp(-drag * u)) / drag
@@ -81,9 +89,11 @@ for f in range(-1, END + 2):
     # light: comes up from black at the start, warm light out of the box, all of it down at the end
     on = sm(-2, 26, f); off = 1 - sm(T1, END - 2, f)
     for o, e in LAMPS: o.data.energy = e * on * off; o.data.keyframe_insert('energy', frame=f)
+    for s_ in LIT: s_.default_value = .62 * sm(-.02, .25, t) * off; s_.keyframe_insert('default_value', frame=f)
+    for s_ in INK: s_.default_value = .10 * sm(-.02, .25, t) * off; s_.keyframe_insert('default_value', frame=f)
     glow.energy = (6 * k1 + 26 * k2 + 14 * sm(POP - 8, POP, f)) * (t <= 0) + (t > 0) * (95 + 330 * math.exp(-5.5 * max(t, 0))) * off
     glow.keyframe_insert('energy', frame=f)
-for o in (soft, back):
+for o in PULLED:
     for f, h_ in ((0, False), (T1, True)): o.hide_render = h_; o.keyframe_insert('hide_render', frame=f)
 sc.render.use_motion_blur = True; sc.render.motion_blur_shutter = .45
 if os.environ.get('ALONE'):                                      # couch by itself, see-through round it: what the app flies to its corner

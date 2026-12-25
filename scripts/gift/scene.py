@@ -253,10 +253,60 @@ def outline(name, m, ext, bev, off):
     cu.resolution_u = 3; cu.extrude = ext; cu.bevel_depth = bev; cu.bevel_resolution = 5; cu.offset = off
     cu.materials.append(m)
     o = bpy.data.objects.new(name, cu); COL.objects.link(o); return o
-soft = outline('couch', COUCH, 0.045, 0.026, -0.022)
-back = outline('back', BACK, 0.030, 0.012, 0.040); back.location.z = -0.055
+# ---- the bauble: red glass, couch printed on the front of it in white, a gold cap, a thread it's pulled up by
+BR = 0.66
+def bauble():
+    m, n, l, p = mat('glass', Base_Color=(.40, .004, .012, 1), Metallic=.80, Roughness=.09, Coat_Weight=1, Coat_Roughness=.02)
+    # (the room round it, for it to mirror: only it sees that, the box and the floor stay in the dark)
+    tc = n.new('ShaderNodeTexCoord'); env = n.new('ShaderNodeTexEnvironment'); env.image = bpy.data.images.load(os.path.join(STUDIO, 'studio.exr'))
+    l.new(tc.outputs['Reflection'], env.inputs['Vector'])
+    tint = n.new('ShaderNodeMix'); tint.data_type = 'RGBA'; tint.blend_type = 'MULTIPLY'; tint.inputs[0].default_value = 1
+    fr = n.new('ShaderNodeLayerWeight'); fr.inputs['Blend'].default_value = .30
+    ramp = n.new('ShaderNodeValToRGB'); ramp.color_ramp.elements[0].color = (.30, .012, .020, 1); ramp.color_ramp.elements[1].color = (.90, .55, .52, 1); ramp.color_ramp.elements[0].position = .15
+    l.new(fr.outputs['Facing'], ramp.inputs['Fac']); l.new(env.outputs['Color'], tint.inputs[6]); l.new(ramp.outputs['Color'], tint.inputs[7]); l.new(tint.outputs[2], p.inputs['Emission Color'])
+    LIT.append(p.inputs['Emission Strength'])
+    # the print
+    im = bpy.data.images.load(PRINT); tx = n.new('ShaderNodeTexImage'); tx.image = im; tx.extension = 'CLIP'
+    mp = n.new('ShaderNodeMapping'); l.new(tc.outputs['Object'], mp.inputs['Vector'])
+    k = 1 / (PW * BR); mp.inputs['Scale'].default_value = (k, k, k); mp.inputs['Location'].default_value = (.5, .5, 0)
+    l.new(mp.outputs['Vector'], tx.inputs['Vector'])
+    ink = n.new('ShaderNodeBsdfPrincipled'); ink.inputs['Base Color'].default_value = (.95, .95, .95, 1); ink.inputs['Roughness'].default_value = .4; ink.inputs['Coat Weight'].default_value = .7; ink.inputs['Coat Roughness'].default_value = .05
+    ink.inputs['Emission Color'].default_value = (1, 1, 1, 1); INK.append(ink.inputs['Emission Strength'])
+    sx = n.new('ShaderNodeSeparateXYZ'); l.new(tc.outputs['Object'], sx.inputs[0]); lt = n.new('ShaderNodeMath'); lt.operation = 'GREATER_THAN'; lt.inputs[1].default_value = 0; l.new(sx.outputs['Z'], lt.inputs[0])
+    mu = n.new('ShaderNodeMath'); mu.operation = 'MULTIPLY'; l.new(tx.outputs['Alpha'], mu.inputs[0]); l.new(lt.outputs[0], mu.inputs[1])
+    ms = n.new('ShaderNodeMixShader'); l.new(mu.outputs[0], ms.inputs[0]); l.new(p.outputs[0], ms.inputs[1]); l.new(ink.outputs[0], ms.inputs[2]); l.new(ms.outputs[0], n['Material Output'].inputs[0])
+    return m
+STUDIO = os.path.join(bpy.utils.resource_path('LOCAL'), 'datafiles/studiolights/world')
+PRINT = os.environ.get('COUCH_PRINT', '/home/claude/lumen/scripts/gift/print.png')
+PW = 1.50                                                  # the print's picture, across, in radii
+LIT, INK = [], []
+# (made facing +Z, up +Y, like the couch before it, so it can be turned to the camera the same way)
 rig = bpy.data.objects.new('rig', None); COL.objects.link(rig)
-for o in (soft, back): o.parent = rig
+bpy.ops.mesh.primitive_uv_sphere_add(segments=160, ring_count=80, radius=BR); ball = bpy.context.object; ball.data.materials.append(bauble())
+for f in ball.data.polygons: f.use_smooth = True
+GOLD, *_ = mat('goldcap', Base_Color=(.92, .60, .22, 1), Metallic=1, Roughness=.20); LITG = GOLD.node_tree.nodes['Principled BSDF']
+_n, _l = GOLD.node_tree.nodes, GOLD.node_tree.links
+_t = _n.new('ShaderNodeTexCoord'); _e = _n.new('ShaderNodeTexEnvironment'); _e.image = bpy.data.images['studio.exr']; _l.new(_t.outputs['Reflection'], _e.inputs['Vector'])
+_x = _n.new('ShaderNodeMix'); _x.data_type = 'RGBA'; _x.blend_type = 'MULTIPLY'; _x.inputs[0].default_value = 1; _x.inputs[7].default_value = (.95, .60, .22, 1); _l.new(_e.outputs['Color'], _x.inputs[6]); _l.new(_x.outputs[2], LITG.inputs['Emission Color']); LIT.append(LITG.inputs['Emission Strength'])
+prof = [(0, 1.20), (.10, 1.20), (.155, 1.17), (.165, 1.10), (.165, .985), (.19, .975), (.19, .95)]
+rows = []
+for rad, h_ in prof:
+    row = []
+    for j in range(145):
+        a = math.tau * j / 144; w_ = rad * (1 + (.03 * math.cos(a * 18) if .98 < h_ < 1.12 else 0)) * BR
+        row.append(Vector((w_ * math.cos(a), h_ * BR, w_ * math.sin(a))))
+    rows.append(row)
+cap = sheet('cap', rows, GOLD, .008, 1)
+bpy.ops.mesh.primitive_torus_add(major_radius=.085 * BR, minor_radius=.014 * BR, location=(0, 1.27 * BR, 0)); ring = bpy.context.object; ring.data.materials.append(GOLD)
+# the thread: gold, going up into the dark
+TH, n, l, p = mat('thread', Base_Color=(.95, .70, .34, 1), Metallic=.6, Roughness=.35)
+tc = n.new('ShaderNodeTexCoord'); sx = n.new('ShaderNodeSeparateXYZ'); l.new(tc.outputs['Object'], sx.inputs[0])
+mr = n.new('ShaderNodeMapRange'); mr.inputs[1].default_value = 1.35 * BR + .25; mr.inputs[2].default_value = 1.35 * BR + 1.05; mr.inputs[3].default_value = 1; mr.inputs[4].default_value = 0; l.new(sx.outputs['Y'], mr.inputs[0])
+thr = n.new('ShaderNodeMath'); thr.operation = 'MULTIPLY'; thr.inputs[1].default_value = 1; l.new(mr.outputs[0], thr.inputs[0]); l.new(thr.outputs[0], p.inputs['Alpha']); THREAD = thr.inputs[1]
+cu = bpy.data.curves.new('thread', 'CURVE'); cu.dimensions = '3D'; sp = cu.splines.new('POLY'); sp.points.add(1); sp.points[0].co = (0, 1.35 * BR, 0, 1); sp.points[1].co = (0, 1.35 * BR + 1.2, 0, 1); cu.bevel_depth = .0055; cu.materials.append(TH)
+thread = bpy.data.objects.new('thread', cu); COL.objects.link(thread)
+PULLED = [ball, cap, ring, thread]
+for o in PULLED: o.parent = rig
 
 # ---- the floor, the lights
 bpy.ops.mesh.primitive_plane_add(size=60); floor = bpy.context.object; floor.data.materials.append(FLOOR)
