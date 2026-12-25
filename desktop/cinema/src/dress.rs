@@ -778,7 +778,7 @@ impl Dress {
         w
     }
     fn thing(&self, m: Mat4, wear: Wear, mouth: [f32; 4]) -> Guest {
-        Guest { bones: [m; 16], at: m.transform_point3(Vec3::ZERO), sway: [Vec3::ZERO; 2], mouth, wear: Arc::new(wear), floor: 0. }
+        Guest { bones: [m; 16], at: m.transform_point3(Vec3::ZERO), sway: [Vec3::ZERO; 2], mouth, wear: Arc::new(wear), floor: 0., seen: 0 }
     }
 
     /// everything that can be touched right now, and roughly how big it is

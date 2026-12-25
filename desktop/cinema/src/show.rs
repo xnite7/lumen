@@ -1,4 +1,4 @@
-//! What's on tonight, and everything that says so: the ticket machine, the chalkboard, the posters, the ticket.
+//! What's on tonight, and everything that says so: the ticket machine, the big screen in the lobby, the ones in the poster frames, the ticket.
 use crate::pack::Pack;
 use crate::paint::{At, Fonts, Page, hex};
 use std::sync::Arc;
@@ -27,31 +27,73 @@ pub struct Screen {
 #[derive(Clone, Default)]
 pub struct Programme {
     pub screens: Vec<Screen>,
-    /// the chalkboard's last line
+    /// a line of its own for the night
     pub foot: String,
     /// "wed 23 dec"
     pub day: String,
+    /// what the clock on the wall says, minutes past midnight
+    pub now: u32,
 }
 
+/// "9:45 pm"
 pub fn clock(m: u32) -> String {
     let (h, m) = ((m / 60) % 24, m % 60);
-    format!("{}.{m:02}", if h % 12 == 0 { 12 } else { h % 12 })
+    format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "am" } else { "pm" })
+}
+/// "2h 14m"
+pub fn long(m: u32) -> String {
+    if m < 60 { format!("{m}m") } else if m % 60 == 0 { format!("{}h", m / 60) } else { format!("{}h {}m", m / 60, m % 60) }
+}
+
+/// how a showing's doing right now
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum When {
+    Started,
+    Soon,
+    Later,
+    Done,
 }
 
 impl Programme {
-    /// start times from now on: the first film of every screen is about to begin, the next follows it
+    /// Start times round what the clock says: some have only just started (what comes before the film is still on),
+    /// some are about to, and the rest follow them through the night
     pub fn timed(mut self, now: u32) -> Self {
+        const FIRST: [i32; 4] = [-4, 15, 5, -9];
+        self.now = now % 1440;
         for (i, s) in self.screens.iter_mut().enumerate() {
-            let mut t = (now + 5 + i as u32 * 5).div_ceil(5) * 5;
+            let mut t = now as i32 + FIRST[i % 4];
             for f in &mut s.films {
-                f.at = t % 1440;
-                t = (t + f.length.max(70) + 20).div_ceil(5) * 5;
+                f.at = t.rem_euclid(1440) as u32;
+                // (every start after the first is on a round five minutes, like anywhere)
+                t = (t + f.length.max(70) as i32 + 20 + 4) / 5 * 5;
             }
         }
         self
     }
     pub fn film(&self, n: usize) -> Option<(&Showing, usize)> {
         self.screens.get(n / 3).and_then(|s| s.films.get(n % 3)).map(|f| (f, n / 3))
+    }
+    /// "started 6m ago", "starting in 15m", or the time it's on
+    pub fn status(&self, f: &Showing) -> (String, When) {
+        let d = (f.at as i32 - self.now as i32 + 720).rem_euclid(1440) - 720;
+        match d {
+            0 => ("Starting now".into(), When::Started),
+            _ if d < -(f.length.max(70) as i32) => ("Finished".into(), When::Done),
+            _ if d < 0 => (format!("Started {} ago", long(-d as u32)), When::Started),
+            _ if d <= 60 => (format!("Starting in {d}m"), When::Soon),
+            _ => (clock(f.at), When::Later),
+        }
+    }
+    /// every film tonight, the next one to walk into first
+    pub fn order(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..self.screens.len() * 3).filter(|&n| self.film(n).is_some()).collect();
+        v.sort_by_key(|&n| (self.film(n).unwrap().0.at as i32 - self.now as i32 + 720).rem_euclid(1440));
+        v
+    }
+    /// what's on (or next) in a screen
+    pub fn on_now(&self, screen: usize) -> Option<&Showing> {
+        let s = self.screens.get(screen)?;
+        s.films.iter().find(|f| self.status(f).1 != When::Done).or(s.films.first())
     }
 }
 
@@ -91,127 +133,195 @@ impl Default for Machine {
     }
 }
 
-pub const ROWS: &str = "ABCDEFGH";
+/// how many seats across, and how many rows of them
+pub const ACROSS: usize = 5;
+pub const DEEP: usize = 4;
+pub const ROWS: &str = "ABCD";
 pub fn seat_name(s: (usize, usize)) -> String {
     format!("{}{}", &ROWS[s.0..s.0 + 1], s.1 + 1)
 }
 
-const CREAM: u32 = 0xeedebe;
-const DIM: u32 = 0x9b876a;
-const GOLD: u32 = 0xe2aa54;
-const LINE: u32 = 0x3a2820;
-const HOT: u32 = 0xfff6e2;
+const INK: u32 = 0x0c0a09;
+const CARD: u32 = 0x1d1917;
+const TEXT: u32 = 0xf6efe4;
+const SOFT: u32 = 0xa89c8d;
+const FAINT: u32 = 0x6b6158;
+const WARM: u32 = 0xf2b457;
+const RED: u32 = 0xe8604c;
+
+fn tone(w: When) -> u32 {
+    match w {
+        When::Started => RED,
+        When::Soon => WARM,
+        When::Later => SOFT,
+        When::Done => FAINT,
+    }
+}
+fn lines(f: &Fonts, font: &str, size: f32, s: &str, w: f32, most: usize) -> Vec<String> {
+    let mut l = f.wrap(font, size, s, w);
+    if l.len() > most {
+        l.truncate(most);
+        if let Some(e) = l.last_mut() {
+            while !e.is_empty() && f.width(font, size, &format!("{e}…"), 0.) > w {
+                e.pop();
+            }
+            *e = format!("{}…", e.trim_end());
+        }
+    }
+    l
+}
 
 impl Machine {
     pub fn touch(&self, x: f32, y: f32) -> Option<Touch> {
         self.hits.iter().rev().find(|(r, _)| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]).map(|h| h.1)
     }
+    /// a few pixels up when you're on it, down again when it's pressed
+    fn lift(&self, t: Touch) -> f32 {
+        if self.down == Some(t) { 3. } else if self.over == Some(t) { -7. } else { 0. }
+    }
 
     pub fn draw(&mut self, fonts: &Fonts, p: &Programme) -> Page {
         let mut g = Page::new(fonts, 1350, 2100, 1.5);
         self.hits.clear();
-        g.clear(0x120b09);
+        g.clear(INK);
         match self.panel {
             Panel::List => {
-                g.text("gothic", 104., "TONIGHT", 52., 112., hex(CREAM), At::Left, 0.);
-                g.text("hand", 45., &p.day, 848., 108., hex(DIM), At::Right, 0.);
-                for q in 0..2 {
-                    let r = self.half * 2 + q;
-                    let Some(s) = p.screens.get(r) else { continue };
-                    let y = 134. + q as f32 * 580.;
-                    g.rect(52., y, 796., 2., hex(LINE));
-                    g.text("gothic", 58., &s.name.to_uppercase(), 52., y + 58., hex(CREAM), At::Left, 560.);
-                    g.text("hand", 42., &format!("screen {}", r + 1), 848., y + 54., hex(DIM), At::Right, 0.);
-                    for (i, f) in s.films.iter().enumerate().take(3) {
-                        let n = r * 3 + i;
-                        let (x, py) = (52. + i as f32 * 272., y + 78.);
-                        let me = Some(Touch::Film(n));
-                        cover(&mut g, f, x, py, 252., 336.);
-                        if self.down == me {
-                            g.rect(x, py, 252., 336., Color::from_rgba8(18, 11, 9, 128));
-                        }
-                        if self.down == me || self.over == me {
-                            g.frame(x - 3., py - 3., 258., 342., 6., hex(GOLD));
-                        }
-                        g.text("gothic", 50., &clock(f.at), x, py + 382., hex(GOLD), At::Left, 0.);
-                        let c = if self.over == me { HOT } else { CREAM };
-                        for (k, l) in fonts.wrap("gothic", 44., &f.title.to_uppercase(), 252.).iter().take(2).enumerate() {
-                            g.text("gothic", 44., l, x, py + 426. + k as f32 * 42., hex(c), At::Left, 252.);
-                        }
-                        self.hits.push(([x - 10., py - 8., 272., 486.], Touch::Film(n)));
+                g.text("interb", 62., "Tonight", 44., 100., hex(TEXT), At::Left, 0.);
+                g.text("inter", 34., &clock(p.now), 856., 96., hex(SOFT), At::Right, 0.);
+                let all = p.order();
+                let (w, h, gap) = (254., 381., 25.);
+                for (k, &n) in all.iter().skip(self.half * 6).take(6).enumerate() {
+                    let Some((f, scr)) = p.film(n) else { continue };
+                    let me = Touch::Film(n);
+                    let (x, y) = (44. + (k % 3) as f32 * (w + gap), 142. + (k / 3) as f32 * 570. + self.lift(me));
+                    cover(&mut g, f, x, y, w, h, 16.);
+                    if self.down == Some(me) {
+                        g.round(x, y, w, h, 16., 16., Color::from_rgba8(12, 10, 9, 90));
                     }
+                    let (s, when) = p.status(f);
+                    let y = y + h;
+                    g.text("interb", 27., &s, x, y + 42., hex(tone(when)), At::Left, w);
+                    let t = lines(fonts, "interb", 29., &f.title, w, 2);
+                    for (i, l) in t.iter().enumerate() {
+                        g.text("interb", 29., l, x, y + 78. + i as f32 * 33., hex(TEXT), At::Left, w);
+                    }
+                    g.text("inter", 24., &format!("Screen {}, {}", scr + 1, long(f.length)), x, y + 112. + (t.len().max(1) - 1) as f32 * 33., hex(SOFT), At::Left, w);
+                    self.hits.push(([x - 12., y - h - 8., w + 24., 556.], me));
                 }
-                if p.screens.len() > 2 {
-                    g.rect(52., 1298., 796., 2., hex(LINE));
-                    g.text("gothic", 62., if self.half > 0 { "BACK" } else { "MORE FILMS" }, 848., 1368., hex(if self.over == Some(Touch::More) { HOT } else { GOLD }), At::Right, 0.);
-                    g.text("hand", 42., if self.half > 0 { "screens 3 and 4" } else { "screens 1 and 2" }, 52., 1364., hex(DIM), At::Left, 0.);
-                    self.hits.push(([430., 1290., 440., 110.], Touch::More));
+                if all.len() > 6 {
+                    let me = Touch::More;
+                    let y = 1296. + self.lift(me);
+                    g.round(44., y, 812., 78., 20., 20., hex(if self.over == Some(me) { 0x2a2522 } else { CARD }));
+                    g.text("interb", 31., if self.half > 0 { "Back to the first films" } else { "Later tonight" }, 450., y + 50., hex(TEXT), At::Mid, 0.);
+                    self.hits.push(([44., 1290., 812., 100.], me));
                 }
             }
             Panel::Seats => {
                 let Some((f, scr)) = p.film(self.film) else { return g };
-                cover(&mut g, f, 52., 44., 156., 208.);
-                let t = fonts.wrap("gothic", 84., &f.title.to_uppercase(), 600.);
-                for (k, l) in t.iter().take(2).enumerate() {
-                    g.text("gothic", 84., l, 236., 118. + k as f32 * 78., hex(CREAM), At::Left, 610.);
+                cover(&mut g, f, 44., 44., 168., 252., 14.);
+                let t = lines(fonts, "interb", 48., &f.title, 610., 2);
+                for (k, l) in t.iter().enumerate() {
+                    g.text("interb", 48., l, 244., 96. + k as f32 * 54., hex(TEXT), At::Left, 612.);
                 }
-                g.text("hand", 47., &format!("{}, screen {}", clock(f.at), scr + 1), 236., if t.len() > 1 { 246. } else { 172. }, hex(GOLD), At::Left, 0.);
-                g.curve([(130., 316.), (450., 282.), (770., 316.)], 4., hex(CREAM));
-                g.text("hand", 38., "the screen", 450., 356., hex(DIM), At::Mid, 0.);
-                for r in 0..8 {
-                    g.text("gothic", 40., &ROWS[r..r + 1], 66., 446. + r as f32 * 92., hex(DIM), At::Mid, 0.);
-                    for s in 0..12 {
-                        let (x, y) = (112. + s as f32 * 58. + if s > 5 { 18. } else { 0. }, 404. + r as f32 * 92.);
-                        let me = self.seat == Some((r, s));
+                let y = 96. + t.len() as f32 * 54.;
+                let (s, when) = p.status(f);
+                g.text("interb", 32., &s, 244., y + 4., hex(tone(when)), At::Left, 0.);
+                g.text("inter", 28., &format!("Screen {}, {}", scr + 1, long(f.length)), 244., y + 46., hex(SOFT), At::Left, 0.);
+                // the picture, and what it throws on the front rows
+                for k in 0..26 {
+                    let a = 20 - (k as f32 * 0.76) as u8;
+                    g.round(150. - k as f32 * 2.2, 374. + k as f32 * 3.4, 600. + k as f32 * 4.4, 3.6, 0., 0., Color::from_rgba8(255, 226, 180, a));
+                }
+                g.curve([(130., 372.), (450., 346.), (770., 372.)], 7., hex(0xfff3de));
+                g.text("inter", 24., "Screen", 450., 420., hex(FAINT), At::Mid, 0.);
+                for r in 0..DEEP {
+                    let y = 470. + r as f32 * 160.;
+                    for x in [62., 838.] {
+                        g.text("inter", 28., &ROWS[r..r + 1], x, y + 70., hex(FAINT), At::Mid, 0.);
+                    }
+                    for s in 0..ACROSS {
+                        let me = Touch::Seat(r, s);
+                        let mine = self.seat == Some((r, s));
+                        let (x, y0) = (110. + s as f32 * 142., y);
+                        let y = y0 + if mine { 0. } else { self.lift(me) };
+                        // (a lamp on the table between)
+                        if s > 0 {
+                            g.round(x - 19., y0 + 42., 12., 12., 6., 6., hex(WARM));
+                        }
                         if let Some(t) = self.taken.iter().find(|t| (t.0, t.1) == (r, s)) {
-                            g.round(x, y, 44., 52., 12., 5., hex(0xd8c9a6));
-                            g.text("gothic", 34., &t.2.chars().next().unwrap_or(' ').to_uppercase().to_string(), x + 22., y + 38., hex(0x1a0f0b), At::Mid, 0.);
+                            seat(&mut g, x, y, 0x5f7fd8);
+                            g.text("interb", 40., &t.2.chars().next().unwrap_or(' ').to_uppercase().to_string(), x + 58., y + 70., hex(TEXT), At::Mid, 0.);
                             continue;
                         }
-                        let on = self.over == Some(Touch::Seat(r, s));
-                        g.round(x, y, 44., 52., 12., 5., hex(if me { GOLD } else if on { 0xa62a2c } else { 0x7c1a1d }));
-                        if me {
-                            g.text("gothic", 38., &(s + 1).to_string(), x + 22., y + 40., hex(0x1a0f0b), At::Mid, 0.);
+                        seat(&mut g, x, y, if mine { WARM } else if self.over == Some(me) { 0x6a5f56 } else { 0x3b3430 });
+                        if mine {
+                            g.text("interb", 40., &(s + 1).to_string(), x + 58., y + 70., hex(INK), At::Mid, 0.);
                         }
-                        self.hits.push(([x - 7., y - 20., 58., 92.], Touch::Seat(r, s)));
+                        self.hits.push(([x - 12., y0 - 24., 142., 160.], me));
                     }
                 }
-                let line = self.seat.map_or("pick a seat".into(), |s| format!("row {}, seat {}", &ROWS[s.0..s.0 + 1], s.1 + 1));
-                g.text("hand", 57., &line, 52., 1216., hex(if self.seat.is_some() { CREAM } else { DIM }), At::Left, 0.);
-                g.rect(52., 1250., 796., 2., hex(LINE));
-                g.text("gothic", 72., "BACK", 52., 1338., hex(if self.over == Some(Touch::Back) { HOT } else { DIM }), At::Left, 0.);
-                self.hits.push(([20., 1260., 260., 130.], Touch::Back));
-                if self.seat.is_some() {
-                    g.text("gothic", 72., "PRINT TICKET", 848., 1338., hex(if self.over == Some(Touch::Print) { HOT } else { GOLD }), At::Right, 0.);
-                    self.hits.push(([440., 1260., 440., 130.], Touch::Print));
+                let (a, b) = self.seat.map_or(("Pick a seat".into(), "C3 is the good one".into()), |s| (format!("Row {}, seat {}", &ROWS[s.0..s.0 + 1], s.1 + 1), match s.0 { 0 => "Right up at the front", 1 => "In the middle of it", 2 => "The good ones", _ => "At the back, by the books" }.to_string()));
+                g.text("interb", 40., &a, 44., 1194., hex(TEXT), At::Left, 0.);
+                g.text("inter", 27., &b, 44., 1234., hex(SOFT), At::Left, 0.);
+                let me = Touch::Back;
+                let y = 1272. + self.lift(me);
+                g.round(44., y, 240., 92., 22., 22., hex(if self.over == Some(me) { 0x2a2522 } else { CARD }));
+                g.text("interb", 32., "Back", 164., y + 58., hex(TEXT), At::Mid, 0.);
+                self.hits.push(([44., 1264., 240., 110.], me));
+                let me = Touch::Print;
+                let on = self.seat.is_some();
+                let y = 1272. + if on { self.lift(me) } else { 0. };
+                g.round(304., y, 552., 92., 22., 22., hex(if on { TEXT } else { CARD }));
+                g.text("interb", 32., "Print my ticket", 580., y + 58., hex(if on { INK } else { FAINT }), At::Mid, 0.);
+                if on {
+                    self.hits.push(([304., 1264., 552., 110.], me));
                 }
             }
             Panel::Printing | Panel::Take => {
-                if let Some((f, _)) = p.film(self.film) {
-                    cover(&mut g, f, 285., 190., 330., 440.);
+                let done = self.panel == Panel::Take;
+                if let Some((f, scr)) = p.film(self.film) {
+                    cover(&mut g, f, 270., 150., 360., 540., 22.);
+                    let l = lines(fonts, "interb", 46., &f.title, 760., 1);
+                    g.text("interb", 46., &l[0], 450., 772., hex(TEXT), At::Mid, 780.);
+                    let s = self.seat.map_or(String::new(), |s| format!(", row {}, seat {}", &ROWS[s.0..s.0 + 1], s.1 + 1));
+                    g.text("inter", 31., &format!("Screen {}{s}", scr + 1), 450., 822., hex(SOFT), At::Mid, 0.);
                 }
-                let (a, b) = if self.panel == Panel::Printing { ("PRINTING", "one moment") } else { ("TAKE YOUR TICKET", "it is in the tray below") };
-                g.text("gothic", 130., a, 450., 790., hex(CREAM), At::Mid, 780.);
-                g.text("hand", 52., b, 450., 856., hex(DIM), At::Mid, 0.);
+                g.text("interb", 60., if done { "Take your ticket" } else { "Printing" }, 450., 1010., hex(if done { WARM } else { TEXT }), At::Mid, 0.);
+                g.text("inter", 31., if done { "It's in the tray under the screen" } else { "One moment" }, 450., 1062., hex(SOFT), At::Mid, 0.);
+                if done {
+                    for k in 0..3 {
+                        let y = 1140. + k as f32 * 54.;
+                        g.curve([(410., y), (450., y + 36.), (450., y + 36.)], 9., Color::from_rgba8(242, 180, 87, 255 - k * 70));
+                        g.curve([(490., y), (450., y + 36.), (450., y + 36.)], 9., Color::from_rgba8(242, 180, 87, 255 - k * 70));
+                    }
+                }
             }
         }
         g
     }
 }
 
+/// an armchair from above: its back, two arms, the cushion
+fn seat(g: &mut Page, x: f32, y: f32, c: u32) {
+    let c = hex(c);
+    g.round(x + 4., y + 88., 108., 24., 8., 14., c);
+    g.round(x, y + 10., 20., 92., 10., 10., c);
+    g.round(x + 96., y + 10., 20., 92., 10., 10., c);
+    g.round(x + 24., y + 14., 68., 70., 16., 10., c);
+}
+
 /// the film's poster, or until it's here (or if there is none) its name set like one
-fn cover(g: &mut Page, f: &Showing, x: f32, y: f32, w: f32, h: f32) {
+fn cover(g: &mut Page, f: &Showing, x: f32, y: f32, w: f32, h: f32, r: f32) {
     if let Some(p) = &f.poster {
-        g.cover(p, x, y, w, h);
+        g.cover_round(p, x, y, w, h, r);
         return;
     }
-    g.rect(x, y, w, h, hex(0x2a1a14));
+    g.round(x, y, w, h, r, r, hex(CARD));
     let k = w / 252.;
-    let t = f.title.to_uppercase();
-    let l = g.fonts.wrap("anton", 46. * k, &t, w - 30. * k);
-    let n = l.len().min(5);
+    let l = g.fonts.wrap("interb", 34. * k, &f.title, w - 36. * k);
+    let n = l.len().min(6);
     for (i, s) in l.iter().take(n).enumerate() {
-        g.text("anton", 46. * k, s, x + w / 2., y + h / 2. + (i as f32 - (n as f32 - 1.) / 2.) * 56. * k + 16. * k, hex(0xc9b58c), At::Mid, w - 24. * k);
+        g.text("interb", 34. * k, s, x + w / 2., y + h / 2. + (i as f32 - (n as f32 - 1.) / 2.) * 42. * k + 12. * k, hex(SOFT), At::Mid, w - 24. * k);
     }
 }
 
@@ -221,53 +331,110 @@ pub struct Studio {
     pub fonts: Fonts,
     paper: Arc<image::GrayImage>,
     wear: Arc<image::GrayImage>,
-    slate: Arc<image::RgbImage>,
-    grain: Arc<image::GrayImage>,
 }
 
 impl Studio {
     pub fn new(p: &Pack) -> Result<Self, String> {
         let pic = |n: &str| p.get(n).and_then(|b| image::load_from_memory(&b).map_err(|e| format!("{n}: {e}")));
-        Ok(Self { fonts: Fonts::new(p)?, paper: Arc::new(pic("x_paper")?.into_luma8()), wear: Arc::new(pic("x_wear")?.into_luma8()), slate: Arc::new(pic("x_slate")?.into_rgb8()), grain: Arc::new(pic("x_grain")?.into_luma8()) })
+        Ok(Self { fonts: Fonts::new(p)?, paper: Arc::new(pic("x_paper")?.into_luma8()), wear: Arc::new(pic("x_wear")?.into_luma8()) })
+    }
+
+    /// One of the screens in a poster's frame: the poster, and along the bottom where and when. Bottom row first.
+    pub fn poster(&self, i: usize, f: &Showing, p: &Programme, nr: usize) -> (u32, u32, Vec<u8>) {
+        let mut g = Page::new(&self.fonts, 512, 768, 512. / 720.);
+        match &f.poster {
+            Some(q) => g.cover(q, 0., 0., 720., 1080.),
+            None => {
+                let (w, h, b) = self.printed(i, f, &p.screens[nr].name, nr + 1);
+                if let Some(q) = crate::paint::pixmap(w, h, &crate::paint::flip(&b, w)) {
+                    g.cover(&q, 0., 0., 720., 1080.);
+                }
+            }
+        }
+        for k in 0..40 {
+            g.rect(0., 830. + k as f32 * 3.6, 720., 3.7, Color::from_rgba8(8, 6, 5, (k as f32 * 6.1) as u8));
+        }
+        g.rect(0., 974., 720., 106., Color::from_rgba8(8, 6, 5, 246));
+        let (s, when) = p.status(f);
+        g.text("interb", 42., &s, 36., 1040., hex(tone(when)), At::Left, 420.);
+        g.text("interb", 42., &format!("Screen {}", nr + 1), 684., 1040., hex(TEXT), At::Right, 0.);
+        (512, 768, g.pixels())
+    }
+
+    /// The big screen in the lobby: what's on, where, and how long you've got. Bottom row first.
+    pub fn board(&self, p: &Programme) -> (u32, u32, Vec<u8>) {
+        let mut g = Page::new(&self.fonts, 1600, 923, 1.);
+        g.clear(INK);
+        g.text("interb", 60., "Now showing", 60., 104., hex(TEXT), At::Left, 0.);
+        g.text("inter", 44., &clock(p.now), 1540., 100., hex(SOFT), At::Right, 0.);
+        for (k, n) in p.order().into_iter().take(8).enumerate() {
+            let Some((f, scr)) = p.film(n) else { continue };
+            let y = 146. + k as f32 * 92.;
+            if k % 2 == 0 {
+                g.round(36., y, 1528., 92., 14., 14., hex(0x15110f));
+            }
+            cover(&mut g, f, 60., y + 9., 50., 74., 6.);
+            let (s, when) = p.status(f);
+            let l = lines(&self.fonts, "interb", 40., &f.title, 760., 1);
+            g.text("interb", 40., &l[0], 140., y + 60., hex(TEXT), At::Left, 0.);
+            g.text("inter", 36., &format!("Screen {}", scr + 1), 960., y + 60., hex(SOFT), At::Left, 0.);
+            g.text("interb", 38., &s, 1540., y + 60., hex(tone(when)), At::Right, 0.);
+        }
+        (1600, 923, g.pixels())
+    }
+
+    /// The sign over a door. Bottom row first.
+    pub fn door(&self, p: &Programme, n: usize) -> (u32, u32, Vec<u8>) {
+        let mut g = Page::new(&self.fonts, 1120, 300, 1.);
+        g.clear(INK);
+        g.text("interb", 250., &(n + 1).to_string(), 130., 240., hex(TEXT), At::Mid, 0.);
+        g.rect(250., 56., 3., 188., hex(0x3a332e));
+        if let Some(f) = p.on_now(n) {
+            let l = lines(&self.fonts, "interb", 64., &f.title, 790., 2);
+            let (s, when) = p.status(f);
+            let y = if l.len() > 1 { 96. } else { 136. };
+            for (k, l) in l.iter().enumerate() {
+                g.text("interb", 64., l, 296., y + k as f32 * 70., hex(TEXT), At::Left, 0.);
+            }
+            g.text("interb", 48., &s, 296., y + l.len() as f32 * 70. + 2., hex(tone(when)), At::Left, 0.);
+        }
+        (1120, 300, g.pixels())
+    }
+
+    /// A wide screen between adverts: one of tonight's films. Bottom row first.
+    pub fn wide(&self, p: &Programme, n: usize) -> Option<(u32, u32, Vec<u8>)> {
+        let (f, scr) = p.film(n)?;
+        let mut g = Page::new(&self.fonts, 1024, 576, 1024. / 1600.);
+        g.clear(INK);
+        if let Some(q) = &f.poster {
+            // the poster, blown up and out of focus, behind itself
+            let small = image::RgbaImage::from_raw(q.width(), q.height(), q.data().to_vec())?;
+            let small = image::imageops::blur(&image::imageops::thumbnail(&small, 60, 90), 3.);
+            if let Some(b) = crate::paint::pixmap(60, 90, small.as_raw()) {
+                g.cover(&b, 0., 0., 1600., 900.);
+            }
+            g.rect(0., 0., 1600., 900., Color::from_rgba8(8, 6, 5, 150));
+        }
+        cover(&mut g, f, 120., 90., 480., 720., 26.);
+        let l = lines(&self.fonts, "interb", 100., &f.title, 860., 3);
+        let (s, when) = p.status(f);
+        let y = 470. - (l.len() as f32 - 1.) * 55.;
+        for (k, l) in l.iter().enumerate() {
+            g.text("interb", 100., l, 680., y + k as f32 * 110., hex(TEXT), At::Left, 0.);
+        }
+        let y = y + l.len() as f32 * 110. - 10.;
+        g.text("interb", 58., &s, 680., y, hex(if when == When::Later { TEXT } else { tone(when) }), At::Left, 0.);
+        g.text("inter", 50., &format!("Screen {}", scr + 1), 680., y + 72., hex(0xd9cfc2), At::Left, 0.);
+        Some((1024, 576, g.pixels()))
     }
 
     /// A letterpress poster for a film, in one of nine colourings. Bottom row first.
-    pub fn poster(&self, i: usize, f: &Showing, screen: &str, nr: usize) -> (u32, u32, Vec<u8>) {
+    fn printed(&self, i: usize, f: &Showing, screen: &str, nr: usize) -> (u32, u32, Vec<u8>) {
         const INK: [(u32, u32, u32); 9] = [(0x1b1512, 0xb3271e, 0xd9c39a), (0x12201f, 0x12201f, 0xcfc3a4), (0x7a1220, 0x1a1413, 0xd8c08e), (0x1c3550, 0x1b1512, 0xdacdac), (0xa3221c, 0x17382a, 0xe0d1ab), (0x141312, 0x9a4a18, 0xd6c49c), (0x17406b, 0x1b1512, 0xdccfb0), (0x17382a, 0xb0331f, 0xdcc894), (0x8f1d17, 0x1b1512, 0xd9c598)];
         const FACES: [&str; 5] = ["anton", "alfa", "bowlby", "gothic", "ultra"];
         let (c1, c2, pc) = INK[i % 9];
         let (w, h) = (self.paper.width(), self.paper.height());
         let white = Color::WHITE;
-        if let Some(p) = &f.poster {
-            // the film's own: printed right up to a thin border, a little sun-bleached, and creased where it was folded
-            let (pw, ph) = (720., h as f32 / w as f32 * 720.);
-            let mut g = Page::new(&self.fonts, w, h, w as f32 / 720.);
-            g.clear(0xece3cd);
-            g.cover(p, 15., 15., pw - 30., ph - 30.);
-            let mut o = g.px.data().to_vec();
-            let mut r = fastrand::Rng::with_seed(i as u64 + 3);
-            let (fx, fy) = (w as f32 * (0.5 + 0.01 * (r.f32() - 0.5)), [0.25, 0.5, 0.75].map(|k| h as f32 * (k + 0.008 * (r.f32() - 0.5))));
-            for (j, q) in o.chunks_exact_mut(4).enumerate() {
-                let (x, y) = ((j as u32 % w) as f32, (j as u32 / w) as f32);
-                let pa = 0.90 + 0.10 * (self.paper.as_raw()[j] as f32 / 200.);
-                let rub = self.wear.as_raw()[j] as f32 / 255.;
-                // a fold: a pale line down the middle of it, light on one side and dark on the other
-                let fold = |d: f32| ((-(d * d) / 2.2).exp() * 0.16, (-(d - 5.).powi(2) / 26.).exp() * 0.05 - (-(d + 5.).powi(2) / 26.).exp() * 0.06);
-                let mut line = fold(x - fx);
-                for y0 in fy {
-                    let l = fold(y - y0);
-                    line = (line.0.max(l.0), line.1 + l.1);
-                }
-                let worn = (line.0 * (1.6 - rub)).min(0.5) + (1. - rub) * 0.05;
-                for (c, k) in q[..3].iter_mut().zip([236., 227., 205.]) {
-                    let v = 9. + *c as f32 * 0.955;
-                    let v = v * pa * (1. + line.1);
-                    *c = (v + (k - v) * worn).clamp(0., 255.) as u8;
-                }
-                q[3] = 255;
-            }
-            return (w, h, crate::paint::flip(&o, w));
-        }
         let mut big = Page::new(&self.fonts, w, h, w as f32 / 720.);
         let lines = stack(&f.title);
         let wt: Vec<f32> = lines.iter().map(|l| 1. / (l.chars().count().max(2) as f32).powf(0.35)).collect();
@@ -306,46 +473,6 @@ impl Studio {
         (w, h, crate::paint::flip(&o, w))
     }
 
-    /// The chalkboard, with tonight's films written on it. Bottom row first.
-    pub fn board(&self, p: &Programme) -> (u32, u32, Vec<u8>) {
-        let (w, h) = self.slate.dimensions();
-        let k = w as f32 / 2600.;
-        let (mut white, mut gold) = (Page::new(&self.fonts, w, h, k), Page::new(&self.fonts, w, h, k));
-        let on = Color::WHITE;
-        let mut wob = fastrand::Rng::with_seed(4);
-        for (i, s) in p.screens.iter().enumerate().take(4) {
-            let (x, y) = (130. + (i % 2) as f32 * 1230., 420. + (i / 2) as f32 * 505.);
-            let (_, e) = chalk(&mut gold, &mut wob, "chalk", 150., &s.name.to_uppercase(), x + 160., y + 30., At::Left, 700., 5.);
-            chalk(&mut white, &mut wob, "scrawl", 68., &s.note, e + 34., y + 24., At::Left, 1090. - (e - x), 0.);
-            for (j, f) in s.films.iter().enumerate().take(3) {
-                let y = y + 138. + j as f32 * 96.;
-                let (_, e) = chalk(&mut white, &mut wob, "chalk", 102., &f.title.to_uppercase(), x + 162., y, At::Left, 760., 4.);
-                let (b, _) = chalk(&mut gold, &mut wob, "chalk", 104., &clock(f.at), x + 1120., y, At::Right, 0., 3.);
-                if e + 60. < b - 60. {
-                    white.dash((e + 30., y - 12.), (b - 40., y - 12.), 2.5, 9., Color::from_rgba8(255, 255, 255, 90));
-                }
-            }
-        }
-        chalk(&mut white, &mut wob, "scrawl", 78., &p.foot, 1300., 1440., At::Mid, 2300., 0.);
-        let mut o = vec![255u8; (w * h * 4) as usize];
-        let (gw, gh) = self.grain.dimensions();
-        for y in 0..h {
-            for x in 0..w {
-                let j = (y * w + x) as usize;
-                let g = self.grain.as_raw()[((y % gh) * gw + x % gw) as usize] as f32 / 255.;
-                let lay = |m: &Page| ((m.px.data()[j * 4 + 3] as f32 / 255. * 1.45 + g * 0.95 - 1.02) * 2.4).clamp(0., 1.) * 0.92;
-                let (a, b) = (lay(&white), lay(&gold));
-                for (k, (w_, y_)) in [(235., 226.), (228., 184.), (212., 78.)].into_iter().enumerate() {
-                    let v = self.slate.as_raw()[j * 3 + k] as f32;
-                    let v = v * (1. - a) + w_ * a;
-                    o[j * 4 + k] = (v * (1. - b) + y_ * b) as u8;
-                }
-            }
-        }
-        let _ = on;
-        (w, h, crate::paint::flip(&o, w))
-    }
-
     /// a real paper ticket. Bottom row first.
     pub fn ticket(&self, f: &Showing, screen: usize, seat: (usize, usize), day: &str) -> Vec<u8> {
         let mut g = Page::new(&self.fonts, 900, 420, 1.);
@@ -367,30 +494,6 @@ impl Studio {
         g.text_up("gothic", 100., &seat_name(seat), 852., 210., red);
         g.pixels()
     }
-}
-
-/// chalk letters never sit quite straight
-#[allow(clippy::too_many_arguments)]
-fn chalk(g: &mut Page, r: &mut fastrand::Rng, font: &str, size: f32, s: &str, x: f32, y: f32, at: At, max: f32, track: f32) -> (f32, f32) {
-    let fonts = g.fonts.clone();
-    let size = if max > 0. { fonts.fit(font, size, s, track, max) } else { size };
-    let w = fonts.width(font, size, s, track);
-    let x0 = match at {
-        At::Left => x,
-        At::Mid => x - w / 2.,
-        At::Right => x - w,
-    };
-    let mut cx = x0;
-    for c in s.chars() {
-        let t = c.to_string();
-        g.text(font, size, &t, cx, y + (r.f32() - 0.5) * size * 0.035, Color::WHITE, At::Left, 0.);
-        if font == "chalk" {
-            // pressed twice: the board's letters are bold
-            g.text(font, size, &t, cx + size * 0.012, y, Color::WHITE, At::Left, 0.);
-        }
-        cx += fonts.width(font, size, &t, track);
-    }
-    (x0, cx)
 }
 
 /// a title broken into poster lines: short words together, long ones alone (or split in two)

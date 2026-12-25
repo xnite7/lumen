@@ -8,11 +8,12 @@ use crate::ui::{bits, icon, poster, spring};
 use crate::Nav;
 use gpui::{div, prelude::*, px, Context, FontWeight, ObjectFit, ScrollHandle, SharedString, Window};
 use crate::ui::img;
+use std::sync::Arc;
 use serde_json::{json, Value};
 
 pub struct Detail {
     pub base: Meta,
-    full: Option<Value>,
+    full: Option<Arc<Value>>,
     extra: Option<Value>,
     item: Option<Value>,
     season: Option<i64>,
@@ -60,7 +61,7 @@ type Studio = (u64, String, Option<std::sync::Arc<gpui::Image>>, Option<String>)
 /// everything a title page shows, fetched together
 #[derive(Clone)]
 pub struct Loaded {
-    full: Option<Value>,
+    full: Option<Arc<Value>>,
     extra: Option<Value>,
     item: Option<Value>,
     favs: Option<Vec<Value>>,
@@ -153,7 +154,7 @@ async fn load(kind: String, id: String) -> Loaded {
         studio_f,
     );
     Loaded {
-        full: full.ok(),
+        full: full.ok().map(Arc::new),
         extra: extra.ok(),
         item: item.ok(),
         favs: favs.ok().and_then(|v| v["favs"].as_array().cloned()),
@@ -377,15 +378,15 @@ impl Detail {
     }
 
     fn meta(&self) -> Meta {
-        let mut m = self.full.as_ref().and_then(|f| serde_json::from_value::<Meta>(f.clone()).ok()).unwrap_or(self.base.clone());
+        let mut m = self.full.as_ref().and_then(|f| <Meta as serde::Deserialize>::deserialize(&**f).ok()).unwrap_or(self.base.clone());
         // the art the page opened with stays put
         m.background = self.base.background.clone().or(m.background).or(self.extra.as_ref().and_then(|e| e["backdrop"].as_str().map(|s| s.to_string())));
         m.logo = self.base.logo.clone().or(m.logo).or(self.extra.as_ref().and_then(|e| e["logo"].as_str().map(|s| s.to_string())));
         m
     }
 
-    fn watched(&self) -> Vec<String> {
-        self.item.as_ref().and_then(|i| serde_json::from_value(i["state"]["watchedIds"].clone()).ok()).unwrap_or_default()
+    fn watched(&self) -> std::collections::HashSet<&str> {
+        self.item.as_ref().and_then(|i| i["state"]["watchedIds"].as_array()).into_iter().flatten().filter_map(|w| w.as_str()).collect()
     }
 
     fn progress(&self, video: Option<&str>) -> f64 {
@@ -430,7 +431,7 @@ impl Detail {
     /// What the big button does: resume, next unwatched episode, or start.
     fn primary(&self) -> (String, Option<Value>, String) {
         let Some(f) = &self.full else { return ("Play".into(), None, String::new()) };
-        let eps: Vec<Value> = playback::ordered(f);
+        let eps = playback::ordered(f);
         if f["type"] != "series" || eps.is_empty() {
             return match self.left(None) {
                 Some(l) => ("Resume".into(), None, l),
@@ -445,16 +446,16 @@ impl Detail {
                         Some(l) => format!("{} · {l}", label(v)),
                         None => label(v),
                     };
-                    return ("Resume".into(), Some(v.clone()), sub);
+                    return ("Resume".into(), Some((*v).clone()), sub);
                 }
             }
         }
         let watched = self.watched();
         let now = chrono_now();
-        let real: Vec<&Value> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).collect();
+        let real: Vec<&Value> = eps.iter().copied().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).collect();
         let show = f["id"].as_str().unwrap_or("");
-        let next = real.iter().find(|v| !super::filler::passed(show, v) && !watched.iter().any(|w| Some(w.as_str()) == v["id"].as_str()) && released(v, &now)).copied();
-        let v = next.or(real.first().copied()).or(eps.first()).cloned();
+        let next = real.iter().find(|v| !super::filler::passed(show, v) && !v["id"].as_str().is_some_and(|id| watched.contains(id)) && released(v, &now)).copied();
+        let v = next.or(real.first().copied()).or(eps.first().copied()).cloned();
         let cont = next.is_some() && next.map(|n| n["id"].clone()) != real.first().map(|n| n["id"].clone());
         match v {
             Some(v) => (if cont { "Continue" } else { "Play" }.into(), Some(v.clone()), label(&v)),
@@ -717,7 +718,7 @@ impl Render for Detail {
                     let today = chrono_now();
                     let w = self.watched();
                     let eps: Vec<String> = playback::ordered(f).iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today)).filter_map(|v| v["id"].as_str().map(String::from)).collect();
-                    !eps.is_empty() && eps.iter().all(|e| w.contains(e))
+                    !eps.is_empty() && eps.iter().all(|e| w.contains(e.as_str()))
                 }
                 _ => flagged_now || self.item.as_ref().map_or(false, |i| i["state"]["timesWatched"].as_i64().unwrap_or(0) > 0),
             }
@@ -729,7 +730,7 @@ impl Render for Detail {
                 if f["type"] == "series" {
                     let first = playback::ordered(f).into_iter().find(|v| v["season"].as_i64().unwrap_or(0) > 0);
                     psub = first.as_ref().map(|v| format!("S{} E{}", v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().or(v["number"].as_i64()).unwrap_or(0))).unwrap_or_default();
-                    pvideo = first;
+                    pvideo = first.cloned();
                 }
             }
         }
@@ -1363,7 +1364,7 @@ impl Render for Detail {
         });
 
         // ------------------------------------------------- episodes, more like it, who's in it
-        let eps: Vec<Value> = full.as_ref().map(playback::ordered).unwrap_or_default();
+        let eps: Vec<&Value> = full.as_ref().map(|f| playback::ordered(f)).unwrap_or_default();
         let recs: Vec<Meta> = match ex["recommendations"].as_array().filter(|c| !c.is_empty()) {
             Some(r) => self.recs.clone().unwrap_or_else(|| r.iter().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect()),
             None => vec![],
@@ -1674,7 +1675,7 @@ impl Detail {
     }
 
     /// The season you're in, three across; seasons to pick from when there's more than one.
-    fn episodes(&self, m: &Meta, eps: &[Value], inner: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn episodes(&self, m: &Meta, eps: &[&Value], inner: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         const GAP: f32 = 16.;
         let Some(f) = self.full.clone() else { return div().into_any_element() };
         let ss = seasons(&f);
@@ -1683,7 +1684,7 @@ impl Detail {
         let today = chrono_now();
         let back_art = m.background.clone().map(|u| sized(&u, "w780"));
         // the next one to watch: its tick always shows, so marking it is one click
-        let next_up: Option<String> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today)).filter_map(|v| v["id"].as_str()).find(|id| !watched.contains(&id.to_string())).map(String::from);
+        let next_up: Option<String> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0 && released(v, &today)).filter_map(|v| v["id"].as_str()).find(|id| !watched.contains(id)).map(String::from);
         let sid = f["id"].as_str().unwrap_or(&self.base.id).to_string();
         let w = ((inner - GAP * 2.) / 3.).floor();
         let h = (w * 9. / 16.).round();
@@ -1702,11 +1703,11 @@ impl Detail {
                     }))
             }))))
         });
-        let list: Vec<&Value> = eps.iter().filter(|v| v["season"].as_i64().unwrap_or(0) == cur).collect();
+        let list: Vec<&Value> = eps.iter().copied().filter(|v| v["season"].as_i64().unwrap_or(0) == cur).collect();
         let card = |v: &Value, cx: &mut Context<Self>| {
             let vid = v["id"].as_str().unwrap_or("").to_string();
             let n = v["episode"].as_i64().or(v["number"].as_i64()).unwrap_or(0);
-            let seen = watched.contains(&vid);
+            let seen = watched.contains(vid.as_str());
             let future = !released(v, &today);
             let p = self.progress(Some(&vid));
             // under 10% to go: it's as good as watched
@@ -1784,7 +1785,7 @@ impl Detail {
                                         cx.stop_propagation();
                                         let (f, vid) = (f2.clone(), tick_id.clone());
                                         cx.spawn(async move |this, cx| {
-                                            let _ = api::call::<Value>("library_set_watched", json!({ "meta": f, "videoId": vid, "watched": !seen })).await;
+                                            let _ = api::call::<Value>("library_set_watched", json!({ "meta": *f, "videoId": vid, "watched": !seen })).await;
                                             let _ = this.update(cx, |d, cx| d.refresh_item(cx));
                                         })
                                         .detach();
@@ -1813,11 +1814,10 @@ impl Detail {
                     div().mt(px(2.)).text_size(px(13.)).line_height(px(19.)).line_clamp(2).text_ellipsis().text_color(theme::label2()).child(o)
                 }))
         };
-        let mut grid = div().flex().flex_col().gap(px(24.));
-        for (i, three) in list.chunks(3).enumerate() {
-            let cards: Vec<_> = three.iter().map(|v| card(v, cx)).collect();
-            grid = grid.child(crate::ui::lazy::section(format!("eps-{base}-{cur}-{i}-{}", inner as i32), &self.scroll, vh, || div().flex().gap(px(GAP)).children(cards)));
-        }
+        // (only the rows on the screen are made at all: a season can have seven hundred and fifty)
+        let words = |v: &Value| !released(v, &today) || v["overview"].as_str().or(v["description"].as_str()).is_some_and(|o| !o.is_empty());
+        let rows: Vec<(f32, &[&Value])> = list.chunks(3).map(|r| (h + 30. + if r.iter().any(|v| words(v)) { 40. } else { 0. }, r)).collect();
+        let grid = crate::ui::lazy::rows(format!("eps-{base}"), &self.scroll, vh, 24., &rows, window, |r| div().flex().gap(px(GAP)).children(r.iter().map(|v| card(v, cx)).collect::<Vec<_>>()));
         // a long anime: step over what isn't from the manga
         let skip = super::filler::any(&sid).then(|| {
             let on = super::filler::skipping(&sid);

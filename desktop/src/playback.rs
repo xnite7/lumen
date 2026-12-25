@@ -45,7 +45,7 @@ pub struct Playback {
     pub loading: bool,
     pub error: String,
     pub meta: Option<Meta>,
-    pub full: Option<Value>,
+    pub full: Option<std::sync::Arc<Value>>,
     pub video_id: String,
     /// (a clip being watched: this title stops here)
     stop_at: Option<(String, f64)>,
@@ -206,6 +206,21 @@ pub fn init(cx: &mut App) {
                 let _ = this.update(cx, |p, cx| {
                     if p.loading && (s.duration <= 0. || s.buffering) {
                         p.fresh = true;
+                    }
+                    if p.open && p.message_not_film(s.duration) {
+                        if let Some(cur) = p.stream.clone() {
+                            mark_bad(&cur);
+                        }
+                        if !p.try_next(cx) {
+                            p.load_gen += 1;
+                            p.loading = false;
+                            p.stream = None;
+                            p.error = "None of the places couch looks had this one ready to play. Try again in a bit.".into();
+                            couch::rt::spawn(async {
+                                let _ = couch::dispatch::invoke("player_stop", json!({})).await;
+                            });
+                        }
+                        return cx.notify();
                     }
                     if p.loading && p.fresh && !s.buffering && s.duration > 0. {
                         p.loading = false;
@@ -597,8 +612,9 @@ pub fn fix_mojibake(s: &str) -> String {
 }
 
 /// Episodes in watching order (season 0 extras last).
-pub fn ordered(full: &Value) -> Vec<Value> {
-    let mut v = full["videos"].as_array().cloned().unwrap_or_default();
+/// (borrowed, never copied: a show can have a couple of thousand, and pages ask for them while they're being drawn)
+pub fn ordered(full: &Value) -> Vec<&Value> {
+    let mut v: Vec<&Value> = full["videos"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
     v.sort_by_key(|x| {
         let s = x["season"].as_i64().filter(|s| *s > 0).unwrap_or(9999);
         let e = x["episode"].as_i64().or(x["number"].as_i64()).unwrap_or(0);
@@ -623,6 +639,21 @@ fn runtime_secs(rt: &Value) -> f64 {
         return (h * 60. + num(m).unwrap_or(0.)) * 60.;
     }
     num(s.trim_end_matches("min")).map(|m| m * 60.).unwrap_or(0.)
+}
+
+/// A minute of "stream not found" where a film should be. A source that hasn't got it after all doesn't say so: it answers
+/// with a little video of the message, which plays like anything else. `long`: how long the title is (0: nobody knows).
+fn is_a_card(length: f64, long: f64) -> bool {
+    length > 0. && if long >= 20. * 60. { length < 240. } else if long > 0. { length < 90. && length < long * 0.3 } else { length < 90. }
+}
+
+#[test]
+fn a_message_isnt_the_film() {
+    let fall = runtime_secs(&json!("107 min"));
+    assert!(is_a_card(10., fall) && is_a_card(120., fall));
+    assert!(!is_a_card(6400., fall) && !is_a_card(5000., fall), "a shorter cut is still the film");
+    assert!(!is_a_card(300., 5. * 60.) && !is_a_card(130., 150.), "short films are short");
+    assert!(is_a_card(15., 0.) && !is_a_card(1300., 0.) && !is_a_card(0., fall));
 }
 
 /// Megabits per second this stream needs to play without stalling.
@@ -876,7 +907,7 @@ impl Playback {
         let today = couch::integrations::tmdb::today_str();
         // not out yet, or no date at all (announced, not aired): no next
         match n["released"].as_str().or(n["firstAired"].as_str()).filter(|r| !r.is_empty()) {
-            Some(r) if &r[..r.len().min(10)] <= today.as_str() => Some(n.clone()),
+            Some(r) if &r[..r.len().min(10)] <= today.as_str() => Some((*n).clone()),
             _ => None,
         }
     }
@@ -1194,8 +1225,21 @@ impl Playback {
         }
         let next = self.queue.remove(0);
         self.status = "that one wouldn't start, trying another…".into();
-        self.start(next, None, cx);
+        // (from where you were meant to pick up, not from the start)
+        self.start(next, self.start_hint, cx);
         true
+    }
+
+    /// What's just opened is a source's message, not the film (see `is_a_card`).
+    fn message_not_film(&self, length: f64) -> bool {
+        let Some(s) = self.stream.as_ref() else { return false };
+        if length <= 0. || length > 240. || !s["url"].as_str().is_some_and(|u| u.starts_with("http")) {
+            return false;
+        }
+        let Some(full) = self.full.as_ref() else { return false };
+        let episode = full["videos"].as_array().and_then(|v| v.iter().find(|v| v["id"].as_str() == Some(self.video_id.as_str())));
+        let long = episode.map(|v| runtime_secs(&v["runtime"])).filter(|t| *t > 0.).unwrap_or_else(|| runtime_secs(&full["runtime"]));
+        is_a_card(length, long)
     }
 
     /// On someone's couch, this file isn't the one the host plays (its length
@@ -1290,7 +1334,7 @@ impl Playback {
         self.error.clear();
         self.stream = Some(stream.clone());
         self.state = State { volume: self.state.volume, speed: 1., ..Default::default() };
-        let meta = self.full.clone().unwrap_or_else(|| serde_json::to_value(&self.meta).unwrap_or_default());
+        let meta = self.full.as_ref().map(|f| (**f).clone()).unwrap_or_else(|| serde_json::to_value(&self.meta).unwrap_or_default());
         let preview = json!({
             "id": meta["id"], "type": meta["type"], "name": meta["name"], "poster": meta["poster"],
             "background": meta["background"], "logo": meta["logo"], "runtime": meta["runtime"],
@@ -1468,7 +1512,7 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
             let mut vid = full["id"].as_str().unwrap_or(&base.id).to_string();
             let mut ep_title = String::new();
             let mut rt = full["runtime"].clone();
-            let eps: Vec<Value> = ordered(&full).into_iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).collect();
+            let eps: Vec<Value> = ordered(&full).into_iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).cloned().collect();
             if let Some(want) = video_id.clone().filter(|v| v != &vid) {
                 if let Some(v) = eps.iter().find(|x| x["id"].as_str() == Some(want.as_str())) {
                     ep_title = episode_name(v);
@@ -1508,7 +1552,7 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
                     crate::Nav::toast(n, cx);
                 }
                 crate::views::filler::ask(full["id"].as_str().unwrap_or(""), cx, |_| {});
-                p.full = Some(full);
+                p.full = Some(std::sync::Arc::new(full));
                 p.video_id = vid;
                 p.episode_title = ep_title;
                 if order.is_empty() {
@@ -1535,7 +1579,7 @@ pub fn download(base: Meta, video_id: Option<String>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let full = api::call::<Value>("meta_get", json!({ "kind": base.kind, "id": base.id, "hint": Value::Null })).await.unwrap_or_else(|_| serde_json::to_value(&base).unwrap_or_default());
         let vid = video_id.clone().unwrap_or_else(|| full["id"].as_str().unwrap_or(&base.id).to_string());
-        let ep = ordered(&full).into_iter().find(|v| v["id"].as_str() == Some(vid.as_str()));
+        let ep = ordered(&full).into_iter().find(|v| v["id"].as_str() == Some(vid.as_str())).cloned();
         let label = match &ep {
             Some(v) => format!("{} S{:02}E{:02} {}", base.name, v["season"].as_i64().unwrap_or(0), v["episode"].as_i64().or(v["number"].as_i64()).unwrap_or(0), episode_name(v)),
             None => format!("{} ({})", base.name, full["year"].as_str().map(String::from).or(full["releaseInfo"].as_str().map(String::from)).unwrap_or_default()),
@@ -1660,7 +1704,7 @@ pub fn warm(base: Meta, video_id: Option<String>, cx: &mut App) {
         let full = api::call::<Value>("meta_get", json!({ "kind": base.kind, "id": base.id, "hint": Value::Null })).await.unwrap_or_else(|_| serde_json::to_value(&base).unwrap_or_default());
         let mut vid = full["id"].as_str().unwrap_or(&base.id).to_string();
         let mut rt = full["runtime"].clone();
-        let eps: Vec<Value> = ordered(&full).into_iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).collect();
+        let eps: Vec<Value> = ordered(&full).into_iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).cloned().collect();
         if let Some(want) = video_id.clone().filter(|v| v != &vid) {
             if let Some(v) = eps.iter().find(|x| x["id"].as_str() == Some(want.as_str())) {
                 rt = v.get("runtime").cloned().unwrap_or(rt);

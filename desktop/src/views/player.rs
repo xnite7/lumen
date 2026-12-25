@@ -1365,6 +1365,16 @@ impl PlayerView {
             });
         }
         self.ep_season = None;
+        // the episodes open at the one that's on
+        if self.menu == Some(Menu::Episodes) {
+            let p = self.pb.read(cx);
+            let at = p.full.as_ref().and_then(|f| {
+                let eps = playback::ordered(f);
+                let on = eps.iter().find(|v| v["id"].as_str() == Some(p.video_id.as_str()))?;
+                eps.iter().filter(|v| v["season"] == on["season"]).position(|v| v["id"] == on["id"])
+            });
+            self.ms[2].set_offset(gpui::point(px(0.), px(-(at.unwrap_or(0) as f32 * 86. - 172.).max(0.))));
+        }
         cx.notify();
     }
 
@@ -1723,10 +1733,13 @@ impl PlayerView {
                 });
                 // what's been watched, and where you stopped (the one playing: live)
                 let lib = meta.as_ref().and_then(|m| couch::library::get(&couch::state::get().core, &m.id));
-                let seen_ids: Vec<String> = lib.as_ref().and_then(|i| serde_json::from_value(i["state"]["watchedIds"].clone()).ok()).unwrap_or_default();
+                let seen_ids: std::collections::HashSet<&str> = lib.as_ref().and_then(|i| i["state"]["watchedIds"].as_array()).into_iter().flatten().filter_map(|w| w.as_str()).collect();
                 let lib_at = lib.as_ref().map(|i| (i["state"]["video_id"].as_str().unwrap_or("").to_string(), i["state"]["timeOffset"].as_f64().unwrap_or(0.), i["state"]["duration"].as_f64().unwrap_or(0.)));
                 let live = (p.state.duration > 0.).then(|| (p.state.pos / p.state.duration).clamp(0., 1.));
-                let rows = playback::ordered(&f).into_iter().filter(|v| v["season"].as_i64() == Some(cur)).map(|v| {
+                let list: Vec<(f32, &serde_json::Value)> = playback::ordered(&f).into_iter().filter(|v| v["season"].as_i64() == Some(cur)).map(|v| (84., v)).collect();
+                // (only the ones in sight are made: there can be hundreds)
+                let rows = crate::ui::lazy::rows(format!("player-eps-{cur}"), &self.ms[2], px(440.), 2., &list, window, |v| {
+                    let v = *v;
                     let id = v["id"].as_str().unwrap_or("").to_string();
                     let on = id == p.video_id;
                     let prog = if on {
@@ -1735,16 +1748,16 @@ impl PlayerView {
                         lib_at.as_ref().filter(|l| l.0 == id && l.2 > 0.).map_or(0., |l| (l.1 / l.2).clamp(0., 1.))
                     };
                     // under 10% to go counts as watched
-                    let seen = seen_ids.contains(&id) || prog >= 0.9;
+                    let seen = seen_ids.contains(id.as_str()) || prog >= 0.9;
                     let num = v["episode"].as_i64().or(v["number"].as_i64()).unwrap_or(0);
-                    let name = playback::episode_name(&v);
+                    let name = playback::episode_name(v);
                     let over = v["overview"].as_str().or(v["description"].as_str()).unwrap_or("").to_string();
                     let imdb = crate::api::imdb_episode(&id);
                     let still = v["thumbnail"].as_str().map(String::from).or(imdb.clone()).or(bg.clone());
                     let alt = imdb.clone().or(bg.clone());
                     let m = meta.clone();
                     let i2 = id.clone();
-                    div()
+                    div().child(div()
                         .id(SharedString::from(format!("ep-{id}")))
                         .flex()
                         .gap(px(12.))
@@ -1795,8 +1808,7 @@ impl PlayerView {
                                 .gap(px(2.))
                                 .child(div().w_full().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("{num}. {name}")))
                                 .children((!over.is_empty()).then(|| div().w_full().text_size(px(12.)).line_height(px(16.)).text_color(theme::label3()).line_clamp(2).child(over))),
-                        )
-                        .into_any_element()
+                        ))
                 });
                 (
                     460.,
@@ -1805,7 +1817,7 @@ impl PlayerView {
                         .flex_col()
                         .child(head("episodes"))
                         .children(picker)
-                        .child(faded(div().id("ep-list").max_h(px(440.)).overflow_y_scroll().track_scroll(&self.ms[2]).child(crate::ui::smooth::wheel(&self.ms[2], "ep-list")).flex().flex_col().gap(px(2.)).children(rows), &self.ms[2]))
+                        .child(faded(div().id("ep-list").max_h(px(440.)).overflow_y_scroll().track_scroll(&self.ms[2]).child(crate::ui::smooth::wheel(&self.ms[2], "ep-list")).child(rows), &self.ms[2]))
                         .into_any_element(),
                 )
             }

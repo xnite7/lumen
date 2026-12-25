@@ -127,6 +127,8 @@ pub struct Guest {
     pub wear: std::sync::Arc<Wear>,
     /// how far off the floor they are, and where the floor is
     pub floor: f32,
+    /// 1: only as he's seen by himself (no head on him). 2: only in a mirror
+    pub seen: u8,
 }
 
 struct Part {

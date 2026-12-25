@@ -86,12 +86,24 @@ impl Projector {
         }
         set(self.mpv, "pause", "no");
     }
+    /// how fast it plays (for drawing it to files, slower than it's watched)
+    pub fn speed(&self, v: f64) {
+        set(self.mpv, "speed", &format!("{v:.4}"));
+    }
     pub fn stop(&mut self) {
         self.command(&["stop"]);
         self.drawn = false;
     }
     pub fn pause(&self, on: bool) {
         set(self.mpv, "pause", if on { "yes" } else { "no" });
+    }
+    /// heard from the other side of a wall
+    pub fn muffle(&self, on: bool) {
+        if on {
+            self.command(&["af", "add", "@wall:lavfi=[lowpass=f=300:p=2,volume=0.34]"]);
+        } else {
+            self.command(&["af", "remove", "@wall"]);
+        }
     }
     pub fn volume(&self, v: f64) {
         set(self.mpv, "volume", &v.to_string());

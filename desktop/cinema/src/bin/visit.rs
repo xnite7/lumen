@@ -1,6 +1,6 @@
 //! A whole visit with nobody there: follows a list of moves, writes the pictures and the sound to files.
 //! cinema-visit FILES OUT.rgb OUT.wav W H FPS FILM STEPS.json POSTERS
-use cinema::{film::Projector, gpu, pack::Pack, run::Hall, show::*, sound::Mixer, visit::*};
+use cinema::{film::Projector, gpu, pack::Pack, run::Hall, scene::Reel, show::*, sound::Mixer, visit::*};
 use libmpv2_sys as sys;
 use parking_lot::Mutex;
 use std::ffi::CString;
@@ -17,6 +17,7 @@ fn main() {
         screens: names.iter().map(|(n, t, f)| Screen { name: n.to_string(), note: t.to_string(), films: f.iter().map(|(t, l)| Showing { title: t.to_string(), length: *l, ..Default::default() }).collect() }).collect(),
         foot: "horror night fridays  ·  after midnight sat  ·  anime sunday  ·  90s rental shelf wed".into(),
         day: "wed 23 dec".into(),
+        now: 0,
     }.timed(20 * 60 + 41);
     let mut ads: Vec<_> = std::fs::read_dir(&a[1]).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "mp4")).collect();
     ads.sort();
@@ -66,12 +67,14 @@ fn main() {
     let (dt, per) = (1. / fps, (44100. / fps) as usize);
     let (mut clock, mut rolled) = (0f32, false);
     let slow = std::env::var("REAL").is_ok();
+    let lock = std::env::var("LOCK").is_ok();
+    let (mut piece, mut wall, mut last) = ((-1, 0f64), 0.5f64, std::time::Instant::now());
     for s in steps.as_array().unwrap() {
         let f = |k: &str, d: f64| s[k].as_f64().unwrap_or(d) as f32;
         if let Some(v) = s["at"].as_array() {
             let v: Vec<f32> = v.iter().map(|x| x.as_f64().unwrap() as f32).collect();
             if let Some(t) = s["ticket"].as_u64() {
-                hall.visit.give(t as usize, (4, 6));
+                hall.visit.give(t as usize, (2, 2));
                 // (at the machine, buying it is what sends for the film)
                 run(&["loadfile", &a[7], "replace"]);
             }
@@ -87,6 +90,7 @@ fn main() {
             let mut hand = Hands { fwd: f("fwd", 0.), side: f("side", 0.), run: s["run"].as_bool() == Some(true), turn: (f("yaw", 0.) / n as f32, f("pitch", 0.) / n as f32), ..Default::default() };
             hand.act = first && s["do"] == "act";
             hand.eat = first && s["do"] == "eat";
+            hand.tap = first && s["do"] == "tap";
             hand.back = first && s["do"] == "back";
             hand.skip = first && s["do"] == "skip";
             if first && s["do"] == "dress" {
@@ -96,7 +100,7 @@ fn main() {
                 // (a place on the ticket machine's screen, turned into a place in the window)
                 let (x, y) = (p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32);
                 let (c, _, u, v) = SCREEN;
-                let q = c + u * (x / 900. - 0.5) + v * (0.5 - y / 1400.);
+                let q = c + glam::Vec3::Z * -1.62 + u * (x / 900. - 0.5) + v * (0.5 - y / 1400.);
                 let l = &hall.visit.look;
                 let r = glam::Quat::from_euler(glam::EulerRot::YXZ, l.yaw, l.pitch, 0.).inverse() * (q - l.eye);
                 let t = (l.fov.to_radians() / 2.).tan();
@@ -116,6 +120,20 @@ fn main() {
                     _ => {}
                 }
             }
+            // LOCK: what's before the film plays slowly enough to keep step with the drawing
+            if lock && hall.visit.look.reel == Reel::Ads {
+                if let Some(a) = &hall.ads {
+                    let (n, at) = (a.get("playlist-pos").unwrap_or(0.) as i32, a.get("time-pos").unwrap_or(0.));
+                    if n != piece.0 {
+                        piece = (n, 0.);
+                    }
+                    piece.1 += dt as f64;
+                    wall = wall * 0.8 + last.elapsed().as_secs_f64().min(3.) * 0.2;
+                    a.speed(((piece.1 + dt as f64 - at) / wall).clamp(0.015, 1.5));
+                    if i % 24 == 0 { println!("{clock:6.2} piece {n} at {at:.2}, should be {:.2}", piece.1); }
+                }
+            }
+            last = std::time::Instant::now();
             hall.film.ready = hall.main.as_ref().and_then(|m| m.get("duration")).unwrap_or(0.) > 0.;
             hall.film.ended = rolled && hall.main.as_ref().is_some_and(|m| m.over());
             let mut b = vec![0f32; per * 2];

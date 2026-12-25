@@ -61,7 +61,7 @@ sign-in moves into their account.
 **Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
 the days the same): a gift opens at the start, a glass bauble with couch printed on it is pulled out by its thread and flies to the top left, where it stays, hanging from the window's edge in the mark's place and swinging when it's touched (`season::dangling`), a few flakes of snow at the very top of Home, and the icon
 wears a Santa hat. The gift is a film drawn by `scripts/gift` (Blender: `scene.py`, `move.py`; `hat.py` paints the icon, flat, `winicons.py` its
-sizes, `sound.py` the sound, `pack.py` makes the files the apps carry, `hang.py` the hanging one). Sultan doesn't want couch's mark in 3D or with a black outline. The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
+sizes, `sound.py` the sound (a real box, lid and paper from `foley/`, then Jingle Bells' first three notes on real sleigh bells and a vwoom as it flies: his words, no made-up chimes), `pack.py` makes the files the apps carry, `hang.py` the hanging one). Sultan doesn't want couch's mark in 3D or with a black outline. The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
 only with a build made in those days (`scripts/dress.sh`), so **after 2 January it needs a roll out to go back**. `COUCH_SEASON=christmas` or `none` tries it
 in the test copy, `COUCH_CINEMA_CRAWL=intro` shows the start.
 
@@ -84,12 +84,21 @@ Quick check: `cargo check` in `desktop/`. The full packaging steps are in
 
 **The Theatre** (never "The midnite") needs a `cinema` folder beside `couch.exe`: `cinema.pack` (from the `cinema-files`
 branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from). What's in it:
-`scene` the building, `visit` walking about (you're the stuffed one, seen from behind; in a seat you look out of
-his eyes and the film holds the view), `show` the programme, `crowd` everyone in there, you too, `doll` and
-`sack` the stuffed people and how they move, `corn` the popcorn, `dress` the craft table, `run` the thread it lives on.
-Its words are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
+`scene` the building, `visit` walking about (out of his own eyes from the door on; in your seat the film holds the view; what you
+can do is what you're looking at, `things()`), `show` the programme and every screen that shows it (the ticket machines, the big one in the
+lobby, the poster frames, the signs over the doors), `crowd` everyone in there, you too, `doll` and `sack` the stuffed people and how
+they move, `corn` the popcorn and `snacks` the rest of the counter, `dress` the craft table, `run` the thread it lives on.
+The building: a lobby with a fire, a hall with four screens, restrooms (a mirror you can see yourself in), and the screen room: small, five
+armchairs across and four rows (`show::ACROSS`, `DEEP`), in at floor level with a wall on your right, round the end of it by the screen, up the
+stairs on either side. Dim and cosy everywhere, before the film too: lamps with pleated shades, never bright ceilings. It should look like an
+old theatre and work like a new one: wood, velvet and brass, but every screen, sign, till and ticket machine is modern (Inter, dark, no chalk or letterboard).
+Numbers in `visit.rs` (`WALLS`, `BENCHES`, `DOORS`...) are the building's: change one with the other. Its tests walk to every seat.
+The game's own words (prompts, its menu) are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
-The ads (`reel-*.mp4`) have real faces in them: never put them in the repo, it's public. So the app everyone gets has no ads.
+What's on before the film (`reel-*.mp4`) is on the `cinema-files` branch, which is public. The drink ad has lx0's face in it and he's fine with that
+(Sultan, 26 December); anyone else's face needs their own yes first, and nothing of lx0 beyond that ad. The app takes every one of them, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
+Walk out of a film and it goes on without you (heard through the wall); leave The Theatre and the ticket's good for half a day, from
+where you were (`Kept` in `views/cinema.rs`). A click does what's in front of him or eats popcorn, never puts it back or gets him up.
 
 **Looking at the desktop app without Windows**: `cargo build --features trial` also runs on Linux
 (Xvfb, `libxkbcommon-x11`), with `COUCH_CINEMA_CRAWL=home COUCH_TEST_DATA=scripts/pc-look.json` for

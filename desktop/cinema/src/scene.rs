@@ -40,9 +40,18 @@ pub struct Look {
     pub amb: Vec3,
     pub exposure: f32,
     pub fade: f32,
+    /// the fire in the lobby: how high it's burning just now
+    pub fire: f32,
+    /// a tap's running: which one (how far across)
+    pub tap: Option<f32>,
+    /// somebody's just taken your picture
+    pub flash: f32,
     /// the ticket: where it is, if it's out
     pub ticket: Option<Mat4>,
-    pub bucket: Option<(Mat4, f32)>,
+    /// popcorn between his fingers
+    pub pinch: Option<Mat4>,
+    /// what he's got from the counter: where it is, how much of it's left
+    pub snack: Option<(crate::visit::Snack, Mat4, f32)>,
     /// seat number and how far up it's folded (1 is up)
     pub seat: Option<(usize, f32)>,
     /// the lamp at the end of your row
@@ -63,7 +72,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., ticket: None, bucket: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, snack: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -107,7 +116,16 @@ pub struct Info {
     pub pitch: f32,
     pub rise: f32,
     pub rows: i32,
+    /// how far across the seats go, where the wall beside the stairs is, and how far back that runs
     pub aisle: f32,
+    pub bar: f32,
+    pub pend: f32,
+    /// where the first step is, and how wide and how long the room is
+    pub first: f32,
+    pub wide: f32,
+    pub deep: f32,
+    /// it isn't as wide on the left: how far the wall is
+    pub left: f32,
 }
 
 pub struct Scene {
@@ -118,8 +136,8 @@ pub struct Scene {
     probe: Tex,
     pub kiosk: Tex,
     pub paper: Tex,
-    pub board: Option<Tex>,
-    pub posters: Vec<Option<Tex>>,
+    /// what's on every screen in the building tonight, by its name
+    pub screens: HashMap<String, Tex>,
     pub low: Tex,
     black: Tex,
     ids: HashMap<&'static str, usize>,
@@ -129,6 +147,11 @@ pub struct Scene {
     beam: (glow::VertexArray, i32),
     dust: (glow::VertexArray, i32),
     corn: crate::corn::Corn,
+    snacks: Option<crate::snacks::Snacks>,
+    /// the restroom mirror: which of the pieces it is, and how it's drawn
+    glass: Option<usize>,
+    silver: Prog,
+    water: Prog,
     slip: (glow::VertexArray, i32),
     glow_: Prog,
     pub info: Info,
@@ -148,6 +171,7 @@ struct Out {
     h: i32,
     main: Canvas,
     mirror: Option<Canvas>,
+    wall: Option<Canvas>,
     down: Vec<Canvas>,
     up: Vec<Canvas>,
 }
@@ -300,6 +324,20 @@ fn tuned(s: &str) -> String {
 const GLOW_V: &str = "#version 300 es\nprecision highp float;in vec3 position;in vec2 uv;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 at;uniform float size;out vec2 v;void main(){v=uv*2.-1.;vec4 p=viewMatrix*vec4(at,1.);p.xy+=position.xy*.5*size;gl_Position=projectionMatrix*p;}";
 const GLOW_F: &str = "#version 300 es\nprecision highp float;in vec2 v;uniform float o;out vec4 c;void main(){float r=length(v);float a=mix(.55,.16,smoothstep(0.,.07,r));a=mix(a,.045,smoothstep(.07,.22,r));a=mix(a,.010,smoothstep(.22,.55,r));a*=1.-smoothstep(.55,1.,r);vec3 k=mix(vec3(1.,.52,.16),vec3(1.,.36,.07),smoothstep(0.,.5,r));c=vec4(k*a*o,0.);}";
 
+/// a mirror on a wall: what was seen from the other side of it, laid back over it
+const SILVER_V: &str = "#version 300 es\nprecision highp float;layout(location=0)in vec3 position;uniform mat4 viewMatrix,projectionMatrix;void main(){gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}";
+const SILVER_F: &str = "#version 300 es\nprecision highp float;uniform sampler2D map;uniform vec2 res;out vec4 c;void main(){vec2 u=gl_FragCoord.xy/res;c=vec4(texture(map,vec2(1.-u.x,u.y)).rgb*vec3(.90,.93,.91),1.);}";
+/// water out of a tap: a strip that always faces you, never still
+const WATER_V: &str = "#version 300 es\nprecision highp float;layout(location=0)in vec3 position;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 at;uniform float tall;out vec2 v;void main(){v=position.xy;vec3 side=normalize(vec3(viewMatrix[0][0],0.,viewMatrix[2][0]));vec3 p=at+side*position.x*.011+vec3(0.,(position.y*.5-.5)*tall,0.);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}";
+const WATER_F: &str = "#version 300 es\nprecision highp float;in vec2 v;uniform float t;out vec4 c;void main(){float w=.62+.16*sin(v.y*9.+t*31.)+.10*sin(v.y*23.-t*47.);float e=smoothstep(w,w-.35,abs(v.x));float s=smoothstep(.30,.0,abs(v.x+.25*sin(v.y*6.+t*19.)));float a=e*(.16+.34*s);c=vec4(vec3(.86,.96,.95)*a*1.15,a);}";
+/// where that mirror is
+const MIRROR: f32 = -13.018;
+/// the restrooms are a room of their own: nothing of them shows from the lobby
+const REST: u8 = 3;
+fn in_rest(e: Vec3) -> bool {
+    e.x > 5.9 && e.x < 10.4 && e.z < -9.0
+}
+
 impl Scene {
     /// Everything out of the pack and onto the graphics card. `step` hears how far along it is (0 to 1).
     pub fn load(g: &Gpu, pack: &Pack, step: &mut dyn FnMut(f32)) -> Result<Self, String> {
@@ -356,9 +394,10 @@ impl Scene {
 
         // the seats' own light, a row of numbers each
         let r = &s["room"];
-        let mut pr: Vec<f32> = Vec::with_capacity(18 * 96 * 4);
-        let mut meter = vec![[[0f32; 8]; 6]; 96];
-        for i in 0..96 {
+        let chairs = r["info"]["spots"].as_array().map_or(0, |a| a.len());
+        let mut pr: Vec<f32> = Vec::with_capacity(18 * chairs * 4);
+        let mut meter = vec![[[0f32; 8]; 6]; chairs];
+        for i in 0..chairs {
             for k in 0..6 {
                 pr.extend(fs(&r["probe"]["H"][i][k]));
                 pr.push(1.);
@@ -369,7 +408,7 @@ impl Scene {
                 meter[i][k] = [h[0], h[1], h[2], s_[0], s_[1], s_[2], f(&r["probe"]["B"][i][k]), f(&r["probe"]["D"][i][k])];
             }
         }
-        let probe = gpu::floats(g, bytes(&pr), 18, 96, false);
+        let probe = gpu::floats(g, bytes(&pr), 18, chairs as i32, false);
 
         // popcorn: where each kernel in the lobby lies (Blender's up is away)
         let old: Vec<[f32; 8]> = s["lobby"]["kern"]["inst"].as_array().into_iter().flatten().map(|i| { let v = fs(i); [v[0], v[2], -v[1], v[3], v[4], v[5], v[6], v[7]] }).collect();
@@ -413,13 +452,16 @@ impl Scene {
         }
 
         // the lobby and the hall
-        let mut meshes = vec![];
+        let (mut meshes, mut glass) = (vec![], None);
         let b = pack.get("shapes")?;
         for m in s["lobby"]["mesh"].as_array().into_iter().flatten() {
             let grp = us(&m["r"]);
             let k = format!("lob|{}{}{}", us(&m["m"]), m["k"].as_str().unwrap_or(""), grp);
             let Some(&mat) = key.get(&k) else { return Err(format!("no material {k}")) };
             let (vao, count, ty, centre, radius) = mesh(gl, &b, m, &[("c", 4)]);
+            if grp as u8 == REST && mats[mat].name == "mirror" {
+                glass = Some(meshes.len());
+            }
             meshes.push(Mesh { vao, count, ty, centre, radius, mat, copies: 0, group: grp as u8, glass: mats[mat].name == "glass" });
         }
         let mut rng2 = fastrand::Rng::with_seed(7);
@@ -463,6 +505,12 @@ impl Scene {
             rise: f(&i["rise"]),
             rows: i["rows"].as_i64().unwrap_or(8) as i32,
             aisle: f(&i["ax"]),
+            first: f(&i["y0"]),
+            bar: f(&i["bar"]),
+            pend: f(&i["pend"]),
+            wide: f(&i["hw"]),
+            deep: f(&i["dep"]),
+            left: f(&i["left"]),
         };
         for m in r["mesh"].as_array().into_iter().flatten() {
             let name = r["mats"][us(&m["m"])]["name"].as_str().unwrap_or("");
@@ -479,9 +527,9 @@ impl Scene {
                 let mat = *key.get(&k).ok_or_else(|| format!("no material {k}"))?;
                 let (vao, count, ty, ..) = mesh(gl, &b, m, &[("a", 7)]);
                 let (ms, id): (Vec<Mat4>, Vec<f32>) = match kind {
-                    0 => (info.spots.iter().map(|s| stand(s)).collect(), (0..96).map(|i| i as f32).collect()),
-                    1 => (info.spots.iter().map(|s| up(s)).collect(), (0..96).map(|i| i as f32).collect()),
-                    _ => (info.sides.iter().map(|s| stand(s)).collect(), info.sides.iter().map(|s| s[3] * 12. + s[5].min(5.) + if s[4] > 0. { 6. } else { 0. }).collect()),
+                    0 => (info.spots.iter().map(|s| stand(s)).collect(), (0..chairs).map(|i| i as f32).collect()),
+                    1 => (info.spots.iter().map(|s| up(s)).collect(), (0..chairs).map(|i| i as f32).collect()),
+                    _ => (info.sides.iter().map(|s| stand(s)).collect(), info.sides.iter().map(|s| s[3] * crate::show::ACROSS as f32 + s[5]).collect()),
                 };
                 let n = ms.len() as i32;
                 let buf = unsafe { copies(gl, &ms, Some((8, 1, id)), kind == 1) };
@@ -501,7 +549,8 @@ impl Scene {
                     c.extend([i as f32 / n as f32, j as f32 / m as f32, side]);
                     uv.extend([i as f32 / n as f32 * 5.32 * 1.8 / 0.8, -(j as f32) / m as f32 * 4.7 / 0.8]);
                     if i < n && j < m {
-                        ix.extend([k, k + n + 1, k + n + 2, k, k + n + 2, k + 1]);
+                        // (the two halves are mirror images: both have to face the seats)
+                        ix.extend(if side > 0. { [k, k + n + 1, k + n + 2, k, k + n + 2, k + 1] } else { [k, k + n + 2, k + n + 1, k, k + 1, k + n + 2] });
                     }
                 }
             }
@@ -556,13 +605,13 @@ impl Scene {
         let glow_ = gpu::prog(g, GLOW_V, GLOW_F)?;
         unsafe { gl.bind_vertex_array(None) };
         step(1.);
-        Ok(Self { progs, mats, meshes, env, probe, kiosk, paper, board: None, posters: vec![], low, black, ids, seats, quad, curtain, beam, dust, corn, slip, glow_, info, out: None, folded: None, taken: vec![], drawn: (0, 0), people: pack.has("x_doll_mesh").then(|| crate::doll::Wardrobe::load(g, pack)).transpose()?, here: vec![], best: 2, meter })
+        Ok(Self { progs, mats, meshes, env, probe, kiosk, paper, screens: HashMap::new(), low, black, ids, seats, quad, curtain, beam, dust, corn, snacks: pack.has("x_snacks").then(|| crate::snacks::Snacks::new(g, pack)).transpose()?, glass, silver: gpu::prog(g, SILVER_V, SILVER_F)?, water: gpu::prog(g, WATER_V, WATER_F)?, slip, glow_, info, out: None, folded: None, taken: vec![], drawn: (0, 0), people: pack.has("x_doll_mesh").then(|| crate::doll::Wardrobe::load(g, pack)).transpose()?, here: vec![], best: 2, meter })
     }
 
     pub fn resize(&mut self, g: &Gpu, w: i32, h: i32, quality: u8) {
         let gl = &g.gl;
         if let Some(o) = self.out.take() {
-            for c in [Some(o.main), o.mirror].into_iter().flatten().chain(o.down).chain(o.up) {
+            for c in [Some(o.main), o.mirror, o.wall].into_iter().flatten().chain(o.down).chain(o.up) {
                 c.free(gl);
             }
         }
@@ -574,6 +623,7 @@ impl Scene {
             h,
             main: Canvas::new(g, w, h, HDR, [2, 4, 4][quality.min(2) as usize], true),
             mirror: (quality > 0).then(|| Canvas::new(g, w >> 1, h >> 1, HDR, if quality > 1 { 2 } else { 0 }, true)),
+            wall: (quality > 0).then(|| Canvas::new(g, w * 3 / 4, h * 3 / 4, HDR, if quality > 1 { 4 } else { 2 }, true)),
             down: (1..=6).map(plain).collect(),
             up: (1..=5).map(plain).collect(),
         });
@@ -594,15 +644,17 @@ impl Scene {
             };
             p.tex(gl, n, Some(t.id));
         }
-        // tonight's posters and the chalkboard go over what was packed
-        if let Some(t) = a.name.strip_prefix("poster").and_then(|i| i.parse::<usize>().ok()).and_then(|i| self.posters.get(i).copied().flatten()).or(if a.name == "board" { self.board } else { None }) {
+        // the screens on the walls show what's on tonight
+        if let Some(t) = self.screens.get(&a.name) {
             p.tex(gl, "map", Some(t.id));
+            p.tex(gl, "emissiveMap", Some(t.id));
         }
         // lamps in the big room follow the house lights
         let (h, b) = (k.house, k.foot);
         let glow = if !k.in_room { 1. } else {
             match a.name.as_str() {
-                "bulb" | "cove2" | "shell" => h,
+                "cove2" => h * h * (0.4 + 0.6 * h),
+                "bulb" | "shell" | "shade" | "dome" => h,
                 "footbulb" => b,
                 "star" => (2.3 - 0.7 * h) / 1.6,
                 _ => 1.,
@@ -610,7 +662,7 @@ impl Scene {
         };
         p.set(gl, "emissive", &(a.emissive * glow).to_array());
         view.set(gl, p, Mat4::IDENTITY);
-        for (n, v) in [("uH", h), ("uB", b), ("uD", 1.), ("open", k.curtain), ("t", k.t), ("beam", k.beam), ("on", k.screen_on), ("uMirOn", mirror.is_some() as u8 as f32)] {
+        for (n, v) in [("uH", h), ("uB", b), ("uD", 1. + 1.4 * (1. - h)), ("open", k.curtain), ("t", k.t), ("beam", k.beam), ("on", k.screen_on), ("uMirOn", mirror.is_some() as u8 as f32)] {
             p.set(gl, n, &[v]);
         }
         for (n, v) in ["uS0", "uS1", "uS2"].iter().zip(k.spill) {
@@ -623,7 +675,10 @@ impl Scene {
         p.tex(gl, "low", Some(self.low.id));
     }
 
-    fn pass(&mut self, gl: &Gl, view: &View, k: &Look, mirror: Option<Tex>, res: (f32, f32), film: Option<Tex>, reflected: bool) {
+    fn pass(&mut self, gl: &Gl, view: &View, k: &Look, mirror: Option<Tex>, res: (f32, f32), film: Option<Tex>, reflected: u8, wall: Option<Tex>) {
+        // (1: up from under a polished floor, 2: back out of the mirror on the wall)
+        let from = reflected;
+        let reflected = reflected > 0;
         let (mut calls, mut tris) = (0, 0);
         unsafe {
             gl.enable(glow::DEPTH_TEST);
@@ -643,9 +698,12 @@ impl Scene {
                 }
                 return;
             }
+            // (the restrooms are only there from the hall, and from in there the lobby isn't)
+            let within = !k.in_room && in_rest(k.eye);
+            let near = !k.in_room && k.eye.x < 13.5;
             // nearest first: what's behind is never worked out
-            let mut order: Vec<usize> = (0..self.meshes.len()).filter(|&i| { let m = &self.meshes[i]; (m.group == 2) == k.in_room && !m.glass && view.sees(m.centre, m.radius) }).collect();
-            if reflected {
+            let mut order: Vec<usize> = (0..self.meshes.len()).filter(|&i| { let m = &self.meshes[i]; (m.group == 2) == k.in_room && !m.glass && self.mats[m.mat].name != "fire" && Some(i) != self.glass.filter(|_| reflected || wall.is_some()) && (m.group != REST || near) && (m.group != 0 || !within) && view.sees(m.centre, m.radius) }).collect();
+            if from == 1 {
                 order.retain(|&i| !matches!(self.mats[self.meshes[i].mat].name.as_str(), "checker" | "carpet"));
             }
             let far = |i: usize| { let m = &self.meshes[i]; (m.centre.distance(view.eye) - m.radius.min(4.)).max(0.) };
@@ -667,12 +725,12 @@ impl Scene {
                 calls += 1;
                 tris += m.count as u32 / 3 * m.copies.max(1) as u32;
             }
-            if !k.in_room {
+            if !k.in_room && !within {
                 self.corn.lobby(gl, view.view, view.proj, view.eye);
             }
             gl.disable(glow::CULL_FACE);
             if let Some(p) = &self.people {
-                let who: Vec<_> = self.here.iter().map(|(i, l)| (&k.guests[*i], *l)).collect();
+                let who: Vec<_> = self.here.iter().map(|(i, l)| (&k.guests[*i], *l)).filter(|(g, _)| g.seen != if reflected { 1 } else { 2 }).collect();
                 if !who.is_empty() {
                     tris += p.draw(gl, &who, view.view, view.proj, view.eye, if reflected { 0 } else { self.best }, self.best > 0, if reflected { 0. } else if k.in_room { 0.50 } else { 1.25 });
                 }
@@ -706,9 +764,50 @@ impl Scene {
                 gl.disable(glow::BLEND);
                 gl.depth_mask(true);
             } else if !reflected {
+                if let (Some(t), Some(m)) = (wall, self.glass.map(|i| &self.meshes[i])) {
+                    let p = &self.silver;
+                    p.on(gl);
+                    p.set(gl, "viewMatrix", &view.view.to_cols_array());
+                    p.set(gl, "projectionMatrix", &view.proj.to_cols_array());
+                    p.set(gl, "res", &[res.0, res.1]);
+                    p.tex(gl, "map", Some(t.id));
+                    gl.bind_vertex_array(Some(m.vao));
+                    gl.draw_elements(glow::TRIANGLES, m.count, m.ty, 0);
+                }
                 gl.enable(glow::BLEND);
                 gl.depth_mask(false);
                 gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+                if k.fire > 0. && !within {
+                    // the flames are only light: nothing's hidden behind them
+                    gl.blend_func_separate(glow::ONE, glow::ONE, glow::ZERO, glow::ONE);
+                    for m in self.meshes.iter().filter(|m| self.mats[m.mat].name == "fire" && view.sees(m.centre, m.radius)) {
+                        self.dress(gl, m.mat, k, None, res, film, view);
+                        gl.bind_vertex_array(Some(m.vao));
+                        gl.draw_elements(glow::TRIANGLES, m.count, m.ty, 0);
+                    }
+                    gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+                    // what the flames throw about
+                    self.glow_.on(gl);
+                    view.set(gl, &self.glow_, Mat4::IDENTITY);
+                    gl.bind_vertex_array(Some(self.quad));
+                    for (at, size, o) in [([-5.12, 0.36, -6.0], 1.5, 0.55), ([-4.9, 0.30, -6.0], 3.6, 0.42)] {
+                        self.glow_.set(gl, "at", &at);
+                        self.glow_.set(gl, "size", &[size * (0.94 + 0.06 * k.fire)]);
+                        self.glow_.set(gl, "o", &[o * k.fire]);
+                        gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                    }
+                }
+                if let Some(x) = k.tap {
+                    let p = &self.water;
+                    p.on(gl);
+                    p.set(gl, "viewMatrix", &view.view.to_cols_array());
+                    p.set(gl, "projectionMatrix", &view.proj.to_cols_array());
+                    p.set(gl, "at", &[x, 1.022, -12.87]);
+                    p.set(gl, "tall", &[0.185]);
+                    p.set(gl, "t", &[k.t]);
+                    gl.bind_vertex_array(Some(self.quad));
+                    gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                }
                 gl.enable(glow::CULL_FACE);
                 for m in self.meshes.iter().filter(|m| m.glass && view.sees(m.centre, m.radius)) {
                     self.dress(gl, m.mat, k, mirror, res, film, view);
@@ -720,14 +819,14 @@ impl Scene {
                 gl.depth_mask(true);
             }
             // in your hands
-            if !reflected {
-                if let Some(m) = k.ticket {
+            if from != 1 {
+                if let Some(m) = k.ticket.filter(|_| !reflected) {
                     self.dress(gl, self.ids["ticket"], k, None, res, film, view);
                     view.set(gl, &self.progs[self.mats[self.ids["ticket"]].prog], m);
                     gl.bind_vertex_array(Some(self.slip.0));
                     gl.draw_elements(glow::TRIANGLES, self.slip.1, glow::UNSIGNED_SHORT, 0);
                 }
-                if let Some((m, full)) = k.bucket {
+                if let Some((what, m, full)) = k.snack {
                     let at = m.transform_point3(vec3(0., 0.15, 0.));
                     let l = if k.in_room {
                         let l = self.seat_light(k, at);
@@ -740,7 +839,16 @@ impl Scene {
                             l
                         }
                     } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
-                    self.corn.tub(gl, view.view, view.proj, view.eye, m, full, &l);
+                    if what == crate::visit::Snack::Corn {
+                        self.corn.tub(gl, view.view, view.proj, view.eye, m, full, &l);
+                    } else if let Some(s) = &self.snacks {
+                        s.draw(gl, view.view, view.proj, view.eye, what, m, full, &l);
+                    }
+                    if let Some(p) = k.pinch.filter(|_| what == crate::visit::Snack::Corn) {
+                        // (no brighter than the hand they're in)
+                        let l = if k.you.eyes && k.in_room { crate::doll::Light { sh: l.sh.map(|c| c * 0.62), key: l.key, lamp: l.lamp * 0.62 } } else { l };
+                        self.corn.pinch(gl, view.view, view.proj, view.eye, p, &l);
+                    }
                 }
             }
             gl.bind_vertex_array(None);
@@ -789,10 +897,10 @@ impl Scene {
         // who's in sight, and what light they're in
         self.here.clear();
         if let Some(p) = &self.people {
-            let mut near: Vec<(usize, f32)> = k.guests.iter().enumerate().filter(|(_, d)| view.sees(d.at + Vec3::Y * 0.6, 1.1)).map(|(i, d)| (i, d.at.distance(view.eye))).collect();
+            let mut near: Vec<(usize, f32)> = k.guests.iter().enumerate().filter(|(_, d)| d.seen == 2 || view.sees(d.at + Vec3::Y * 0.6, 1.1)).map(|(i, d)| (i, d.at.distance(view.eye))).collect();
             near.sort_by(|a, b| a.1.total_cmp(&b.1));
             let lit: Vec<_> = near.iter().map(|&(i, _)| (i, if k.booth.is_some() { crate::doll::Light::six([vec3(0.50, 0.47, 0.43), vec3(0.95, 0.92, 0.86), vec3(1.25, 1.20, 1.10), vec3(0.40, 0.36, 0.32), vec3(1.15, 1.09, 1.0), vec3(0.35, 0.33, 0.31)]) } else if k.in_room { self.seat_light(k, k.guests[i].at) } else { p.meter.at(k.guests[i].at + Vec3::Y * 0.7) })).collect();
-            let who: Vec<_> = lit.iter().map(|(i, l)| (&k.guests[*i], *l)).collect();
+            let who: Vec<_> = lit.iter().map(|(i, l)| (&k.guests[*i], *l)).filter(|(g, _)| g.seen != 1).collect();
             if !who.is_empty() {
                 p.cast(gl, &who);
             }
@@ -801,12 +909,22 @@ impl Scene {
         let mut mir = None;
         if let Some(c) = o.mirror.as_ref().filter(|_| !k.in_room) {
             c.on(gl);
-            self.pass(gl, &view.mirrored(0.006), k, None, res, film, true);
+            self.pass(gl, &view.mirrored(0.006), k, None, res, film, 1, None);
             c.done(gl);
             mir = Some(c.tex);
         }
+        // the mirror over the basins
+        let mut wall = None;
+        if let (Some(c), Some(m)) = (o.wall.as_ref(), self.glass.map(|i| &self.meshes[i])) {
+            if !k.in_room && k.eye.z > MIRROR + 0.05 && k.eye.z < -7.2 && k.eye.x > 5.6 && k.eye.x < 11. && view.sees(m.centre, m.radius) {
+                c.on(gl);
+                self.pass(gl, &view.behind(MIRROR), k, None, (c.tex.w as f32, c.tex.h as f32), film, 2, None);
+                c.done(gl);
+                wall = Some(c.tex);
+            }
+        }
         o.main.on(gl);
-        self.pass(gl, &view, k, mir, res, film, false);
+        self.pass(gl, &view, k, mir, res, film, 0, wall);
         o.main.done(gl);
         // glow around bright things, film, grade
         unsafe {
@@ -851,7 +969,7 @@ impl Scene {
             fin.set(gl, "t", &[k.t % 60.]);
             fin.set(gl, "r", &[res.0, res.1]);
             fin.set(gl, "fade", &[k.fade]);
-            fin.set(gl, "ex", &[k.exposure]);
+            fin.set(gl, "ex", &[k.exposure * (1. + 14. * k.flash)]);
             fin.set(gl, "focus", &[k.focus]);
             fin.set(gl, "flip", &[upside_down as u8 as f32]);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
@@ -878,7 +996,7 @@ impl Scene {
         let i = (0..self.meter.len().min(self.info.spots.len())).min_by(|&a, &b| d(&self.info.spots[a]).total_cmp(&d(&self.info.spots[b]))).unwrap_or(0);
         let side = |j: usize| {
             let v = &self.meter[i][j];
-            (vec3(v[0], v[1], v[2]) * 1.35 + vec3(0.045, 0.031, 0.020)) * k.house + vec3(1.18, 0.78, 0.46) * v[6] * k.foot + vec3(1.1, 0.80, 0.56) * v[7] + k.spill[0] * v[3] + k.spill[1] * v[4] + k.spill[2] * v[5]
+            (vec3(v[0], v[1], v[2]) * 1.7 + vec3(0.030, 0.020, 0.012)) * k.house + vec3(1.18, 0.78, 0.46) * v[6] * k.foot + vec3(1.1, 0.80, 0.56) * v[7] * (1. + 1.4 * (1. - k.house)) + k.spill[0] * v[3] + k.spill[1] * v[4] + k.spill[2] * v[5]
         };
         // the meter's sides are Blender's: +x -x +y -y +z -z, and its +y is our -z
         crate::doll::Light::six([side(0), side(1), side(4), side(5), side(3), side(2)])
@@ -895,6 +1013,18 @@ pub struct View {
     proj: Mat4,
     pub eye: Vec3,
     planes: [Vec4; 5],
+}
+
+/// the near edge of the picture, laid along a plane (as the eye sees it)
+fn laid(mut p: Mat4, plane: Vec4) -> Mat4 {
+    let q = p.inverse() * Vec4::new(plane.x.signum(), plane.y.signum(), 1., 1.);
+    let c = plane * (2. / plane.dot(q));
+    let row = c - Vec4::new(p.x_axis.w, p.y_axis.w, p.z_axis.w, p.w_axis.w);
+    p.x_axis.z = row.x;
+    p.y_axis.z = row.y;
+    p.z_axis.z = row.z;
+    p.w_axis.z = row.w;
+    p
 }
 
 impl View {
@@ -917,18 +1047,21 @@ impl View {
         let view = s * self.view * s;
         // the near edge of the picture is laid along the floor
         let plane = view.inverse().transpose() * Vec4::new(0., 1., 0., -y);
-        let mut p = self.proj;
-        let q = p.inverse() * Vec4::new(plane.x.signum(), plane.y.signum(), 1., 1.);
-        let c = plane * (2. / plane.dot(q));
-        let row = c - Vec4::new(p.x_axis.w, p.y_axis.w, p.z_axis.w, p.w_axis.w);
-        p.x_axis.z = row.x;
-        p.y_axis.z = row.y;
-        p.z_axis.z = row.z;
-        p.w_axis.z = row.w;
+        let p = laid(self.proj, plane);
         let eye = vec3(self.eye.x, -self.eye.y, self.eye.z);
         // (seen things are picked with the plain view: the tilted one has no sensible far end)
         let mut v = Self::from(view, self.proj, eye);
         v.proj = p;
+        v
+    }
+    /// From behind a mirror on the wall at `z`, looking back out of it. (Left and right are swapped back when it's hung.)
+    fn behind(&self, z: f32) -> Self {
+        let flip = Mat4::from_scale(vec3(-1., 1., 1.));
+        let view = flip * self.view * Mat4::from_translation(vec3(0., 0., 2. * z)) * Mat4::from_scale(vec3(1., 1., -1.));
+        let plane = view.inverse().transpose() * Vec4::new(0., 0., 1., -z);
+        let eye = vec3(self.eye.x, self.eye.y, 2. * z - self.eye.z);
+        let mut v = Self::from(view, self.proj, eye);
+        v.proj = laid(self.proj, plane);
         v
     }
     fn set(&self, gl: &Gl, p: &Prog, model: Mat4) {
