@@ -1909,6 +1909,25 @@ impl PlayerView {
                                 .child(div().flex().flex_col().child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Sharper picture")).child(div().text_size(px(12.)).text_color(theme::label3()).child("Finer detail on films below your screen's size")))
                                 .child(switch(on))
                         })
+                        // what's playing, in numbers (N)
+                        .child({
+                            let on = super::numbers::on(cx);
+                            div()
+                                .id("pl-numbers")
+                                .mt(px(4.))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .px(px(4.))
+                                .h(px(36.))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    super::numbers::toggle(false, cx);
+                                    cx.notify();
+                                }))
+                                .child(div().flex().flex_col().child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("In numbers")).child(div().text_size(px(12.)).text_color(theme::label3()).child("What the picture and sound really are (N). All the keys: ?")))
+                                .child(switch(on))
+                        })
                         // immersive light: the film's colours glowing in the black bars
                         .child({
                             let on = couch::state::get().core.db.get::<bool>("gpui_immersive").unwrap_or(true);
@@ -2612,7 +2631,7 @@ impl Render for PlayerView {
             })
             .detach();
         }
-        let mut root = root.child(super::moments::get(cx)).child(self.reactions.clone()).children(denied_sign(cx, window));
+        let mut root = root.child(super::moments::get(cx)).child(super::numbers::get(cx)).child(self.reactions.clone()).children(denied_sign(cx, window));
         // held for 2×: a small sign at the top
         if boosting() {
             root = root.child(

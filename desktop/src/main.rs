@@ -942,6 +942,14 @@ impl Root {
                 self.player.update(cx, |p, cx| p.clip(cx));
                 return;
             }
+            // N: the player in numbers. ?: its keys
+            let help = k == "?" || (k == "/" && e.keystroke.modifiers.shift) || e.keystroke.key_char.as_deref() == Some("?");
+            if (k == "n" || help) && !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
+                if !e.is_held {
+                    views::numbers::toggle(help, cx);
+                }
+                return;
+            }
             // V, held: the walkie-talkie (on a couch with friends)
             if k == "v" {
                 if !e.is_held && voice::on_couch() {
@@ -2299,6 +2307,7 @@ fn main() {
         cx.set_http_client(net::CouchHttp::new(st.core.clone()));
         playback::init(cx);
         views::moments::init(cx);
+        views::numbers::init(cx);
         ui::video::init(cx);
         together::init(cx);
         parties::init(cx);
