@@ -2726,13 +2726,14 @@ impl Render for PlayerView {
         // (or the last 30 s, or the very end) the player gives way to "watch next".
         // Checked here, before the controls: it has to happen with them hidden too.
         {
-            let p = self.pb.read(cx);
             let tg = crate::together::get(cx).read(cx);
             let (guest, hosting) = (tg.locked(), tg.hosting.is_some());
+            let p = self.pb.read(cx);
             let vid_now = p.video_id.clone();
             let credits = matches!(p.segment_at(st.pos).as_ref().map(|x| x.0.as_str()), Some("credits"));
+            let (what, last_one) = (p.meta.clone(), p.next_video().is_none());
             // a scene after the credits: say so as they start, and stay till the very end
-            if let Some(m) = p.meta.as_ref().filter(|m| m.kind == "movie" && self.stay.0 != vid_now && st.duration > 60.) {
+            if let Some(m) = what.as_ref().filter(|m| m.kind == "movie" && self.stay.0 != vid_now && st.duration > 60.) {
                 self.stay = (vid_now.clone(), None, false);
                 let (id, v) = (m.id.clone(), vid_now.clone());
                 cx.spawn(async move |this, cx| {
@@ -2748,14 +2749,13 @@ impl Render for PlayerView {
             }
             let ending = !guest
                 && !hosting
-                && p.next_video().is_none()
+                && last_one
                 && st.duration > 60.
                 && if stay.is_some() { st.ended || st.duration - st.pos < 1.5 } else { credits || st.duration - st.pos < 30. || st.ended }
                 && self.finale_off.as_deref() != Some(vid_now.as_str());
             if ending && (!st.paused || st.ended) && self.born.elapsed().as_secs_f32() > 3. {
-                let m = p.meta.clone();
                 self.finale_off = Some(vid_now);
-                if let Some(m) = m {
+                if let Some(m) = what {
                     crate::Nav::finale(m, cx);
                 }
             }
