@@ -1,25 +1,27 @@
 from door
-wait 90
-shot door
-key W 14
-wait 8
-shot lobby
-look 700 0
-wait 8
-shot lobby-right
+wait 60
 key Escape
+wait 6
+shot door
+key W 9
 wait 4
-shot menu
+shot lobby
 from seat
-wait 90
+wait 60
 shot seat-0
-wait 20
-shot seat-1
-wait 25
-shot seat-2
 key E
-wait 45
+wait 22
+shot seat-1
+wait 9
+shot seat-2
+wait 9
 shot seat-3
+wait 12
+shot seat-4
+wait 12
+shot seat-5
+wait 30
+shot seat-6
 key Escape
 wait 3
 key Up
@@ -27,11 +29,13 @@ wait 1
 key Enter
 wait 8
 shot left
+click 0.538 0.508
+wait 2
 click 0.59 0.033
-wait 8
+wait 7
 shot me
 click 0.87 0.32
-wait 60
+wait 50
 shot back-1
 wait 20
 shot back-2

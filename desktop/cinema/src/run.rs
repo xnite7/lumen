@@ -5,7 +5,7 @@ use crate::pack::Pack;
 use crate::scene::{Reel, Scene, clamp};
 use crate::show::{Panel, Programme, Showing, Studio};
 use crate::sound::{Mixer, Speaker};
-use crate::visit::{Film, Hands, Say, Visit};
+use crate::visit::{Film, Hands, LANE, Say, Visit};
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -616,7 +616,9 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     if crawl.as_deref() == Some("seat") && s.ticket.is_none() {
         let n = h.show.screens.iter().flat_map(|s| &s.films).position(|f| f.title.contains("Bunny")).unwrap_or(0);
         h.visit.give(n, (2, 2));
-        h.visit.place(true, glam::vec3(0.3, 2.5, -9.), 0.5, 0.);
+        // (at the end of your row, looking at the screen)
+        let at = h.visit.my_seat(&h.scene.info).map_or(glam::vec3(3.1, 1.0, -7.), |(_, s, _)| glam::vec3(3.1, s.y, -(s.z - LANE)));
+        h.visit.place(true, at, std::f32::consts::PI - 0.35, 0.);
         say(News::Ticket(n));
         say(News::Seat(2, 2));
     } else if let Some((n, seat, on)) = s.ticket {
