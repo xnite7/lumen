@@ -11,7 +11,11 @@ struct Gate<Content: View>: View {
     @State private var account = Account.shared
     @AppStorage("welcome.toured") private var toured = false
     /// (the screenshot runs open straight onto a page)
+    #if DEBUG
+    private let open = !Intro.wanted || ProcessInfo.processInfo.arguments.contains("-intro")
+    #else
     private let open = !Intro.wanted
+    #endif
 
     var body: some View {
         ZStack {

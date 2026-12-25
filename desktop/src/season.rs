@@ -92,8 +92,28 @@ struct Shot {
     pic: Arc<RenderImage>,
 }
 
+/// couch by itself, as big as it starts and twice smaller, and the bar's own mark: unpacked before the film begins, so
+/// it's there the very moment the film lets go of it
+struct Couch {
+    sizes: [Arc<RenderImage>; 3],
+    mark: Arc<RenderImage>,
+}
+impl Couch {
+    fn unpacked() -> Option<Self> {
+        let one = |f: &str| {
+            let mut i = image::load_from_memory(&crate::assets::bytes(f)?).ok()?.to_rgba8();
+            for p in i.chunks_exact_mut(4) {
+                p.swap(0, 2);
+            }
+            Some(Arc::new(RenderImage::new(vec![image::Frame::new(i)])))
+        };
+        Some(Self { sizes: [one("brand/gift-couch.png")?, one("brand/gift-couch-2.png")?, one("brand/gift-couch-3.png")?], mark: one("brand/nav-mark.png")? })
+    }
+}
+
 /// The gift, while it opens. Its pictures are unpacked a few ahead and let go once shown.
 pub struct Gift {
+    couch: Arc<std::sync::OnceLock<Couch>>,
     rx: Receiver<Shot>,
     next: VecDeque<Shot>,
     on: Option<Shot>,
@@ -106,7 +126,11 @@ pub struct Gift {
 impl Gift {
     pub fn wrapped() -> Self {
         let (tx, rx) = sync_channel(14);
+        let couch: Arc<std::sync::OnceLock<Couch>> = Default::default();
+        let out = couch.clone();
         std::thread::spawn(move || {
+            let Some(c) = Couch::unpacked() else { return };
+            let _ = out.set(c);
             use image::AnimationDecoder;
             let Some(b) = crate::assets::bytes("brand/gift.webp") else { return };
             let Ok(d) = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(b)) else { return };
@@ -123,7 +147,7 @@ impl Gift {
             }
         });
         FLYING.with(|f| f.set(true));
-        Self { rx, next: Default::default(), on: None, all: false, asked: Instant::now(), at: None }
+        Self { couch, rx, next: Default::default(), on: None, all: false, asked: Instant::now(), at: None }
     }
 
     /// Home may be drawn under it now (its first draw is heavy: not while the lid's coming off).
@@ -168,9 +192,14 @@ impl Gift {
             }
         }
         let away = sm(DARK - 0.06, DARK + 0.42, t);
-        if t > (LET_GO + FLIGHT).max(DARK + 0.42) + 0.02 {
-            for s in self.on.take().into_iter().chain(self.next.drain(..)) {
-                let _ = window.drop_image(s.pic);
+        // (landed: the bar's own is back a moment before this one goes, or there'd be neither for a blink)
+        if t > LET_GO + FLIGHT {
+            FLYING.with(|f| f.set(false));
+        }
+        if t > (LET_GO + FLIGHT).max(DARK + 0.42) + 0.12 {
+            let c = self.couch.get();
+            for p in self.on.take().into_iter().chain(self.next.drain(..)).map(|s| s.pic).chain(c.into_iter().flat_map(|c| c.sizes.iter().chain([&c.mark])).cloned()) {
+                let _ = window.drop_image(p);
             }
             FLYING.with(|f| f.set(false));
             return None;
@@ -181,7 +210,7 @@ impl Gift {
         let (x, y) = ((w - s) / 2., (h - s) / 2.);
         let film = self.on.as_ref().filter(|_| t < DARK - 0.02).map(|f| img(gpui::ImageSource::Render(f.pic.clone())).absolute().left(px(x)).top(px(y)).size(px(s)).object_fit(ObjectFit::Fill));
         // couch, from the air over the box to its corner: up first, then across
-        let couch = (t >= UP).then(|| {
+        let couch = self.couch.get().filter(|_| t >= UP).map(|c| {
             let u = ((t - LET_GO) / FLIGHT).clamp(0., 1.);
             let from = (x + FROM.0 * s, y + FROM.1 * s, FROM.2 * s, FROM.3 * s);
             let mark = MARK.with(|m| m.get());
@@ -199,17 +228,15 @@ impl Gift {
             let own = if to.is_some() { sm(0.66, 0.96, u) } else { 0. };
             let solid = if to.is_some() { 1. - sm(0.80, 1., u) } else { 1. - sm(0.35, 0.95, u) };
             let real = cw * window.scale_factor();
-            let pic = if real > 300. { "brand/gift-couch.png" } else if real > 130. { "brand/gift-couch-2.png" } else { "brand/gift-couch-3.png" };
+            let pic = &c.sizes[if real > 300. { 0 } else if real > 130. { 1 } else { 2 }];
+            let show = |p: &Arc<RenderImage>| img(gpui::ImageSource::Render(p.clone()));
             div()
                 .absolute()
                 .inset_0()
-                .child(img(pic).absolute().left(px(cx - cw / 2.)).top(px(cy - ch / 2.)).w(px(cw)).h(px(ch)).object_fit(ObjectFit::Fill).opacity(solid))
-                // (the smaller ones are ready before they're needed)
-                .child(img("brand/gift-couch-2.png").absolute().size(px(1.)).opacity(0.))
-                .child(img("brand/gift-couch-3.png").absolute().size(px(1.)).opacity(0.))
+                .child(show(pic).absolute().left(px(cx - cw / 2.)).top(px(cy - ch / 2.)).w(px(cw)).h(px(ch)).object_fit(ObjectFit::Fill).opacity(solid))
                 .children(to.map(|_| {
                     let (mw, mh) = (cw / IN_MARK.2, ch / IN_MARK.3);
-                    img("brand/nav-mark.png").absolute().left(px(cx - cw / 2. - IN_MARK.0 * mw)).top(px(cy - ch / 2. - IN_MARK.1 * mh)).w(px(mw)).h(px(mh)).object_fit(ObjectFit::Fill).opacity(own)
+                    show(&c.mark).absolute().left(px(cx - cw / 2. - IN_MARK.0 * mw)).top(px(cy - ch / 2. - IN_MARK.1 * mh)).w(px(mw)).h(px(mh)).object_fit(ObjectFit::Fill).opacity(own)
                 }))
         });
         Some(div().absolute().inset_0().bg(theme::black(1. - away)).children(film).children(couch).into_any_element())

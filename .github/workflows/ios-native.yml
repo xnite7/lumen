@@ -146,10 +146,10 @@ jobs:
           # Christmas: the gift as it opens, then the snow on Home ([xmas] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[xmas\]"; then
             at "Christmas"
-            go -demo -pretend; sleep 25; shot home-snow
+            go -demo -pretend -withDemo; sleep 45; shot home-snow
             for t in 1 2; do
-              go -demo -pretend -intro -christmas
-              for n in $(seq 1 14); do soon 20 xcrun simctl io "$DEV" screenshot "x$t-$n.png" >/dev/null 2>&1; done
+              go -demo -pretend -withDemo -intro -christmas $([ $t = 2 ] && echo -slowGift)
+              for n in $(seq 1 $((t * 14))); do soon 20 xcrun simctl io "$DEV" screenshot "x$t-$n.png" >/dev/null 2>&1; done
             done
             for f in x1-*.png x2-*.png; do n=${f%.png}; sips -Z 520 -s format jpeg -s formatOptions 45 "$f" --out "$n.jpg" >/dev/null 2>&1; echo "COUCH-SHOT-BEGIN $n"; base64 -i "$n.jpg" | fold -w 200; echo "COUCH-SHOT-END $n"; done
             go -demo -pretend -open couch://tab/settings; sleep 8; shot settings
@@ -346,4 +346,4 @@ jobs:
           [ "$sent" = 1 ] || { echo "COUCH-ERRORS-BEGIN"; grep -v "^$" export.log | cut -c1-500 | tail -60; echo "COUCH-ERRORS-END"; exit 1; }
           tail -5 export.log
           echo "### sent to App Store Connect: $COUCH_VERSION (build ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
-# sent 1798182386
+# sent 1798183993
