@@ -405,6 +405,15 @@ struct HomeView: View {
             .glass(RoundedRectangle(cornerRadius: 10, style: .continuous), tint: on ? Color.white.opacity(0.92) : nil)
     }
 
+    /// couch's mark, or at Christmas the bauble hanging there
+    @ViewBuilder private var mark: some View {
+        if Season.christmas {
+            HangingMark(on: !under && router.tab == .home)
+        } else {
+            Image("Mark").resizable().scaledToFit().frame(width: 28, height: 28).foregroundStyle(.white)
+        }
+    }
+
     /// The bar: couch's mark and the page's name on the left; Search and
     /// what's new for you on the right. Pulling Home down pulls the Search
     /// button open into a search bar across the top; let go once it's full
@@ -423,8 +432,7 @@ struct HomeView: View {
             let bell: CGFloat = 50 * (1 - e)
             ZStack(alignment: .topTrailing) {
                 HStack(spacing: 10) {
-                    Image("Mark").resizable().scaledToFit().frame(width: 28, height: 28).foregroundStyle(.white)
-                        .opacity(landing.markIn ? 1 : 0)
+                    mark.opacity(landing.markIn ? 1 : 0)
                     Text(filter == .all ? "Home" : filter.rawValue).font(.system(size: 22, weight: .bold))
                         .opacity(landing.landed ? 1 : 0)
                         .offset(x: landing.landed ? 0 : -10)
@@ -438,8 +446,9 @@ struct HomeView: View {
                     let k: CGFloat = landing.landed ? 1 : 1.04
                     let c = CGPoint(x: Screen.bounds.midX, y: Screen.bounds.midY)
                     let r = CGRect(x: c.x + (r0.minX - c.x) / k, y: c.y + (r0.minY - c.y) / k, width: r0.width / k, height: r0.height / k)
-                    let s = 28 * big
-                    Landing.mark = CGRect(x: r.minX, y: r.midY - s / 2, width: s, height: s)
+                    let s = (Season.christmas ? HangingMark.ball : 28) * big
+                    let low = Season.christmas ? HangingMark.down * big : 0
+                    Landing.mark = CGRect(x: r.minX, y: r.midY + low - s / 2, width: s, height: s)
                 }
                 .scaleEffect(big, anchor: .leading)
                 .padding(.leading, open ? 18 : 14)
