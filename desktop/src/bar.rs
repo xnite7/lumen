@@ -452,7 +452,7 @@ impl Root {
                         if jig.is_some() {
                             spring::more();
                         }
-                        div().flex_none().ml(px(-39. * k)).mr(px(-28. * k + 11.)).w(px(281. * k)).h(px(160. * k)).child(match jig {
+                        div().flex_none().ml(px(-39. * k)).mr(px(-28. * k + 11.)).w(px(281. * k)).h(px(160. * k)).relative().when(crate::season::flying(), |d| d.opacity(0.)).child(gpui::canvas(|b, _, _| crate::season::mark_is_at(b), |_, _, _, _| ()).absolute().size_full()).child(match jig {
                             Some(f) => img(gpui::ImageSource::Render(f)).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
                             None => img("brand/nav-mark.png").size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
                         })

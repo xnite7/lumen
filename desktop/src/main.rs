@@ -25,6 +25,7 @@ mod timer;
 mod ui;
 mod views;
 mod seen;
+mod season;
 mod tour;
 mod trial;
 mod devices;
@@ -150,13 +151,34 @@ pub fn couch_loading_frame() -> Option<std::sync::Arc<gpui::RenderImage>> {
     .map(|x| x.0.clone())
 }
 
+/// The intro over the whole window: nothing under it can be pressed.
+fn nothing_under(d: gpui::Div) -> gpui::AnyElement {
+    d.id("intro")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .on_mouse_move(|_, _, cx| cx.stop_propagation())
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+        .on_key_down(|_, _, cx| cx.stop_propagation())
+        .on_key_up(|_, _, cx| cx.stop_propagation())
+        .into_any_element()
+}
+
 /// The intro's sound (a warm swell that lands with the couch, air rushing round you into the app, a deep tail). Off with "intro sound" in settings.
-fn play_intro_sound() {
+fn play_intro_sound(file: &'static str) {
     if !couch::state::get().core.db.get::<bool>("gpui_intro_sound").unwrap_or(true) {
         return;
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = file;
     #[cfg(target_os = "windows")]
-    if let Some(b) = assets::bytes("brand/intro.wav") {
+    if let Some(b) = assets::bytes(file) {
         use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
         unsafe {
             let _ = PlaySoundW(windows::core::PCWSTR(b.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
@@ -677,6 +699,8 @@ pub struct Root {
     last_size: gpui::Size<gpui::Pixels>,
     /// the launch intro: when it started (None once it's done)
     splash: Option<std::time::Instant>,
+    /// at Christmas couch comes out of a box instead
+    gift: Option<season::Gift>,
     /// the first-time tour's step (None: not showing)
     tour: Option<usize>,
     /// when the intro's animation started playing
@@ -1038,6 +1062,14 @@ impl Root {
         const END: f32 = 0.15;
         const FADE: f32 = 0.7;
         let start = self.splash?;
+        if let Some(g) = &mut self.gift {
+            let now = g.view(window, || play_intro_sound("brand/gift.wav"));
+            if now.is_none() {
+                self.splash = None;
+                self.gift = None;
+            }
+            return now.map(|n| nothing_under(div().child(n)));
+        }
         let t = start.elapsed().as_secs_f32();
         let frames = INTRO.get();
         // the sound leads; the couch holds its first frame a beat longer so the
@@ -1048,7 +1080,7 @@ impl Root {
         }
         if !SOUNDED.with(|x| x.get()) && t >= HOLD && (frames.is_some() || t > 3.) {
             SOUNDED.with(|x| x.set(true));
-            play_intro_sound();
+            play_intro_sound("brand/intro.wav");
         }
         if self.intro_play.is_none() && t >= HOLD + LEAD && (frames.is_some() || t > 3.) {
             self.intro_play = Some(std::time::Instant::now());
@@ -1104,30 +1136,8 @@ impl Root {
         } else {
             stage = stage.child(pic);
         }
-        Some(
-            div()
-                .id("intro")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .occlude()
-                // black, fading out as the couch zooms away
-                .bg(theme::black((1. - e * 1.05).clamp(0., 1.)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_move(|_, _, cx| cx.stop_propagation())
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                .on_key_down(|_, _, cx| cx.stop_propagation())
-                .on_key_up(|_, _, cx| cx.stop_propagation())
-                .child(stage)
-                .into_any_element(),
-        )
+        // black, fading out as the couch zooms away
+        Some(nothing_under(div().bg(theme::black((1. - e * 1.05).clamp(0., 1.))).flex().items_center().justify_center().child(stage)))
     }
 
     /// over the mini picture: what's playing, play/pause, full size, stop
@@ -1815,7 +1825,9 @@ impl Render for Root {
         // them (it would also cover the hole their trailers show through)
         // the launch intro: nothing drawn under it until it starts fading
         // (Home's first draw, with all its pictures, stalled the animation)
-        let intro_cover = self.splash.is_some() && {
+        let intro_cover = self.splash.is_some() && if let Some(g) = &self.gift {
+            !g.lets_through()
+        } else {
             let play: f32 = INTRO.get().map_or(0., |f| f.iter().map(|x| x.1).sum());
             self.intro_play.map_or(true, |a| a.elapsed().as_secs_f32() < play + 0.15)
         };
@@ -2364,6 +2376,7 @@ fn main() {
                             if let RawWindowHandle::Win32(w) = h.as_raw() {
                                 host.hwnd.store(w.hwnd.get(), std::sync::atomic::Ordering::Relaxed);
                                 mini::init(w.hwnd.get());
+                                season::dress(w.hwnd.get());
                             }
                         }
                     }
@@ -2374,11 +2387,14 @@ fn main() {
                         if let Ok(h) = HasWindowHandle::window_handle(window) {
                             if let RawWindowHandle::AppKit(a) = h.as_raw() {
                                 couch::player::macvideo::attach(a.ns_view.as_ptr() as isize);
+                                season::dress(0);
                             }
                         }
                     }
                     let _ = window;
                     let mark = Arc::new(Image::from_bytes(ImageFormat::Png, assets::bytes("brand/couch-mark.png").unwrap_or_default().to_vec()));
+                    // (the test copy goes straight in, unless it's the intro that's being looked at)
+                    let opens = !trial::ON || std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v == "intro");
                     let root = cx.new(|cx| {
                         cx.observe(&together::get(cx), |_, _, cx| cx.notify()).detach();
                         cx.observe(&playback::get(cx), |_, _, cx| cx.notify()).detach();
@@ -2533,7 +2549,7 @@ fn main() {
                                 let _ = cx.update(|cx| open_spec(&spec, cx));
                             })
                             .detach();
-                        } else if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v != "home") {
+                        } else if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v != "home" && v != "intro") {
                             cx.spawn(async move |_, cx| {
                                 crate::timer::after(std::time::Duration::from_millis(900)).await;
                                 let _ = cx.update(|cx| Nav::go(Route::Cinema, cx));
@@ -2605,7 +2621,8 @@ fn main() {
                             me: me.clone(),
                             focus,
                             last_size: gpui::Size::default(),
-                            splash: (!trial::ON).then(std::time::Instant::now),
+                            splash: opens.then(std::time::Instant::now),
+                            gift: (opens && season::christmas()).then(season::Gift::wrapped),
                             tour: None,
                             intro_play: None,
                             locked: false,

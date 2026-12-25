@@ -1,28 +1,30 @@
-from couch:couch
-wait 26
-wheel 0.5 0.7 -5
-wait 3
-shot activities
-from couch:detail:movie:tt2582802
-wait 26
+from intro
+wait 2.2
+shot gift-1
+wait 0.2
+shot gift-2
+wait 0.2
+shot gift-3
+wait 0.2
+shot gift-4
+wait 0.2
+shot gift-5
+wait 6
+shot home-snow
 wheel 0.5 0.7 -4
-wait 3
-shot reviews
-from player
-wait 9.5
-shot moment
+wait 4
+move 0.12 0.45
+wait 0.8
+shot light-a
+wait 0.7
+shot light-b
 wait 1.5
-shot moment-arabic
-move 0.795 0.945
-wait 1
-click 0.795 0.945
-wait 2
-shot volume
-from couch:play:movie:tt1254207
-wait 45
-key N
-wait 5
-shot playing
-key OemQuestion
-wait 2
-shot playing-on
+shot light-c
+from couch:detail:movie:tt0086456
+wait 24
+shot long-title
+from couch:me
+wait 20
+move 0.3 0.5
+wait 1.2
+shot doors

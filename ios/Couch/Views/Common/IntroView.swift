@@ -36,6 +36,9 @@ enum Intro {
     /// (not for the screenshot runs, which open straight onto a page)
     static var wanted: Bool {
         let a = ProcessInfo.processInfo.arguments
+        #if DEBUG
+        if a.contains("-intro") { return true }
+        #endif
         return !a.contains("-open") && !a.contains("-demo")
     }
 }

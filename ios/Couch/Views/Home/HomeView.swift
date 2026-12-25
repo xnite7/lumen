@@ -271,6 +271,10 @@ struct HomeView: View {
                 }
             }
             .padding(.bottom, 30)
+            // at Christmas, a little snow at the very top (it stops once you're further down, or somewhere else)
+            .overlay(alignment: .top) {
+                if Season.christmas, filter == .all { Snow(on: !under && router.tab == .home && landing.landed).padding(.top, -Screen.top) }
+            }
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { old, y in
             scrolled = y > 300

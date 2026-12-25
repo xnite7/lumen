@@ -48,6 +48,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/fetch-mpv.ps1
+      - name: The icon for the day
+        shell: bash
+        run: bash scripts/dress.sh
       - name: Build
         working-directory: desktop
         run: cargo build --release

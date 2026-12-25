@@ -27,6 +27,7 @@ the branch rules below.
 | `ios-native` | iPhone compile check only (uses paid Mac minutes) |
 | `pc-test` | Makes a test copy for Windows, as a download on the run's page. Sends it to nobody |
 | `mac-test` | Builds and opens the Mac app on GitHub's Mac, keeps pictures on the run's page. Sends it to nobody |
+| `gift` | Draws the Christmas intro (`scripts/gift`) on GitHub's computers, as downloads on the run's page. Sends it to nobody |
 | `cinema-files` | Nothing. Holds `cinema.pack` and the scripts that made it. Never merge it |
 
 Never push to `main`, `gpui`, `mac` or `testflight` unless Sultan says so in
@@ -56,6 +57,13 @@ sign-in moves into their account.
 | A scene after the credits | `views/after.rs` / `extras.stay` / TMDB's keywords in `src/extras.ts` |
 | A second language of subtitles | `playback.rs` `sub2` / `pickSecond` in the player / nothing |
 | Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
+
+**Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
+the days the same): a gift opens at the start and couch flies out of it to the top left, a few flakes of snow at the very top of Home, and the icon
+wears a Santa hat. The gift is a film drawn by `scripts/gift` (Blender: `scene.py`, `move.py`; `icons.py` the icons, `sound.py` its sound, `pack.py`
+makes the files the apps carry). The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
+only with a build made in those days (`scripts/dress.sh`), so **after 2 January it needs a roll out to go back**. `COUCH_SEASON=christmas` or `none` tries it
+in the test copy, `COUCH_CINEMA_CRAWL=intro` shows the start.
 
 **Pictures on the computer** go through `ui::img` (never `gpui::img`): it keeps 240 MB of them and lets the
 longest unseen go. Anything from the web that's shown small goes through `net::fit` first (four hundred channel
@@ -126,7 +134,8 @@ Say what you actually ran and what you couldn't. "It compiles" isn't "it works".
 - **Show a preview and wait for a yes before committing a visual change.**
 - Animations: smooth, eased, no pop or size jump at the end.
 - **Nothing grows under the pointer** (it jitters). Things come up a few pixels and drop when pressed (`spring::rise`);
-  pictures get a light on their edge that slides to the other shoulder, like a fridge magnet (`bits::edge`, `bits::shine`).
+  pictures get the reflection a glossy fridge magnet has: a wide, see-through band a little way in from the edge, thinning
+  out inwards, that drifts slowly from the left shoulder to the right (`ui/gloss.rs`). Never on the edge itself, never quick.
   No grey outline.
 - No Apple emoji artwork, and don't redraw brand logos. Keep `/couch.png`.
 - Words are short, plain and friendly. The apps use normal capital letters; couch's

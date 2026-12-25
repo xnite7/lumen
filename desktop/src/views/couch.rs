@@ -305,14 +305,13 @@ pub(super) fn live(p: &Value, w: f32, h: f32, asked: bool) -> AnyElement {
                 .w_full()
                 .h_full()
                 .rounded(px(18.))
-                .bg(bits::edge(l))
                 .shadow(vec![bits::drop(16. * l, 40. * l, 0.6 * l)])
                 .child(
-                    bits::rimmed(18.)
+                    bits::filled(18.)
                         .bg(gpui::rgb(0x1c1c1c))
-                        .children(pic.map(|u| img(u).absolute().size_full().rounded(px(17.)).object_fit(ObjectFit::Cover)))
-                        .child(div().absolute().size_full().rounded(px(17.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.))))
-                        .children(bits::shine(l, 18.)),
+                        .children(pic.map(|u| img(u).absolute().size_full().rounded(px(18.)).object_fit(ObjectFit::Cover)))
+                        .child(div().absolute().size_full().rounded(px(18.)).bg(linear_gradient(180., linear_color_stop(theme::black(0.), 0.3), linear_color_stop(theme::black(0.86), 1.))))
+                        .children(crate::ui::gloss::on(&key, spring::is_up(&key), 18.)),
                 ),
         ))
         .child(

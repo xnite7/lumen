@@ -281,7 +281,7 @@ final class CouchMPVPlayer: UIViewController {
         Self.current = self
         buildCouch()
         NotificationCenter.default.post(name: .init("couch.player.ready"), object: nil)
-        openMoments()
+        openMoments(again: true)
         rating = config["rating"] as? Int ?? 0
         updateRating()
     }
@@ -1892,13 +1892,13 @@ final class CouchMPVPlayer: UIViewController {
 
     // MARK: moments
 
-    private func openMoments() {
+    private func openMoments(again: Bool = false) {
         let m = Moments.shared
         m.changed = { [weak self] in self?.momentMarks.set(Moments.on ? Moments.shared.list : []) }
         m.show = { [weak self] m, left in self?.pop(m, left: left) }
         let id = config["shareId"] as? String ?? ""
         momentButton.isHidden = !Account.shared.crew || !(id.hasPrefix("tt") || id.hasPrefix("kitsu"))
-        m.open(id)
+        m.open(id, again: again)
         momentMarks.set(Moments.on ? m.list : [])
     }
     @objc private func momentTapped() {

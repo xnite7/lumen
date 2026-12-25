@@ -24,6 +24,8 @@ pub struct Home {
     pub clip: Option<(String, String)>,
     /// scrolled away from the billboard: its clip waits (Some = when we came back to the top)
     away: Option<Option<std::time::Instant>>,
+    /// the next flake of snow is on its way (one wait at a time)
+    snowing: bool,
     /// the clip picked up again here: fade it back in from this moment
     resumed: Option<std::time::Instant>,
     hero: Option<Meta>,
@@ -106,7 +108,7 @@ impl Home {
     /// scope: "all" (Home), "series" (Shows) or "movie" (Movies)
     pub fn new(scope: &'static str, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::ui::video::get(cx), |_, _, cx| cx.notify()).detach();
-        let me = Self { duo: None, server: vec![], mine: vec![], fresh: vec![], love: vec![], scenes: vec![], svc: String::new(), lib_seen: crate::views::detail::lib_gen(), arabic: vec![], scope, away: None, resumed: None, clip: None, hero: None, rows: vec![], services: vec![], browse: vec![], genres: (None, vec![]), live: vec![], feed: vec![], streaks: vec![], scroll: ScrollHandle::new() };
+        let me = Self { duo: None, server: vec![], mine: vec![], fresh: vec![], love: vec![], scenes: vec![], svc: String::new(), lib_seen: crate::views::detail::lib_gen(), arabic: vec![], scope, away: None, snowing: false, resumed: None, clip: None, hero: None, rows: vec![], services: vec![], browse: vec![], genres: (None, vec![]), live: vec![], feed: vec![], streaks: vec![], scroll: ScrollHandle::new() };
         if scope == "all" {
             cx.spawn(async move |this, cx| {
                 let mut n = 0u32;
@@ -404,8 +406,8 @@ impl Home {
 }
 
 /// One row: its name (with somewhere to go, a › comes in beside it), and its cards.
-fn shelf(key: &str, title: &str, mark: Option<(&str, gpui::Hsla)>, spec: Option<views_catalog::Spec>, cards: Vec<gpui::AnyElement>) -> gpui::Div {
-    shelf_led(key, title, mark.map(|(i, c)| crate::ui::icon(i, 17.).text_color(c).into_any_element()), spec, cards)
+fn shelf(key: &str, title: &str, mark: Option<&str>, spec: Option<views_catalog::Spec>, cards: Vec<gpui::AnyElement>) -> gpui::Div {
+    shelf_led(key, title, mark.map(|i| crate::ui::icon(i, 17.).into_any_element()), spec, cards)
 }
 
 /// a row with anything in front of its name
@@ -824,7 +826,7 @@ impl Render for Home {
         let love_row = |below: gpui::Div| {
             put(below, "love".into(), &mut || {
                 let cards = love.iter().map(|m| poster::wide(format!("{scope}/love/{}", m.id), m, poster::Wide { top: Some(m.name.clone()), sub: year_and_genres(m), ..Default::default() })).collect();
-                shelf(&format!("{scope}-love"), "We Think You'll Love These", Some(("i-thumb", theme::green().into())), fixed("We Think You'll Love These", &love), cards)
+                shelf(&format!("{scope}-love"), "We Think You'll Love These", Some("i-thumb"), fixed("We Think You'll Love These", &love), cards)
             })
         };
         for (n, r) in plain.iter().enumerate() {
@@ -934,7 +936,7 @@ impl Render for Home {
         let moods: Vec<(&crate::shelves::Mood, Vec<Meta>)> = crate::shelves::today().into_iter().map(|m| (m, m.items.iter().filter(|x| self.matches(x)).cloned().collect::<Vec<_>>())).filter(|m| m.1.len() >= 4).collect();
         let mood_row = |below: gpui::Div, n: usize| match moods.get(n) {
             Some((m, items)) => put(below, format!("mood-{n}"), &mut || {
-                shelf(&format!("{scope}-mood-{n}"), &m.title, Some((m.icon.as_str(), gpui::rgb(m.tint).into())), fixed(&m.title, items), posters(&format!("{scope}/mood-{n}"), items, 184.))
+                shelf(&format!("{scope}-mood-{n}"), &m.title, Some(m.icon.as_str()), fixed(&m.title, items), posters(&format!("{scope}/mood-{n}"), items, 184.))
             }),
             None => below,
         };
@@ -993,7 +995,24 @@ impl Render for Home {
                     .child(div().flex().flex_wrap().gap(px(9.)).children(genres).children(catalogs)),
             );
         }
-        page.child(below)
+        let page = page.child(below);
+        // at Christmas, a little snow at the very top (nothing's drawn again for it once you've gone further down, or elsewhere)
+        let seen = 1. - (y / 130.).clamp(0., 1.);
+        if self.scope != "all" || seen < 0.02 || !crate::season::christmas() {
+            return page;
+        }
+        if !self.snowing && window.is_window_active() {
+            self.snowing = true;
+            cx.spawn(async move |this, cx| {
+                crate::timer::after(std::time::Duration::from_millis(30)).await;
+                let _ = this.update(cx, |h, cx| {
+                    h.snowing = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        page.child(crate::season::snow(seen))
     }
 }
 

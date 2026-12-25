@@ -233,7 +233,7 @@ impl Player {
         let t = st["timeOffset"].as_f64()? / 1000.0;
         let d = st["duration"].as_f64().unwrap_or(0.0) / 1000.0;
         // Don't resume into the credits or from the first few seconds.
-        if t < 15.0 || (d > 0.0 && t > d * 0.95) {
+        if t < 15.0 || crate::library::over(t * 1000.0, d * 1000.0) {
             None
         } else {
             Some(t)

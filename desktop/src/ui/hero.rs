@@ -55,7 +55,7 @@ pub fn foot_shade(h: f32) -> Vec<AnyElement> {
 pub fn big_name(name: &str, max: f32) -> AnyElement {
     let n = name.chars().count();
     let s = if n > 26 { 40. } else if n > 14 { 50. } else { 60. };
-    div().max_w(px(max)).text_size(px(s)).line_height(px(s * 1.04)).font_weight(FontWeight::EXTRA_BOLD).line_clamp(3).text_ellipsis().text_color(theme::text()).child(name.to_string()).into_any_element()
+    div().max_w(px(max)).text_size(px(s)).line_height(px(s * 1.12)).pb(px(s * 0.14)).font_weight(FontWeight::EXTRA_BOLD).line_clamp(3).text_ellipsis().text_color(theme::text()).child(name.to_string()).into_any_element()
 }
 
 pub fn billboard(b: Billboard) -> AnyElement {
