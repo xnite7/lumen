@@ -135,7 +135,7 @@ fn hash(s: &str) -> u32 {
 impl Render for Invite {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // (looking at one page of the test copy: nothing over it)
-        if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v.starts_with("couch:")) {
+        if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v.starts_with("couch:") || v == "intro") {
             self.showing = None;
         }
         let Some((p, t0)) = self.showing.clone() else { return div().into_any_element() };
