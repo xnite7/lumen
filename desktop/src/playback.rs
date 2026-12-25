@@ -786,7 +786,9 @@ impl Playback {
         }
         let list = ordered(f);
         let i = list.iter().position(|v| v["id"].as_str() == Some(self.video_id.as_str()))?;
-        let n = list.get(i + 1)?;
+        // (over the filler, when this show's set to skip it)
+        let show = f["id"].as_str().unwrap_or("");
+        let n = list[i + 1..].iter().find(|v| !crate::views::filler::passed(show, v))?;
         if n["season"].as_i64().unwrap_or(0) == 0 && list[i]["season"].as_i64().unwrap_or(0) != 0 {
             return None;
         }
@@ -1370,6 +1372,7 @@ pub fn quick_play_go(base: Meta, video_id: Option<String>, start_at: Option<f64>
                 if let Some(n) = note {
                     crate::Nav::toast(n, cx);
                 }
+                crate::views::filler::ask(full["id"].as_str().unwrap_or(""), cx, |_| {});
                 p.full = Some(full);
                 p.video_id = vid;
                 p.episode_title = ep_title;

@@ -18,6 +18,7 @@
 //   GET    /v1/presence     -> { members: [...] }
 //   GET    /logo.png           the midnite mark (Discord's small image)
 
+import { FILLERS } from "./fillers";
 import { inviteToTestFlight, shareNewestBuild, testflightReady } from "./testflight";
 import { person } from "./person";
 const LIVE_CARD = false;
@@ -748,6 +749,11 @@ export default {
       const r = await env.CREW.get(env.CREW.idFromName("midnite")).fetch(new Request(`https://couch.internal/internal/extras?id=${id}&type=${url.searchParams.get("type") === "series" ? "series" : "movie"}`));
       const v: any = await r.json().catch(() => ({ mood: [] }));
       return json({ tagline: v.tagline, age: v.age, reasons: v.reasons, backdrop: v.backdrop, tall: v.tall, stay: v.stay, service: v.service, mood: v.mood ?? [], collection: v.collection }, 200, { "cache-control": v.at ? "public, max-age=86400" : "no-store" });
+    }
+    // which episodes of a long-running anime aren't from the manga (and which only partly are)
+    if (url.pathname === "/fillers") {
+      const f = FILLERS[url.searchParams.get("id") ?? ""];
+      return json({ filler: f?.f ?? "", part: f?.m ?? "" }, 200, { "cache-control": "public, max-age=86400" });
     }
     if (url.pathname === "/geo") return json({ country: String((req as any).cf?.country ?? "").toLowerCase() });
     // a friend's browser link (outside /v1/, so before the gate)

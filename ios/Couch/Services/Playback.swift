@@ -49,6 +49,7 @@ final class Playback {
         if !asked, !isOpen, let d = Devices.shared.busyElsewhere {
             guard await Self.confirmHere(over: d) else { return }
         }
+        if m.type == .series { Task { await Fillers.shared.ask(m) } } // (so the next one's known when it comes)
         let ep = m.type == .series ? (e ?? upNext(m)) : nil
         // downloaded: the file on the phone, no source or internet needed
         let local = Downloads.shared.file(for: ep?.id ?? m.id)
@@ -133,7 +134,7 @@ final class Playback {
         }
         let all = m.seasons.filter { $0 > 0 }.flatMap { m.episodes($0) }.filter(\.isOut)
         if let last = all.lastIndex(where: { lib.isWatched($0.id) }) {
-            return last + 1 < all.count ? all[last + 1] : all[last]
+            return m.after(all[last].id) ?? all[last]
         }
         return all.first
     }

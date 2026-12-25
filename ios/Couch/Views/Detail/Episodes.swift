@@ -13,7 +13,34 @@ struct EpisodesSection: View {
     /// holding an episode's download button: choose the version
     var chooseDownload: (Episode) -> Void = { _ in }
     @State private var lib = Library.shared
+    @State private var fillers = Fillers.shared
     @Environment(\.horizontalSizeClass) private var size
+
+    /// a long anime: step over what isn't from the manga
+    private var fillerSwitch: some View {
+        let on = fillers.skipping(meta.id), n = fillers.count(meta.id, season: season)
+        return VStack(alignment: .leading, spacing: 2) {
+            Toggle("Skip filler", isOn: Binding(get: { on }, set: { v in withAnimation(.snappy) { fillers.skip(meta.id, v) } }))
+                .font(.subheadline.weight(.semibold))
+                .tint(.gray)
+            Text((n == 0 ? "None in this season." : n == 1 ? "1 episode here isn't from the manga." : "\(n) episodes here aren't from the manga.") + " List by SkipTheFiller")
+                .font(.caption).foregroundStyle(Theme.faint)
+        }
+        .padding(.horizontal, Theme.pad)
+    }
+
+    /// the name, and whether it's filler
+    private func name(_ e: Episode) -> Text {
+        let t = Text("\(e.episode ?? 0). \(e.label)")
+        switch fillers.kind(meta.id, e) {
+        case .filler: return Text("\(t)  \(Text("Filler").foregroundStyle(Theme.faint).fontWeight(.regular))")
+        case .part: return Text("\(t)  \(Text("Part filler").foregroundStyle(Theme.faint).fontWeight(.regular))")
+        case nil: return t
+        }
+    }
+    private func shade(_ e: Episode) -> Double {
+        !e.isOut ? 0.5 : fillers.skipping(meta.id) && fillers.kind(meta.id, e) == .filler ? 0.5 : 1
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -48,6 +75,7 @@ struct EpisodesSection: View {
             .foregroundStyle(seen ? Theme.dim : .white)
             }
             .padding(.horizontal, Theme.pad)
+            if fillers.any(meta.id) { fillerSwitch }
 
             if size == .regular {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -64,6 +92,7 @@ struct EpisodesSection: View {
             }
         }
         .animation(.snappy, value: season)
+        .task(id: meta.id) { await fillers.ask(meta) }
     }
 
     private func ring(_ e: Episode) -> some View {
@@ -104,7 +133,7 @@ struct EpisodesSection: View {
                     HStack(spacing: 12) {
                         still(e).frame(width: 140, height: 79)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("\(e.episode ?? 0). \(e.label)").font(.subheadline.weight(.semibold)).lineLimit(2)
+                            name(e).font(.subheadline.weight(.semibold)).lineLimit(2)
                             Text(when(e)).font(.caption).foregroundStyle(Theme.faint)
                         }
                         Spacer(minLength: 0)
@@ -127,7 +156,7 @@ struct EpisodesSection: View {
             }
         }
         .disabled(!e.isOut)
-        .opacity(e.isOut ? 1 : 0.5)
+        .opacity(shade(e))
     }
 
     /// watched, or in the middle of it (a tap calls it finished)
@@ -150,14 +179,14 @@ struct EpisodesSection: View {
         Button { play(e) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 still(e).frame(height: 169)
-                Text("\(e.episode ?? 0). \(e.label)").font(.subheadline.weight(.semibold)).lineLimit(1)
+                name(e).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if let a = e.about { Text(a).font(.caption).foregroundStyle(Theme.dim).lineLimit(3) }
             }
             .multilineTextAlignment(.leading)
         }
         .buttonStyle(PressScale())
         .disabled(!e.isOut)
-        .opacity(e.isOut ? 1 : 0.5)
+        .opacity(shade(e))
         .contextMenu { menu(e) }
     }
 
