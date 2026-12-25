@@ -204,6 +204,8 @@ pub enum Route {
     Set(String),
     /// your friends: add, answer, manage
     Friends,
+    /// Pick Together: the start of it, or one that's going
+    Pick(Option<String>),
 }
 
 /// Getting around from anywhere: `Nav::detail(&meta, cx)`.
@@ -655,6 +657,8 @@ pub struct Root {
     catalog: Option<Entity<views::catalog::Catalog>>,
     vibe: Option<Entity<views::vibe::Vibe>>,
     following: Option<Entity<views::following::Following>>,
+    pick: Option<Entity<views::pick::Pick>>,
+    pick_gen: usize,
     scenes: Option<Entity<views::scenes::Scenes>>,
     live: Option<Entity<views::live::Live>>,
     clips: Option<Entity<views::clips::Clips>>,
@@ -1557,6 +1561,20 @@ impl Root {
             Route::Scenes => self.scenes.get_or_insert_with(|| cx.new(views::scenes::Scenes::new)).clone().into_any_element(),
             Route::Live => self.live.get_or_insert_with(|| cx.new(views::live::Live::new)).clone().into_any_element(),
             Route::Clips => self.clips.get_or_insert_with(|| cx.new(views::clips::Clips::new)).clone().into_any_element(),
+            Route::Pick(id) => {
+                // (the start of one is always fresh: what's going on has moved since)
+                if self.pick.as_ref().map_or(true, |p| &p.read(cx).id != id) || views::pick::asked() || (id.is_none() && self.pick_gen != self.back.len()) {
+                    self.pick_gen = self.back.len();
+                    let id = id.clone();
+                    self.pick = Some(cx.new(|cx| views::pick::Pick::new(id, cx)));
+                }
+                let p = self.pick.clone().unwrap();
+                let f = p.read(cx).focus_handle(cx);
+                if !under && !f.contains_focused(window, cx) {
+                    window.focus(&f, cx);
+                }
+                p.into_any_element()
+            }
             Route::Following => {
                 // always fresh: you may have followed someone since
                 let f = self.following.get_or_insert_with(|| cx.new(views::following::Following::new)).clone();
@@ -2065,6 +2083,10 @@ fn web_link(spec: &str, cx: &mut App) -> bool {
             Nav::go(Route::Detail(Meta { kind: (*k).into(), id, ..Default::default() }), cx);
             true
         }
+        ["match", id] if id.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            Nav::go(Route::Pick(Some(id.to_string())), cx);
+            true
+        }
         ["list", id] if id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {
             open_shared(id.to_string(), ask("join"), cx);
             true
@@ -2133,6 +2155,16 @@ fn route_of(spec: &str) -> Option<Route> {
         ["shows"] => Some(Route::Shows),
         ["home"] => Some(Route::Home),
         ["movies"] => Some(Route::Movies),
+        ["me"] => Some(Route::Me),
+        ["clips"] => Some(Route::Clips),
+        ["following"] => Some(Route::Following),
+        ["scenes"] => Some(Route::Scenes),
+        ["live"] => Some(Route::Live),
+        ["vibe"] => Some(Route::Vibe),
+        ["member", id] => Some(Route::Member((*id).into())),
+        ["set", id] => Some(Route::Set((*id).into())),
+        ["pick"] => Some(Route::Pick(None)),
+        ["pick", id] => Some(Route::Pick(Some((*id).into()))),
         _ => None,
     }
 }
@@ -2266,6 +2298,7 @@ fn main() {
         }
         cx.set_http_client(net::CouchHttp::new(st.core.clone()));
         playback::init(cx);
+        views::moments::init(cx);
         ui::video::init(cx);
         together::init(cx);
         parties::init(cx);
@@ -2465,7 +2498,15 @@ fn main() {
                         })
                         .detach();
                         // the test copy: straight to what's being tested
-                        if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v != "home") {
+                        if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v == "player") {
+                            trial::player(cx);
+                        } else if let Some(spec) = std::env::var("COUCH_CINEMA_CRAWL").ok().filter(|v| trial::ON && v.starts_with("couch:")) {
+                            cx.spawn(async move |_, cx| {
+                                crate::timer::after(std::time::Duration::from_millis(1200)).await;
+                                let _ = cx.update(|cx| open_spec(&spec, cx));
+                            })
+                            .detach();
+                        } else if trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v != "home") {
                             cx.spawn(async move |_, cx| {
                                 crate::timer::after(std::time::Duration::from_millis(900)).await;
                                 let _ = cx.update(|cx| Nav::go(Route::Cinema, cx));
@@ -2520,6 +2561,8 @@ fn main() {
                             catalog: None,
                             vibe: None,
                             following: None,
+                            pick: None,
+                            pick_gen: usize::MAX,
                             scenes: None,
                             live: None,
                             clips: None,

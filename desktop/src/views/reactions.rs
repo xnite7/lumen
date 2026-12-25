@@ -32,6 +32,8 @@ pub struct Reactions {
     opened_at: Instant,
     /// couch chat: lines on screen (name, text, mine, when)
     chat: Vec<(String, String, bool, Instant)>,
+    /// the second you opened it at: that's where a moment goes
+    at: f64,
     /// the chat box, while typing
     typing: Option<gpui::Entity<TextInput>>,
 }
@@ -44,6 +46,11 @@ pub fn room(cx: &gpui::App) -> Option<String> {
     let t = crate::together::get(cx);
     let t = t.read(cx);
     t.following.as_ref().map(|f| f.0.clone()).or(t.hosting.clone())
+}
+
+/// other people are watching with you right now (a reaction goes to them, now)
+pub fn live(people: &[Value], cx: &gpui::App) -> bool {
+    room(cx).is_some() && people.len() > 1
 }
 
 impl Reactions {
@@ -109,7 +116,7 @@ impl Reactions {
         })
         .detach();
         let mine = couch::state::get().core.db.get::<Vec<String>>("gpui_reactions").filter(|l| !l.is_empty()).unwrap_or_else(|| EMOJI.iter().map(|e| e.to_string()).collect());
-        Self { open: false, people: vec![], mine, adding: None, flying: vec![], since: 0, seen: HashSet::new(), last_busy: Instant::now() - Duration::from_secs(60), opened_at: Instant::now(), chat: vec![], typing: None }
+        Self { open: false, people: vec![], mine, adding: None, flying: vec![], since: 0, seen: HashSet::new(), last_busy: Instant::now() - Duration::from_secs(60), opened_at: Instant::now(), chat: vec![], at: 0., typing: None }
     }
 
     fn launch(&mut self, emoji: String, name: String, mine: bool, cx: &mut Context<Self>) {
@@ -132,11 +139,16 @@ impl Reactions {
 
     /// open the chat box (Enter sends, Esc / empty closes)
     pub fn start_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new("Say something to the couch…", cx));
-        cx.subscribe(&input, |v, i, _: &Submitted, cx| {
+        let live = live(&self.people, cx);
+        let input = cx.new(|cx| TextInput::new(if live { "Say something to the couch…" } else { "A few words…" }, cx));
+        cx.subscribe(&input, move |v, i, _: &Submitted, cx| {
             let t = i.read(cx).content.trim().to_string();
             v.typing = None;
-            if !t.is_empty() {
+            if !t.is_empty() && !live {
+                v.open = false;
+                let at = v.at;
+                super::moments::get(cx).update(cx, |m, cx| m.leave(at, String::new(), t, cx));
+            } else if !t.is_empty() {
                 if let Some(r) = room(cx) {
                     v.say("you".into(), t.clone(), true, cx);
                     v.last_busy = Instant::now();
@@ -158,7 +170,13 @@ impl Reactions {
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         self.open = !self.open;
         self.opened_at = Instant::now();
+        self.here(cx);
         cx.notify();
+    }
+
+    /// this second is the one you mean (you press the button when it happens, and pick after)
+    fn here(&mut self, cx: &mut Context<Self>) {
+        self.at = (crate::playback::get(cx).read(cx).state.pos - 0.8).max(0.);
     }
 
     fn save(&self) {
@@ -189,6 +207,16 @@ impl Reactions {
     }
 
     fn send(&mut self, e: String, cx: &mut Context<Self>) {
+        if !live(&self.people, cx) {
+            // (a while after opening it: that's about now, not then)
+            if (crate::playback::get(cx).read(cx).state.pos - self.at).abs() > 12. {
+                self.here(cx);
+            }
+            let at = self.at;
+            self.open = false;
+            cx.notify();
+            return super::moments::get(cx).update(cx, |m, cx| m.leave(at, e, String::new(), cx));
+        }
         let Some(r) = room(cx) else { return };
         self.launch(e.clone(), "you".into(), true, cx);
         self.opened_at = Instant::now();
@@ -258,11 +286,16 @@ impl Render for Reactions {
                         .child(f.name.clone()),
                 )
         });
+        let alone = !live(&self.people, cx);
+        let at = self.at;
         let tray = self.open.then(|| {
             div()
                 .absolute()
                 .right(px(theme::GUTTER))
                 .bottom(px(110.))
+                .when(alone, |d| {
+                    d.child(div().absolute().right(px(18.)).bottom(px(70.)).whitespace_nowrap().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.72)).child(format!("Your friends get it at {}", super::moments::clock(at))))
+                })
                 .flex()
                 .gap(px(4.))
                 .p(px(8.))

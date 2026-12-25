@@ -62,9 +62,12 @@ export class Matches {
     for (const l of lists) for (const m of Array.isArray(l?.metas) ? l.metas : []) {
       const id = String(m?.id ?? "");
       if (!/^tt\d{5,10}$/.test(id) || gone.has(id) || all.has(id) || !pic(m.poster)) continue;
+      // (not out yet, or only just in cinemas: there's nothing to watch)
+      const out = Date.parse(m.released ?? "");
+      if (out && out > Date.now() - (m.type === "series" ? 0 : 45 * 86400_000)) continue;
       const r = parseFloat(m.imdbRating);
       // (a stack of films nobody's heard good things about is no fun)
-      if (r && r < 6.2) continue;
+      if (!r || r < 6.2) continue;
       all.set(id, {
         id,
         type: m.type === "series" ? "series" : "movie",

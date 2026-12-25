@@ -33,6 +33,8 @@ pub struct Detail {
     studio: Option<(u64, String, Option<std::sync::Arc<gpui::Image>>, Option<String>)>,
     /// what the crew wrote about this title
     reviews: Vec<Value>,
+    /// who left moments in it for you
+    moments: Value,
     /// the "write a review" sheet
     writing: bool,
     review_text: gpui::Entity<crate::ui::input::TextInput>,
@@ -64,6 +66,7 @@ pub struct Loaded {
     rating: Option<u8>,
     studio: Option<Studio>,
     reviews: Vec<Value>,
+    moments: Value,
 }
 
 /// bumped whenever My List / a list / watched changes, so an open title page re-reads its state
@@ -116,11 +119,12 @@ pub fn prefetch(m: &Meta, cx: &mut gpui::App) {
 /// all of it at once (not one after another)
 async fn load(kind: String, id: String) -> Loaded {
     let rid = id.split(':').next().unwrap_or("").to_string();
-    let (full, extra, favs, reviews) = futures::join!(
+    let (full, extra, favs, reviews, moments) = futures::join!(
         api::call::<Value>("meta_get", json!({ "kind": kind, "id": id, "hint": Value::Null })),
         api::call::<Value>("meta_enrich", json!({ "kind": kind, "id": id })),
         api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/favs", "body": Value::Null })),
         api::call::<Value>("crew_social", json!({ "method": "GET", "path": format!("/v1/me/reviews/{}", urlencoding::encode(&rid)), "body": Value::Null })),
+        api::call::<Value>("crew_social", json!({ "method": "GET", "path": format!("/v1/moments/of/{}", urlencoding::encode(&rid)), "body": Value::Null })),
     );
     let lid = full.as_ref().ok().and_then(|f| f["id"].as_str().map(|s| s.to_string())).unwrap_or(id.clone());
     let studio_c = extra.as_ref().ok().and_then(|e| e["companies"].as_array()?.first().cloned());
@@ -155,6 +159,7 @@ async fn load(kind: String, id: String) -> Loaded {
         rating: rating.ok().and_then(|v| v["rating"].as_u64()).map(|r| r as u8),
         studio,
         reviews: reviews.ok().map(|r| r["reviews"].as_array().cloned().unwrap_or_default()).unwrap_or_default(),
+        moments: moments.unwrap_or_default(),
     }
 }
 
@@ -209,7 +214,7 @@ impl Detail {
         }
         let review_text = cx.new(|cx| crate::ui::input::TextInput::new("What did you think? (emoji welcome)", cx));
         cx.subscribe(&review_text, |d: &mut Self, _, _: &crate::ui::input::Submitted, cx| d.post_review(cx)).detach();
-        let mut me = Self { book: None, book_at: 0, part: None, theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
+        let mut me = Self { book: None, book_at: 0, part: None, theater: None, base, full: None, extra: None, item: None, season: None, rating: None, hover_star: 0, rate_box: Default::default(), lib_seen: LIB_GEN.load(std::sync::atomic::Ordering::Relaxed), favs: None, trailer: None, studio: None, reviews: vec![], moments: Value::Null, writing: false, review_text, scroll: ScrollHandle::new(), shown: None, recs: None, recs_asked: false, tint: None, hold: (0, false, false), picker: None };
         if let Some(l) = ready {
             me.fill(l);
             // fresh copy in the background (your progress, ratings, reviews may have moved)
@@ -283,6 +288,7 @@ impl Detail {
         self.favs = l.favs;
         self.studio = l.studio;
         self.reviews = l.reviews;
+        self.moments = l.moments;
         // open on the season you're in
         if let Some(f) = &self.full {
             let at = self.item.as_ref().and_then(|i| i["state"]["season"].as_i64());
@@ -786,7 +792,7 @@ impl Render for Detail {
         };
         let th_on = matches!(self.theater, Some((_, true)));
         THEATER.with(|t| t.set(th_on));
-        let kw: Vec<String> = ex["keywords"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from).or(k["name"].as_str().map(String::from))).take(8).collect();
+        let kw: Vec<String> = ex["keywords"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from).or(k["name"].as_str().map(String::from))).filter(|k| !super::after::tag(k)).take(8).collect();
         let landed = !crate::ui::zoom::moving(&self.base.id);
         let id = self.base.id.clone();
         let rz: Vec<(f32, f32)> = (0..8).map(|i| crate::ui::zoom::rise(&id, i)).collect();
@@ -1177,6 +1183,10 @@ impl Render for Detail {
                     .flex_none()
                     .children(ex["tagline"].as_str().map(|t| div().mb(px(12.)).font_family(theme::quote()).italic().text_size(px(20.)).line_height(px(27.)).text_color(theme::white(0.93)).child(t.to_string())))
                     .children(words.map(|d| div().text_size(px(15.5)).line_height(px(24.)).line_clamp(6).text_ellipsis().text_color(theme::white(0.86)).child(d)))
+                    // friends left something in it: their faces, and that it's waiting
+                    .children(super::moments::waiting(&self.moments).map(|(faces, t)| {
+                        div().mt(px(18.)).flex().items_center().gap(px(10.)).child(bits::faces(&faces, 26.)).child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.86)).child(t))
+                    }))
                     .when(seen_it, |d| {
                         d.child(div().mt(px(20.)).child(self.stars(&m, cx))).when(self.writing, |d| {
                             d.child(
@@ -1201,6 +1211,9 @@ impl Render for Detail {
                     .children(line("Cast", cast))
                     .children(line(if m.kind == "series" { "Creator" } else { "Director" }, made))
                     .children(studio)
+                    .children(super::after::stay(&ex).map(|t| {
+                        div().flex().text_size(px(14.)).line_height(px(21.)).child(div().flex_none().w(px(76.)).font_weight(FontWeight::SEMIBOLD).child("Stay")).child(div().flex_1().min_w_0().text_color(theme::label2()).child(t))
+                    }))
                     .children(self.book.as_ref().map(|b| {
                         let one = &b["books"][0];
                         let name = b["series"].as_str().or(one["title"].as_str()).unwrap_or("").to_string();

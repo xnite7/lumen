@@ -566,7 +566,8 @@ impl Couch {
         if super::scenes::on() {
             tonight.push(bits::place("tn-game", "film-fill", Some((0xecc66f, 0xc9963a, 0x2a1c00)), "Guess the Scene", "today's five scenes · beat your friends", Box::new(|cx| Nav::go(Route::Scenes, cx))));
         }
-        tonight.push(bits::place("tn-next", "calendar-fill", None, "Up Next", "when new episodes of your shows come out", Box::new(|cx| Nav::go(Route::Calendar, cx))));
+        // (Up Next is on Me: this page is for things you do with people)
+        tonight.push(bits::place("tn-pick", "i-heart-on", Some((0xff7a8a, 0xe0455c, 0xffffff)), "Pick Together", "you both swipe, couch says what you both want", Box::new(|cx| Nav::go(Route::Pick(None), cx))));
         tonight.push(match crate::views::wrapped::season_year() {
             Some(y) => bits::place("tn-wrap", "star-fill", Some((0x8a63f2, 0x5f3fd0, 0xffffff)), format!("Your {y} Wrapped"), "out now", Box::new(|cx| Nav::wrapped(cx))),
             None => bits::place("tn-month", "star-fill", None, "Your Month", "what you watched, as a card", Box::new(|cx| Nav::month(cx))),

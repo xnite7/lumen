@@ -110,6 +110,9 @@ pub fn init(cx: &mut App) {
         let mut st = host::listen("player://state");
         cx.spawn(async move |this, cx| {
             while let Some(v) = st.next().await {
+                if crate::trial::PRETEND.load(std::sync::atomic::Ordering::Relaxed) {
+                    continue;
+                }
                 let s = State {
                     pos: v["pos"].as_f64().unwrap_or(0.),
                     duration: v["duration"].as_f64().unwrap_or(0.),

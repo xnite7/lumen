@@ -2545,7 +2545,7 @@ impl Render for PlayerView {
             })
             .detach();
         }
-        let mut root = root.child(self.reactions.clone()).children(denied_sign(cx, window));
+        let mut root = root.child(super::moments::get(cx)).child(self.reactions.clone()).children(denied_sign(cx, window));
         // held for 2×: a small sign at the top
         if boosting() {
             root = root.child(
@@ -3266,6 +3266,7 @@ impl Render for PlayerView {
                                             cx.notify();
                                         }
                                     }))
+                            .children(super::moments::marks(tw, st.duration, st.pos, cx))
                             .child(
                                 div()
                                     .relative()
@@ -3511,9 +3512,11 @@ impl Render for PlayerView {
                                         )
                                     }),
                             )
-                            .when(super::reactions::room(cx).is_some() && self.reactions.read(cx).people.len() > 1 && !narrow2, |d| {
+                            // with people: everyone sees it now. On your own: your friends get it when they get here
+                            .when(!narrow2 && !crate::parties::get(cx).read(cx).me.is_empty(), |d| {
                                 let r = self.reactions.clone();
-                                d.child(bar_btn("pl-react", crate::ui::emoji::emoji("😂", 24.), false).on_click(cx.listener(move |v, _, _, cx| {
+                                let live = super::reactions::live(&self.reactions.read(cx).people, cx);
+                                d.child(bar_btn("pl-react", crate::ui::emoji::emoji("😂", 24.), false).tooltip(crate::ui::tip(if live { "React" } else { "Leave a moment for your friends" })).on_click(cx.listener(move |v, _, _, cx| {
                                     cx.stop_propagation();
                                     v.menu = None;
                                     v.vol_pinned = false;

@@ -219,6 +219,10 @@ impl Render for Member {
                                 }))
                             }),
                     )
+                    .when(!mine && self.data.is_some(), |e| {
+                        let id = self.id.clone();
+                        e.child(bits::pill("m-pick", Some("i-heart-on"), "Pick Something Together", bits::Look::Glass, 44.).on_click(move |_, _, cx| crate::views::pick::with(id.clone(), cx)))
+                    })
                     // their bell: hear when they sit down to something
                     .when(!mine && self.data.is_some(), |e| {
                         let on = crate::bar::rings(&self.id);
@@ -357,7 +361,7 @@ impl Render for Member {
         }
         if !self.duo.is_empty() {
             let duo: Vec<(Meta, Value)> = self.duo.iter().map(|m| (m.clone(), Value::Null)).collect();
-            page = page.child(run(&format!("For You and {first}"), "duo", 9., posters("duo", &duo)));
+            page = page.child(run(&if first.is_empty() { "For the Two of You".to_string() } else { format!("For You and {first}") }, "duo", 9., posters("duo", &duo)));
         }
         let recent = metas(&p["recent"]);
         if !recent.is_empty() {
