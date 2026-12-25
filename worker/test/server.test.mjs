@@ -517,3 +517,149 @@ test("deleting an account leaves nothing of it for anybody", async () => {
     assert.ok(!said.includes(me) && !said.includes("bye"), `${p} still has them: ${said.slice(0, 200)}`);
   }
 });
+
+// ── The Theatre, with friends in it
+
+/** in through the front doors */
+const theatre = async (id, wear = "") => {
+  const r = await mf.dispatchFetch(`https://midnite.club/v1/theatre/ws?t=${encodeURIComponent(session(id))}`, { headers: { upgrade: "websocket" } });
+  if (!r.webSocket) return { status: r.status };
+  const got = [];
+  r.webSocket.accept();
+  r.webSocket.addEventListener("message", (e) => got.push(JSON.parse(e.data)));
+  const send = (x) => r.webSocket.send(JSON.stringify(x));
+  send({ k: "hi", wear });
+  const of = (k, f) => got.filter((x) => x.k === k && (!f || x.f === f || x.p?.id === f));
+  const last = (k, f) => of(k, f).at(-1);
+  await until(() => last("on"));
+  return { id, ws: r.webSocket, got, send, of, last, on: () => last("on"), close: () => r.webSocket.close() };
+};
+const pals = async (a, b) => {
+  for (const id of [a, b]) await account(id);
+  await befriend(a, b);
+};
+const quietly = () => new Promise((r) => setTimeout(r, 250));
+const FILM = { id: "tt4729430", name: "Klaus", poster: "https://x.test/klaus.jpg", runtime: "96 min" };
+
+test("The Theatre: friends see each other come in, walk about and leave; nobody else does", async () => {
+  await pals("go-th1", "go-th2");
+  const [a, b, x] = [await theatre("go-th1", '{"hat":1}'), await theatre("go-th2"), await theatre("go-th3")];
+  assert.ok(await until(() => b.last("in", "go-th1")), "b should hear a's here");
+  assert.equal(b.last("in", "go-th1").p.wear, '{"hat":1}');
+  a.send({ k: "m", s: [0, 1.5, 0, -4.25, 0.1] });
+  assert.ok(await until(() => b.last("m", "go-th1")));
+  assert.deepEqual(b.last("m", "go-th1").s, [0, 1.5, 0, -4.25, 0.1]);
+  b.send({ k: "say", t: "  over   here  " });
+  assert.equal((await until(() => a.last("say", "go-th2"))).t, "over here");
+  b.send({ k: "v", d: "AAAA", q: 1 });
+  assert.ok(await until(() => a.last("v", "go-th2")));
+  assert.deepEqual((await call("go-th1", "GET", "/v1/theatre")).v.people.map((p) => p.id), ["go-th2"]);
+  assert.deepEqual((await call("go-th3", "GET", "/v1/theatre")).v.people, []);
+  await quietly();
+  assert.deepEqual(x.got.filter((m) => m.k !== "on"), [], "a stranger heard something");
+  assert.deepEqual(x.on().list, []);
+  a.close();
+  assert.ok(await until(() => b.last("off", "go-th1")), "b should hear a's gone home");
+  b.close(), x.close();
+});
+
+test("The Theatre: a friend's ticket for the same film is the same showing, on one clock", async () => {
+  await pals("go-tk1", "go-tk2");
+  const [a, b] = [await theatre("go-tk1"), await theatre("go-tk2")];
+  a.send({ k: "t", film: FILM, n: 9, seat: [2, 2], turn: 4 });
+  const seen = await until(() => b.on().list[0]);
+  assert.equal(seen.film.name, "Klaus");
+  assert.deepEqual(seen.seats.map((s) => [s.f, s.s]), [["go-tk1", [2, 2]]]);
+  // the same seat isn't given twice
+  b.send({ k: "t", film: FILM, n: 1, seat: [2, 2] });
+  const mine = await until(() => b.on().me);
+  assert.equal(mine.id, a.on().me.id);
+  assert.equal(mine.n, 9);
+  assert.equal(mine.turn, 4);
+  assert.notDeepEqual(mine.seats.find((s) => s.me).s, [2, 2]);
+  // a goes in: b (still in the lobby) sees them go through the door, and nothing of the room
+  a.send({ k: "m", s: [0, 18, 0, -8] }), b.send({ k: "m", s: [0, 0, 0, -3] });
+  await until(() => b.last("m", "go-tk1"));
+  a.send({ k: "m", s: [1, 4, 0, -8] });
+  assert.ok(await until(() => b.last("gone", "go-tk1")));
+  const n = b.of("m", "go-tk1").length;
+  a.send({ k: "m", s: [1, 4, 0, -7] });
+  await quietly();
+  assert.equal(b.of("m", "go-tk1").length, n, "b saw through the wall");
+  // the lights go down, b comes in and sits: they're told when it was
+  a.send({ k: "go", to: "show", pos: 0 });
+  assert.equal((await until(() => b.on().me.st === "show" && b.on())).me.st, "show");
+  b.send({ k: "m", s: [1, 4, 0, -8] });
+  assert.ok(await until(() => b.of("m", "go-tk1").length > n), "b should see a in the room");
+  // a's film is ready first: it waits for b's
+  a.send({ k: "go", to: "film", pos: 0 });
+  await quietly();
+  assert.equal(a.on().me.st, "show");
+  b.send({ k: "go", to: "film", pos: 0 });
+  const go = await until(() => a.on().me.st === "film" && a.on());
+  assert.ok(Math.abs(go.ts - go.me.at) < 200, "it should start from its first second");
+  assert.equal((await until(() => b.on().me.st === "film" && b.on())).me.at, go.me.at);
+  // paused for everyone, and on again from the same moment
+  b.send({ k: "pause", on: true });
+  const held = await until(() => a.on().me.pa && a.on().me);
+  await quietly();
+  a.send({ k: "pause", on: false });
+  const on = await until(() => !b.on().me.pa && b.on());
+  assert.ok(Math.abs((on.ts - on.me.at) / 1000 - held.pos) < 0.2);
+  // with two of them there nobody's own player moves the clock
+  a.send({ k: "at", pos: 900 });
+  b.send({ k: "go", to: "film" });
+  await quietly();
+  assert.equal(b.on().me.at, on.me.at);
+  a.close(), b.close();
+});
+
+test("The Theatre: a film somebody's at with a person you haven't added isn't told to you", async () => {
+  await pals("go-tm", "go-tl");
+  await pals("go-tm", "go-tr");
+  const [m, l, r] = [await theatre("go-tm"), await theatre("go-tl"), await theatre("go-tr")];
+  m.send({ k: "t", film: FILM, n: 0, seat: [1, 1] });
+  assert.ok(await until(() => l.on().list.length === 1 && r.on().list.length === 1));
+  l.send({ k: "t", film: FILM, n: 0, seat: [1, 2] });
+  assert.ok(await until(() => r.on().list.length === 0), "r still sees a film with a stranger at it");
+  assert.equal((await call("go-tr", "GET", "/v1/theatre")).v.people.find((p) => p.id === "go-tm").film, undefined);
+  assert.equal((await call("go-tl", "GET", "/v1/theatre")).v.people.find((p) => p.id === "go-tm").film, "Klaus");
+  // …and a ticket for the same film is a showing of their own
+  r.send({ k: "t", film: FILM, n: 0, seat: [1, 1] });
+  const own = await until(() => r.on().me);
+  assert.notEqual(own.id, m.on().me.id);
+  assert.equal(own.seats.length, 1);
+  const said = JSON.stringify(r.got);
+  assert.ok(!said.includes("go-tl") && !said.includes("tl\""), "r heard of l");
+  // the same on the couch's own list: what they're watching isn't shown while a stranger's there
+  await watch("go-tm", FILM.id, "Klaus");
+  assert.equal((await seen("go-tr", "go-tm"))?.watching, undefined);
+  assert.equal((await seen("go-tl", "go-tm"))?.watching?.title, "Klaus");
+  m.close(), l.close(), r.close();
+});
+
+test("The Theatre: only for people who are in, one line each, and nothing silly gets through", async () => {
+  assert.equal((await mf.dispatchFetch("https://midnite.club/v1/theatre/ws?t=nope", { headers: { upgrade: "websocket" } })).status, 401);
+  assert.equal((await mf.dispatchFetch(`https://midnite.club/v1/theatre/ws?t=${encodeURIComponent(session("go-wait", { crew: false }))}`, { headers: { upgrade: "websocket" } })).status, 403);
+  await pals("go-ts1", "go-ts2");
+  const a = await theatre("go-ts1");
+  const b = await theatre("go-ts2");
+  let shut = false;
+  a.ws.addEventListener("close", () => (shut = true));
+  const again = await theatre("go-ts1");
+  assert.ok(await until(() => shut), "the first line should close when they come in on another computer");
+  b.send({ k: "m", s: ["x", null, 1e99, {}] });
+  b.send({ k: "m", s: "far" });
+  b.send({ k: "t", film: { id: "tt1" } });
+  b.send({ k: "go", to: "film" });
+  b.send({ k: "say", t: "\u0000 " });
+  b.send(null);
+  b.send({ k: "v", d: "<script>", q: 1 });
+  const m = await until(() => again.last("m", "go-ts2"));
+  assert.ok(m.s.every((n) => typeof n === "number" && Math.abs(n) <= 1000));
+  await quietly();
+  assert.equal(again.last("say"), undefined);
+  assert.equal(again.last("v")?.d, "");
+  assert.equal(b.on().me, null);
+  again.close(), b.close();
+});
