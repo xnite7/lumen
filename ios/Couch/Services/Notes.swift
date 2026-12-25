@@ -74,6 +74,7 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
     /// Ask iOS (once; after that it's the Settings app's call).
     @discardableResult func ask() async -> Bool {
         if allowed == nil {
+            if Pretend.run { return false }
             allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         }
         if allowed == true {

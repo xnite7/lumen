@@ -106,9 +106,13 @@ struct PickStartView: View {
                 if !going.isEmpty { goingRow }
                 who
                 what
-                go
             }
             .padding(.vertical, 12)
+        }
+        // (always there, over the tab bar: you don't scroll to find it)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            go.padding(.top, 22).padding(.bottom, 10)
+                .background(LinearGradient(colors: [.clear, Theme.bg.opacity(0.9), Theme.bg], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         }
         .background(Theme.bg)
         .navigationTitle("Pick Together")
@@ -226,6 +230,7 @@ struct PickStartView: View {
             }
             .buttonStyle(PressScale())
             .disabled(with.isEmpty || starting)
+            .foregroundStyle(.white)
             .opacity(with.isEmpty ? 0.35 : 1)
             if let why { Text(why).font(.footnote).foregroundStyle(Theme.dim) }
         }
