@@ -1,7 +1,7 @@
 import sys
-exec(open('/home/claude/cine4/lobby5.py').read())
+exec(open('/home/claude/cine4/lobby6.py').read())
 import numpy as np, time
-OUTD=A4+('lq5/' if '--quick' in sys.argv else 'lf5/'); os.makedirs(OUTD,exist_ok=True)
+OUTD=A4+('lq5/' if '--quick' in sys.argv else 'lf6/'); os.makedirs(OUTD,exist_ok=True)
 t0=time.time(); log=lambda *a:print(f'[{time.time()-t0:6.0f}s]',*a,flush=True)
 BM='--quick' in sys.argv
 # lighter props

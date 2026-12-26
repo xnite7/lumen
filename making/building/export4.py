@@ -67,8 +67,31 @@ def dump(o,kind):
             if kind=='vtx' and r==3 and me.materials[s].name.split('.')[0]=='porcelain':
                 # basins turned inside out: no light found them, so turn them back and light them from the ceiling
                 T=T.copy(); dk=ex[T].mean((1,2))<.012; T[dk]=T[dk][:,::-1]; w=np.unique(T[dk]); no[w]=-no[w]; ex[w]=np.array([.46,.36,.27])*(.42+.58*np.clip(no[w][:,2:3]*.5+.5,0,1)); print('porcelain turned',int(dk.sum()),'of',len(T),'region',r)
+            nm_=me.materials[s].name.split('.')[0]
+            if kind=='vtx' and r==0 and nm_=='snack':
+                # sausages (and straws) made inside out: no light found them. Turned back, and lit like what's round them
+                T=T.copy(); cl=lab[lv[T[:,0]]]; dk=[]
+                for c_ in np.unique(cl):
+                    k_=cl==c_; Q=co[lv[T[k_]]].astype('f8'); m_=Q.reshape(-1,3).mean(0); q_=Q-m_; vol=np.einsum('ij,ij->i',q_[:,0],np.cross(q_[:,1],q_[:,2])).sum()/6
+                    if vol<0 and ex[T[k_]].mean()<.035: dk.append(k_)
+                if dk:
+                    dk=np.any(dk,0); T[dk]=T[dk][:,::-1]; w=np.unique(T[dk]); ok=np.unique(T[~dk]); ok=ok[ex[ok].mean(1)>.03]; no[w]=-no[w]
+                    from scipy.spatial import cKDTree
+                    d_,i_=cKDTree(co[lv[ok]]).query(co[lv[w]],k=60); near=np.median(ex[ok][i_],1); ex[w]=np.maximum(near,[.10,.070,.045])*(.55+.55*np.clip(no[w][:,2:3],-.6,1)); print('snacks turned',int(dk.sum()),'of',len(T))
+            if kind=='vtx' and nm_ in('slushb','slushr'):
+                w=np.unique(T); L_=ex[w].mean(1); top=ex[w][L_>=np.percentile(L_,70)].mean(0); ex[w]=np.maximum(ex[w],top*(.80+.20*np.clip(no[w][:,2:3],-1,1))); print(nm_,'lit',top)
             u,inv=np.unique(T.ravel(),return_inverse=True); P=co[lv[u]]; N=no[u]; UV=uv[u].copy(); E=ex[u] if ex is not None else None
             key=np.concatenate([np.round(P*4000),np.round(N*60),np.round(UV*4000)]+([np.round(E*(8000 if kind=='flat' else 200))] if E is not None else []),1).astype('i8'); _,f,inv2=np.unique(key,axis=0,return_index=True,return_inverse=True); inv2=inv2.ravel(); I=inv2[inv]; P,N,UV=P[f],N[f],UV[f]; E=E[f] if E is not None else None
+            if kind=='vtx' and nm_ in('slushb','slushr'):
+                # (its corners were lost on the way: made again, a box with round edges)
+                lo_,hi_=P.min(0),P.max(0); R_=.045; K=11; g_=np.linspace(-1,1,K); ps,ii=[],[]
+                for ax in range(3):
+                    for sg in(-1,1):
+                        A_,B_=np.meshgrid(g_,g_,indexing='ij'); q_=np.zeros((K*K,3)); q_[:,ax]=sg; q_[:,(ax+1)%3]=A_.ravel(); q_[:,(ax+2)%3]=B_.ravel(); b0=len(ps)*K*K; ps.append(q_)
+                        for a0 in range(K-1):
+                            for b1 in range(K-1): v0=b0+a0*K+b1; c4=(v0,v0+K,v0+K+1,v0+1); c4=c4 if sg>0 else c4[::-1]; ii+=[c4[0],c4[1],c4[2],c4[0],c4[2],c4[3]]
+                q_=np.concatenate(ps); half=(hi_-lo_)/2; mid_=(hi_+lo_)/2; q_=np.sign(q_)*np.abs(q_)**.55*half; inn=np.clip(q_,-(half-R_),half-R_); d_=q_-inn; l_=np.linalg.norm(d_,axis=1,keepdims=True); N=(d_/np.maximum(l_,1e-9)).astype('f4'); flat_=l_[:,0]<1e-6
+                P=(mid_+inn+N*R_).astype('f4'); UV=np.zeros((len(P),2),'f4'); E=(top*(.80+.20*N[:,2:3])).astype('f4'); I=np.array(ii); print(nm_,'made again',len(P),'flat',int(flat_.sum()))
             P=np.stack([P[:,0],P[:,2],-P[:,1]],1); N=np.stack([N[:,0],N[:,2],-N[:,1]],1); lo,hi=P.min(0),P.max(0); q=np.round((P-lo)/np.maximum(hi-lo,1e-6)*65535).astype('u2'); q=np.concatenate([q,np.zeros((len(q),1),'u2')],1); n8=np.concatenate([np.round(N*127),np.zeros((len(N),1))],1).astype('i1')
             m=dict(m=material(me.materials[s].name),r=r,k=kind,nv=len(P),lo=lo.tolist(),hi=hi.tolist(),p=put(q.tobytes())[0],n=put(n8.tobytes())[0],u=put(UV.astype('f4').tobytes())[0],i=put(I.astype('u4' if len(P)>65535 else 'u2').tobytes())[0],ni=len(I),w=len(P)>65535)
             if kind=='flat': m['l']=put(np.round(np.clip(E,0,1)*65535).astype('u2').tobytes())[0]

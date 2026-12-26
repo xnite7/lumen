@@ -35,7 +35,7 @@ def dpost(F,mt,u,z=1.62,w=.92,h=1.38,glow_=3.0):
     for a,b,c,d,g in((u-w/2-.047,u-w/2-.035,z-h/2-.047,z+h/2+.047,0),(u+w/2+.035,u+w/2+.047,z-h/2-.047,z+h/2+.047,0),(u-w/2-.035,u+w/2+.035,z-h/2-.047,z-h/2-.035,1),(u-w/2-.035,u+w/2+.035,z+h/2+.035,z+h/2+.047,1)): F.box('brass',a,b,.0,.060,c,d,bev=.003,grp='counter',grain=g)
     n=F.n; lamp('AREA',F.P(u,.10,z),glow_*w*h*2.2,(1,.90,.78),size=w,sy=h,rot=n.to_track_quat('-Z','Z').to_euler() if 0 else (n).to_track_quat('-Z','Y').to_euler())
 # ═════════ the counter
-CX,CF,CT=3.5,9.75,.94; W=2*CX; FC=Fr((-CX,CF,0),(1,0,0),(0,-1,0))
+CX,CF,CT=3.5,9.75,.72; W=2*CX; FC=Fr((-CX,CF,0),(1,0,0),(0,-1,0))
 def glassp(pts,**k): return quad('glass',pts,grp='glass')
 g0,g1=2.45,4.75
 box('black',-CX+.06,CF+.07,0,CX-.06,CF+.7,.10,bev=0,grp='counter'); FC.box('led',.10,W-.10,-.085,-.075,.045,.060,bev=0,grp='sign')
@@ -47,10 +47,10 @@ FC.box('led',.02,W-.02,-.012,-.004,CT-.062,CT-.052,bev=0,grp='sign'); lamp('AREA
 FC.box('rosewood',g0,g1,-.70,-.02,.10,.22,bev=.003,grp='counter',grain=1); FC.box('blackgloss',g0,g1,-.70,-.66,.22,CT-.04,bev=0,grp='counter')
 for u in(g0,g1-.03): FC.box('blackgloss',u,u+.03,-.66,-.02,.22,CT-.04,bev=.002,grp='counter')
 glassp([FC.P(g0+.03,-.02,.225),FC.P(g1-.03,-.02,.225),FC.P(g1-.03,-.02,CT-.06),FC.P(g0+.03,-.02,CT-.06)])
-for z,dd in((.44,.54),(.66,.44)): FC.box('glass',g0+.03,g1-.03,-.10-dd,-.08,z,z+.010,bev=.001,grp='glass'); FC.box('brass',g0+.03,g1-.03,-.086,-.078,z-.002,z+.012,bev=.001,grp='counter',lm=.3); FC.box('ledcool',g0+.05,g1-.05,-.094,-.088,z-.006,z-.002,bev=0,grp='sign')
+for z,dd in((.44,.54),): FC.box('glass',g0+.03,g1-.03,-.10-dd,-.08,z,z+.010,bev=.001,grp='glass'); FC.box('brass',g0+.03,g1-.03,-.086,-.078,z-.002,z+.012,bev=.001,grp='counter',lm=.3); FC.box('ledcool',g0+.05,g1-.05,-.094,-.088,z-.006,z-.002,bev=0,grp='sign')
 lamp('AREA',FC.P((g0+g1)/2,-.09,CT-.075),24,(1,.88,.70),size=2.2,sy=.04); lamp('AREA',FC.P((g0+g1)/2,-.10,.43),7,(1,.88,.70),size=2.2,sy=.03)
 exec(cutsrc(S2,"def candybox","for z,dep,rows in"))
-for z,dep,rows in((.225,.50,3),(.452,.40,2),(.672,.32,2)):
+for z,dep,rows in((.225,.50,3),(.452,.40,3)):
     u=g0+.12; k=0
     while u<g1-.14:
         i=[0,3,1,5,2,7,4,6][(k+int(z*10))%8]; moon=(k+int(z*9))%4==1; n=2
@@ -103,12 +103,12 @@ box('steel',DX_-.18,CF+.02,CT,DX_+.18,CF+.22,CT+.020,bev=.005,grp='counter'); bo
 put_snack('soda',(DX_+.33,CF+.09,CT),.9); 
 for i in range(3): put_snack('soda',(DX_+.33+.10*(i%2),CF+.20+.09*i,CT),random.random()*6)
 # choc ices: a chest with a glass lid at the end of the counter
-ZX,ZY=4.25,9.78; box('porcelain',ZX-.42,ZY,.06,ZX+.42,ZY+.62,.80,bev=.05,seg=5,grp='counter'); box('black',ZX-.38,ZY+.04,0,ZX+.38,ZY+.58,.07,bev=0,grp='counter'); box('brass',ZX-.425,ZY-.005,.70,ZX+.425,ZY+.625,.715,bev=.003,grp='counter')
-box('blackgloss',ZX-.36,ZY+.05,.795,ZX+.36,ZY+.57,.806,bev=.002,grp='counter'); 
+ZX,ZY=4.25,9.78; box('porcelain',ZX-.42,ZY,.06,ZX+.42,ZY+.62,.68,bev=.05,seg=5,grp='counter'); box('black',ZX-.38,ZY+.04,0,ZX+.38,ZY+.58,.07,bev=0,grp='counter'); box('brass',ZX-.425,ZY-.005,.58,ZX+.425,ZY+.625,.595,bev=.003,grp='counter')
+box('blackgloss',ZX-.36,ZY+.05,.675,ZX+.36,ZY+.57,.686,bev=.002,grp='counter'); 
 for i in range(5):
-    for j in range(3): put_snack('choc',(ZX-.27+i*.135+random.gauss(0,.006),ZY+.12+j*.145,.822+random.random()*.006),random.gauss(0,.12)+(.0),1.0,rx=-math.pi/2*0,ry=math.pi/2)
-for a,b,c,d in((-.40,-.36,.01,.61),(.36,.40,.01,.61),(-.40,.40,.01,.05),(-.40,.40,.57,.61)): box('steel',ZX+a,ZY+c,.795,ZX+b,ZY+d,.872,bev=.004,grp='counter')
-glassp([(ZX-.36,ZY+.05,.866),(ZX+.36,ZY+.05,.866),(ZX+.36,ZY+.57,.866),(ZX-.36,ZY+.57,.866)]); lamp('AREA',(ZX,ZY+.31,.90),3,(1,.93,.84),size=.6,sy=.4)
+    for j in range(3): put_snack('choc',(ZX-.27+i*.135+random.gauss(0,.006),ZY+.12+j*.145,.702+random.random()*.006),random.gauss(0,.12)+(.0),1.0,rx=-math.pi/2*0,ry=math.pi/2)
+for a,b,c,d in((-.40,-.36,.01,.61),(.36,.40,.01,.61),(-.40,.40,.01,.05),(-.40,.40,.57,.61)): box('steel',ZX+a,ZY+c,.675,ZX+b,ZY+d,.752,bev=.004,grp='counter')
+glassp([(ZX-.36,ZY+.05,.746),(ZX+.36,ZY+.05,.746),(ZX+.36,ZY+.57,.746),(ZX-.36,ZY+.57,.746)]); lamp('AREA',(ZX,ZY+.31,.78),3,(1,.93,.84),size=.6,sy=.4)
 # ── back bar, and the menu on three screens
 BY=YB-.62; box('rosewood',-3.4,BY,.0,3.4,YB,.86,bev=.004,grp='counter',grain=1)
 for i in range(8): box('blackgloss',-3.36+i*.843,BY-.02,.10,-3.36+i*.843+.80,BY+.01,.82,bev=.006,grp='counter'); FCb=Fr((-3.36+i*.843,BY-.02,0),(1,0,0),(0,-1,0)); FCb.box('brass',.10,.70,.0,.014,.765,.780,bev=.004,grp='counter',grain=1)
