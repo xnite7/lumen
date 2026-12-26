@@ -661,8 +661,9 @@ impl CinemaPage {
                 if panel == Panel::Subs {
                     v.push(("none".into(), Choice::Track("sub", None), !any));
                 }
-                for t in tracks.iter().filter(|t| track(t, kind)).take(24) {
-                    let name = [t["lang"].as_str(), t["title"].as_str()].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+                // (the same names the player gives them: "English 1", "English 2", "Arabic")
+                let these: Vec<Value> = tracks.iter().filter(|t| track(t, kind)).take(24).cloned().collect();
+                for (t, name) in super::player::named(&these) {
                     v.push((if name.is_empty() { format!("track {}", t["id"]) } else { name }, Choice::Track(if panel == Panel::Subs { "sub" } else { "audio" }, t["id"].as_i64()), t["selected"] == true));
                 }
                 v

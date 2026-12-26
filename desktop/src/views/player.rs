@@ -837,7 +837,7 @@ fn lang(code: &str) -> String {
 }
 
 /// "English 1", "English 2", "Arabic" — simple names for the tracks
-fn named(list: &[serde_json::Value]) -> Vec<(serde_json::Value, String)> {
+pub fn named(list: &[serde_json::Value]) -> Vec<(serde_json::Value, String)> {
     let mut total = std::collections::HashMap::new();
     for t in list {
         *total.entry(lang(t["lang"].as_str().unwrap_or(""))).or_insert(0) += 1;
