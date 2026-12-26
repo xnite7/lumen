@@ -13,6 +13,7 @@ for k_ in list(GL):
     if k_.lower().startswith('armchair'): GL[k_]['tint']=[.60,.34,.20]
     if k_.startswith('throw_pillows'): GL[k_]['tint']=[1.,.80,.56]
 if 'rug' in MI: MI['rug']['tint']=(.62,.52,.44)
+if 'snack' in MI: MI['snack']['ds']=True
 bin_=bytearray(); tex={}; man=dict(tex=[],mats=[],mesh=[])
 def put(b):
     while len(bin_)%8: bin_.append(0)
@@ -70,6 +71,10 @@ def dump(o,kind):
             nm_=me.materials[s].name.split('.')[0]
             if kind=='vtx' and r==0 and nm_=='snack':
                 # sausages (and straws) made inside out: no light found them. Turned back, and lit like what's round them
+                # (the bottoms of the trays face the counter, and that's all there is of them: seen from inside, so lit from inside)
+                q0=np.unique(T); dn=q0[(no[q0][:,2]<-.6)&(ex[q0].mean(1)<.12)]; up_=q0[ex[q0].mean(1)>.12]
+                from scipy.spatial import cKDTree
+                _,i_=cKDTree(co[lv[up_]]).query(co[lv[dn]],k=40); near_=ex[up_][i_]; flat_=no[dn][:,2]<-.97; ex[dn]=np.where(flat_[:,None],np.percentile(near_,85,axis=1)*.85,np.median(near_,1)*.62); print('tray bottoms',len(dn))
                 T=T.copy(); cl=lab[lv[T[:,0]]]; dk=[]
                 for c_ in np.unique(cl):
                     k_=cl==c_; Q=co[lv[T[k_]]].astype('f8'); m_=Q.reshape(-1,3).mean(0); q_=Q-m_; vol=np.einsum('ij,ij->i',q_[:,0],np.cross(q_[:,1],q_[:,2])).sum()/6
