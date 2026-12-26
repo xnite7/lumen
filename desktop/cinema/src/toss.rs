@@ -72,7 +72,7 @@ impl Toss {
                 b.turn += b.spin * h;
                 for q in heads.iter().filter(|q| q.who != b.from) {
                     // (a head, and a body under it)
-                    let low = vec3(q.at.x, b.p.y.clamp(q.foot + 0.10, q.at.y - q.r), q.at.z);
+                    let low = vec3(q.at.x, b.p.y.min(q.at.y - q.r).max(q.foot + 0.10), q.at.z);
                     for (c, r) in [(q.at, q.r), (low, q.r * 0.86)] {
                         let d = b.p - c;
                         if d.length() < r {
@@ -202,5 +202,12 @@ mod tests {
             t.step(1. / 60., false, &i, &[Head { at: vec3(0., 1.25, -4.), foot: 0., r: 0.2, who: 3 }], &mut |w, f, _| { assert_eq!((w, f), (3, 0)); hits += 1; }, &mut |_, _| {});
         }
         assert!(hits > 0);
+        // (something as wide as it's tall, like the bottom of the Christmas tree)
+        let mut t = Toss::default();
+        t.throw(vec3(0., 1.3, -2.), vec3(0., -0.2, -1.), Vec3::ZERO, 0);
+        for _ in 0..200 {
+            t.step(1. / 60., false, &i, &[Head { at: vec3(0., 0.62, -3.), foot: 0.42, r: 0.42, who: 900 }], &mut |_, _, _| {}, &mut |_, _| {});
+        }
+        assert!(t.bits.iter().all(|b| b.p.is_finite()));
     }
 }

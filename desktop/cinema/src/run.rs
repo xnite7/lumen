@@ -142,7 +142,8 @@ impl Cinema {
                 let _ = out.send(n);
                 wake();
             };
-            if let Err(e) = run(s, orders, &say, &h) {
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(s, orders, &say, &h))).unwrap_or_else(|_| Err("it fell over".into()));
+            if let Err(e) = ran {
                 log::warn!("cinema: {e}");
                 say(News::Failed(e));
             }
@@ -475,7 +476,9 @@ impl Hall {
                     s => tell.push(s),
                 }
             }
-            d.draw(&self.g, p, onto, upside_down);
+            if !self.blind {
+                d.draw(&self.g, p, onto, upside_down);
+            }
             if over {
                 if let Some(d) = self.dress.take() {
                     let w = d.free(&self.g.gl);
@@ -614,6 +617,12 @@ impl Hall {
         if let (Some(c), Some(t)) = (&mut self.crowd, crate::xmas::Tree::new(p)) {
             c.tree = Some(t);
             self.visit.tree = true;
+        }
+    }
+    /// something went wrong: put away whatever's only there for fun
+    fn shake_off(&mut self) {
+        if let Some(c) = &mut self.crowd {
+            c.toss = Default::default();
         }
     }
     pub fn bests(&mut self, b: Vec<crate::arcade::Best>) {
@@ -807,6 +816,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let (mut eyes, mut pad, mut dressing) = (crate::eyes::Eyes::default(), false, false);
     let (mut typing, mut stepped) = (false, false);
     let (mut since, mut told) = (0f32, Vec::<f32>::new());
+    let mut falls = 0;
     'on: loop {
         for t in orders.try_iter().collect::<Vec<_>>() {
             match t {
@@ -899,7 +909,21 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         }
         crate::sack::CLOCK.store(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), std::sync::atomic::Ordering::Relaxed);
         glass.begin(&h.g)?;
-        let said = h.frame(if hold { dt * 0.0001 } else { dt }, &hand, Some(&sound.mix), None, true);
+        // (one thing going wrong shouldn't stop the film: that frame's skipped, and it's in crash.log)
+        let said = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.frame(if hold { dt * 0.0001 } else { dt }, &hand, Some(&sound.mix), None, true))) {
+            Ok(s) => s,
+            Err(_) => {
+                falls += 1;
+                h.shake_off();
+                if falls > 12 {
+                    return Err("it keeps falling over".into());
+                }
+                vec![]
+            }
+        };
+        if frames == 0 {
+            falls = 0;
+        }
         if hand.snap && h.dress.is_none() {
             use glow::HasContext;
             let mut b = vec![0u8; (size.0 * size.1 * 4) as usize];
