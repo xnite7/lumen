@@ -2,10 +2,13 @@
 //! desktop/cinema's (its own thread, its own window under this one); this page is what's laid over it
 //! (what E would do, the menu), what's on tonight, and couch's player underneath it all.
 use crate::api::{self, Meta};
+use crate::theatre::{self, Company, Fix};
+use crate::together::{self, To};
 use crate::{playback, theme};
 use cinema::run::{Cinema, News, Setup, Tell, Window as Under};
 use cinema::show::{Programme, Screen, Showing};
-use cinema::visit::Film;
+use cinema::pals::Word;
+use cinema::visit::{Film, House, Told};
 use futures::StreamExt;
 use crate::ui::spring;
 use gpui::{Context, ImageSource, IntoElement, MouseButton, ObjectFit, Resource, SharedString, Window, div, prelude::*, px};
@@ -51,6 +54,13 @@ pub struct CinemaPage {
     note: Option<(String, Instant)>,
     /// at the craft table, dressing him
     dressing: bool,
+    /// friends in the building, and what's on as they have it
+    company: Company,
+    programme: Programme,
+    /// where the film was to be picked up from
+    from: f64,
+    /// something to say to them, while it's being typed
+    words: Option<String>,
 }
 
 /// the film being found is for the cinema: it waits for the curtain, and the player page stays shut
@@ -77,7 +87,7 @@ pub fn here() -> bool {
 impl CinemaPage {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         let quality = couch::state::get().core.db.get::<u8>("cinema_quality").unwrap_or(2).min(2);
-        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, seat: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false }
+        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, seat: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false, company: Company { cost: 1.0, rate: 1., ..Default::default() }, programme: Programme::default(), from: 0., words: None }
     }
 
     /// Open up: tonight's films, then the doors.
@@ -138,6 +148,7 @@ impl CinemaPage {
                 return cx.notify();
             }
         };
+        self.programme = programme.clone();
         let hwnd = crate::mini::cinema_window(true);
         let volume = playback::get(cx).read(cx).state.volume;
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
@@ -168,7 +179,8 @@ impl CinemaPage {
         .detach();
         // how the film is getting on, told to the room
         cx.observe(&playback::get(cx), |p, _, cx| p.pass_on(cx)).detach();
-        self.posters(cx);
+        self.posters(None, cx);
+        self.connect(cx);
         if let (Some(k), Some(n)) = (kept, self.film) {
             self.book(n, k.pos, cx);
         }
@@ -198,8 +210,8 @@ impl CinemaPage {
     }
 
     /// the films' posters, one by one as they come in
-    fn posters(&self, cx: &mut Context<Self>) {
-        let list: Vec<(usize, String)> = self.films.iter().enumerate().filter_map(|(i, m)| m.poster.clone().map(|p| (i, api::sized(&p, "w780")))).collect();
+    fn posters(&self, only: Option<Vec<usize>>, cx: &mut Context<Self>) {
+        let list: Vec<(usize, String)> = self.films.iter().enumerate().filter(|(i, _)| only.as_ref().is_none_or(|o| o.contains(i))).filter_map(|(i, m)| m.poster.clone().map(|p| (i, api::sized(&p, "w780")))).collect();
         cx.spawn(async move |this, cx| {
             let mut all = futures::stream::iter(list.into_iter().map(|(i, u)| async move {
                 let h = couch::rt::spawn(async move {
@@ -262,18 +274,46 @@ impl CinemaPage {
                     }
                 }
                 News::Ticket(i) => {
+                    // (another film: friends at the last one go on without you)
+                    if self.film.is_some() {
+                        self.company.send(json!({ "k": "out" }));
+                    }
+                    self.company.show = None;
                     self.seat = None;
                     self.book(i, 0., cx);
                 }
-                News::Seat(r, s) => self.seat = Some((r, s)),
+                News::Seat(r, s) => {
+                    self.seat = Some((r, s));
+                    self.ticket();
+                }
+                News::Me(s) => self.moved(s),
+                News::Lights(ago) => self.company.send(json!({ "k": "go", "to": "show", "pos": ago })),
+                News::Want => self.company.send(json!({ "k": "go", "to": "film", "pos": self.from })),
                 News::Roll => {
                     self.rolling = true;
-                    playback::get(cx).update(cx, |p, _| p.cmd("pause", json!({ "value": false })));
+                    self.company.seek_at = None;
+                    self.company.rate = 1.;
+                    // (friends are already so far into it: straight to where they are)
+                    let at = self.clock().filter(|_| self.company.with() > 0);
+                    let cost = self.company.cost;
+                    playback::get(cx).update(cx, |p, _| {
+                        if let Some(at) = at.filter(|a| (a - p.state.pos).abs() > 1.5) {
+                            p.cmd("seek", json!({ "to": at + cost }));
+                        }
+                        p.cmd("pause", json!({ "value": false }))
+                    });
+                    if at.is_some() {
+                        self.company.seek_at = Some(Instant::now());
+                    }
                     self.pass_on(cx);
                 }
                 News::Stop => {
                     self.keep(cx);
                     self.rolling = false;
+                    self.company.send(json!({ "k": "out" }));
+                    self.company.show = None;
+                    self.company.able = false;
+                    self.tell(Tell::House(House::default(), vec![]));
                     (self.film, self.seat) = (None, None);
                     playback::get(cx).update(cx, |p, cx| if p.open { p.close(cx) });
                 }
@@ -287,6 +327,7 @@ impl CinemaPage {
     fn book(&mut self, i: usize, from: f64, cx: &mut Context<Self>) {
         let Some(m) = self.films.get(i).cloned() else { return };
         self.film = Some(i);
+        self.from = from;
         self.rolling = false;
         self.sent = None;
         cx.defer(move |cx| playback::quick_play_with(m, None, Some(from), None, cx));
@@ -325,6 +366,9 @@ impl CinemaPage {
         let s = (p.open && !p.loading && p.error.is_empty() && p.state.duration > 0., !p.error.is_empty(), self.rolling && p.state.paused, self.rolling && p.state.ended);
         if self.sent != Some(s) {
             self.sent = Some(s);
+            if std::mem::replace(&mut self.company.able, s.0) != s.0 && self.seat.is_some() {
+                self.company.send(json!({ "k": "able", "on": s.0 }));
+            }
             self.tell(Tell::Film(Film { ready: s.0, failed: s.1, paused: s.2, ended: s.3 }));
             cx.notify();
         }
@@ -345,6 +389,8 @@ impl CinemaPage {
         (self.film, self.seat, self.rolling) = (None, None, false);
         INSIDE.store(false, std::sync::atomic::Ordering::Relaxed);
         self.hall = None;
+        self.words = None;
+        self.company = Company { cost: 1., rate: 1., ..Default::default() };
         self.cursor(false);
         crate::mini::cinema_window(false);
         if std::mem::take(&mut self.screen) {
@@ -363,9 +409,17 @@ impl CinemaPage {
         self.menu = if self.menu.is_some() { None } else { Some(Panel::Main) };
         self.pick = 0;
         let on = self.menu.is_some();
-        self.tell(Tell::Hold(on));
-        if self.rolling {
-            playback::get(cx).update(cx, |p, _| p.cmd("pause", json!({ "value": on })));
+        // (with friends in there it all goes on round you, film and all)
+        if !self.company.live() || self.company.people.is_empty() || !on {
+            self.tell(Tell::Hold(on));
+        } else {
+            self.tell(Tell::Type(true));
+        }
+        if !on {
+            self.tell(Tell::Type(false));
+        }
+        if self.rolling && self.company.with() == 0 {
+            self.pause(on, cx);
         }
         cx.notify();
     }
@@ -386,10 +440,21 @@ impl CinemaPage {
     }
 
     /// letters, for the words on his shirt
-    pub fn typed(&self, t: &str) {
-        if self.dressing && self.menu.is_none() && !t.chars().any(char::is_control) {
+    pub fn typed(&mut self, t: &str) {
+        if t.chars().any(char::is_control) || self.menu.is_some() {
+            return;
+        }
+        if let Some(w) = &mut self.words {
+            if w.chars().count() < 80 {
+                w.push_str(t);
+            }
+        } else if self.dressing {
             self.press(|h| h.typed.push_str(t));
         }
+    }
+    /// can the walkie-talkie be used just now (V's a letter while they're typing)
+    pub fn talks(&self) -> bool {
+        self.words.is_none() && !self.dressing && !self.company.people.is_empty()
     }
 
     pub fn key(&mut self, k: &str, held: bool, cx: &mut Context<Self>) {
@@ -418,6 +483,27 @@ impl CinemaPage {
             }
             return cx.notify();
         }
+        // something to say: letters come in by `typed`
+        if self.words.is_some() {
+            match k {
+                "escape" => self.words = None,
+                "backspace" => {
+                    self.words.as_mut().map(String::pop);
+                }
+                "enter" if !held => {
+                    let w = self.words.take().unwrap_or_default().trim().to_string();
+                    if !w.is_empty() {
+                        self.company.send(json!({ "k": "say", "t": w }));
+                        self.note = Some((format!("you: {w}"), Instant::now()));
+                    }
+                }
+                _ => {}
+            }
+            if self.words.is_none() {
+                self.tell(Tell::Type(false));
+            }
+            return cx.notify();
+        }
         if held && !(self.dressing && matches!(k, "backspace" | "left" | "right" | "up" | "down")) {
             return;
         }
@@ -435,6 +521,13 @@ impl CinemaPage {
             },
             "e" | "enter" => self.press(|h| h.act = true),
             "f" => self.press(|h| h.eat = true),
+            "q" => self.press(|h| h.wave = true),
+            "t" if !self.company.people.is_empty() && !self.pointer => {
+                // (the T that opened it isn't the first letter)
+                self.words = Some(String::new());
+                self.tell(Tell::Type(true));
+                cx.notify();
+            }
             "escape" if self.pointer => self.press(|h| h.back = true),
             "escape" => self.toggle(cx),
             "space" if self.skip => self.press(|h| h.skip = true),
@@ -442,9 +535,13 @@ impl CinemaPage {
             "space" if self.rolling => {
                 let pb = playback::get(cx);
                 let paused = pb.read(cx).state.paused;
-                pb.update(cx, |p, _| p.cmd("pause", json!({ "value": !paused })));
+                self.pause(!paused, cx);
             }
             // back and forward are only for when you're sat down: on your feet they turn you round
+            "j" | "l" if self.rolling && self.company.with() > 0 => {
+                self.note = Some(("it's on for everyone, no skipping about".into(), Instant::now()));
+                cx.notify();
+            }
             "j" | "l" if self.rolling => {
                 let d = if k == "j" { -10. } else { 10. };
                 playback::get(cx).update(cx, |p, _| p.cmd("seek", json!({ "to": d, "relative": true })));
@@ -464,12 +561,17 @@ impl CinemaPage {
                     v.push(("subtitles".into(), Choice::Open(Panel::Subs), false));
                     v.push(("language".into(), Choice::Open(Panel::Sound), false));
                 }
+                if self.rolling && self.company.with() > 0 {
+                    let paused = playback::get(cx).read(cx).state.paused;
+                    v.push((if paused { "play it again, for everyone" } else { "pause it for everyone" }.into(), Choice::Pause, false));
+                }
                 v.push(("what he's wearing".into(), Choice::Dress, false));
                 v.push((format!("picture: {}", ["light", "normal", "best"][self.quality as usize]), Choice::Quality, false));
                 let ads = couch::state::get().core.db.get::<bool>("cinema_ads").unwrap_or(true);
                 if has_ads() {
                     v.push((if ads { "ads before the film: on" } else { "ads before the film: off" }.into(), Choice::Ads, false));
                 }
+                v.push((if friendly() { "friends can find you: on" } else { "friends can find you: off" }.into(), Choice::Friends, false));
                 v.push(("leave the cinema".into(), Choice::Leave, false));
                 v
             }
@@ -513,6 +615,20 @@ impl CinemaPage {
                 let on = !db.get::<bool>("cinema_ads").unwrap_or(true);
                 let _ = db.set("cinema_ads", &on);
                 self.note = Some(("from your next visit".into(), Instant::now()));
+            }
+            Choice::Friends => {
+                let on = !friendly();
+                let _ = couch::state::get().core.db.set("cinema_friends", &on);
+                if on {
+                    self.connect(cx);
+                } else {
+                    self.alone();
+                }
+            }
+            Choice::Pause => {
+                let paused = playback::get(cx).read(cx).state.paused;
+                self.pause(!paused, cx);
+                return self.toggle(cx);
             }
             Choice::Track(kind, id) => playback::get(cx).update(cx, |p, cx| p.pick_track(kind, id, cx)),
             Choice::Leave => {
@@ -565,6 +681,8 @@ enum Choice {
     Quality,
     Dress,
     Ads,
+    Friends,
+    Pause,
     Track(&'static str, Option<i64>),
     Leave,
 }
@@ -599,6 +717,303 @@ fn tag(k: &str) -> gpui::Div {
         .h(px(56.))
         .child(img(art("tag.png")).absolute().inset_0().size_full().object_fit(ObjectFit::Fill))
         .child(pen(if k.len() > 1 { 24. } else { 34. }).absolute().left_0().right(px(3.)).top(px(if k.len() > 1 { 13. } else { 7. })).text_center().text_color(gpui::rgb(RED)).child(k.to_string()))
+}
+
+/// how wide the scrap they're writing on may get
+fn w_max(letters: usize, most: f32) -> f32 {
+    (letters as f32 * 19. + 110.).clamp(300., most)
+}
+
+/// do they want friends to find them in here?
+fn friendly() -> bool {
+    couch::state::get().core.db.get::<bool>("cinema_friends").unwrap_or(true)
+}
+
+/// Friends: the line, and what comes and goes on it
+impl CinemaPage {
+    fn connect(&mut self, cx: &mut Context<Self>) {
+        if !friendly() || self.company.line.is_some() || self.hall.is_none() {
+            return;
+        }
+        let (line, mut rx) = together::open_line(To::Theatre);
+        self.company.line = Some(line);
+        cx.spawn(async move |this, cx| {
+            while let Some(d) = rx.next().await {
+                if this.update(cx, |p, cx| p.heard(d, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // the beat: how far everyone's film has got against yours
+        cx.spawn(async move |this, cx| loop {
+            crate::timer::after(Duration::from_millis(400)).await;
+            match this.update(cx, |p, cx| p.company.line.is_some().then(|| p.in_step(cx)).is_some()) {
+                Ok(true) => {}
+                _ => break,
+            }
+        })
+        .detach();
+    }
+
+    /// nobody finds you from here on
+    fn alone(&mut self) {
+        for id in self.company.people.keys() {
+            self.tell(Tell::Pal(Word::Off(id.clone())));
+        }
+        self.company = Company { cost: 1., rate: 1., ..Default::default() };
+        self.tell(Tell::House(House::default(), vec![]));
+        theatre::merge(&mut self.programme, &mut self.films, &[], self.film, |n| n.into(), |_| 0);
+        self.tell(Tell::Programme(self.programme.clone()));
+    }
+
+    /// the line's open (or open again): who you are, and the ticket in your pocket
+    fn greet(&mut self, cx: &mut Context<Self>) {
+        let db = &couch::state::get().core.db;
+        let wear = db.get::<String>("cinema_wear");
+        // (their own picture only when it's on the shirt)
+        let photo = wear.as_deref().and_then(|w| serde_json::from_str::<Value>(w).ok()).filter(|w| w["print"] == "photo").and_then(|_| small(&std::fs::read(shirt()).ok()?));
+        self.company.send(json!({ "k": "hi", "wear": wear, "photo": photo }));
+        self.ticket();
+        self.company.sent = None;
+        let me = self.company.me.clone();
+        self.moved(me);
+        if self.rolling {
+            let pos = playback::get(cx).read(cx).state.pos;
+            self.company.send(json!({ "k": "go", "to": "film", "pos": pos }));
+        }
+    }
+
+    /// the film and the seat you've got
+    fn ticket(&mut self) {
+        let (Some(n), Some(seat)) = (self.film, self.seat) else { return };
+        let Some(m) = self.films.get(n) else { return };
+        let runtime = m.runtime.as_ref().map(|r| r.as_str().map_or_else(|| r.to_string(), str::to_string));
+        self.company.send(json!({ "k": "t", "n": n, "seat": [seat.0, seat.1], "turn": fastrand_now(), "film": { "id": m.id, "name": m.name, "poster": m.poster, "background": m.background, "runtime": runtime, "year": m.year() } }));
+        self.company.send(json!({ "k": "able", "on": self.company.able }));
+    }
+
+    /// you've moved: friends hear of it, if there are any
+    fn moved(&mut self, s: Vec<f32>) {
+        let Some(&room) = s.first() else { return };
+        self.company.me = s;
+        let c = &mut self.company;
+        for (id, (_, at)) in &c.people {
+            if let Some((pan, gain)) = theatre::ears(&c.me, at) {
+                crate::voice::place(id, pan, gain);
+            }
+        }
+        if c.people.is_empty() && c.sent.is_some_and(|l| l.0 == room) {
+            return;
+        }
+        c.sent = Some((room, Instant::now()));
+        c.send(json!({ "k": "m", "s": c.me }));
+    }
+
+    /// where the film is for everyone at it, in seconds
+    fn clock(&self) -> Option<f64> {
+        let s = self.company.show.as_ref().filter(|s| s.st == "film")?;
+        Some(s.film_at(self.company.now()?))
+    }
+
+    /// pause, or play again: for everyone, if there's anyone
+    fn pause(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.company.with() > 0 {
+            self.note = Some((if on { "paused for everyone" } else { "and on again" }.into(), Instant::now()));
+        }
+        playback::get(cx).update(cx, |p, _| p.cmd("pause", json!({ "value": on })));
+        self.company.send(json!({ "k": "pause", "on": on }));
+        cx.notify();
+    }
+
+    /// your film and everyone's: a jump if it's far off, a little faster or slower if it isn't
+    fn in_step(&mut self, cx: &mut Context<Self>) {
+        if !self.company.live() {
+            // (the line's down: you're on your own till it's back)
+            if std::mem::take(&mut self.company.housed) {
+                self.tell(Tell::House(House::default(), vec![]));
+            }
+            return;
+        }
+        if !self.rolling {
+            return;
+        }
+        let s = {
+            let p = playback::get(cx).read(cx);
+            if p.loading || p.state.duration <= 0. || p.state.ended {
+                return;
+            }
+            p.state.clone()
+        };
+        if self.company.with() == 0 {
+            // on your own: yours is the clock, for whoever comes in later
+            if self.company.rate != 1. {
+                self.company.rate = 1.;
+                playback::get(cx).read(cx).cmd("speed", json!({ "value": 1. }));
+            }
+            if !s.paused && !s.buffering && self.company.told_at.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+                self.company.told_at = Some(Instant::now());
+                self.company.send(json!({ "k": "at", "pos": s.pos }));
+            }
+            return;
+        }
+        let (Some(at), Some(held)) = (self.clock(), self.company.show.as_ref().map(|s| s.pa)) else { return };
+        if s.paused != held {
+            playback::get(cx).read(cx).cmd("pause", json!({ "value": held }));
+        }
+        // a jump that's still landing: let it, and learn how long they take here
+        if let Some(t) = self.company.seek_at {
+            let e = t.elapsed();
+            if e < Duration::from_secs(10) && (s.buffering || e < Duration::from_millis(800)) {
+                return;
+            }
+            self.company.cost = (self.company.cost * 0.6 + e.as_secs_f64().min(6.) * 0.4).clamp(0.3, 6.);
+            self.company.seek_at = None;
+        }
+        let off = at - s.pos;
+        if crate::trial::ON {
+            log::info!("theatre: the film's at {at:.2} for everyone, {off:+.2} s off, speed {}", self.company.rate);
+        }
+        if held {
+            if off.abs() > 0.5 {
+                self.company.seek_at = Some(Instant::now());
+                playback::get(cx).read(cx).cmd("seek", json!({ "to": at }));
+            }
+            return;
+        }
+        if s.buffering {
+            return;
+        }
+        let rate = match theatre::fix(off, self.company.rate) {
+            Fix::Jump => {
+                self.company.seek_at = Some(Instant::now());
+                playback::get(cx).read(cx).cmd("seek", json!({ "to": at + self.company.cost }));
+                1.
+            }
+            Fix::Rate(r) => r,
+        };
+        if (rate - self.company.rate).abs() > 0.004 {
+            self.company.rate = rate;
+            playback::get(cx).read(cx).cmd("speed", json!({ "value": rate }));
+        }
+    }
+
+    fn line(&mut self, s: String, d: f32, cx: &mut Context<Self>) {
+        self.line = Some((s, Instant::now(), d));
+        cx.spawn(async move |this, cx| {
+            crate::timer::after(Duration::from_secs_f32(d + 0.1)).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn heard(&mut self, d: Value, cx: &mut Context<Self>) {
+        let who = d["f"].as_str().unwrap_or("").to_string();
+        match d["k"].as_str().unwrap_or("") {
+            "open" => {
+                // (a line that dropped: whoever's still here says so again)
+                for id in std::mem::take(&mut self.company.people).into_keys() {
+                    self.tell(Tell::Pal(Word::Off(id)));
+                }
+                self.greet(cx);
+            }
+            "in" => {
+                let p = &d["p"];
+                let (Some(id), Some(name)) = (p["id"].as_str(), p["name"].as_str()) else { return };
+                let photo = p["photo"].as_str().and_then(big);
+                self.tell(Tell::Pal(Word::In { id: id.into(), name: name.into(), wear: p["wear"].as_str().map(Into::into), photo }));
+                if self.company.people.insert(id.into(), (name.into(), vec![])).is_none() {
+                    let first = !std::mem::replace(&mut self.company.met, true);
+                    self.line(if first { format!("{name} is here. Q waves, T says something, hold V to talk") } else { format!("{name} just came in") }, if first { 6.5 } else { 3.6 }, cx);
+                    // (they'd like to know where you are)
+                    self.company.sent = None;
+                    let me = self.company.me.clone();
+                    self.moved(me);
+                }
+            }
+            "off" => {
+                self.tell(Tell::Pal(Word::Off(who.clone())));
+                if let Some((name, _)) = self.company.people.remove(&who) {
+                    self.line(format!("{name} has gone home"), 3.6, cx);
+                }
+            }
+            "gone" => self.tell(Tell::Pal(Word::Gone(who))),
+            "m" => {
+                let s: Vec<f32> = d["s"].as_array().into_iter().flatten().map(|x| x.as_f64().unwrap_or(0.) as f32).collect();
+                if let Some(p) = self.company.people.get_mut(&who) {
+                    p.1 = s.clone();
+                    if let Some((pan, gain)) = theatre::ears(&self.company.me, &s) {
+                        crate::voice::place(&who, pan, gain);
+                    }
+                }
+                self.tell(Tell::Pal(Word::At(who, s)));
+            }
+            "say" => self.tell(Tell::Pal(Word::Say(who, d["t"].as_str().unwrap_or("").into()))),
+            "on" => self.whats_on(&d, cx),
+            _ => {}
+        }
+    }
+
+    /// your showing as it is now, and the ones friends are at
+    fn whats_on(&mut self, d: &Value, cx: &mut Context<Self>) {
+        let me: Option<theatre::Show> = serde_json::from_value(d["me"].clone()).ok();
+        self.company.others = serde_json::from_value(d["list"].clone()).unwrap_or_default();
+        // (a ticket torn up since: not yours any more)
+        let me = me.filter(|m| self.film.and_then(|i| self.films.get(i)).is_some_and(|f| f.id == m.film.id));
+        self.company.show = me.clone();
+        if let Some(m) = &me {
+            // somebody was quicker to that seat
+            if let Some(s) = m.seats.iter().find(|s| s.me).map(|s| s.s).filter(|s| Some(*s) != self.seat && self.seat.is_some()) {
+                self.seat = Some(s);
+                self.tell(Tell::Seat(s.0, s.1));
+                self.line(format!("somebody has that one. you're in {}", cinema::show::seat_name(s)), 5., cx);
+            }
+        }
+        let now = self.company.now().unwrap_or_else(|| d["ts"].as_f64().unwrap_or(0.));
+        let house = me.as_ref().map_or(House::default(), |m| House {
+            on: true,
+            st: match m.st.as_str() { "show" => Told::Show, "film" => Told::Film, _ => Told::Idle },
+            since: ((now - m.at) / 1000.).max(0.) as f32,
+            turn: m.turn,
+            with: m.friends(),
+        });
+        let theirs = me.iter().flat_map(|m| &m.seats).filter(|s| !s.me).map(|s| s.s).collect();
+        self.company.housed = house.on;
+        self.tell(Tell::House(house, theirs));
+        // and up on the ticket machines
+        let people = &self.company.people;
+        let shows: Vec<&theatre::Show> = me.iter().chain(&self.company.others).collect();
+        let was = chrono::Local::now().timestamp_millis() as f64 - now;
+        let clock = |at: f64| {
+            use chrono::Timelike;
+            chrono::DateTime::from_timestamp_millis((at + was) as i64).map_or(0, |t| { let t = t.with_timezone(&chrono::Local); t.hour() * 60 + t.minute() })
+        };
+        let new = theatre::merge(&mut self.programme, &mut self.films, &shows, self.film, |id| people.get(id).map_or("a friend".into(), |p| p.0.clone()), clock);
+        self.tell(Tell::Programme(self.programme.clone()));
+        if !new.is_empty() {
+            self.posters(Some(new), cx);
+        }
+        self.in_step(cx);
+        cx.notify();
+    }
+}
+
+/// a number for which of the pieces that take turns is first tonight
+fn fastrand_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 7 % 1000)
+}
+/// the shirt's own picture, small enough to send; and back again
+fn small(b: &[u8]) -> Option<String> {
+    use base64::Engine;
+    let m = image::load_from_memory(b).ok()?.resize_to_fill(192, 192, image::imageops::FilterType::Triangle).to_rgb8();
+    let mut o = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut o, 82).encode_image(&m).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(o)).filter(|s| s.len() < 60_000)
+}
+fn big(s: &str) -> Option<(u32, Vec<u8>)> {
+    use base64::Engine;
+    squared(&base64::engine::general_purpose::STANDARD.decode(s).ok()?)
 }
 
 impl Render for CinemaPage {
@@ -660,6 +1075,23 @@ impl Render for CinemaPage {
                         .gap(px(10.))
                         .child(tag(key))
                         .child(shadowed(t, 32.)),
+                )
+            }))
+            // what they're saying, as they write it
+            .children(self.words.clone().map(|w| {
+                let left = if w.is_empty() { "say something".to_string() } else { w.clone() };
+                div().absolute().left_0().right_0().bottom(px(h * 0.20)).flex().justify_center().child(
+                    div()
+                        .relative()
+                        .min_w(px(300.))
+                        .max_w(px(w_max(w.chars().count(), 760.)))
+                        .h(px(70.))
+                        .px(px(34.))
+                        .flex()
+                        .items_center()
+                        .child(img(art("tag.png")).absolute().inset_0().size_full().object_fit(ObjectFit::Fill))
+                        .child(pen(34.).relative().whitespace_nowrap().text_color(gpui::rgb(INK)).opacity(if w.is_empty() { 0.5 } else { 1. }).child(left))
+                        .child(div().relative().ml(px(3.)).w(px(2.5)).h(px(30.)).bg(gpui::rgb(RED))),
                 )
             }))
             .children(note.map(|n| div().absolute().left_0().right_0().top(px(h * 0.12)).flex().justify_center().child(shadowed(n, 30.))))
@@ -780,7 +1212,7 @@ impl CinemaPage {
                     )
                     // how to get about, small, at the foot
                     .children((panel == Panel::Main).then(|| {
-                        let words = if self.pad { "A does things and jumps, X eats, trigger runs" } else { "W A S D to walk, shift to run, space to jump, F for popcorn" };
+                        let words = if self.pad { "A does things and jumps, X eats, trigger runs" } else { if self.company.people.is_empty() { "W A S D to walk, shift to run, space to jump, F for popcorn" } else { "W A S D to walk, F for popcorn, Q to wave, T to say something, hold V to talk" } };
                         pen(25. * k).absolute().left(px(178. * k)).right(px(170. * k)).bottom(px(150. * k)).text_color(gpui::rgb(INK)).opacity(0.72).child(words)
                     })),
             )
@@ -806,7 +1238,7 @@ fn plain(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-fn minutes(v: &Option<Value>) -> u32 {
+pub fn minutes(v: &Option<Value>) -> u32 {
     let s = match v {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),

@@ -10,6 +10,7 @@ mod net;
 mod parties;
 mod pip;
 mod playback;
+mod theatre;
 mod together;
 mod update;
 mod theme;
@@ -940,6 +941,13 @@ impl Root {
             } else if let Some(c) = self.cinema.clone() {
                 let (k, held) = (k.to_string(), e.is_held);
                 let typed = e.keystroke.key_char.clone().filter(|_| !e.keystroke.modifiers.control && !e.keystroke.modifiers.alt);
+                // V, held: talk to whoever's near
+                if k == "v" && c.read(cx).talks() {
+                    if !held && voice::on_couch() {
+                        voice::talk(true);
+                    }
+                    return;
+                }
                 c.update(cx, |c, cx| {
                     if let Some(t) = typed {
                         c.typed(&t);

@@ -57,6 +57,10 @@ pub enum Tell {
     Pal(crate::pals::Word),
     /// the showing you're at, as everyone at it has it, and the seats friends have got
     House(House, Vec<(usize, usize)>),
+    /// somebody had your seat: you're in this one
+    Seat(usize, usize),
+    /// they're typing something to say: the keys aren't for walking
+    Type(bool),
     Close,
 }
 
@@ -699,6 +703,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let (mut slow, mut counted) = (0u32, 0u32);
     let (mut timed, mut frames, mut worst) = (Instant::now(), 0u32, Duration::ZERO);
     let (mut eyes, mut pad, mut dressing) = (crate::eyes::Eyes::default(), false, false);
+    let mut typing = false;
     let (mut since, mut told) = (0f32, Vec::<f32>::new());
     'on: loop {
         for t in orders.try_iter().collect::<Vec<_>>() {
@@ -707,6 +712,12 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
                 Tell::Programme(p) => h.programme(p),
                 Tell::Pal(w) => h.pal(w),
                 Tell::House(a, s) => h.house(a, s),
+                Tell::Seat(r, s) => {
+                    if let Some((f, _)) = h.visit.ticket.filter(|_| !h.visit.in_seat()) {
+                        h.visit.give(f, (r, s));
+                    }
+                }
+                Tell::Type(on) => typing = on,
                 Tell::Film(f) => h.film = f,
                 Tell::Hold(on) => {
                     hold = on;
@@ -765,7 +776,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             c
         };
         let looking = h.visit.looking() && h.dress.is_none();
-        eyes.poll(hwnd, !hold && looking, dt, &mut hand);
+        eyes.poll(hwnd, !hold && !typing && looking, dt, &mut hand);
         if eyes.pad != pad {
             pad = eyes.pad;
             say(News::Pad(pad));

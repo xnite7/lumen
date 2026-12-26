@@ -595,7 +595,7 @@ test("The Theatre: a friend's ticket for the same film is the same showing, on o
   a.send({ k: "go", to: "film", pos: 0 });
   await quietly();
   assert.equal(a.on().me.st, "show");
-  b.send({ k: "go", to: "film", pos: 0 });
+  b.send({ k: "able", on: true });
   const go = await until(() => a.on().me.st === "film" && a.on());
   assert.ok(Math.abs(go.ts - go.me.at) < 200, "it should start from its first second");
   assert.equal((await until(() => b.on().me.st === "film" && b.on())).me.at, go.me.at);

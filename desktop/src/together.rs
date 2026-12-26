@@ -148,7 +148,7 @@ fn epoch_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1000.)
 }
 
-struct Line {
+pub(crate) struct Line {
     out: mpsc::UnboundedSender<String>,
     clock: Arc<Mutex<Clock>>,
     rtt: Arc<Mutex<f64>>,
@@ -163,7 +163,13 @@ impl Drop for Line {
     }
 }
 
-fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<Value>) {
+/// Which line: a friend's couch, or The Theatre
+pub(crate) enum To {
+    Couch(String),
+    Theatre,
+}
+
+pub(crate) fn open_line(to: To) -> (Line, futures::channel::mpsc::UnboundedReceiver<Value>) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
     let (in_tx, in_rx) = futures::channel::mpsc::unbounded::<Value>();
@@ -178,7 +184,11 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
         let t0 = Instant::now();
         let mut retry = 0u32;
         while !stop2.load(Ordering::Relaxed) {
-            let url = couch::dispatch::invoke("crew_line", json!({ "host": host })).await.ok().and_then(|v| v.as_str().map(|s| s.to_string()));
+            let url = match &to {
+                To::Couch(host) => couch::dispatch::invoke("crew_line", json!({ "host": host })).await,
+                To::Theatre => couch::dispatch::invoke("theatre_line", json!({})).await,
+            };
+            let url = url.ok().and_then(|v| v.as_str().map(|s| s.to_string()));
             let ws = match url {
                 Some(u) => tokio_tungstenite::connect_async(u).await.ok().map(|(ws, _)| ws),
                 None => None,
@@ -186,6 +196,10 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
             if let Some(ws) = ws {
                 retry = 0;
                 open2.store(true, Ordering::Relaxed);
+                // (The Theatre says who you are each time the line opens)
+                if matches!(to, To::Theatre) && in_tx.unbounded_send(json!({ "k": "open" })).is_err() {
+                    break;
+                }
                 let (mut tx, mut rx) = ws.split();
                 // (a quick few at the start to learn the clock, then every few seconds)
                 let mut ping = tokio::time::interval(Duration::from_millis(600));
@@ -251,17 +265,17 @@ fn open_line(host: String) -> (Line, futures::channel::mpsc::UnboundedReceiver<V
 }
 
 impl Line {
-    fn live(&self) -> bool {
+    pub(crate) fn live(&self) -> bool {
         self.open.load(std::sync::atomic::Ordering::Relaxed)
     }
-    fn send(&self, v: Value) {
+    pub(crate) fn send(&self, v: Value) {
         let _ = self.out.send(v.to_string());
     }
     fn rtt(&self) -> f64 {
         *self.rtt.lock()
     }
     /// the server's clock right now, as far as we can tell (ms)
-    fn server_now(&self) -> Option<f64> {
+    pub(crate) fn server_now(&self) -> Option<f64> {
         self.clock.lock().offset().map(|o| epoch_ms() + o)
     }
 }
@@ -495,7 +509,7 @@ impl Together {
         }
         self.hosting = Some(me.clone());
         self.sent = Sent::default();
-        let (line, mut rx) = open_line(me);
+        let (line, mut rx) = open_line(To::Couch(me));
         self.line = Some(line);
         // a guest with the remote: the player does what they asked
         cx.spawn(async move |_this, cx| {
@@ -796,7 +810,7 @@ impl Together {
                 Nav::toast(format!("watching with {name}"), cx);
                 playback::quick_play_go(meta, vid, start, prefer, cx);
             });
-            let (line, mut rx) = open_line(host.clone());
+            let (line, mut rx) = open_line(To::Couch(host.clone()));
             let _ = this.update(cx, |t, _| {
                 t.orphan = None;
                 t.buf_since = None;

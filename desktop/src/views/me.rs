@@ -10,6 +10,8 @@ pub struct Me {
     who: Value,
     account: Value,
     friends: usize,
+    /// friends who are in The Theatre now
+    inside: Vec<String>,
     plan: Vec<Meta>,
     /// the next thing that comes out: (its title, when and which one)
     next: Option<(Meta, String)>,
@@ -27,7 +29,7 @@ pub struct Me {
 
 impl Me {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let me = Self { who: Value::Null, account: Value::Null, friends: 0, plan: vec![], next: None, going: vec![], done: vec![], year: (0, 0), lately: vec![], clips: vec![], pic_busy: false, lib_seen: u64::MAX, scroll: ScrollHandle::new() };
+        let me = Self { who: Value::Null, account: Value::Null, friends: 0, inside: vec![], plan: vec![], next: None, going: vec![], done: vec![], year: (0, 0), lately: vec![], clips: vec![], pic_busy: false, lib_seen: u64::MAX, scroll: ScrollHandle::new() };
         Self::load(cx);
         me
     }
@@ -53,6 +55,13 @@ impl Me {
                 m.next = super::calendar::first(&coming);
                 cx.notify();
             });
+            if super::cinema::here() {
+                let v = api::call::<Value>("theatre_who", json!({})).await.unwrap_or_default();
+                let _ = this.update(cx, |m, cx| {
+                    m.inside = v["people"].as_array().into_iter().flatten().filter_map(|p| p["name"].as_str().map(String::from)).collect();
+                    cx.notify();
+                });
+            }
             let get = |p: &'static str| api::call::<Value>("crew_social", json!({ "method": "GET", "path": p, "body": Value::Null }));
             let (who, account, friends, people) = futures::join!(api::call::<Value>("discord_me", json!({})), get("/v1/me/account"), get("/v1/me/friends"), get("/v1/people"));
             crate::ui::rank::learn(&people.unwrap_or_default());
@@ -64,6 +73,16 @@ impl Me {
             });
         })
         .detach();
+    }
+}
+
+/// What The Theatre's card says: who's in there, if anyone is
+fn inside(who: &[String]) -> String {
+    match who {
+        [] => "Walk in, get some popcorn, sit down".into(),
+        [a] => format!("{a} is in there now"),
+        [a, b] => format!("{a} and {b} are in there now"),
+        [a, ..] => format!("{a} and {} more are in there now", who.len() - 1),
     }
 }
 
@@ -278,7 +297,7 @@ impl Render for Me {
         }
         // (Windows, with its files there)
         if super::cinema::here() {
-            doors.push(door(w, "me-cinema", "The Theatre", "Walk in, get some popcorn, sit down".into(), Look::Lobby, go(Route::Cinema)));
+            doors.push(door(w, "me-cinema", "The Theatre", inside(&self.inside), Look::Lobby, go(Route::Cinema)));
         }
         // the rest, quietly
         let quiet: Vec<AnyElement> = vec![

@@ -37,6 +37,13 @@ function Shot($n) {
   $g = [System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $m.Save((Join-Path $out "$n.png")); $g.Dispose(); $m.Dispose()
 }
+# The Theatre with a friend in it: couch's server on this computer, and Alia (scripts/theatre-friend.mjs)
+$friend = $null
+if (Test-Path worker/.test/index.js) {
+  $friend = Start-Process node -ArgumentList "scripts/theatre-friend.mjs", "theatre-url.txt" -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $out "friend.txt") -RedirectStandardError (Join-Path $out "friend errors.txt")
+  for ($i = 0; $i -lt 60 -and -not (Test-Path theatre-url.txt); $i++) { Start-Sleep 1 }
+  if (Test-Path theatre-url.txt) { $env:COUCH_THEATRE_URL = (Get-Content theatre-url.txt -Raw).Trim(); "a friend's waiting in The Theatre" } else { "no friend today" }
+}
 $n = 0; $part = 0
 # each "from" opens it afresh: from door (the way in), from seat (the screening room, ticket in hand), from home (couch itself), from intro (with the way it opens), from couch:me and the like (one page), from player (a pretend one), from couch:play:movie:tt1254207 (the demo's film, really playing)
 $parts = [System.Collections.ArrayList]@()
@@ -86,4 +93,5 @@ foreach ($x in $parts) {
     if (Test-Path $q) { "---- $f"; Get-Content $q -Tail 80; Move-Item $q (Join-Path $out "$part $f") -Force }
   }
 }
+if ($friend) { Stop-Process -Id $friend.Id -ErrorAction SilentlyContinue }
 Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000 } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object Message

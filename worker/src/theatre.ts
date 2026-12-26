@@ -13,6 +13,7 @@
 //   m     { s: [...] }   where you are          off   { f }                              …and gone home
 //   t     { film, n, seat }   a ticket          m     { f, s }                           a friend, same place as you
 //   go    { to: "show" | "film", pos }          gone  { f }                              …through a door
+//   able  { on }   your player has the film
 //   pause { on }   at    { pos }   out          on    { me, list }                       your showing, and the ones you could join
 //   say   { t }    v     { d, q, e }            say, v (with f: who)
 
@@ -21,7 +22,7 @@ import { cleanName, soften } from "./social";
 export type Film = { id: string; name: string; poster?: string; background?: string; runtime?: string; year?: string };
 type Seat = [number, number];
 type Visitor = { id: string; name: string; avatar?: string; ws: WebSocket; wear?: string; photo?: string; hi: boolean; s: number[]; friends: Set<string>; show?: string; heard: number; said: number; m: { at: number; n: number }; v: { at: number; n: number } };
-type Show = { id: string; film: Film; n: number; turn: number; st: "idle" | "show" | "film"; at: number; pa: boolean; pos: number; seats: Map<string, Seat>; ready: Map<string, number>; hold: number };
+type Show = { id: string; film: Film; n: number; turn: number; st: "idle" | "show" | "film"; at: number; pa: boolean; pos: number; seats: Map<string, Seat>; /** whose player has the film, and who's ready for it to start (from where) */ able: Set<string>; ready: Map<string, number>; hold: number };
 type Who = { id: string; name: string; avatar?: string };
 
 /** how long a film waits for a friend whose player isn't ready yet */
@@ -173,7 +174,8 @@ export class Theatre {
     for (const o of this.people(s)) if (this.know(v, o) && this.together(v, o)) (this.send(o, { k: "gone", f: v.id }), this.send(v, { k: "gone", f: o.id }));
     s.seats.delete(v.id);
     s.ready.delete(v.id);
-    const own: Show = { ...s, id: crypto.randomUUID().slice(0, 8), seats: new Map(seat ? [[v.id, seat]] : []), ready: new Map() };
+    s.able.delete(v.id);
+    const own: Show = { ...s, id: crypto.randomUUID().slice(0, 8), seats: new Map(seat ? [[v.id, seat]] : []), able: new Set([v.id]), ready: new Map() };
     this.shows.set(own.id, own);
     v.show = own.id;
   }
@@ -184,14 +186,15 @@ export class Theatre {
     v.show = undefined;
     s.seats.delete(v.id);
     s.ready.delete(v.id);
+    s.able.delete(v.id);
     if (!this.people(s).length) this.shows.delete(s.id);
     else if (s.st === "show") this.ready(s);
   }
 
-  /** everyone in the room has their film ready (or has been waited for long enough): it starts, for all of them at once */
+  /** somebody's ready for it to start, and everyone in the room has their film (or has been waited for long enough): it starts, for all of them at once */
   private ready(s: Show) {
     if (s.st === "film" || !s.ready.size) return;
-    const waiting = this.people(s).some((o) => this.inside(o) && !s.ready.has(o.id));
+    const waiting = this.people(s).some((o) => this.inside(o) && !s.ready.has(o.id) && !s.able.has(o.id));
     if (waiting && Date.now() - s.hold < HOLD) return;
     // (a film come back to carries on from the furthest anyone had got)
     s.pos = Math.max(0, ...s.ready.values());
@@ -248,7 +251,7 @@ export class Theatre {
           // a friend's at it already: that one. (The fullest, if there are two)
           show = [...this.shows.values()].filter((x) => x.film.id === id && this.people(x).length && this.welcome(v, x)).sort((a, b) => this.people(b).length - this.people(a).length)[0];
           if (!show) {
-            show = { id: crypto.randomUUID().slice(0, 8), film: { id, name, poster: link(d.film.poster), background: link(d.film.background), runtime: str(d.film.runtime, 40), year: str(d.film.year, 12) }, n: Math.floor(num(d.n, 0, 11)), turn: Math.floor(num(d.turn, 0, 1000)), st: "idle", at: now, pa: false, pos: 0, seats: new Map(), ready: new Map(), hold: 0 };
+            show = { id: crypto.randomUUID().slice(0, 8), film: { id, name, poster: link(d.film.poster), background: link(d.film.background), runtime: str(d.film.runtime, 40), year: str(d.film.year, 12) }, n: Math.floor(num(d.n, 0, 11)), turn: Math.floor(num(d.turn, 0, 1000)), st: "idle", at: now, pa: false, pos: 0, seats: new Map(), able: new Set(), ready: new Map(), hold: 0 };
             this.shows.set(show.id, show);
           }
           v.show = show.id;
@@ -275,6 +278,11 @@ export class Theatre {
         }
         return this.tell(v);
       }
+      case "able":
+        if (!s) return;
+        if (d.on) s.able.add(v.id);
+        else s.able.delete(v.id);
+        return this.ready(s);
       case "pause": {
         if (s?.st !== "film" || !!d.on === s.pa) return;
         if (d.on) s.pos = (now - s.at) / 1000;

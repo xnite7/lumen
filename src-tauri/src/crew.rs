@@ -656,6 +656,32 @@ pub async fn line_url(core: &Core, host: &str) -> AppResult<String> {
     Ok(format!("{ws}/v1/room/{host}/ws?t={}", urlencoding::encode(auth.trim_start_matches("Bearer "))))
 }
 
+/// The live line into The Theatre (wss://…?t=session). None if you'd rather be in there alone: not showing what
+/// you watch, or showing that you're here but not what's on, means nobody sees you in the cinema either.
+pub async fn theatre_url(core: &Core) -> AppResult<Option<String>> {
+    // (the test copy on GitHub's Windows computer: a server of its own, with a pretend friend in there)
+    #[cfg(feature = "trial")]
+    if let Ok(u) = std::env::var("COUCH_THEATRE_URL") {
+        return Ok(Some(u).filter(|u| !u.is_empty()));
+    }
+    {
+        let i = &core.settings.read().integrations;
+        if !i.crew_share || i.crew_gatekeeper {
+            return Ok(None);
+        }
+    }
+    login(core).await?;
+    let (url, auth) = server(core).ok_or_else(|| AppError::msg("the crew isn't set up"))?;
+    let ws = url.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+    Ok(Some(format!("{ws}/v1/theatre/ws?t={}", urlencoding::encode(auth.trim_start_matches("Bearer ")))))
+}
+
+/// Which of your friends are in The Theatre now
+pub async fn theatre_who(core: &Core) -> AppResult<Value> {
+    login(core).await?;
+    call(core, reqwest::Method::GET, "/v1/theatre", None).await
+}
+
 /// The host's player reported from the page's live line: the 1/s report
 /// from Rust stands back so the two don't fight.
 pub fn host_live(on: bool) {
