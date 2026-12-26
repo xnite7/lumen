@@ -28,6 +28,15 @@ shot both
 key P
 wait 6
 photos
+key Escape
+wait 4
+key Down
+key Enter
+wait 6
+shot asking
+key Enter
+wait 5
+shot asked
 from at:3.36,-1.7,3.14
 wait 40
 shot machine
