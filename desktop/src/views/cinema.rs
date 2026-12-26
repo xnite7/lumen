@@ -755,6 +755,9 @@ impl CinemaPage {
             .absolute()
             .inset_0()
             .bg(gpui::rgb(0x0d0807))
+            // (what you'll see from the door, out of focus: it comes into focus, and you're in)
+            .child(img(art("door.webp")).absolute().inset_0().size_full().object_fit(ObjectFit::Cover))
+            .child(div().absolute().inset_0().bg(gpui::linear_gradient(0., gpui::linear_color_stop(theme::black(0.55), 0.), gpui::linear_color_stop(theme::black(0.), 0.62))))
             .flex()
             .flex_col()
             .justify_end()
@@ -763,11 +766,11 @@ impl CinemaPage {
             .pb(px(72.))
             .gap(px(10.))
             .text_color(gpui::rgb(0xeee0c4))
-            .child(div().font_family("Yellowtail").text_size(px(112.)).line_height(px(120.)).child("The Theatre"))
-            .children((!list.is_empty() && self.error.is_none()).then(|| pen(27.).text_color(gpui::rgb(0xcdb995)).child(format!("tonight: {}", list.join(", ")))))
-            .child(pen(24.).text_color(gpui::rgb(0x9b876a)).child(line))
+            .child(div().relative().font_family("Yellowtail").text_size(px(112.)).line_height(px(120.)).child("The Theatre"))
+            .children((!list.is_empty() && self.error.is_none()).then(|| pen(27.).relative().text_color(gpui::rgb(0xe2d3b2)).child(format!("tonight: {}", list.join(", ")))))
+            .child(pen(24.).relative().text_color(gpui::rgb(0xc9b592)).child(line))
             // a line drawn as it gets there
-            .child(div().mt(px(6.)).w(px(320.)).h(px(18.)).child(img(art("line.png")).h_full().w(gpui::relative(self.step.clamp(0.02, 1.))).object_fit(ObjectFit::Fill)))
+            .child(div().relative().mt(px(6.)).w(px(320.)).h(px(18.)).child(img(art("line.png")).h_full().w(gpui::relative(self.step.clamp(0.02, 1.))).object_fit(ObjectFit::Fill)))
     }
 }
 
@@ -1294,7 +1297,7 @@ impl Render for CinemaPage {
         self.cursor(self.open && !self.pointer && self.menu.is_none() && window.is_window_active());
         // the doors' dark fades off the lobby once it's drawn
         let since = self.opened.elapsed().as_secs_f32();
-        let cover = if !self.open { 1. } else { (1. - since / 0.7).clamp(0., 1.) };
+        let cover = if !self.open { 1. } else { let k = (1. - since / 0.9).clamp(0., 1.); k * k * (3. - 2. * k) };
         if self.open && cover > 0. {
             window.request_animation_frame();
         }

@@ -1,5 +1,13 @@
 from door
-wait 50
+wait 4
+shot loading-1
+wait 2
+shot loading-2
+wait 2
+shot loading-3
+wait 3
+shot loading-4
+wait 38
 key Escape
 wait 16
 shot friend-1
@@ -64,6 +72,7 @@ key Escape
 wait 5
 key Escape
 wait 4
+key Down
 key Down
 key Down
 key Enter
