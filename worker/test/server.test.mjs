@@ -635,6 +635,49 @@ test("The Theatre: a friend's ticket for the same film is the same showing, on o
   a.close(), b.close();
 });
 
+test("The Theatre: asking a friend along", async () => {
+  await pals("go-ak1", "go-ak2");
+  await pals("go-ak1", "go-ak4");
+  const ask = (from, to) => call(from, "POST", "/v1/theatre/ask", { to });
+  const asked = async (id) => (await call(id, "GET", `/v1/inbox/${id}`)).v.theatre;
+  // you have to be in there yourself, and they have to be a friend
+  assert.equal((await ask("go-ak1", "go-ak2")).status, 409);
+  const a = await theatre("go-ak1");
+  assert.equal((await ask("go-ak1", "go-ak3")).status, 409, "a stranger can't be asked");
+  assert.equal((await ask("go-ak1", "go-ak2")).status, 200);
+  assert.equal((await ask("go-ak1", "go-ak2")).status, 409, "once is enough");
+  const [c] = await asked("go-ak2");
+  assert.equal(c.from, "go-ak1");
+  assert.equal(c.film, undefined);
+  assert.deepEqual(await asked("go-ak3"), []);
+  assert.deepEqual(await asked("go-ak4"), [], "it's for who was asked");
+  // the film's on the ticket, unless somebody they haven't added is at it
+  a.send({ k: "t", film: FILM, n: 0, seat: [1, 1] });
+  await until(() => a.on().me);
+  assert.equal((await asked("go-ak2"))[0].film.name, "Klaus");
+  const d = await theatre("go-ak4");
+  d.send({ k: "t", film: FILM, n: 0, seat: [1, 2] });
+  assert.ok(await until(() => a.on().me.seats.length === 2));
+  assert.equal((await asked("go-ak2"))[0].film, undefined, "told of a film with a stranger at it");
+  assert.equal((await ask("go-ak1", "go-ak4")).status, 409, "they're in here already");
+  // what they say comes back, once, and only from them
+  assert.equal((await call("go-ak4", "POST", "/v1/theatre/answer", { id: c.id, yes: true })).v.ok, false);
+  assert.equal((await call("go-ak2", "POST", "/v1/theatre/answer", { id: c.id, yes: true })).v.ok, true);
+  assert.equal((await call("go-ak2", "POST", "/v1/theatre/answer", { id: c.id, yes: true })).v.ok, false);
+  assert.deepEqual((({ f, yes }) => ({ f, yes }))(await until(() => a.last("answer", "go-ak2"))), { f: "go-ak2", yes: true });
+  assert.deepEqual(await asked("go-ak2"), []);
+  // gone home: nobody's asking any more
+  await pals("go-ak1", "go-ak5");
+  a.close();
+  await quietly();
+  const again = await theatre("go-ak1");
+  assert.equal((await ask("go-ak1", "go-ak5")).status, 200);
+  assert.equal((await asked("go-ak5")).length, 1);
+  again.close();
+  assert.ok(await until(async () => (await asked("go-ak5")).length === 0));
+  d.close();
+});
+
 test("The Theatre: a film somebody's at with a person you haven't added isn't told to you", async () => {
   await pals("go-tm", "go-tl");
   await pals("go-tm", "go-tr");

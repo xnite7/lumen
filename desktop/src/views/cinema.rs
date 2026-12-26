@@ -25,6 +25,8 @@ enum Panel {
     /// how they like it, and what all the keys do
     Settings,
     Keys,
+    /// friends who aren't here yet
+    Ask,
 }
 
 pub struct CinemaPage {
@@ -65,6 +67,8 @@ pub struct CinemaPage {
     programme: Programme,
     /// where the film was to be picked up from
     from: f64,
+    /// friends to ask along: who they are, their name, and whether they've been asked (None: still looking)
+    friends: Option<Vec<(String, String, bool)>>,
     /// something to say to them, while it's being typed
     words: Option<String>,
 }
@@ -93,7 +97,7 @@ pub fn here() -> bool {
 impl CinemaPage {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         let quality = couch::state::get().core.db.get::<u8>("cinema_quality").unwrap_or(2).min(2);
-        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, stepped: false, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, seat: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false, company: Company { cost: 1.0, rate: 1., ..Default::default() }, programme: Programme::default(), from: 0., words: None }
+        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, stepped: false, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, seat: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false, company: Company { cost: 1.0, rate: 1., ..Default::default() }, programme: Programme::default(), from: 0., friends: None, words: None }
     }
 
     /// Open up: tonight's films, then the doors.
@@ -107,7 +111,8 @@ impl CinemaPage {
         if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v.starts_with("menu")) {
             (self.open, self.pointer, self.hint, self.skip) = (true, false, Some("take a popcorn".into()), true);
             self.line = Some(("screen 2, row C, seat 3".into(), Instant::now(), 600.));
-            self.menu = Some(match std::env::var("COUCH_CINEMA_CRAWL").as_deref() { Ok("menu:keys") => Panel::Keys, Ok("menu:settings") => Panel::Settings, _ => Panel::Main });
+            self.look_up(cx);
+            self.menu = Some(match std::env::var("COUCH_CINEMA_CRAWL").as_deref() { Ok("menu:keys") => Panel::Keys, Ok("menu:ask") => Panel::Ask, Ok("menu:settings") => Panel::Settings, _ => Panel::Main });
             return cx.notify();
         }
         // whatever was playing in the corner stops: this is a night out
@@ -599,6 +604,9 @@ impl CinemaPage {
                     let paused = playback::get(cx).read(cx).state.paused;
                     v.push((if paused { "play it again, for everyone" } else { "pause it for everyone" }.into(), Choice::Pause, false));
                 }
+                if self.company.live() {
+                    v.push(("ask a friend along".into(), Choice::Open(Panel::Ask), false));
+                }
                 v.push(("what he's wearing".into(), Choice::Dress, false));
                 v.push(("settings".into(), Choice::Open(Panel::Settings), false));
                 v.push(("what the keys do".into(), Choice::Open(Panel::Keys), false));
@@ -606,6 +614,17 @@ impl CinemaPage {
                 v
             }
             Panel::Keys => vec![("back".into(), Choice::Open(Panel::Main), false)],
+            Panel::Ask => {
+                let mut v: Vec<(String, Choice, bool)> = match &self.friends {
+                    None => vec![("seeing who's about".into(), Choice::Words, false)],
+                    Some(f) => f.iter().enumerate().filter(|(_, f)| !self.company.people.contains_key(&f.0)).map(|(i, f)| (f.1.clone(), Choice::Ask(i), f.2)).collect(),
+                };
+                if v.is_empty() {
+                    v.push(("nobody to ask yet".into(), Choice::Words, false));
+                }
+                v.push(("back".into(), Choice::Open(Panel::Main), false));
+                v
+            }
             Panel::Settings => {
                 let l = likes();
                 let mut v = vec![(format!("picture: {}", ["light", "normal", "best"][self.quality as usize]), Choice::Quality, false)];
@@ -673,6 +692,9 @@ impl CinemaPage {
             Choice::Open(p) => {
                 self.menu = Some(p);
                 self.pick = 0;
+                if p == Panel::Ask {
+                    self.look_up(cx);
+                }
             }
             Choice::Dress => {
                 self.toggle(cx);
@@ -699,6 +721,7 @@ impl CinemaPage {
                     self.alone();
                 }
             }
+            Choice::Ask(i) => self.ask(i, cx),
             Choice::Pause => {
                 let paused = playback::get(cx).read(cx).state.paused;
                 self.pause(!paused, cx);
@@ -762,6 +785,7 @@ enum Choice {
     Dress,
     Ads,
     Friends,
+    Ask(usize),
     Pause,
     Track(&'static str, Option<i64>),
     Leave,
@@ -855,6 +879,47 @@ impl CinemaPage {
                 Ok(true) => {}
                 _ => break,
             }
+        })
+        .detach();
+    }
+
+    /// who could be asked along
+    fn look_up(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let r = api::call::<Value>("crew_social", json!({ "method": "GET", "path": "/v1/me/friends", "body": Value::Null })).await.unwrap_or_default();
+            let _ = this.update(cx, |p, cx| {
+                let asked: Vec<String> = p.friends.take().into_iter().flatten().filter(|f| f.2).map(|f| f.0).collect();
+                let l = r["friends"].as_array().into_iter().flatten().filter_map(|f| {
+                    let id = f["id"].as_str()?.to_string();
+                    let name: String = f["name"].as_str().or(f["handle"].as_str())?.chars().take(22).collect();
+                    let was = asked.contains(&id);
+                    Some((id, name, was))
+                });
+                p.friends = Some(l.collect());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    /// a ticket on a friend's couch
+    fn ask(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(f) = self.friends.as_mut().and_then(|f| f.get_mut(i)).filter(|f| !f.2) else { return };
+        f.2 = true;
+        let (id, name) = (f.0.clone(), f.1.clone());
+        cx.spawn(async move |this, cx| {
+            let r = api::call::<Value>("crew_social", json!({ "method": "POST", "path": "/v1/theatre/ask", "body": { "to": id } })).await;
+            let _ = this.update(cx, |p, cx| {
+                let s = match r {
+                    Ok(_) => format!("{name} has a ticket now"),
+                    Err(e) => {
+                        if let Some(f) = p.friends.as_mut().and_then(|f| f.iter_mut().find(|f| f.0 == id)) {
+                            f.2 = false;
+                        }
+                        e
+                    }
+                };
+                p.line(s, 3., cx);
+            });
         })
         .detach();
     }
@@ -1054,6 +1119,15 @@ impl CinemaPage {
             }
             "say" => self.tell(Tell::Pal(Word::Say(who, d["t"].as_str().unwrap_or("").into()))),
             "on" => self.whats_on(&d, cx),
+            // what somebody you asked along says
+            "answer" => {
+                let name = d["name"].as_str().unwrap_or("your friend");
+                let s = if d["yes"] == true { format!("{name}'s coming") } else { format!("{name} can't make it") };
+                if let Some(f) = self.friends.as_mut().and_then(|f| f.iter_mut().find(|f| Some(f.0.as_str()) == d["f"].as_str())) {
+                    f.2 = d["yes"] == true;
+                }
+                self.line(s, 4., cx);
+            }
             // best scores on the machine by the doors, as the server has them
             "bests" => {
                 let l: Vec<(String, u32, bool)> = d["l"].as_array().into_iter().flatten().map(|b| {
@@ -1331,6 +1405,7 @@ impl CinemaPage {
             Panel::Sound => "language".into(),
             Panel::Settings => "settings".into(),
             Panel::Keys => "the keys".into(),
+            Panel::Ask => "who's coming?".into(),
         };
         let left = {
             let pb = playback::get(cx);
@@ -1342,7 +1417,7 @@ impl CinemaPage {
         let ch = (h * 0.90).min(900.).min(w * 0.80 / CARD);
         let k = ch / 900.;
         // (a longer list is written a little smaller: there's how to get about under it)
-        let long = matches!(panel, Panel::Main | Panel::Settings);
+        let long = matches!(panel, Panel::Main | Panel::Settings | Panel::Ask);
         let fits = if long { 9 } else { 8 };
         let tight = (6.8 / items.len().clamp(1, fits) as f32).min(1.);
         let row = 58. * k * if long { tight } else { 1. };

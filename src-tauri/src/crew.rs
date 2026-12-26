@@ -481,6 +481,9 @@ pub async fn social(core: &Core, method: &str, path: &str, body: Option<Value>) 
         || path.starts_with("/v1/reviews/")
         || path.starts_with("/v1/react/")
         || path.starts_with("/v1/moments/")
+        // (asking a friend along to The Theatre, and saying whether you'll come)
+        || path == "/v1/theatre/ask"
+        || path == "/v1/theatre/answer"
         || path == "/v1/match"
         || path.starts_with("/v1/match/")
         || path.starts_with("/v1/frame/")

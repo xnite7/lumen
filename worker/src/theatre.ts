@@ -16,6 +16,10 @@
 //   able  { on }   your player has the film
 //   pause { on }   at    { pos }   out          on    { me, list }                       your showing, and the ones you could join
 //   say   { t }    v     { d, q, e }            say, v (with f: who)
+//                                               answer { f, name, yes }              what a friend you asked along said
+//
+// Asking along: POST /v1/theatre/ask { to }, they see it in /v1/inbox (`theatre`), and say so with
+// POST /v1/theatre/answer { id, yes }.
 
 import { cleanName, soften } from "./social";
 
@@ -29,6 +33,8 @@ type Who = { id: string; name: string; avatar?: string };
 const HOLD = 10_000;
 /** nothing heard for this long: their line has died */
 const QUIET = 25_000;
+/** how long somebody's asked for */
+const CALL = 5 * 60_000;
 const ACROSS = 5;
 const DEEP = 4;
 const MOST = 60;
@@ -41,6 +47,8 @@ export class Theatre {
   here = new Map<string, Visitor>();
   shows = new Map<string, Show>();
   private beat: ReturnType<typeof setInterval> | null = null;
+  /** "come and sit with me": who asked whom, a few minutes long */
+  private calls = new Map<string, { id: string; from: string; to: string; at: number; done?: boolean }>();
 
   constructor(
     private friendIds: (id: string) => Promise<string[]>,
@@ -101,6 +109,49 @@ export class Theatre {
       const s = v.show ? this.shows.get(v.show) : undefined;
       return { id: v.id, name: v.name, avatar: v.avatar, film: s && this.people(s).every((o) => o.id === id || mine.has(o.id)) ? s.film.name : undefined };
     });
+  }
+
+  /** the film they're at, if whoever's asking may know (everyone at it is a friend of theirs) */
+  private filmFor(v: Visitor, to: string, friends: Set<string>): Film | undefined {
+    const s = v.show ? this.shows.get(v.show) : undefined;
+    return s && this.people(s).every((o) => o.id === v.id || o.id === to || friends.has(o.id)) ? s.film : undefined;
+  }
+  /** somebody in here asks a friend who isn't to come */
+  async ask(from: string, to: string): Promise<{ error: string } | { id: string; name: string; film?: string }> {
+    const v = this.here.get(from);
+    if (!v?.hi) return { error: "you're not in there" };
+    const theirs = new Set(await this.friendIds(to));
+    if (from === to || !v.friends.has(to) || !theirs.has(from)) return { error: "you haven't both added each other" };
+    if (this.here.get(to)?.hi) return { error: "they're here already" };
+    const now = Date.now();
+    for (const [k, c] of this.calls) if (now - c.at > CALL) this.calls.delete(k);
+    const mine = [...this.calls.values()].filter((c) => c.from === from);
+    if (mine.some((c) => c.to === to)) return { error: "you've only just asked them" };
+    if (mine.length >= 12) return { error: "that's plenty of people for now" };
+    const id = crypto.randomUUID();
+    this.calls.set(id, { id, from, to, at: now });
+    return { id, name: v.name, film: this.filmFor(v, to, theirs)?.name };
+  }
+  /** who's asking this person to come, while they're still in there */
+  async asked(to: string): Promise<{ id: string; from: string; fromName: string; at: number; film?: { name: string; poster?: string } }[]> {
+    const all = [...this.calls.values()].filter((c) => c.to === to && !c.done && Date.now() - c.at < CALL);
+    if (!all.length || this.here.get(to)?.hi) return [];
+    const theirs = new Set(await this.friendIds(to));
+    return all.flatMap((c) => {
+      const v = this.here.get(c.from);
+      if (!v?.hi || !v.friends.has(to) || !theirs.has(c.from)) return [];
+      const f = this.filmFor(v, to, theirs);
+      return [{ id: c.id, from: c.from, fromName: v.name, at: c.at, film: f && { name: f.name, poster: f.poster } }];
+    });
+  }
+  /** and what they said */
+  async answer(who: Who, id: string, yes: boolean): Promise<boolean> {
+    const c = this.calls.get(id);
+    if (!c || c.to !== who.id || c.done) return false;
+    c.done = true;
+    const v = this.here.get(c.from);
+    if (v?.hi && v.friends.has(who.id)) this.send(v, { k: "answer", f: who.id, name: cleanName(who.name) ?? "someone", yes });
+    return true;
   }
 
   private card = (v: Visitor) => ({ id: v.id, name: v.name, wear: v.wear, photo: v.photo });

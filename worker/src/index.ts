@@ -2702,7 +2702,8 @@ export class Crew {
     let m = p.match(/^\/v1\/inbox\/([A-Za-z0-9_-]{1,40})$/);
     if (req.method === "GET" && m) {
       const asks = [...this.asks.values()].filter((a) => a.to === who.id && a.status === "pending");
-      return json({ asks });
+      // (and who's asking them to come to The Theatre)
+      return json({ asks, theatre: await this.theatre.asked(who.id) });
     }
     m = p.match(/^\/v1\/ask\/([0-9a-f-]{36})$/);
     if (m) {
@@ -3097,6 +3098,16 @@ export class Crew {
     if (line && req.headers.get("upgrade") === "websocket") return this.openLine(line[1], who);
     // The Theatre: your line into it, and which of your friends are in there
     if (url.pathname === "/v1/theatre/ws" && req.headers.get("upgrade") === "websocket") return this.theatre.open(who);
+    if (req.method === "POST" && (url.pathname === "/v1/theatre/ask" || url.pathname === "/v1/theatre/answer")) {
+      const b: any = await req.json().catch(() => null);
+      if (url.pathname.endsWith("answer")) return json({ ok: await this.theatre.answer(who, str(b?.id, 40) ?? "", b?.yes === true) });
+      const to = str(b?.to, 40);
+      if (!to || !/^[A-Za-z0-9_-]+$/.test(to)) return json({ error: "who?" }, 400);
+      const r = await this.theatre.ask(who.id, to);
+      if ("error" in r) return json(r, 409);
+      void this.notify(to, "parties", `${r.name} is at The Theatre`, `${r.film ? `${r.film} is on. ` : ""}There's a seat next to them, in couch on your computer.`, "couch://tab/home");
+      return json({ id: r.id });
+    }
     if (url.pathname === "/v1/theatre" && req.method === "GET") return json({ people: await this.theatre.who(who.id) }, 200, { "cache-control": "no-store" });
 
     // couch hands in a title's Discord card (a GIF, kept 30 days)

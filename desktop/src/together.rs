@@ -309,6 +309,8 @@ pub fn init(cx: &mut App) {
                         }
                     }
                     t.inbox = asks;
+                    let come = r["theatre"].as_array().cloned().unwrap_or_default();
+                    crate::parties::get(cx).update(cx, |p, cx| p.come(&come, cx));
                     cx.notify();
                 })
                 .is_err()
