@@ -39,6 +39,8 @@ struct Seat {
     /// playing (a little is gathered first, so a late piece doesn't leave a gap)
     going: bool,
     pan: f32,
+    /// how loud: somebody across the lobby is quieter than somebody next to you
+    gain: f32,
     /// the far ear hears it late: a short line of what the near ear already heard
     late: VecDeque<f32>,
     /// …and duller
@@ -103,6 +105,7 @@ pub fn heard(from: &str, data: &str) {
             frac: 0.,
             going: false,
             pan: (SEATS[n % SEATS.len()]).to_radians().sin(),
+            gain: 1.,
             late: VecDeque::new(),
             dull: 0.,
         });
@@ -115,6 +118,14 @@ pub fn heard(from: &str, data: &str) {
     }
     active();
     speakers();
+}
+
+/// Where somebody is, in The Theatre: how far round to your left or right (-1 to 1), and how loud from there
+pub fn place(who: &str, pan: f32, gain: f32) {
+    if let Some(s) = VOICES.lock().get_mut(who) {
+        s.pan += (pan.clamp(-1., 1.) - s.pan) * 0.5;
+        s.gain += (gain.clamp(0., 1.) - s.gain) * 0.5;
+    }
 }
 
 /// The speakers, opened when the first voice comes and closed after a quiet minute.
@@ -194,7 +205,7 @@ fn mix(out: &mut [f32], ch: usize, sr: f64) {
                 s.going = false;
                 break;
             }
-            let x = s.buf[0] + (s.buf[1] - s.buf[0]) * s.frac as f32;
+            let x = (s.buf[0] + (s.buf[1] - s.buf[0]) * s.frac as f32) * s.gain;
             s.frac += step;
             while s.frac >= 1. {
                 s.frac -= 1.;

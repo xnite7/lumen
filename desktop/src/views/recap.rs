@@ -33,7 +33,7 @@ pub fn of(full: &Value, item: &Value, now: i64) -> Option<(String, Vec<Value>)> 
     if last <= 0 || now - last < AWAY_MS {
         return None;
     }
-    let eps: Vec<Value> = playback::ordered(full).into_iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).collect();
+    let eps: Vec<Value> = playback::ordered(full).into_iter().filter(|v| v["season"].as_i64().unwrap_or(0) > 0).cloned().collect();
     let seen: Vec<&str> = st["watchedIds"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).collect();
     // where you are: the one you're in the middle of, or the first you haven't seen after what you have
     let at = |id: &str| eps.iter().position(|v| v["id"].as_str() == Some(id));

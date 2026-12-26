@@ -64,6 +64,7 @@ jobs:
           Copy-Item desktop/assets/fonts/Figtree-*.ttf "$d/fonts"
           Copy-Item src-tauri/src/player/assets/SADIE-NOTICE.txt, src-tauri/src/player/assets/SADIE-LICENSE.txt $d
           Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll "$d/cinema"
+          Copy-Item cinema-files/reel-*.mp4 "$d/cinema"
           Copy-Item electron/LICENSES.chromium.html "$d/cinema/ANGLE and Chromium licences.html"
           Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile "$d/yt-dlp.exe"
           Get-ChildItem $d -Recurse -File | Select-Object Length, FullName | Format-Table -AutoSize
@@ -71,6 +72,9 @@ jobs:
         with:
           name: midnite-couch-test
           path: midnite couch test/
+      - name: A friend for The Theatre
+        shell: bash
+        run: cd worker && npm ci --no-audit --no-fund && node build-test.mjs
       - name: Open it and look
         shell: pwsh
         run: ./scripts/pc-look.ps1 "midnite couch test"
@@ -95,6 +99,9 @@ jobs:
         run: |
           $id = gh api "repos/${{ github.repository }}/actions/artifacts?name=midnite-couch-test&per_page=100" --jq "[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id"
           gh run download $id -R "${{ github.repository }}" -n midnite-couch-test -D "midnite couch test"
+      - name: A friend for The Theatre
+        shell: bash
+        run: cd worker && npm ci --no-audit --no-fund && node build-test.mjs
       - name: Open it and look
         shell: pwsh
         run: ./scripts/pc-look.ps1 "midnite couch test"

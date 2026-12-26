@@ -552,6 +552,8 @@ final class CouchMPVPlayer: UIViewController {
             fail("The player couldn't start.")
             return
         }
+        // an addon's name or a site's advert in the subtitles: left out
+        for rule in SubtitleAds.rules { command(["change-list", "sub-filter-regex", "append", rule]) }
         mpv_observe_property(ctx, 1, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(ctx, 2, "duration", MPV_FORMAT_DOUBLE)
         mpv_observe_property(ctx, 3, "pause", MPV_FORMAT_FLAG)

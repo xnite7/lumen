@@ -36,7 +36,7 @@ impl OutlineBuilder for Pen {
 impl Fonts {
     pub fn new(p: &crate::pack::Pack) -> Result<Self, String> {
         let mut m = HashMap::new();
-        for n in ["gothic", "script", "chalk", "scrawl", "anton", "alfa", "bowlby", "ultra", "chon", "hand"] {
+        for n in ["gothic", "script", "chalk", "scrawl", "anton", "alfa", "bowlby", "ultra", "chon", "hand", "inter", "interb"] {
             let b = p.get(&format!("font_{n}"))?;
             Face::parse(&b, 0).map_err(|e| format!("{n}: {e}"))?;
             m.insert(n.to_string(), b);
@@ -128,6 +128,17 @@ impl Page {
             self.px.fill_path(&p, &Self::ink(c), FillRule::Winding, self.t, None);
         }
     }
+    /// any shape, corner to corner
+    pub fn blob(&mut self, pts: &[(f32, f32)], c: Color) {
+        let mut b = PathBuilder::new();
+        for (i, p) in pts.iter().enumerate() {
+            if i == 0 { b.move_to(p.0, p.1) } else { b.line_to(p.0, p.1) }
+        }
+        b.close();
+        if let Some(p) = b.finish() {
+            self.px.fill_path(&p, &Self::ink(c), FillRule::Winding, self.t, None);
+        }
+    }
     pub fn frame(&mut self, x: f32, y: f32, w: f32, h: f32, line: f32, c: Color) {
         if let Some(r) = Rect::from_xywh(x, y, w, h) {
             self.px.stroke_path(&PathBuilder::from_rect(r), &Self::ink(c), &Stroke { width: line, ..Default::default() }, self.t, None);
@@ -192,6 +203,57 @@ impl Page {
             m.fill_path(&PathBuilder::from_rect(r), FillRule::Winding, false, self.t);
         }
         self.px.draw_pixmap(0, 0, im.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() }, t, Some(&m));
+    }
+    /// the same with round corners
+    pub fn cover_round(&mut self, im: &Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        // (drawn small first, so a big poster doesn't go gritty)
+        let s = self.t.sx;
+        let (pw, ph) = ((w * s).round().max(1.) as u32, (h * s).round().max(1.) as u32);
+        let k = (pw as f32 / im.width() as f32).max(ph as f32 / im.height() as f32);
+        let mut c = Pixmap::new(pw, ph).unwrap();
+        let src;
+        let im = if k < 0.6 {
+            let b = image::RgbaImage::from_raw(im.width(), im.height(), im.data().to_vec()).unwrap();
+            let b = image::imageops::thumbnail(&b, (im.width() as f32 * k).ceil() as u32, (im.height() as f32 * k).ceil() as u32);
+            src = pixmap(b.width(), b.height(), b.as_raw()).unwrap();
+            &src
+        } else {
+            im
+        };
+        let k = (pw as f32 / im.width() as f32).max(ph as f32 / im.height() as f32);
+        let t = Transform::from_scale(k, k).post_translate((pw as f32 - im.width() as f32 * k) / 2., (ph as f32 - im.height() as f32 * k) / 2.);
+        c.draw_pixmap(0, 0, im.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() }, t, None);
+        let mut p = Paint { anti_alias: true, ..Default::default() };
+        p.shader = tiny_skia::Pattern::new(c.as_ref(), tiny_skia::SpreadMode::Pad, FilterQuality::Bilinear, 1., Transform::from_scale(1. / s, 1. / s).post_translate(x, y));
+        let mut b = PathBuilder::new();
+        b.move_to(x + r, y);
+        b.line_to(x + w - r, y);
+        b.quad_to(x + w, y, x + w, y + r);
+        b.line_to(x + w, y + h - r);
+        b.quad_to(x + w, y + h, x + w - r, y + h);
+        b.line_to(x + r, y + h);
+        b.quad_to(x, y + h, x, y + h - r);
+        b.line_to(x, y + r);
+        b.quad_to(x, y, x + r, y);
+        b.close();
+        if let Some(q) = b.finish() {
+            self.px.fill_path(&q, &p, FillRule::Winding, self.t, None);
+        }
+    }
+    pub fn oval(&mut self, x: f32, y: f32, rx: f32, ry: f32, c: Color) {
+        if let Some(p) = Rect::from_xywh(x - rx, y - ry, rx * 2., ry * 2.).and_then(PathBuilder::from_oval) {
+            self.px.fill_path(&p, &Self::ink(c), FillRule::Winding, self.t, None);
+        }
+    }
+    /// a little picture, its middle here, this big and turned this much
+    pub fn sprite(&mut self, im: &Pixmap, x: f32, y: f32, k: f32, turn: f32, alpha: f32) {
+        let (w, h) = (im.width() as f32, im.height() as f32);
+        let t = self.t.pre_concat(Transform::from_translate(-w / 2., -h / 2.).post_scale(k, k).post_concat(Transform::from_rotate(turn.to_degrees())).post_translate(x, y));
+        self.px.draw_pixmap(0, 0, im.as_ref(), &PixmapPaint { opacity: alpha.clamp(0., 1.), quality: FilterQuality::Bilinear, ..Default::default() }, t, None);
+    }
+    /// everything as it is on another page of the same size
+    pub fn copy(&mut self, from: &Page) {
+        self.px.data_mut().copy_from_slice(from.px.data());
     }
     /// for the graphics card: bottom row first
     pub fn pixels(&self) -> Vec<u8> {

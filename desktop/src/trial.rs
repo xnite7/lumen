@@ -110,7 +110,11 @@ pub fn pretend(cmd: &str, args: &serde_json::Value) -> Option<serde_json::Value>
     if cmd == "library_item" {
         return all["library_list"].as_array()?.iter().find(|i| i["_id"] == args["id"]).cloned();
     }
-    let v = all.get(key).cloned()?;
+    // ("later": what's different once it's been open for so many seconds)
+    static OPEN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let open = OPEN.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+    let late = all.get("later").filter(|l| open > l["after"].as_f64().unwrap_or(0.)).and_then(|l| l.get(key));
+    let v = late.or_else(|| all.get(key)).cloned()?;
     // (a scene for Clips: the same stand-in video as the billboard's)
     if v == "TESTCLIP" { std::env::var("COUCH_TEST_CLIP").ok().map(serde_json::Value::String) } else { Some(v) }
 }
@@ -130,7 +134,7 @@ pub fn player(cx: &mut gpui::App) {
             cx.update(|cx| {
                 pb.update(cx, |b, cx| {
                     b.meta = serde_json::from_value(p["meta"].clone()).ok();
-                    b.full = Some(p["meta"].clone());
+                    b.full = Some(std::sync::Arc::new(p["meta"].clone()));
                     b.video_id = p["video"].as_str().unwrap_or("").into();
                     b.segments = p["segments"].clone();
                     b.tracks = p["tracks"].as_array().cloned().unwrap_or_default();

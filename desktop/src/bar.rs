@@ -462,7 +462,7 @@ impl Root {
                         crate::season::touched(window);
                         Nav::tab(0, cx)
                     })
-                    .when(crate::season::christmas(), |d| d.child(div().flex_none().mr(px(13.)).child(self.dangle(20., matches!(route, Route::Home), window, cx))))
+                    .when(crate::season::christmas(), |d| d.child(div().flex_none().mr(px(13.)).child(self.dangle(20., matches!(route, Route::Home) && crate::ui::card().is_none(), window, cx))))
                     .when(!crate::season::christmas(), |d| d.child({
                         // the couch mark (281×160 canvas; the couch itself starts 39px in)
                         let k = 0.215;

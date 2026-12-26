@@ -614,7 +614,7 @@ impl Tv {
         cx.spawn(async move |this, cx| {
             let full = api::call::<Value>("meta_get", json!({ "kind": meta.kind, "id": meta.id, "hint": Value::Null })).await.unwrap_or_default();
             let item = api::call::<Value>("library_item", json!({ "id": meta.id })).await.unwrap_or_default();
-            let eps: Vec<Value> = crate::playback::ordered(&full).into_iter().filter(|e| e["season"].as_i64().unwrap_or(0) > 0).collect();
+            let eps: Vec<Value> = crate::playback::ordered(&full).into_iter().filter(|e| e["season"].as_i64().unwrap_or(0) > 0).cloned().collect();
             let mut seasons: Vec<i64> = eps.iter().filter_map(|e| e["season"].as_i64()).collect();
             seasons.dedup();
             let st = &item["state"];

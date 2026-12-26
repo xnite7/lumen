@@ -328,6 +328,8 @@ impl Mpv {
         })
         .map_err(|e| AppError::msg(format!("mpv failed to start: {e}")))?;
 
+        // an addon's name or a site's advert in the subtitles: left out
+        super::subads::tell(&mpv);
         for (i, (name, fmt)) in OBSERVED.iter().enumerate() {
             let f = match fmt {
                 Format::Flag => Format::Flag,

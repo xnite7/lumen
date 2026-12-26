@@ -37,6 +37,13 @@ function Shot($n) {
   $g = [System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $m.Save((Join-Path $out "$n.png")); $g.Dispose(); $m.Dispose()
 }
+# The Theatre with a friend in it: couch's server on this computer, and Alia (scripts/theatre-friend.mjs)
+$friend = $null
+if (Test-Path worker/.test/index.js) {
+  $friend = Start-Process node -ArgumentList "scripts/theatre-friend.mjs", "theatre-url.txt" -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $out "friend.txt") -RedirectStandardError (Join-Path $out "friend errors.txt")
+  for ($i = 0; $i -lt 60 -and -not (Test-Path theatre-url.txt); $i++) { Start-Sleep 1 }
+  if (Test-Path theatre-url.txt) { $env:COUCH_THEATRE_URL = (Get-Content theatre-url.txt -Raw).Trim(); "a friend's waiting in The Theatre" } else { "no friend today" }
+}
 $n = 0; $part = 0
 # each "from" opens it afresh: from door (the way in), from seat (the screening room, ticket in hand), from home (couch itself), from intro (with the way it opens), from couch:me and the like (one page), from player (a pretend one), from couch:play:movie:tt1254207 (the demo's film, really playing)
 $parts = [System.Collections.ArrayList]@()
@@ -69,6 +76,9 @@ foreach ($x in $parts) {
                 1..[Math]::Abs([int]$a[3]) | ForEach-Object { [U]::mouse_event(0x0800, 0, 0, $(if ([int]$a[3] -lt 0) { [uint32]4294967176 } else { [uint32]120 }), [UIntPtr]::Zero); Start-Sleep -Milliseconds 250 } }
       "look"  { $k = [Math]::Max([Math]::Abs([int]$a[1]), [Math]::Abs([int]$a[2])) / 120; $k = [Math]::Ceiling($k)
                 1..$k | ForEach-Object { $c = New-Object U+P; [U]::GetCursorPos([ref]$c) | Out-Null; [U]::SetCursorPos($c.x + [int]([int]$a[1] / $k), $c.y + [int]([int]$a[2] / $k)) | Out-Null; Start-Sleep -Milliseconds 700 } }
+      # (the mouse itself, pushed: what turns his head)
+      "turn"  { 1..20 | ForEach-Object { [U]::mouse_event(1, [int]([int]$a[1] / 20), [int]([int]$a[2] / 20), 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 } }
+      "photos" { $f = Get-ChildItem (Join-Path ([Environment]::GetFolderPath("MyPictures")) "The Theatre") -ErrorAction SilentlyContinue; "photos kept: $($f.Count), $([int](($f | Measure-Object Length -Sum).Sum / 1KB)) KB; copied: $([System.Windows.Forms.Clipboard]::ContainsImage() -or [System.Windows.Forms.Clipboard]::ContainsData('PNG'))"; if ($f) { $n++; Copy-Item $f[-1].FullName (Join-Path $out ("{0:00} photo.png" -f $n)) } }
       "click" { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
       "hold"  { Go $a[1] $a[2]; Start-Sleep -Milliseconds 700; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); 1..12 | ForEach-Object { Start-Sleep -Milliseconds 60; Go ([double]$a[1] + ([double]$a[3] - [double]$a[1]) * $_ / 12) ([double]$a[2] + ([double]$a[4] - [double]$a[2]) * $_ / 12) } }
       "let"   { [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
@@ -86,4 +96,5 @@ foreach ($x in $parts) {
     if (Test-Path $q) { "---- $f"; Get-Content $q -Tail 80; Move-Item $q (Join-Path $out "$part $f") -Force }
   }
 }
+if ($friend) { Stop-Process -Id $friend.Id -ErrorAction SilentlyContinue }
 Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000 } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object Message

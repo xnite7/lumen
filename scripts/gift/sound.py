@@ -1,65 +1,68 @@
-# the gift's sound, made here from nothing: a rattle, the lid, paper, a few glass bells as couch comes up, one as it lands
-import numpy as np, wave, sys
-from numpy.fft import rfft, irfft, rfftfreq
-SR = 44100; DUR = 4.3; N = int(SR * DUR); rng = np.random.default_rng(5)
+# The gift's sound: a real box, a lid and tissue paper (foley/), then the first three notes of Jingle Bells on real sleigh
+# bells as the bauble comes out (ding ding ding), and a vwoom as it flies off, on the next beat. Sultan asked for exactly that;
+# he didn't like the made-up chimes and chords it had before.      python sound.py OUT.wav
+import numpy as np, wave, sys, os, subprocess
+from scipy.signal import butter, sosfiltfilt, resample
+SR = 44100; DUR = 4.3; N = int(SR * DUR); rng = np.random.default_rng(3); HERE = os.path.dirname(os.path.abspath(__file__)) + '/foley/'
 L = np.zeros((N, 2))
-def put(x, at, gain=1., pan=0.):
-    i = int(at * SR); x = x[:max(0, N - i)]
+def load(n):
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', HERE + n + '.flac', '-ar', str(SR), '-ac', '1', '-f', 'f32le', '-'], capture_output=True, check=True).stdout; return np.frombuffer(r, np.float32).astype(float)
+def f(x, lo=None, hi=None, o=2):
+    if lo: x = sosfiltfilt(butter(o, lo, 'high', fs=SR, output='sos'), x)
+    if hi: x = sosfiltfilt(butter(o, hi, 'low', fs=SR, output='sos'), x)
+    return x
+def cut(x, a, b, i=.003, o=.03):
+    y = x[int(a * SR):int(b * SR)].copy(); n, m = max(1, int(i * SR)), max(1, int(o * SR)); y[:n] *= np.linspace(0, 1, n); y[-m:] *= np.linspace(1, 0, m) ** 1.6; return y
+def peak(x, db): return x * 10 ** (db / 20) / np.abs(x).max()
+def slower(x, k): return resample(x, int(len(x) * k))
+def put(x, at, pan=0., wide=0.):
+    """`wide`: this many seconds between the ears"""
     a = (pan + 1) * np.pi / 4
-    L[i:i + len(x), 0] += x * gain * np.cos(a) * 1.414; L[i:i + len(x), 1] += x * gain * np.sin(a) * 1.414
-def band(n, lo, hi, soft=.35):
-    f = rfftfreq(n, 1 / SR); s = rfft(rng.standard_normal(n))
-    g = 1 / (1 + (lo / np.maximum(f, 1)) ** (2 / soft)) / (1 + (f / hi) ** (2 / soft)); x = irfft(s * g, n); return x / (np.std(x) + 1e-9)
-def env(n, a, d): t = np.arange(n) / SR; return np.minimum(1, t / a) * np.exp(-np.maximum(0, t - a) / d)
-# card knocking on card, muffled
-def knock(at, g, pan=0):
-    n = int(.12 * SR); t = np.arange(n) / SR
-    x = band(n, 180, 1100) * env(n, .002, .016) * .5 + np.sin(2 * np.pi * (165 * t + 22 * np.exp(-t / .02))) * env(n, .002, .03) * .8 + np.sin(2 * np.pi * 318 * t) * env(n, .001, .018) * .35
-    put(x, at, g, pan)
-# a small bell on something that moves
-def jingle(at, g, k=5, spread=.05):
-    for _ in range(k):
-        n = int(.5 * SR); t = np.arange(n) / SR; f0 = rng.uniform(4300, 7600); x = 0
-        for r, a, d in ((1, 1, .10), (1.31, .6, .07), (1.74, .45, .05), (2.3, .25, .03)): x = x + a * np.sin(2 * np.pi * f0 * r * t + rng.uniform(0, 6)) * np.exp(-t / d) if f0 * r < 19000 else x
-        put(x * np.minimum(1, t / .0008), at + rng.uniform(0, spread), g * rng.uniform(.4, 1), rng.uniform(-.6, .6))
-# tissue paper: hundreds of tiny creases
-def paper(at, long, g):
-    n = int(long * SR); x = np.zeros(n)
-    for _ in range(int(long * 420)):
-        p = rng.beta(1.5, 3.2) * long; m = int(rng.uniform(.002, .010) * SR); i = int(p * SR)
-        if i + m >= n: continue
-        x[i:i + m] += rng.standard_normal(m) * np.exp(-np.arange(m) / (m * .25)) * rng.pareto(2.6) * .35
-    f = rfftfreq(n, 1 / SR); s = rfft(x) / (1 + (1500 / np.maximum(f, 1)) ** 3) / (1 + (f / 7500) ** 3); x = irfft(s, n)
-    x = np.tanh(x / (np.std(x) * 4)) ; put(x * np.minimum(1, (n - np.arange(n)) / (.15 * SR)), at, g, -.1)
-# a celesta's note
-def note(m, at, g, pan=0, d=1.3):
-    f = 440 * 2 ** ((m - 69) / 12); n = int(min(DUR - at, 2.8) * SR); t = np.arange(n) / SR
-    x = np.sin(2 * np.pi * f * t) * np.exp(-t / d) + .28 * np.sin(2 * np.pi * f * 2.0 * t) * np.exp(-t / (d * .5)) + .20 * np.sin(2 * np.pi * f * 4.0 * t) * np.exp(-t / (d * .22)) + .10 * np.sin(2 * np.pi * f * 5.43 * t) * np.exp(-t / .06)
-    put(x * np.minimum(1, t / .003), at, g, pan)
-F = 1 / 60; POP = 80 * F
-for f, g in ((27, .20), (31, .34), (34, .30), (37, .20), (41, .10)): knock(f * F, g * .55, -.1)
-jingle(29 * F, .012, 4)
-for f, g in ((55, .3), (58, .5), (61.5, .62), (65, .55), (68, .4), (72, .22)): knock(f * F, g * .7, .1)
-jingle(57 * F, .020, 7, .16)
-# the lid: the card gives, air goes, paper comes up after
-knock(POP - .012, 1.0); n = int(.5 * SR); t = np.arange(n) / SR
-put(np.sin(2 * np.pi * (62 * t + 5.2 * (1 - np.exp(-t / .035)))) * env(n, .003, .07), POP, .70)
-w = band(n, 420, 2600) * np.sin(np.pi * np.clip(t / .42, 0, 1)) ** 1.6; put(w, POP - .02, .055, .25)
-paper(POP + .02, .85, .11)
-# up it comes: D, A, D, F sharp, A, and the warm air under them
-for i, (m, g) in enumerate(((69, .10), (74, .13), (81, .15), (86, .14), (90, .12), (93, .09))): note(m, POP + .03 + i * .062, g, -.45 + .18 * i)
-jingle(POP + .12, .016, 26, .75)
-n = int(2.4 * SR); t = np.arange(n) / SR; pad = sum(np.sin(2 * np.pi * 440 * 2 ** ((m - 69) / 12) * (1 + dt) * t + p) for m, dt, p in ((50, 0, 0), (57, .0011, 1), (62, -.0013, 2), (66, .0009, 3), (69, -.0008, 4)))
-put(pad * np.sin(np.pi * np.clip(t / 2.4, 0, 1)) ** 1.3, POP, .022)
-# home, in its corner
-LAND = 145 * F + .72
-note(93, LAND, .075, -.5, .8); note(98, LAND + .055, .05, -.5, .7); jingle(LAND, .007, 3)
-# the room
-m = int(1.9 * SR); t = np.arange(m) / SR; out = L.copy()
+    for c, g in ((0, np.cos(a)), (1, np.sin(a))):
+        i = int((at + (wide if c else 0)) * SR); y = x[:max(0, N - i)]; L[i:i + len(y), c] += y * g * 1.414
+shake, lid, paper, whoosh, tick, thud, ding, bell, vwoom = map(load, ('shake', 'lid', 'paper', 'whoosh', 'tick', 'thud', 'ding', 'handbell', 'vwoom'))
+F = 1 / 60; POP = 80 * F; LANDS = POP + .86; FLY = 145 * F; HOME = FLY + .84
+# something light in a stiff box: every knock a different one
+bumps = [cut(shake, 1.655, 1.86, .002, .09), cut(shake, 1.86, 1.985, .002, .05), cut(thud, .200, .262, .001, .03), cut(thud, .455, .54, .001, .05), cut(thud, .545, .66, .001, .06), cut(shake, 1.70, 1.84, .010, .07)]
+def knock(at, db, pan):
+    k = rng.integers(len(bumps)); x = np.pad(bumps[k], (400, 900)); x = f(slower(x, rng.uniform(.90, 1.14)), 90, 5200); x[:200] *= np.linspace(0, 1, 200); put(peak(x, db + rng.uniform(-1.5, 1.)), at - 400 / SR + rng.uniform(-.006, .006), pan)
+for fr, db in ((27, -25), (31, -20), (34, -21), (37.5, -25), (41, -30)): knock(fr * F, db, -.12)
+for fr, db in ((54.5, -21), (58, -16), (61.5, -14), (65, -16), (68.5, -19), (72.5, -24)): knock(fr * F, db, .12)
+# the lid gives: card sliding on card, and the pop (a little weight under it)
+put(peak(f(cut(lid, .86, 1.40, .10, .16), 70, 9000), -4.5), POP - .29, .05, .0004)
+t = np.arange(int(.32 * SR)) / SR; put(np.sin(2 * np.pi * (52 * t + 2.2 * (1 - np.exp(-t / .03)))) * np.minimum(1, t / .004) * np.exp(-t / .075) * .30, POP)
+# tissue paper, as it comes up through it
+p = f(paper, 500, 9500); put(peak(cut(p, 1.44, 1.92, .010, .10), -18), POP + .035, -.22, .0007); put(peak(cut(p, .82, 1.46, .05, .22), -24), POP + .34, .20, .0006); put(peak(slower(np.pad(cut(p, 1.50, 1.90, .03, .20), 600), 1.25), -28), POP + .72, -.10, .0008)
+# ding ding ding: the same note three times, short short long. A little brass hand bell struck once, tuned to a high E, with a
+# touch of sleigh bells on it; small and light, each stops when the next is struck, the last rings on
+BEAT = 1 / 3; FIRST = FLY - 3 * BEAT
+for i, (db, k, pan) in enumerate(((-10.5, 1., -.10), (-11.5, 1.002, .10), (-10, .999, 0.))):
+    n = int((1.20 if i == 2 else BEAT + .03) * SR); y = np.zeros(n)
+    for src, up, g, lo, hi in ((bell, 2.6056, 1., 1800, 9000), (ding, 1.019, .34, 2200, 8500)):
+        x = slower(np.pad(src, (0, 4000)), up * k); x = f(x, lo, hi); x = x[np.argmax(np.abs(x) > .06 * np.abs(x).max()):][:n]; y[:len(x)] += g * x / np.abs(x).max()
+    y[:40] *= np.linspace(0, 1, 40); m = int((.9 if i == 2 else .06) * SR); y[-m:] *= np.linspace(1, 0, m) ** 1.5
+    put(peak(y, db), FIRST + i * BEAT, pan, .0003)
+# the lid lands behind the box
+put(peak(f(cut(thud, .0, .42, .001, .20), 60, 3600), -14), LANDS, .45)
+# vwoom: the air it moves, opening up and closing again as it goes by, with a low body under it, across to the left
+def sweep(x, c, q):
+    """a band that moves: `c` its middle in Hz, for every sample"""
+    lo = bd = 0.; out = np.empty(len(x)); w = 2 * np.sin(np.pi * np.minimum(c, 6000) / SR)
+    for i in range(len(x)): lo += w[i] * bd; hi = x[i] - lo - q * bd; bd += w[i] * hi; out[i] = bd
+    return out
+MID = FLY + .40; n = int(1.15 * SR); t = np.arange(n) / SR - .50; near = np.exp(-(t / np.where(t < 0, .20, .25)) ** 2)
+air = f(cut(whoosh, .22, 1.40, .02, .02), 60, 7000)[:n]; air = np.pad(air, (0, n - len(air))); e = np.sqrt(np.convolve(air ** 2, np.ones(2205) / 2205, 'same')) + 1e-4; air = air / e
+v = sweep(air, 170 + 760 * near, .55) * near + .22 * f(air, 900, 6000) * near ** 2; v = v / np.abs(v).max()
+low = f(cut(vwoom, .17, 1.32, .10, .30), 48, 260)[:n]; low = np.pad(low, (0, n - len(low))); v = v + .55 * low / np.abs(low).max()
+v *= np.minimum(1, np.arange(n) / 2000) * np.minimum(1, (n - np.arange(n)) / 6000); v = peak(v, -5.5); a = np.linspace(.35, -.60, n); i = int((MID - .50) * SR)
+L[i:i + n, 0] += v * np.cos((a + 1) * np.pi / 4) * 1.414; L[i:i + n, 1] += v * np.sin((a + 1) * np.pi / 4) * 1.414
+g = f(cut(tick, .455, .56, .001, .06), 700, 5200); g *= np.exp(-np.arange(len(g)) / SR / .022); put(peak(g, -25), HOME, -.55)
+# a small room round all of it
+n = int(.42 * SR); t = np.arange(n) / SR; out = L.copy()
 for c in (0, 1):
-    ir = rng.standard_normal(m) * np.exp(-t / .42) * np.minimum(1, t / .012); f = rfftfreq(m, 1 / SR); ir = irfft(rfft(ir) / (1 + (f / 5200) ** 2) / (1 + (180 / np.maximum(f, 1)) ** 2), m); ir /= np.sqrt(np.sum(ir ** 2))
-    k = N + m; out[:, c] += .20 * irfft(rfft(L[:, c], k) * rfft(ir, k), k)[:N]
-out *= np.minimum(1, (N - np.arange(N)) / (.5 * SR))[:, None]
-out = np.tanh(out / np.abs(out).max() * 1.25) / np.tanh(1.25) * .72
-with wave.open(sys.argv[1], 'wb') as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes((out * 32767).astype('<i2').tobytes())
-print('rms', np.sqrt(np.mean(out ** 2)))
+    ir = f(rng.standard_normal(n) * np.exp(-t / .085) * np.minimum(1, t / .004), 220, 4800); ir /= np.sqrt((ir ** 2).sum()); k = N + n
+    out[:, c] += .17 * np.fft.irfft(np.fft.rfft(L[:, c], k) * np.fft.rfft(ir, k), k)[:N]
+out *= np.minimum(1, (N - np.arange(N)) / (.3 * SR))[:, None]
+out = np.tanh(out * 1.15); out *= .74 / np.abs(out).max()
+with wave.open(sys.argv[1], 'wb') as w_: w_.setnchannels(2); w_.setsampwidth(2); w_.setframerate(SR); w_.writeframes((out * 32767).astype('<i2').tobytes())
+e = [20 * np.log10(np.sqrt((out[i:i + SR // 10] ** 2).mean()) + 1e-6) for i in range(0, N, SR // 10)]; print('every tenth of a second:', ' '.join(f'{v:.0f}' for v in e))

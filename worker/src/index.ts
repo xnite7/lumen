@@ -27,6 +27,7 @@ import logo from "./logo.png";
 import { TERMS_HTML } from "./terms";
 import { Moments } from "./moments";
 import { Matches } from "./match";
+import { Theatre } from "./theatre";
 import { PRIVACY_HTML } from "./privacy";
 import { appStorePro } from "./appstore";
 import { Social, appleSubject, googleSubject, cleanName } from "./social";
@@ -826,7 +827,7 @@ export default {
     }
     // watch together's live line: a WebSocket can't send headers, so the
     // session rides in the URL (like the clip video)
-    const isWs = /^\/v1\/room\/[A-Za-z0-9_-]{1,40}\/ws$/.test(url.pathname) && req.headers.get("upgrade") === "websocket";
+    const isWs = /^\/v1\/(room\/[A-Za-z0-9_-]{1,40}|theatre)\/ws$/.test(url.pathname) && req.headers.get("upgrade") === "websocket";
     const who = await verify(env, isWs ? `Bearer ${url.searchParams.get("t") ?? ""}` : req.headers.get("authorization"));
     if (!who) return json({ error: "sign in again" }, 401);
     // Live TV: free ad-supported channels (Samsung TV Plus), with what's on
@@ -1963,6 +1964,7 @@ export class Crew {
   access: Access;
   moments: Moments;
   matches: Matches;
+  theatre: Theatre;
   /** somebody's name and picture as they are now (null: no such account any more) */
   async faceOf(id: string): Promise<{ id: string; name: string; avatar?: string } | null> {
     const a = await this.storage.get<{ name?: string; avatar?: string }>(`acct:${id}`);
@@ -1999,6 +2001,7 @@ export class Crew {
     this.game.friendsOf = (id) => this.accounts.friendIds(id);
     const friends = (id: string) => this.accounts.friendIds(id);
     this.moments = new Moments(state.storage, friends, (id) => this.faceOf(id), isEmoji);
+    this.theatre = new Theatre(friends, state.storage, (id) => this.faceOf(id));
     this.matches = new Matches(
       state.storage,
       friends,
@@ -2120,6 +2123,7 @@ export class Crew {
   /** An account that's deleted: everything else that has them in it. (Its name, friends, reviews and lists
    *  went in social.ts, its library and phone just before this.) */
   async goneEverywhere(id: string) {
+    this.theatre.drop(id, "gone");
     const st = this.storage;
     const g = await this.access.get(id);
     // (a no stays a no: deleting the account isn't a way round it. Only that is kept)
@@ -2131,7 +2135,7 @@ export class Crew {
       const l = ((await st.get<string[]>(`bells:${to}`)) ?? []).filter((x) => x !== id);
       await st.put(`bells:${to}`, l);
     }
-    await st.delete([`profile:${id}`, `favs:${id}`, `style:${id}`, `pfp:${id}`, `live:${id}`, `ple:${id}`, `bell:${id}`, `gu:${id}:daily`, `gu:${id}:endless`]);
+    await st.delete([`profile:${id}`, `favs:${id}`, `style:${id}`, `pfp:${id}`, `live:${id}`, `ple:${id}`, `bell:${id}`, `gu:${id}:daily`, `gu:${id}:endless`, `kp:${id}`]);
     const people = (await st.get<Record<string, Person>>("people")) ?? {};
     if (people[id]) {
       delete people[id];
@@ -2628,7 +2632,8 @@ export class Crew {
 
   /** everyone on the couch someone is on (host and guests), or just them */
   partyOf(id: string): string[] {
-    return party(this.rooms.values(), id, Date.now());
+    // (and in The Theatre, whoever's at the same film)
+    return [...new Set([...party(this.rooms.values(), id, Date.now()), ...this.theatre.company(id)])];
   }
 
   /** wrong access codes, per account */
@@ -2697,7 +2702,8 @@ export class Crew {
     let m = p.match(/^\/v1\/inbox\/([A-Za-z0-9_-]{1,40})$/);
     if (req.method === "GET" && m) {
       const asks = [...this.asks.values()].filter((a) => a.to === who.id && a.status === "pending");
-      return json({ asks });
+      // (and who's asking them to come to The Theatre)
+      return json({ asks, theatre: await this.theatre.asked(who.id) });
     }
     m = p.match(/^\/v1\/ask\/([0-9a-f-]{36})$/);
     if (m) {
@@ -3090,6 +3096,19 @@ export class Crew {
 
     const line = url.pathname.match(/^\/v1\/room\/([A-Za-z0-9_-]{1,40})\/ws$/);
     if (line && req.headers.get("upgrade") === "websocket") return this.openLine(line[1], who);
+    // The Theatre: your line into it, and which of your friends are in there
+    if (url.pathname === "/v1/theatre/ws" && req.headers.get("upgrade") === "websocket") return this.theatre.open(who);
+    if (req.method === "POST" && (url.pathname === "/v1/theatre/ask" || url.pathname === "/v1/theatre/answer")) {
+      const b: any = await req.json().catch(() => null);
+      if (url.pathname.endsWith("answer")) return json({ ok: await this.theatre.answer(who, str(b?.id, 40) ?? "", b?.yes === true) });
+      const to = str(b?.to, 40);
+      if (!to || !/^[A-Za-z0-9_-]+$/.test(to)) return json({ error: "who?" }, 400);
+      const r = await this.theatre.ask(who.id, to);
+      if ("error" in r) return json(r, 409);
+      void this.notify(to, "parties", `${r.name} is at The Theatre`, `${r.film ? `${r.film} is on. ` : ""}There's a seat next to them, in couch on your computer.`, "couch://tab/home");
+      return json({ id: r.id });
+    }
+    if (url.pathname === "/v1/theatre" && req.method === "GET") return json({ people: await this.theatre.who(who.id) }, 200, { "cache-control": "no-store" });
 
     // couch hands in a title's Discord card (a GIF, kept 30 days)
     const artPut = url.pathname.match(/^\/v1\/art\/([A-Za-z0-9_.-]{1,80})$/);
