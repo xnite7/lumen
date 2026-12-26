@@ -1,7 +1,7 @@
 import Foundation
 
 /// Lines in subtitles that nobody in the film says: an addon signing its name (">>OpenSubtitles v3+ v0.0.4"),
-/// a site's advert, who synced them. The player leaves them out.
+/// a site's advert, who synced them. The player leaves the whole line out, before it's drawn.
 /// The computer has the same list, in `src-tauri/src/player/subads.rs` (with its tests): change them together.
 enum SubtitleAds {
     static let rules = [

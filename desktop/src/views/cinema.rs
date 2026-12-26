@@ -316,6 +316,10 @@ impl CinemaPage {
                 News::Roll => {
                     self.rolling = true;
                     self.pin();
+                    // (the Windows test: subtitles with adverts in them, which shouldn't be on the screen)
+                    if let (true, Ok(f)) = (crate::trial::ON, std::env::var("COUCH_TEST_SUBS")) {
+                        playback::get(cx).read(cx).cmd("sub-add", json!({ "url": f }));
+                    }
                     self.company.seek_at = None;
                     self.company.rate = 1.;
                     // (friends are already so far into it: straight to where they are)

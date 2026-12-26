@@ -881,7 +881,10 @@ impl Mpv {
             "audio-delay" => mpv.set_property("audio-delay", num("value").unwrap_or(0.0)),
             "sub-add" => {
                 let url = a.get("url").and_then(|u| u.as_str()).unwrap_or("");
-                mpv.command("sub-add", &[url, "select"])
+                let r = mpv.command("sub-add", &[url, "select"]);
+                // (who draws it depends on what it is, and in The Theatre it's always the player: without this it stayed hidden there)
+                self.update_sub_mode(&mpv);
+                r
             }
             "aspect" => {
                 self.apply_aspect(&mpv, a.get("value").and_then(|v| v.as_str()).unwrap_or("fit"));
