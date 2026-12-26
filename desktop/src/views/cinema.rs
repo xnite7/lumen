@@ -50,7 +50,7 @@ pub struct CinemaPage {
     film: Option<usize>,
     /// row and seat on the ticket
     seat: Option<(usize, usize)>,
-    sent: Option<(bool, bool, bool, bool)>,
+    sent: Option<(bool, bool, bool, bool, i32)>,
     rolling: bool,
     /// couch's player draws in here now
     screen: bool,
@@ -388,13 +388,13 @@ impl CinemaPage {
     fn pass_on(&mut self, cx: &mut Context<Self>) {
         let pb = playback::get(cx);
         let p = pb.read(cx);
-        let s = (p.open && !p.loading && p.error.is_empty() && p.state.duration > 0., !p.error.is_empty(), self.rolling && p.state.paused, self.rolling && p.state.ended);
+        let s = (p.open && !p.loading && p.error.is_empty() && p.state.duration > 0., !p.error.is_empty(), self.rolling && p.state.paused, self.rolling && p.state.ended, if p.state.dh > 0. { (p.state.dw / p.state.dh * 200.).round() as i32 } else { 0 });
         if self.sent != Some(s) {
             self.sent = Some(s);
             if std::mem::replace(&mut self.company.able, s.0) != s.0 && self.seat.is_some() {
                 self.company.send(json!({ "k": "able", "on": s.0 }));
             }
-            self.tell(Tell::Film(Film { ready: s.0, failed: s.1, paused: s.2, ended: s.3 }));
+            self.tell(Tell::Film(Film { ready: s.0, failed: s.1, paused: s.2, ended: s.3, shape: s.4 as f32 / 200. }));
             cx.notify();
         }
     }

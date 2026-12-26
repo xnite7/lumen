@@ -180,6 +180,8 @@ pub struct Film {
     pub failed: bool,
     pub paused: bool,
     pub ended: bool,
+    /// how wide the picture is for its height (0: not known yet)
+    pub shape: f32,
 }
 
 /// What the visit asks of the app

@@ -199,6 +199,7 @@ fn main() {
             }
             last = std::time::Instant::now();
             hall.film.ready = hall.main.as_ref().and_then(|m| m.get("duration")).unwrap_or(0.) > 0.;
+            hall.film.shape = hall.main.as_ref().and_then(|m| m.get("video-params/aspect")).unwrap_or(0.) as f32;
             hall.film.ended = rolled && hall.main.as_ref().is_some_and(|m| m.over());
             let mut b = vec![0f32; per * 2];
             mix.lock().render(&mut b);

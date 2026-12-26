@@ -78,13 +78,15 @@ pub struct Look {
     pub you: crate::visit::You,
     /// how much the film has hold of you (0 to 1): the rest of the room steps back
     pub focus: f32,
+    /// how far the black cloth round the picture is open, from the middle: across, and up (a half is all of it)
+    pub mask: (f32, f32),
 }
 
 impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, loose: vec![], applause: 0., sparks: vec![], snow: false, snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., mask: (0.5, 0.5), ticket: None, pinch: None, loose: vec![], applause: 0., sparks: vec![], snow: false, snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -333,6 +335,9 @@ fn tuned(s: &str) -> String {
     swap("c+=n*.040*(1.-l*.75);c=mix(vec3(.030,.021,.018),vec3(1.),c);", "c+=n*.036*clamp(r.y/1080.,.45,1.)*(.22+1.1*l)*(1.-l*.72);c=mix(vec3(.019,.0135,.012),vec3(1.),c);");
     // glass shows what's round it, but a lamp in it is never as bright as the lamp
     swap("vec4(reflectedLight.indirectSpecular*1.2,.035)", "vec4(reflectedLight.indirectSpecular*1.2/(1.+15.*max(reflectedLight.indirectSpecular.r,max(reflectedLight.indirectSpecular.g,reflectedLight.indirectSpecular.b))),.035)");
+    // black cloth comes in to frame a film that isn't as wide as the screen (or as tall)
+    swap("uniform float on,uH,uB;void main(){","uniform float on,uH,uB;uniform vec2 mask;void main(){");
+    swap("*on*2.15*(1.-dot(d,d)*.16)+vec3(.9,.72,.5)*(.10*uH+.02*uB)*(1.-.88*on)+on*vec3(.0035,.0036,.004),1.-on);", "*on*2.15*(1.-dot(d,d)*.16)+vec3(.9,.72,.5)*(.10*uH+.02*uB)*(1.-.88*on)+on*vec3(.0035,.0036,.004),1.-on);vec2 o_=abs(d)-mask;vec2 k_=smoothstep(vec2(0.),fwidth(d)*1.2+.0004,o_);float m_=max(k_.x,k_.y);if(m_>0.){float f_=.5+.5*sin(v.x*420.+sin(v.y*7.)*.8);float r_=max(o_.x,o_.y);vec3 b_=vec3(.95,.78,.60)*(.0016+.0050*uH+.0012*uB)*(.55+.75*f_*f_)+vec3(.0010,.0010,.0011)*on*smoothstep(.03,.0,r_);pc_fragColor=mix(pc_fragColor,vec4(b_,1.),m_);}");
     // and while you're watching, the room round it goes quieter, the sides most
     swap("uniform float t,fade,ex;", "uniform float t,fade,ex,focus;");
     swap("if(mk>.003){", "c*=1.-focus*(.20+.28*smoothstep(.22,.50,abs(d.x)));if(mk>.003){");
@@ -699,6 +704,7 @@ impl Scene {
         for (n, v) in ["uS0", "uS1", "uS2"].iter().zip(k.spill) {
             p.set(gl, n, &v.to_array());
         }
+        p.set(gl, "mask", &[k.mask.0, k.mask.1]);
         p.set(gl, "uAmb", &k.amb.to_array());
         p.set(gl, "uRes", &[res.0, res.1]);
         p.tex(gl, "uMir", Some(mirror.unwrap_or(self.black).id));

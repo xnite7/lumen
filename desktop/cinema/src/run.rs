@@ -191,6 +191,8 @@ pub struct Hall {
     quality: u8,
     was_in: bool,
     /// you're not in the room with the film
+    /// how far the cloth round the picture's open
+    mask: (f32, f32),
     outside: bool,
     /// everything happens, nothing's drawn (tests, in a hurry)
     pub blind: bool,
@@ -238,7 +240,7 @@ impl Hall {
             c
         });
         let arcade = crate::arcade::Arcade::new(&g, &studio.fonts);
-        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., 0.), arcade, cork: crate::stubs::bare(p).map(Arc::new) };
+        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, mask: (0.5, 0.5), blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., 0.), arcade, cork: crate::stubs::bare(p).map(Arc::new) };
         let t = h.arcade.tex;
         h.scene.screens.insert("arcade".into(), t);
         h.stubs(vec![]);
@@ -560,6 +562,14 @@ impl Hall {
         // through the wall it's a rumble (and the picture's nobody's to see)
         let mut look = self.visit.look.clone();
         look.fade *= self.up;
+        // the cloth round the picture slides in to fit it, the way it does when the big film's coming on
+        let fit = if self.film.shape > 0.2 && on == Reel::Film { self.film.shape / aspect } else { 1. };
+        let to = if on == Reel::None && look.curtain < 0.02 { (0.5, 0.5) } else { (0.5 * (fit * 0.998).min(1.), 0.5 * (0.998 / fit).min(1.)) };
+        let go = |v: f32, to: f32| if (to - v).abs() < 0.0004 || look.curtain < 0.02 { to } else { v + (to - v) * (1. - (-dt * 2.6).exp()) };
+        if on != Reel::None || look.curtain < 0.02 {
+            self.mask = (go(self.mask.0, to.0), go(self.mask.1, to.1));
+        }
+        look.mask = self.mask;
         if !look.in_room {
             (look.screen_on, look.beam, look.focus, look.house, look.spill, look.reel) = (0., 0., 0., 1., Default::default(), Reel::None);
         }
