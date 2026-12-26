@@ -14,6 +14,7 @@ for k_ in list(GL):
     if k_.startswith('throw_pillows'): GL[k_]['tint']=[1.,.80,.56]
 if 'rug' in MI: MI['rug']['tint']=(.62,.52,.44)
 if 'snack' in MI: MI['snack']['ds']=True
+if 'brass' in MI: MI['brass']['rough']=MI['brass'].get('rough',1.)*1.75    # (brushed, not a mirror: a mirror shows how small the picture it's got of the room is)
 bin_=bytearray(); tex={}; man=dict(tex=[],mats=[],mesh=[])
 def put(b):
     while len(bin_)%8: bin_.append(0)
