@@ -191,6 +191,9 @@ pub struct Hall {
     quality: u8,
     was_in: bool,
     /// you're not in the room with the film
+    /// the weather in the street, and what it's been told to be (for looking at it)
+    sky: u8,
+    pub weather: Option<u8>,
     /// how far the cloth round the picture's open
     mask: (f32, f32),
     outside: bool,
@@ -240,7 +243,7 @@ impl Hall {
             c
         });
         let arcade = crate::arcade::Arcade::new(&g, &studio.fonts);
-        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, mask: (0.5, 0.5), blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., 0.), arcade, cork: crate::stubs::bare(p).map(Arc::new) };
+        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, sky: 0, weather: None, mask: (0.5, 0.5), blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., 0.), arcade, cork: crate::stubs::bare(p).map(Arc::new) };
         let t = h.arcade.tex;
         h.scene.screens.insert("arcade".into(), t);
         h.stubs(vec![]);
@@ -563,6 +566,9 @@ impl Hall {
             let mine = self.visit.ticket.map(|t| t.0 / 3);
             let film = crate::visit::DOORS.iter().enumerate().filter(|(i, _)| Some(*i) != mine).map(|(_, d)| (1. - k.eye.distance(glam::vec3(d.0, 1.2, d.1)) / 4.2).max(0.)).fold(0f32, f32::max);
             let street = (1. - k.eye.distance(glam::vec3(0., 1.2, 0.)) / 4.5).max(0.);
+            // (snow at Christmas; otherwise about one night in three it rains, the same night for everyone)
+            self.sky = self.weather.unwrap_or_else(|| if self.crowd.as_ref().is_some_and(|c| c.tree.is_some()) { 1 } else { wet(crate::sack::CLOCK.load(std::sync::atomic::Ordering::Relaxed)) });
+            m.rain(if k.in_room || self.sky != 2 { 0. } else { 0.22 + 0.78 * street * street });
             m.near(if k.in_room { 0. } else { film * film }, if k.in_room { 0. } else { street * street });
         }
         // through the wall it's a rumble (and the picture's nobody's to see)
@@ -607,7 +613,7 @@ impl Hall {
             look.tags = Arc::new(tags);
             look.pinch = c.pinch;
             look.loose = c.toss.shown();
-            look.snow = c.tree.is_some() && !look.in_room;
+            look.sky = if look.in_room { 0 } else { self.sky };
             look.sparks = c.tree.as_ref().filter(|_| !look.in_room).map_or(vec![], |t| t.sparks(look.t, look.eye));
             if let Some(e) = c.fived.take() {
                 self.visit.fived(e);
@@ -735,6 +741,11 @@ impl Hall {
 
 /// What's on before the film, in order. Of the ones that share a number (reel-3-this, reel-3-that) there's one a showing,
 /// and they take turns
+/// is it raining tonight? (`ms`: the time. A night runs from noon to noon)
+fn wet(ms: u64) -> u8 {
+    let night = (ms / 1000 + 43_200) / 86_400;
+    if (night.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) % 10 < 3 { 2 } else { 0 }
+}
 fn turn(all: &[PathBuf], which: Option<usize>) -> Vec<PathBuf> {
     // (which one's first is down to luck)
     static FIRST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();

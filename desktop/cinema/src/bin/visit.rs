@@ -35,6 +35,7 @@ fn main() {
             ]);
             hall.bests(vec![("alia".into(), 1840, false), ("mari".into(), 1210, false), ("you".into(), 960, true)]);
         }
+        hall.weather = std::env::var("SKY").ok().and_then(|v| v.parse().ok());
         if std::env::var("XMAS").is_ok() {
             hall.christmas(&pack);
         }

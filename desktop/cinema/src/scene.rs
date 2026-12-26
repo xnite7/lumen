@@ -56,8 +56,8 @@ pub struct Look {
     pub applause: f32,
     /// little lamps: where, how big, how bright
     pub sparks: Vec<(Vec3, f32, f32)>,
-    /// it's snowing in the street
-    pub snow: bool,
+    /// what's coming down in the street: nothing, snow, rain
+    pub sky: u8,
     /// what he's got from the counter: where it is, how much of it's left
     pub snack: Option<(crate::visit::Snack, Mat4, f32)>,
     /// and what anyone else is holding (`true`: only to be seen in a mirror)
@@ -86,7 +86,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., mask: (0.5, 0.5), ticket: None, pinch: None, loose: vec![], applause: 0., sparks: vec![], snow: false, snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., mask: (0.5, 0.5), ticket: None, pinch: None, loose: vec![], applause: 0., sparks: vec![], sky: 0, snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -347,9 +347,9 @@ fn tuned(s: &str) -> String {
 const GLOW_V: &str = "#version 300 es\nprecision highp float;in vec3 position;in vec2 uv;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 at;uniform float size;out vec2 v;void main(){v=uv*2.-1.;vec4 p=viewMatrix*vec4(at,1.);p.xy+=position.xy*.5*size;gl_Position=projectionMatrix*p;}";
 const GLOW_F: &str = "#version 300 es\nprecision highp float;in vec2 v;uniform float o;out vec4 c;void main(){float r=length(v);float a=mix(.55,.16,smoothstep(0.,.07,r));a=mix(a,.045,smoothstep(.07,.22,r));a=mix(a,.010,smoothstep(.22,.55,r));a*=1.-smoothstep(.55,1.,r);vec3 k=mix(vec3(1.,.52,.16),vec3(1.,.36,.07),smoothstep(0.,.5,r));c=vec4(k*a*o,0.);}";
 
-/// snow, out in the street: each flake falls in its own time and drifts about
-const SNOW_V: &str = "#version 300 es\nprecision highp float;layout(location=0)in vec4 d;uniform mat4 viewMatrix,projectionMatrix;uniform float t,tall;out float a;void main(){float f=fract(d.y+t*(.035+.040*d.w));vec3 p=vec3((d.x-.5)*12.+sin(t*(.5+d.w)+d.x*40.)*.16+sin(t*.23+d.z*9.)*.25,3.9-f*4.0,.32+d.z*4.6);vec4 q=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*q;float s=(.016+.024*fract(d.w*7.3))*tall/max(-q.z,.3);gl_PointSize=clamp(s,1.4,26.);a=min(1.,s/1.4)*smoothstep(0.,.05,f)*(.45+.55*fract(d.w*3.1));}";
-const SNOW_F: &str = "#version 300 es\nprecision highp float;in float a;out vec4 c;void main(){float r=length(gl_PointCoord*2.-1.);float k=(1.-smoothstep(.35,1.,r))*a;c=vec4(vec3(.52,.58,.72)*k,k*.8);}";
+/// snow, out in the street: each flake falls in its own time and drifts about (or rain: streaks, straight down)
+const SNOW_V: &str = "#version 300 es\nprecision highp float;layout(location=0)in vec4 d;uniform mat4 viewMatrix,projectionMatrix;uniform float t,tall,rain;out float a;void main(){if(rain>.5){float f=fract(d.y+t*(1.35+.5*d.w));vec3 p=vec3((d.x-.5)*12.+(f-.5)*.35,3.9-f*4.,.32+d.z*4.6);vec4 q=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*q;float s=(.16+.10*d.w)*tall/max(-q.z,.3);gl_PointSize=clamp(s,4.,90.);a=(.35+.65*fract(d.w*3.1))*smoothstep(0.,.05,f);return;}float f=fract(d.y+t*(.035+.040*d.w));vec3 p=vec3((d.x-.5)*12.+sin(t*(.5+d.w)+d.x*40.)*.16+sin(t*.23+d.z*9.)*.25,3.9-f*4.0,.32+d.z*4.6);vec4 q=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*q;float s=(.016+.024*fract(d.w*7.3))*tall/max(-q.z,.3);gl_PointSize=clamp(s,1.4,26.);a=min(1.,s/1.4)*smoothstep(0.,.05,f)*(.45+.55*fract(d.w*3.1));}";
+const SNOW_F: &str = "#version 300 es\nprecision highp float;in float a;uniform float rain;out vec4 c;void main(){if(rain>.5){vec2 q=gl_PointCoord*2.-1.;float l=1.-smoothstep(.0,.055,abs(q.x-q.y*.05));l*=1.-q.y*q.y;l*=a*.22;c=vec4(vec3(.52,.60,.74)*l,l*.5);return;}float r=length(gl_PointCoord*2.-1.);float k=(1.-smoothstep(.35,1.,r))*a;c=vec4(vec3(.52,.58,.72)*k,k*.8);}";
 
 /// a mirror on a wall: what was seen from the other side of it, laid back over it
 const SILVER_V: &str = "#version 300 es\nprecision highp float;layout(location=0)in vec3 position;uniform mat4 viewMatrix,projectionMatrix;void main(){gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}";
@@ -841,13 +841,14 @@ impl Scene {
                         gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
                     }
                 }
-                if k.snow && from == 0 && view.sees(vec3(0., 1.5, 1.8), 3.0) {
+                if k.sky > 0 && from == 0 && view.sees(vec3(0., 1.5, 1.8), 3.0) {
                     gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                     let (p, vao) = &self.snow_;
                     p.on(gl);
                     p.set(gl, "viewMatrix", &view.view.to_cols_array());
                     p.set(gl, "projectionMatrix", &view.proj.to_cols_array());
                     p.set(gl, "t", &[k.t]);
+                    p.set(gl, "rain", &[(k.sky == 2) as u8 as f32]);
                     p.set(gl, "tall", &[res.1 * view.proj.y_axis.y * 0.5]);
                     gl.bind_vertex_array(Some(*vao));
                     gl.draw_arrays(glow::POINTS, 0, FLAKES as i32);

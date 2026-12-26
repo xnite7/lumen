@@ -1339,7 +1339,7 @@ impl Render for CinemaPage {
                 d.child(div().absolute().inset_0().flex().items_center().justify_center().child(div().size(px(5.)).rounded_full().bg(gpui::rgb(CREAM)).opacity(0.75)))
             })
             .children(hint.map(|t| {
-                div().absolute().left_0().right_0().bottom(px(h * 0.105)).flex().justify_center().child(
+                div().absolute().left_0().right_0().bottom(px(h * if self.stepped { 0.03 } else { 0.105 })).flex().justify_center().child(
                     div()
                         .flex()
                         .items_center()

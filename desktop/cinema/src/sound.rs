@@ -100,13 +100,17 @@ struct Air {
     /// something happens in the film: how loud it is just now, how loud it's getting, for how long
     swell: (f32, f32, f32),
     breath: (f32, f32, f32),
+    /// rain on the glass and the pavement: how much, and what's left of the noise
+    rain: (f32, f32),
+    drops: [f32; 3],
 }
 impl Air {
     fn run(&mut self, r: &mut fastrand::Rng, dt: f32) -> (f32, f32) {
         let ease = dt * 3.;
         self.film.0 += (self.film.1 - self.film.0) * ease;
         self.wind.0 += (self.wind.1 - self.wind.0) * ease;
-        if self.film.0 < 0.002 && self.wind.0 < 0.002 {
+        self.rain.0 += (self.rain.1 - self.rain.0) * ease;
+        if self.film.0 < 0.002 && self.wind.0 < 0.002 && self.rain.0 < 0.002 {
             return (0., 0.);
         }
         for (s, long, quick) in [(&mut self.swell, 2.6, 5.0), (&mut self.breath, 4.5, 0.7)] {
@@ -131,7 +135,16 @@ impl Air {
         let high = y - self.gust[0] - 0.55 * self.gust[1];
         self.gust[1] += g * high;
         self.gust[2] += (self.gust[1] - self.gust[2]) * 0.25;
-        (film, self.gust[2] * self.breath.0 * self.wind.0 * 0.30)
+        // rain: a soft hiss with the bottom and the top taken off, and a drop landing nearby now and then
+        let d = &mut self.drops;
+        d[0] += (y - d[0]) * 0.42;
+        d[1] += (d[0] - d[1]) * 0.12;
+        if r.f32() < 26. * dt {
+            d[2] = 0.25 + r.f32() * 0.75;
+        }
+        d[2] *= 1. - dt * 420.;
+        let rain = (d[0] - d[1]) * (0.095 + 0.34 * d[2]) * self.rain.0;
+        (film, self.gust[2] * self.breath.0 * self.wind.0 * 0.30 + rain)
     }
 }
 
@@ -231,8 +244,13 @@ impl Mixer {
     pub fn near(&mut self, film: f32, street: f32) {
         (self.air.film.1, self.air.wind.1) = (film, street);
     }
+    /// how much of the rain you can hear
+    pub fn rain(&mut self, much: f32) {
+        self.air.rain.1 = much;
+    }
     pub fn quiet(&mut self) {
         self.near(0., 0.);
+        self.rain(0.);
         self.loops.iter_mut().for_each(|l| l.to = 0.);
     }
     /// fill `out` (left, right, left, right)
