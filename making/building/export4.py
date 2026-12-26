@@ -122,7 +122,19 @@ def thin(o,want):
         m=c.modifiers.new('d','DECIMATE'); m.ratio=k; bpy.context.view_layer.update(); n=bpy.data.meshes.new_from_object(c.evaluated_get(bpy.context.evaluated_depsgraph_get())); c.modifiers.clear(); c.data=n; print('thin',me.materials[i].name,a,len(n.polygons)); out.append(c)
     bm=bmesh.new(); bm.from_mesh(me); bmesh.ops.delete(bm,geom=[f for f in bm.faces if f.material_index in ix],context='FACES'); bm.to_mesh(me); bm.free(); return out
 THIN=thin(bpy.data.objects['VTX'],{'potted_plant_01_leaves':.34,'potted_plant_01_pot':.10,'potted_plant_02_pot':.22,'korean_fire_extinguisher_01_body':.3})
-braces(); dump(bpy.data.objects['FLAT'],'flat'); dump(bpy.data.objects['VTX'],'vtx'); dump(bpy.data.objects['PLAIN'],'plain')
+def off_the_wall():
+    # the wide screen over the sofa hangs across a pillar: out in front of it, not behind
+    for ob in('FLAT','VTX','PLAIN'):
+        me=bpy.data.objects[ob].data; nv=len(me.vertices); co=np.empty(nv*3,'f4'); me.vertices.foreach_get('co',co); co=co.reshape(-1,3)
+        near=(co[:,0]>5.0)&(co[:,0]<5.41)&(co[:,1]>2.25)&(co[:,1]<2.75)
+        if near.any(): print('pillar',ob,round(float(5.4-co[near&(co[:,2]>2.8),0].min()),3) if (near&(co[:,2]>2.8)).any() else None)
+        rose={k for k,m in enumerate(me.materials) if m and m.name.startswith('rosewood')}; keep=np.zeros(nv,bool)
+        for f in me.polygons:
+            if f.material_index in rose: keep[list(f.vertices)]=True
+        q=~keep&(co[:,0]>5.4-.078)&(co[:,0]<5.4-.020)&(co[:,1]>1.34)&(co[:,1]<3.66)&(co[:,2]>1.345)&(co[:,2]<2.715)
+        co[q,0]-=.062; print('out',ob,int(q.sum()))
+        me.vertices.foreach_set('co',co.ravel()); me.update()
+off_the_wall(); braces(); dump(bpy.data.objects['FLAT'],'flat'); dump(bpy.data.objects['VTX'],'vtx'); dump(bpy.data.objects['PLAIN'],'plain')
 for o_ in THIN: dump(o_,'vtx')
 lm=np.load(D+'lm.npy')[::-1]; h=lm.shape[0]
 cov=lm.max(2)>0
