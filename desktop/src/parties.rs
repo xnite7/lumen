@@ -93,7 +93,7 @@ impl Parties {
     pub fn come(&mut self, asks: &[Value], cx: &mut Context<Self>) {
         let can = crate::views::cinema::here();
         let had = self.invites.len();
-        self.invites.retain(|x| x["theatre"] != true || asks.iter().any(|a| a["id"] == x["id"]));
+        self.invites.retain(|x| x["theatre"] != true || x["id"] == "dev2" || asks.iter().any(|a| a["id"] == x["id"]));
         let mut changed = self.invites.len() != had;
         if can && !asks.is_empty() {
             let s = seen();

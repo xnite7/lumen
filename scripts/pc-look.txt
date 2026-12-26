@@ -81,7 +81,11 @@ shot seat-0
 key E
 wait 16
 shot seat-1
-wait 26
+wait 8
+key F
+wait 1.2
+shot theirs
+wait 17
 key Space
 wait 20
 shot film-1

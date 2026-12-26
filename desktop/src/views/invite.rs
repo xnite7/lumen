@@ -59,6 +59,12 @@ impl Invite {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let parties = parties::get(cx);
         cx.observe(&parties, |v, p, cx| {
+            // (whoever was asking you to The Theatre has gone home, or you're in there already: put it away)
+            if let Some((s, _)) = &v.showing {
+                if s["theatre"] == true && v.leaving.is_none() && !p.read(cx).invites.iter().any(|x| x["id"] == s["id"]) {
+                    v.leave(Leave::Later, cx);
+                }
+            }
             if v.showing.is_none() {
                 if let Some(first) = p.read(cx).invites.first().cloned() {
                     v.showing = Some((first, None));
