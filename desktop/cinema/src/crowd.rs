@@ -101,6 +101,8 @@ pub struct Crowd {
     /// your ticket, while it's in his hands; and what's between his fingers
     pub paper: Option<Mat4>,
     pub pinch: Option<Mat4>,
+    /// who's just had some of your popcorn
+    pub robbed: Option<String>,
     /// what he's holding, how it's swinging, and where it is to anybody looking at him (or him, in a mirror)
     swing: held::Swing,
     pub shown: Option<(Snack, Mat4, f32)>,
@@ -184,7 +186,7 @@ fn in_the_way(i: usize, mine: Option<usize>) -> bool {
 
 impl Crowd {
     pub fn new(joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) -> Self {
-        let mut c = Self { all: vec![], pals: vec![], kept: vec![], rng: fastrand::Rng::new(), had: false, was_room: false, next: 6., count: 0, clapped: false, ticket: false, taken: vec![], paper: None, pinch: None, swing: Default::default(), shown: None, toss: Default::default(), cat: None, tree: None, fived: None, ouch: false };
+        let mut c = Self { all: vec![], pals: vec![], kept: vec![], rng: fastrand::Rng::new(), had: false, was_room: false, next: 6., count: 0, clapped: false, robbed: None, ticket: false, taken: vec![], paper: None, pinch: None, swing: Default::default(), shown: None, toss: Default::default(), cat: None, tree: None, fived: None, ouch: false };
         let mut add = |job: Job, at: Vec3, yaw: f32, floor: f32, look: usize, seed: u64| {
             c.all.push(Person::new(Sack::new(joints, at, yaw, outfit(look, None), seed), job, floor, at, 3.));
         };
@@ -454,6 +456,17 @@ impl Crowd {
                 p.s.reach[i] = Some((if back > 0. { c.back(1.).lerp(c.back(0.), smooth(back)) + Vec3::Y * 0.07 * (back * PI).sin() } else { c.back(smooth(down)) }, 1.));
                 c.stroke();
             }
+            if let Some((tub, t)) = y.steal {
+                let (into, eat) = visit::helped(t);
+                // (whichever hand's free, and nearer)
+                let i = if held || (tub - l.eye).dot(me * -Vec3::X) < 0. { 1 } else { 0 };
+                let low = l.eye + me * vec3(up(i) * -0.24, -0.52, 0.26);
+                let mouth = l.eye + q * vec3(up(i) * 0.020, -half * 0.18 - 0.085, -0.18);
+                p.s.reach[i] = Some((low.lerp(tub - Vec3::Y * 0.02, into).lerp(mouth, eat), 1.));
+                if (0.66..1.36).contains(&t) {
+                    self.pinch = Some(Mat4::from_rotation_translation(me, p.s.reach[i].unwrap().0 + Vec3::Y * 0.019 + me * vec3(-0.030 * -up(i), 0., -0.026)));
+                }
+            }
             if let Some((to, k)) = y.five {
                 let low = l.eye + q * vec3(-0.30, -0.55, -0.30);
                 p.s.reach[1] = Some((low.lerp(to, up_and_back(k)), 1.));
@@ -616,6 +629,23 @@ impl Crowd {
                 }
             }
             self.pals.iter_mut().filter(|p| p.now.is_some_and(|n| n.room != l.in_room)).for_each(|p| p.hold = None);
+            // somebody's after some popcorn: whoever's is nearest them
+            for n in 0..self.pals.len() {
+                let p = &self.pals[n];
+                if p.steal.is_some() || !p.now.is_some_and(|n| n.doing == Doing::Steal && n.sat && n.room == l.in_room) {
+                    continue;
+                }
+                let Some(e) = p.eyes() else { continue };
+                let mine = self.shown.filter(|s| s.0 == Snack::Corn && s.2 > 0. && l.you.sat).map(|s| (top(&s.1), true));
+                let rest = self.pals.iter().enumerate().filter(|(m, _)| *m != n).filter_map(|(_, p)| p.hold.filter(|h| h.0 == Snack::Corn && h.2 > 0.).map(|h| (top(&h.1), false)));
+                let far = |v: Vec3| vec3(v.x - e.x, 0., v.z - e.z).length();
+                if let Some((at, yours)) = mine.into_iter().chain(rest).filter(|t| far(t.0) < BESIDE).min_by(|a, b| far(a.0).total_cmp(&far(b.0))) {
+                    self.pals[n].steal = Some((at, 0.));
+                    if yours {
+                        self.robbed = Some(self.pals[n].name.clone());
+                    }
+                }
+            }
         }
         self.popcorn(dt, l, info, sound);
         if let Some(c) = self.cat.as_mut().filter(|_| !l.in_room) {
@@ -716,6 +746,14 @@ impl Crowd {
     }
 
     /// who's near enough to touch, for a high five
+    /// popcorn within reach that isn't yours: a friend's, next to you
+    pub fn beside(&self, l: &Look) -> Option<(String, Vec3)> {
+        let far = |v: Vec3| vec3(v.x - l.eye.x, 0., v.z - l.eye.z).length();
+        self.pals.iter().filter(|p| p.now.is_some_and(|n| n.sat && n.room == l.in_room)).filter_map(|p| {
+            let h = p.hold.filter(|h| h.0 == Snack::Corn && h.2 > 0.)?;
+            Some((p.name.clone(), top(&h.1)))
+        }).filter(|p| far(p.1) < BESIDE).min_by(|a, b| far(a.1).total_cmp(&far(b.1)))
+    }
     pub fn around(&self, l: &Look) -> Vec<(String, Vec3)> {
         let near = |at: Vec3| vec3(at.x - l.eye.x, 0., at.z - l.eye.z).length() < 1.5;
         let mut v: Vec<_> = self.pals.iter().filter(|p| p.now.is_some_and(|n| n.room == l.in_room && !n.sat)).filter_map(|p| Some((p.name.clone(), p.eyes()?))).filter(|p| near(p.1)).collect();
@@ -807,6 +845,12 @@ pub fn up_and_back(k: f32) -> f32 {
     if k < 0.36 { smooth(k / 0.36) } else { 1. - smooth((k - 0.46) / 0.54) }
 }
 
+/// how far off somebody's popcorn can be and still be next to you
+const BESIDE: f32 = 1.35;
+/// the top of a tub: where a hand goes in
+fn top(m: &Mat4) -> Vec3 {
+    m.transform_point3(vec3(0., 0.20, 0.))
+}
 /// (yarn gives: an arm that's got something to reach is as long as it needs to be)
 pub fn stretch(g: &mut Guest, s: &Sack) {
     for i in 0..2 {

@@ -289,7 +289,7 @@ fn soak(hall: &mut Hall, pack: &std::path::Path, long: f32, seed: u64) {
                 *from = to.clone();
                 let you = hall.visit.look.eye;
                 *to = vec![r.bool() as u8 as f32, you.x + r.f32() * 6. - 3., [0., 0., 0.4, 1.2][r.usize(0..4)], you.z + r.f32() * 6. - 3., r.f32() * 6.3 - 3.1, r.f32() - 0.5, (r.u8(0..5) == 0) as u8 as f32,
-                    r.u8(0..8) as f32, r.u8(0..8) as f32, r.i8(-1..12) as f32, r.f32(), r.f32(), r.i8(-1..12) as f32, r.u8(0..5) as f32, r.u8(0..8) as f32, r.u8(0..8) as f32];
+                    r.u8(0..8) as f32, r.u8(0..8) as f32, r.i8(-1..12) as f32, r.f32(), r.f32(), r.i8(-1..12) as f32, r.u8(0..7) as f32, r.u8(0..8) as f32, r.u8(0..8) as f32];
                 // (and once in a while something that makes no sense at all)
                 if r.u8(0..30) == 0 { let i = r.usize(0..16); to[i] = [1e30, -1e30, -5., 1e9, 300.][r.usize(0..5)]; }
                 if r.u8(0..60) == 0 { to.truncate(r.usize(0..16)); }

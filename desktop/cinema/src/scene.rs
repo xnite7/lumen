@@ -903,6 +903,11 @@ impl Scene {
                     self.corn.loose(gl, view.view, view.proj, view.eye, &seen, &lit);
                 }
                 // (yours, as you see it: not in a mirror)
+                if let (None, Some(p), 0) = (&k.snack, k.pinch, from) {
+                    // (a few, out of somebody else's tub)
+                    let l = lit(p.w_axis.truncate());
+                    self.corn.pinch(gl, view.view, mine, view.eye, p, &l);
+                }
                 if let Some((what, m, full)) = k.snack.filter(|_| from == 0) {
                     let l = lit(m.transform_point3(vec3(0., 0.15, 0.)));
                     // up by your own face: the film lights its edge, and enough comes back off the seats to see what you're eating

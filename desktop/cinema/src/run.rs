@@ -621,7 +621,11 @@ impl Hall {
             if c.ouch {
                 self.visit.flinch();
             }
+            if let Some(n) = c.robbed.take() {
+                self.visit.robbed(&n);
+            }
             self.visit.around = c.around(&look);
+            self.visit.beside = c.beside(&look);
             self.visit.cat = c.cat.as_ref().filter(|_| !look.in_room).and_then(|c| c.still());
             if c.paper.is_some() {
                 look.ticket = c.paper;

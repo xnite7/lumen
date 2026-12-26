@@ -76,6 +76,8 @@ pub struct You {
     pub doing: Doing,
     /// a hand up to somebody else's: where they meet, and how far through it is
     pub five: Option<(Vec3, f32)>,
+    /// helping himself to somebody's popcorn: where it is, and for how long he's been at it
+    pub steal: Option<(Vec3, f32)>,
     /// throwing some of his popcorn: how far through that is, and (the moment it leaves his hand) which way it goes
     pub throw: f32,
     pub toss: Option<Vec3>,
@@ -91,7 +93,15 @@ pub enum Doing {
     Stroke,
     /// at the machine by the doors
     Play,
+    /// a hand in somebody else's popcorn
+    Steal,
 }
+/// how far a hand's got, helping itself to somebody's popcorn, `t` seconds in: into the tub, then to a mouth
+pub fn helped(t: f32) -> (f32, f32) {
+    let go = |a: f32, b: f32| { let k = clamp((t - a) / (b - a), 0., 1.); k * k * (3. - 2. * k) };
+    if t < 1.40 { (go(0., 0.62), go(0.82, 1.36)) } else { (0., 1. - go(1.52, HELP)) }
+}
+const HELP: f32 = 2.0;
 /// How somebody likes it (couch keeps these)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Likes {
@@ -129,7 +139,7 @@ pub struct Hold {
 }
 impl Default for You {
     fn default() -> Self {
-        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, snack: None, munch: 0., eyes: true, hold: None, reach: None, stroke: None, wave: 0., doing: Doing::Nothing, five: None, throw: 0., toss: None }
+        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, snack: None, munch: 0., eyes: true, hold: None, reach: None, stroke: None, wave: 0., doing: Doing::Nothing, five: None, steal: None, throw: 0., toss: None }
     }
 }
 
@@ -397,6 +407,9 @@ pub struct Visit {
     five: Option<(Vec3, f32)>,
     /// friends near enough to touch: who, where their eyes are (the hall keeps this up to date)
     pub around: Vec<(String, Vec3)>,
+    /// somebody next to you has popcorn: whose, and where it is; the tub your hand's in; whether you've been told you can
+    pub beside: Option<(String, Vec3)>,
+    tub: (Vec3, bool),
     /// where the cat is, if it's lying about; and how far down by it you are
     pub cat: Option<Vec3>,
     /// there's a tree up
@@ -606,7 +619,7 @@ impl Visit {
     pub fn new(aspect: f32) -> Self {
         let pose = Pose { at: vec3(0., EYES, -0.55), yaw: 0., pitch: 0., fov: 64. };
         Self {
-            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, house: House::default(), ads_from: 0., asked: false, count: (0, 0), waving: 0., likes: Likes::default(), lift: (0., 0.), sag: (0., 0.), close: 0., rush: 0., doing: (Doing::Nothing, 0.), also: (0, 0), five: None, around: vec![], cat: None, tree: false, play: None, playing: false, kneel: (Vec3::ZERO, 0.), lean: 0., throw: 0., handful: 0, tossed: None, st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
+            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, house: House::default(), ads_from: 0., asked: false, count: (0, 0), waving: 0., likes: Likes::default(), lift: (0., 0.), sag: (0., 0.), close: 0., rush: 0., doing: (Doing::Nothing, 0.), also: (0, 0), five: None, around: vec![], beside: None, tub: (Vec3::ZERO, false), cat: None, tree: false, play: None, playing: false, kneel: (Vec3::ZERO, 0.), lean: 0., throw: 0., handful: 0, tossed: None, st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
             errand: None, leap: None, ready: 0., hop: 0., aloft: 0., cheer: false, sat: false, yaw: 0., pitch: 0., to: (0., 0.), shot: Shot::Eyes, pose, from: pose, mix: (1., 1.), tall: EYES, stride: 0., bob: 0., at: MACHINES[0], snack: None, bench: None, sat_in: vec![], photo: None, busy: None,
             off: (0., 0.), held: 0., free: false, quiet: 0., dip: None, fade: (0., 1.), idle: 0., slip: None, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., crack: 0., told: 0, seen_ads: false, again: false, out: vec![], aspect,
         }
@@ -814,6 +827,13 @@ impl Visit {
             self.five = Some((self.between(eyes), 0.));
         }
     }
+    /// somebody's had a hand in your popcorn
+    pub fn robbed(&mut self, name: &str) {
+        if let Some((Snack::Corn, n)) = &mut self.snack {
+            *n = n.saturating_sub(1);
+            self.say(&format!("{name} had some of yours"), 2.4);
+        }
+    }
     /// a picture's just been taken: the click, and the flash a moment after
     pub fn snapped(&mut self) {
         self.sound(Fx::Shutter, 0.8, 0.);
@@ -871,7 +891,16 @@ impl Visit {
         if self.doing.0 == Doing::Stroke && self.busy.is_some() {
             return;
         }
-        if !up || self.doing.0 == Doing::Stroke || self.doing.0 == Doing::Clap && self.doing.1 > 2.6 || self.doing.0 == Doing::Dance && self.sat {
+        if self.doing.0 == Doing::Steal {
+            let (t, was) = (self.doing.1, self.doing.1 - dt);
+            if was < 0.62 && t >= 0.62 {
+                self.sound(Fx::Rustle, 0.5, 0.);
+            }
+            if was < 1.42 && t >= 1.42 {
+                self.sound(Fx::Munch, 0.7, 0.05);
+            }
+        }
+        if !up || self.doing.0 == Doing::Steal && (self.doing.1 > HELP || !self.sat) || self.doing.0 == Doing::Stroke || self.doing.0 == Doing::Clap && self.doing.1 > 2.6 || self.doing.0 == Doing::Dance && self.sat {
             self.doing = (Doing::Nothing, 0.);
         }
         if let Some((_, t)) = &mut self.five {
@@ -1782,6 +1811,17 @@ impl Visit {
                 self.sound(Fx::Rustle, 0.55, 0.05);
             }
         }
+        // (nothing of your own: whoever's next to you has some)
+        let none = matches!(self.mode, Mode::Seat | Mode::Rest) && self.sat && self.snack.is_none_or(|s| s.1 == 0) && self.busy.is_none();
+        if let Some((name, at)) = self.beside.clone().filter(|_| none) {
+            if (h.eat || h.tap && !tapped) && self.doing.0 != Doing::Steal {
+                self.doing = (Doing::Steal, 0.);
+                self.tub.0 = at;
+            } else if !self.tub.1 && self.stage != Stage::Film {
+                self.tub.1 = true;
+                self.say(&format!("F, and you're into {name}'s popcorn"), 3.2);
+            }
+        }
         if let (true, Some((s, _))) = (self.munch > 0., self.snack) {
             let was = self.munch;
             self.munch += dt / if s.picked() { 1.40 } else { 1.75 };
@@ -1908,6 +1948,7 @@ impl Visit {
             wave: self.waving,
             doing: self.doing.0,
             five: self.five.map(|(p, t)| (p, t / FIVE)),
+            steal: (self.doing.0 == Doing::Steal).then_some((self.tub.0, self.doing.1)),
             throw: self.throw,
             toss: self.tossed.take(),
         };

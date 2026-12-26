@@ -66,7 +66,7 @@ impl Now {
             room: s[0] > 0.5, at, yaw: s[4], pitch: s[5].clamp(-1.4, 1.4), sat: s[6] > 0.5, hops: n(s[7]), waves: n(s[8]),
             snack: (s[9] >= 1.).then(|| Snack::ALL.get(s[9] as usize - 1)).flatten().map(|a| (a.0, s[10].clamp(0., 1.))),
             munch: s[11].clamp(0., 1.), spot: (s[12] >= 0.).then_some(s[12] as usize),
-            doing: match s.get(13) { Some(&1.) => Doing::Dance, Some(&2.) => Doing::Clap, Some(&3.) => Doing::Stroke, Some(&4.) => Doing::Play, _ => Doing::Nothing },
+            doing: match s.get(13) { Some(&1.) => Doing::Dance, Some(&2.) => Doing::Clap, Some(&3.) => Doing::Stroke, Some(&4.) => Doing::Play, Some(&5.) => Doing::Steal, _ => Doing::Nothing },
             fives: n(s.get(14).copied().unwrap_or(0.)), tosses: n(s.get(15).copied().unwrap_or(0.)),
         })
     }
@@ -98,6 +98,8 @@ pub struct Pal {
     pub fived: bool,
     pub tossed: Option<(Vec3, Vec3)>,
     throw: f32,
+    /// a hand in somebody's popcorn: where that is, and how long it's been
+    pub steal: Option<(Vec3, f32)>,
     /// what's in their hands: where, how much of it's left
     pub hold: Option<(Snack, Mat4, f32)>,
 }
@@ -108,7 +110,7 @@ fn turn(a: f32, b: f32) -> f32 {
 
 impl Pal {
     pub fn new(id: String, name: String, wear: Arc<Wear>) -> Self {
-        Self { id, name, wear, sack: None, heard: VecDeque::new(), t: 0., now: None, vel: Vec3::ZERO, big: BIG, wave: 0., chew: 0., swing: Default::default(), said: None, five: None, fived: false, tossed: None, throw: 0., hold: None }
+        Self { id, name, wear, sack: None, heard: VecDeque::new(), t: 0., now: None, vel: Vec3::ZERO, big: BIG, wave: 0., chew: 0., swing: Default::default(), said: None, five: None, fived: false, tossed: None, throw: 0., steal: None, hold: None }
     }
     pub fn dress(&mut self, name: String, wear: Arc<Wear>) {
         if let Some(s) = &mut self.sack {
@@ -255,6 +257,19 @@ impl Pal {
             s.reach = [vec3(3.232, 0.925, -0.60), vec3(3.515 - 0.02 * (self.t * 5.).sin(), 0.975, -0.625)].map(|p| Some((small.transform_point3(p), 1.)));
             self.hold = None;
         }
+        // helping themselves to somebody's popcorn (whose, the crowd knows)
+        if n.doing != Doing::Steal {
+            self.steal = None;
+        }
+        if let Some((at, t)) = &mut self.steal {
+            *t += dt;
+            let to = grown(base, self.big).inverse().transform_point3(*at);
+            let (into, eat) = crate::visit::helped(*t);
+            let i = if self.hold.is_none() && (to - base).dot(me * Vec3::X) < 0. { 0 } else { 1 };
+            let lap = base + me * vec3(if i == 0 { -0.12 } else { 0.12 }, 0.62, 0.20);
+            s.reach[i] = Some((lap.lerp(to, into).lerp(mouth, eat), into.max(eat).min(1.)));
+            s.look = Some(*at - Vec3::Y * 0.1).filter(|_| *t < 0.8).or(s.look);
+        }
         if let Some((at, k)) = &mut self.five {
             *k += dt / 0.95;
             let to = grown(base, self.big).inverse().transform_point3(*at);
@@ -279,7 +294,7 @@ impl Pal {
         let (n, s) = (self.now?, self.sack.as_ref()?);
         let m = grown(n.at, self.big);
         let mut g = s.guest(n.at.y);
-        if self.five.is_some() || n.doing == Doing::Play {
+        if self.five.is_some() || self.steal.is_some() || n.doing == Doing::Play {
             crate::crowd::stretch(&mut g, s);
         }
         g.bones = g.bones.map(|b| m * b);
