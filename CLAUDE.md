@@ -57,6 +57,7 @@ sign-in moves into their account.
 | A scene after the credits | `views/after.rs` / `extras.stay` / TMDB's keywords in `src/extras.ts` |
 | A second language of subtitles | `playback.rs` `sub2` / `pickSecond` in the player / nothing |
 | The Theatre with friends in it | `desktop/src/theatre.rs`, `views/cinema.rs` (`impl CinemaPage` "Friends"), `cinema/src/pals.rs` + `tags.rs` / not there / `src/theatre.ts` (`/v1/theatre`, `/v1/theatre/ws`, `/v1/theatre/ask`) |
+| Addon names and adverts in subtitles, left out | `src-tauri/src/player/subads.rs` / `Player/SubtitleAds.swift`, the same list / nothing. Read its notes before adding a rule: the wrong kind stops the film on Windows |
 | Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
 
 **Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
