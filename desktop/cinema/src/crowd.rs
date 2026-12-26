@@ -530,6 +530,7 @@ impl Crowd {
                 }
             }
             g.seen = 1;
+            g.near = l.you.reach.is_none() && (l.you.snack.is_some() || l.you.wave > 0. || l.you.hold.is_some());
             v.push(g);
         }
         v

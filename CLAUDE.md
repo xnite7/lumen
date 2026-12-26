@@ -97,7 +97,8 @@ Numbers in `visit.rs` (`WALLS`, `BENCHES`, `DOORS`...) are the building's: chang
 The game's own words (prompts, its menu) are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
 What's on before the film (`reel-*.mp4`) is on the `cinema-files` branch, which is public. The drink ad has lx0's face in it and he's fine with that
-(Sultan, 26 December); anyone else's face needs their own yes first, and nothing of lx0 beyond that ad. The app takes every one of them, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
+(Sultan, 26 December); anyone else's face needs their own yes first, and nothing of lx0 beyond that ad. No made-up voice reads out the rules or "Enjoy the movie": they're words on
+the screen (Sultan, 26 December). The app takes every one of them, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
 **Friends in there:** one WebSocket each to the server, which passes on where people are (8 times a second, only while a friend's there to see it),
 what they say (T), their waves (Q) and voices (hold V), and only between people who've added each other. A friend at a film: it's on your programme
 in the same screen, their name on it, their seat taken. A film they're at with somebody you haven't added isn't told to you; you'd get a showing of your own.

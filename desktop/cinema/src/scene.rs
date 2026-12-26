@@ -832,18 +832,20 @@ impl Scene {
                     gl.bind_vertex_array(Some(self.slip.0));
                     gl.draw_elements(glow::TRIANGLES, self.slip.1, glow::UNSIGNED_SHORT, 0);
                 }
-                let hand = |what: crate::visit::Snack, m: Mat4, full: f32, l: &crate::doll::Light| {
+                let hand = |what: crate::visit::Snack, m: Mat4, full: f32, l: &crate::doll::Light, proj: Mat4| {
                     if what == crate::visit::Snack::Corn {
-                        self.corn.tub(gl, view.view, view.proj, view.eye, m, full, l);
+                        self.corn.tub(gl, view.view, proj, view.eye, m, full, l);
                     } else if let Some(s) = &self.snacks {
-                        s.draw(gl, view.view, view.proj, view.eye, what, m, full, l);
+                        s.draw(gl, view.view, proj, view.eye, what, m, full, l);
                     }
                 };
+                // (as near as the hand that's got hold of it: see doll.rs)
+                let mine = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::new(0., 0., 0.12, 0.), Vec4::new(0., 0., -0.88, 1.)) * view.proj;
                 let lit = |at: Vec3| if k.in_room { self.seat_light(k, at) } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
                 for (what, m, full, _) in k.held.iter().filter(|h| !h.3 || from == 2) {
                     let at = m.transform_point3(vec3(0., 0.10, 0.));
                     if from == 2 || view.sees(at, 0.3) {
-                        hand(*what, *m, *full, &lit(at));
+                        hand(*what, *m, *full, &lit(at), view.proj);
                     }
                 }
                 // (yours, as you see it: not in a mirror)
@@ -857,11 +859,11 @@ impl Scene {
                     } else {
                         l
                     };
-                    hand(what, m, full, &l);
+                    hand(what, m, full, &l, if k.you.reach.is_none() { mine } else { view.proj });
                     if let Some(p) = k.pinch.filter(|_| what == crate::visit::Snack::Corn) {
                         // (no brighter than the hand they're in)
                         let l = if k.you.eyes && k.in_room { crate::doll::Light { sh: l.sh.map(|c| c * 0.62), key: l.key, lamp: l.lamp * 0.62 } } else { l };
-                        self.corn.pinch(gl, view.view, view.proj, view.eye, p, &l);
+                        self.corn.pinch(gl, view.view, mine, view.eye, p, &l);
                     }
                 }
             }

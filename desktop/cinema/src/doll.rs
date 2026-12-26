@@ -129,6 +129,8 @@ pub struct Guest {
     pub floor: f32,
     /// 1: only as he's seen by himself (no head on him). 2: only in a mirror
     pub seen: u8,
+    /// your own, with something in your hands: those are drawn in front of whatever you're standing up against
+    pub near: bool,
 }
 
 struct Part {
@@ -257,7 +259,7 @@ const ROOM: f32 = 0.86;
 const VS: &str = "#version 300 es
 precision highp float;precision highp int;
 in vec3 position;in vec3 normal;in vec2 uv;in vec4 lc;in vec4 ls;in vec4 lb;
-uniform mat4 bones[16];uniform mat4 viewMatrix,projectionMatrix;uniform vec3 sway[2];uniform vec4 mouth;uniform float fluff,layers,talks;
+uniform mat4 bones[16];uniform mat4 viewMatrix,projectionMatrix;uniform vec3 sway[2];uniform vec4 mouth;uniform float fluff,layers,talks,mine;
 out vec3 vP,vN,vR;out vec2 vU;out vec4 vL;out float vS;
 void main(){
 mat4 b=bones[int(ls.x+.5)]*lb.x+bones[int(ls.y+.5)]*lb.y+bones[int(ls.z+.5)]*lb.z+bones[int(ls.w+.5)]*lb.w;
@@ -268,7 +270,9 @@ vec3 c=p-vec3(0.,1.040,.004),g=normalize(c/vec3(.0331,.0196,.0225));vec3 u=norma
 vec3 n=normalize(mat3(b)*normal);vec3 q=(b*vec4(p,1.)).xyz;
 q+=(lc.z>.5?sway[1]:sway[0])*lc.y;
 q+=(n+vec3(0.,-.55,0.)*vS)*fluff*vS;
-vP=q;vN=n;vU=uv;vL=lc;vR=position;gl_Position=projectionMatrix*viewMatrix*vec4(q,1.);}";
+vP=q;vN=n;vU=uv;vL=lc;vR=position;gl_Position=projectionMatrix*viewMatrix*vec4(q,1.);
+// (your own hands are never inside something you've walked up to: they're drawn as if they were right up by your eyes)
+if(mine>.5){vec4 h=vec4(equal(ls,vec4(5.)))+vec4(equal(ls,vec4(6.)))+vec4(equal(ls,vec4(8.)))+vec4(equal(ls,vec4(9.)));if(dot(h,lb)>.5)gl_Position.z=gl_Position.z*.12-.88*gl_Position.w;}}";
 
 const FS: &str = "#version 300 es
 precision highp float;
@@ -416,6 +420,7 @@ impl Wardrobe {
         p.set(gl, "sway", &[d.sway[0].to_array(), d.sway[1].to_array()].concat());
         p.set(gl, "mouth", &d.mouth);
         p.set(gl, "talks", &[0.]);
+        p.set(gl, "mine", &[d.near as u8 as f32]);
     }
 
     /// what's in whose way, for the four nearest

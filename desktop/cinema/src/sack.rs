@@ -1150,6 +1150,6 @@ impl Sack {
     }
 
     pub fn guest(&self, floor: f32) -> Guest {
-        Guest { bones: self.out, at: self.at + Vec3::Y * (floor + self.air), sway: [self.cloth[0].x, self.cloth[1].x], mouth: [self.mouth.x.x, self.mouth.x.y, self.mouth.x.z, self.ripple], wear: self.wear.clone(), floor, seen: 0 }
+        Guest { bones: self.out, at: self.at + Vec3::Y * (floor + self.air), sway: [self.cloth[0].x, self.cloth[1].x], mouth: [self.mouth.x.x, self.mouth.x.y, self.mouth.x.z, self.ripple], wear: self.wear.clone(), floor, seen: 0, near: false }
     }
 }
