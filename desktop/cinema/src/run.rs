@@ -557,7 +557,13 @@ impl Hall {
         }
         if let Some(m) = mix {
             let k = &self.visit.look;
-            m.lock().place(k.in_room, k.screen_on * 0.85);
+            let mut m = m.lock();
+            m.place(k.in_room, k.screen_on * 0.85);
+            // out in the hall every door's got a film behind it (yours comes through on its own)
+            let mine = self.visit.ticket.map(|t| t.0 / 3);
+            let film = crate::visit::DOORS.iter().enumerate().filter(|(i, _)| Some(*i) != mine).map(|(_, d)| (1. - k.eye.distance(glam::vec3(d.0, 1.2, d.1)) / 4.2).max(0.)).fold(0f32, f32::max);
+            let street = (1. - k.eye.distance(glam::vec3(0., 1.2, 0.)) / 4.5).max(0.);
+            m.near(if k.in_room { 0. } else { film * film }, if k.in_room { 0. } else { street * street });
         }
         // through the wall it's a rumble (and the picture's nobody's to see)
         let mut look = self.visit.look.clone();

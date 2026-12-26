@@ -89,6 +89,52 @@ struct Loop {
     to: f32,
 }
 
+/// What comes through walls and doors: somebody else's film, low down, as you go past; the wind out in the street
+#[derive(Default)]
+struct Air {
+    /// how near a film is, how near the street
+    film: (f32, f32),
+    wind: (f32, f32),
+    low: [f32; 4],
+    gust: [f32; 3],
+    /// something happens in the film: how loud it is just now, how loud it's getting, for how long
+    swell: (f32, f32, f32),
+    breath: (f32, f32, f32),
+}
+impl Air {
+    fn run(&mut self, r: &mut fastrand::Rng, dt: f32) -> (f32, f32) {
+        let ease = dt * 3.;
+        self.film.0 += (self.film.1 - self.film.0) * ease;
+        self.wind.0 += (self.wind.1 - self.wind.0) * ease;
+        if self.film.0 < 0.002 && self.wind.0 < 0.002 {
+            return (0., 0.);
+        }
+        for (s, long, quick) in [(&mut self.swell, 2.6, 5.0), (&mut self.breath, 4.5, 0.7)] {
+            s.2 -= dt;
+            if s.2 < 0. {
+                // (mostly talk, now and then something falls down)
+                let big = r.f32();
+                *s = (s.0, 0.18 + 0.82 * big * big * big, 0.15 + r.f32() * r.f32() * long);
+            }
+            s.0 += (s.1 - s.0) * dt * quick;
+        }
+        let x = r.f32() * 2. - 1.;
+        // four soft corners at about 90: a rumble, nothing to make out
+        let k = 1. - (-std::f32::consts::TAU * 90. * dt).exp();
+        self.low.iter_mut().fold(x, |v, l| { *l += (v - *l) * k; *l });
+        let film = self.low[3] * self.swell.0 * self.film.0 * 9.;
+        // wind: a band that moves up as it blows harder
+        let f = 260. + 340. * self.breath.0;
+        let y = r.f32() * 2. - 1.;
+        let g = 2. * (std::f32::consts::PI * f * dt).sin();
+        self.gust[0] += g * self.gust[1];
+        let high = y - self.gust[0] - 0.55 * self.gust[1];
+        self.gust[1] += g * high;
+        self.gust[2] += (self.gust[1] - self.gust[2]) * 0.25;
+        (film, self.gust[2] * self.breath.0 * self.wind.0 * 0.30)
+    }
+}
+
 /// The room's echo: eight delays that feed each other, softer up high
 struct Echo {
     line: Vec<Vec<f32>>,
@@ -123,6 +169,7 @@ pub struct Mixer {
     clips: std::collections::HashMap<Fx, Vec<Clip>>,
     voices: Vec<Voice>,
     loops: [Loop; 2],
+    air: Air,
     echo: Echo,
     wet: f32,
     /// everything, 0 to 1
@@ -149,7 +196,7 @@ impl Mixer {
             clips.insert(f, v);
         }
         let l = |n: &str| clip(p, n).map(|clip| Loop { clip, at: 0., vol: 0., to: 0. });
-        Ok(Self { clips, voices: vec![], loops: [l("lobby")?, l("theatre")?], echo: Echo::new(), wet: 0.10, volume: 1., rate: SR, rng: fastrand::Rng::new(), last: Default::default() })
+        Ok(Self { clips, voices: vec![], loops: [l("lobby")?, l("theatre")?], air: Air::default(), echo: Echo::new(), wet: 0.10, volume: 1., rate: SR, rng: fastrand::Rng::new(), last: Default::default() })
     }
     pub fn play(&mut self, f: Fx, vol: f32, pan: f32) {
         self.play_at(f, vol, pan, 1.);
@@ -180,7 +227,12 @@ impl Mixer {
         self.echo.damp = if room { 0.55 } else { 0.42 };
         self.wet = if room { 0.085 } else { 0.075 };
     }
+    /// how near you are to somebody else's film (through its doors), and to the street
+    pub fn near(&mut self, film: f32, street: f32) {
+        (self.air.film.1, self.air.wind.1) = (film, street);
+    }
     pub fn quiet(&mut self) {
+        self.near(0., 0.);
         self.loops.iter_mut().for_each(|l| l.to = 0.);
     }
     /// fill `out` (left, right, left, right)
@@ -201,6 +253,9 @@ impl Mixer {
                 v.at += v.speed * step;
                 true
             });
+            let (film, wind) = self.air.run(&mut self.rng, 1. / self.rate);
+            l += film + wind;
+            r += film + wind * 0.8;
             let (a, b) = self.echo.run((l + r) * 0.5);
             l += a * self.wet;
             r += b * self.wet;
