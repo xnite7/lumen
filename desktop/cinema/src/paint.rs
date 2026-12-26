@@ -128,6 +128,17 @@ impl Page {
             self.px.fill_path(&p, &Self::ink(c), FillRule::Winding, self.t, None);
         }
     }
+    /// any shape, corner to corner
+    pub fn blob(&mut self, pts: &[(f32, f32)], c: Color) {
+        let mut b = PathBuilder::new();
+        for (i, p) in pts.iter().enumerate() {
+            if i == 0 { b.move_to(p.0, p.1) } else { b.line_to(p.0, p.1) }
+        }
+        b.close();
+        if let Some(p) = b.finish() {
+            self.px.fill_path(&p, &Self::ink(c), FillRule::Winding, self.t, None);
+        }
+    }
     pub fn frame(&mut self, x: f32, y: f32, w: f32, h: f32, line: f32, c: Color) {
         if let Some(r) = Rect::from_xywh(x, y, w, h) {
             self.px.stroke_path(&PathBuilder::from_rect(r), &Self::ink(c), &Stroke { width: line, ..Default::default() }, self.t, None);

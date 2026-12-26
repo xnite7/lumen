@@ -26,13 +26,13 @@ pub enum Snack {
 impl Snack {
     /// what it's called, where it is, how many mouthfuls
     pub const ALL: [(Snack, &'static str, Vec3, u32); 7] = [
-        (Snack::Corn, "popcorn", vec3(-2.72, 1.30, -10.05), 12),
-        (Snack::Nachos, "nachos", vec3(-1.42, 1.10, -9.95), 9),
-        (Snack::HotDog, "hot dog", vec3(-0.52, 1.05, -9.85), 6),
-        (Snack::Slush, "slush", vec3(1.40, 1.12, -9.95), 10),
-        (Snack::Soda, "soda", vec3(2.55, 1.12, -9.95), 10),
-        (Snack::Sweets, "moon gums", vec3(0.10, 0.52, -9.72), 9),
-        (Snack::Choc, "choc ice", vec3(4.25, 0.82, -10.08), 6),
+        (Snack::Corn, "popcorn", vec3(-2.72, 1.08, -10.05), 12),
+        (Snack::Nachos, "nachos", vec3(-1.42, 0.88, -9.95), 9),
+        (Snack::HotDog, "hot dog", vec3(-0.52, 0.83, -9.85), 6),
+        (Snack::Slush, "slush", vec3(1.40, 0.90, -9.95), 10),
+        (Snack::Soda, "soda", vec3(2.55, 0.90, -9.95), 10),
+        (Snack::Sweets, "moon gums", vec3(0.10, 0.50, -9.72), 9),
+        (Snack::Choc, "choc ice", vec3(4.25, 0.70, -10.08), 6),
     ];
     pub fn all(self) -> (&'static str, Vec3, u32) {
         let a = Self::ALL.iter().find(|a| a.0 == self).unwrap();
@@ -69,6 +69,8 @@ pub struct You {
     pub hold: Option<Hold>,
     /// both hands out to something (a tap, a dryer)
     pub reach: Option<[Vec3; 2]>,
+    /// waving: how much longer for
+    pub wave: f32,
 }
 /// Taking the ticket: a hand goes to it, he holds it up for you to see, and it goes in his pocket.
 #[derive(Clone, Copy, Debug)]
@@ -82,7 +84,7 @@ pub struct Hold {
 }
 impl Default for You {
     fn default() -> Self {
-        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, snack: None, munch: 0., eyes: true, hold: None, reach: None }
+        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, snack: None, munch: 0., eyes: true, hold: None, reach: None, wave: 0. }
     }
 }
 
@@ -113,6 +115,7 @@ pub struct Hands {
     /// typed since last time (the craft table: words for a shirt)
     pub typed: String,
     pub rub: bool,
+    pub wave: bool,
 }
 
 /// What the film is up to (the app's own player)
@@ -144,12 +147,41 @@ pub enum Say {
     Machine,
     Paper,
     Ads(bool),
+    /// the lights are going down (or went down this many seconds ago)
+    Lights(f32),
+    /// ready for the film, when everyone else is
+    Want,
     Sound(Fx, f32, f32),
     /// dressed: what in, to be kept
     Dressed(String),
     /// a picture of your own for the shirt, please
     Photo,
 }
+
+/// The showing you've a ticket for, as everyone who's at it has it: friends' lights go down when yours do
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct House {
+    /// is there a clock at all (you're on your own till there is)
+    pub on: bool,
+    pub st: Told,
+    /// how long ago the lights began to go down
+    pub since: f32,
+    /// which of the pieces that take turns it is
+    pub turn: usize,
+    /// how many friends are at it
+    pub with: usize,
+}
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Told {
+    #[default]
+    Idle,
+    Show,
+    Film,
+}
+/// how long the lights take, and then the curtain; and how far into the curtain the first of what's before the film comes on
+const LIGHTS: f32 = 8.2;
+const CURTAIN: f32 = 6.2;
+const FIRST: f32 = 3.4;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
@@ -276,6 +308,13 @@ pub struct Visit {
     pub ticket: Option<(usize, (usize, usize))>,
     pub hint: Option<(Do, String)>,
     pub fast: bool,
+    pub house: House,
+    /// how far into what's before the film to start (come in late, it's already going)
+    pub ads_from: f32,
+    asked: bool,
+    /// how many jumps and waves so far, and how much longer this wave goes on
+    count: (u8, u8),
+    waving: f32,
     st: f32,
     /// his feet
     pos: Vec3,
@@ -465,7 +504,7 @@ impl Visit {
     pub fn new(aspect: f32) -> Self {
         let pose = Pose { at: vec3(0., EYES, -0.55), yaw: 0., pitch: 0., fov: 64. };
         Self {
-            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
+            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, house: House::default(), ads_from: 0., asked: false, count: (0, 0), waving: 0., st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
             errand: None, leap: None, ready: 0., hop: 0., aloft: 0., cheer: false, sat: false, yaw: 0., pitch: 0., to: (0., 0.), shot: Shot::Eyes, pose, from: pose, mix: (1., 1.), tall: EYES, stride: 0., bob: 0., at: MACHINES[0], snack: None, bench: None, sat_in: vec![], photo: None, busy: None,
             off: (0., 0.), held: 0., free: false, quiet: 0., dip: None, fade: (0., 1.), idle: 0., slip: None, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., crack: 0., told: 0, seen_ads: false, again: false, out: vec![], aspect,
         }
@@ -813,6 +852,7 @@ impl Visit {
                 self.cut(Shot::Seat, 1.7);
                 if self.stage == Stage::Idle {
                     self.stage(Stage::House);
+                    self.out.push(Say::Lights(0.));
                 }
             }
             Then::Stood => {
@@ -862,6 +902,8 @@ impl Visit {
     fn reset(&mut self) {
         self.stage(Stage::Idle);
         self.again = false;
+        self.asked = false;
+        self.ads_from = 0.;
         self.look.house = 1.;
         self.look.foot = 1.;
         self.look.curtain = 0.;
@@ -872,6 +914,49 @@ impl Visit {
         self.seat = None;
         if std::mem::take(&mut self.ads_on) {
             self.out.push(Say::Ads(false));
+        }
+    }
+
+    /// into a showing that's already going: the lights, the curtain and the screen as they are for everyone in there
+    fn join(&mut self) {
+        let e = self.house.since;
+        let l = &mut self.look;
+        if self.house.st == Told::Show && e < LIGHTS {
+            self.stage(Stage::House);
+            self.st = e;
+            return;
+        }
+        (l.house, l.foot) = (0.05, 0.);
+        if self.house.st == Told::Show && self.has_ads {
+            l.curtain = clamp((e - LIGHTS) / CURTAIN, 0., 1.);
+            let into = (e - LIGHTS - FIRST).max(0.);
+            self.ads_from = into;
+            if e < LIGHTS + CURTAIN {
+                self.stage(Stage::Curtain);
+                self.st = e - LIGHTS;
+                return;
+            }
+            l.reel = Reel::Ads;
+            (self.ads_on, self.ads_done) = (true, false);
+            self.out.push(Say::Ads(true));
+            self.stage(Stage::Ads);
+        } else {
+            l.curtain = 1.;
+            l.reel = Reel::None;
+            if std::mem::take(&mut self.ads_on) {
+                self.out.push(Say::Ads(false));
+            }
+            self.stage(Stage::Dark);
+        }
+    }
+
+    /// where you are and what you're up to, for friends to see
+    pub fn now(&self, i: &Info) -> crate::pals::Now {
+        let y = &self.look.you;
+        crate::pals::Now {
+            room: self.look.in_room, at: self.pos, yaw: if self.shot == Shot::Eyes { self.look.yaw } else { self.facing + PI }, pitch: self.look.pitch, sat: self.sat,
+            hops: self.count.0, waves: self.count.1, snack: y.snack, munch: self.munch,
+            spot: if self.look.in_room { self.my_seat(i).filter(|_| self.sat).map(|s| s.0) } else { self.bench.filter(|_| self.sat) },
         }
     }
 
@@ -910,7 +995,10 @@ impl Visit {
                 self.mode = Mode::Moving;
                 self.sound(Fx::DoorShut, 0.7, 0.3);
                 let late = self.ticket.and_then(|t| p.film(t.0)).is_some_and(|f| p.status(f.0).1 == When::Started);
-                if !on && late {
+                if !on && self.house.on && self.house.st != Told::Idle {
+                    self.join();
+                } else if !on && late {
+                    self.out.push(Say::Lights(LIGHTS + FIRST));
                     // it's started: the lights are down and what comes before the film is on
                     (self.look.house, self.look.foot, self.look.curtain) = (0.24, 0., 1.);
                     if self.has_ads {
@@ -996,6 +1084,7 @@ impl Visit {
         if (h.jump || h.press && self.hint.is_none()) && self.aloft <= 0. {
             self.hop = 2.35;
             self.aloft = 0.50;
+            self.count.0 = (self.count.0 + 1) % 8;
         }
     }
 
@@ -1139,13 +1228,18 @@ impl Visit {
 
     /// the lights and the curtain, by themselves
     fn show(&mut self, dt: f32, h: &Hands, film: &Film, spill: Option<[Vec3; 3]>) {
+        // the others are further on than you are: catch up
+        let rolling = self.house.on && self.house.st == Told::Film;
+        if self.look.in_room && self.house.on && (self.stage == Stage::Idle && self.house.st != Told::Idle || rolling && matches!(self.stage, Stage::House | Stage::Curtain)) {
+            self.join();
+        }
         self.st += dt;
         let st = self.st;
         let l = &mut self.look;
         match self.stage {
             Stage::House => {
                 near(&mut l.house, if st > 1.4 { if st > 4.6 { 0. } else { 0.38 } } else { 1. }, if st > 4.6 { 0.62 } else { 0.9 }, dt);
-                if st > 8.2 {
+                if st > LIGHTS {
                     self.stage(Stage::Curtain);
                     self.sound(Fx::Curtain, 0.8, 0.);
                 }
@@ -1153,15 +1247,15 @@ impl Visit {
             Stage::Curtain => {
                 near(&mut l.house, 0.05, 0.9, dt);
                 near(&mut l.foot, 0., if st > 1.2 { 0.55 } else { 0. }, dt);
-                l.curtain = clamp(st / 6.2, 0., 1.);
-                if st > 3.4 && l.reel == Reel::None && self.has_ads {
+                l.curtain = clamp(st / CURTAIN, 0., 1.);
+                if st > FIRST && l.reel == Reel::None && self.has_ads {
                     l.reel = Reel::Ads;
                     self.ads_on = true;
                     self.ads_done = false;
                     self.out.push(Say::Ads(true));
                     self.sound(Fx::Projector, 0.5, 0.);
                 }
-                if st > 6.2 {
+                if st > CURTAIN {
                     let ads = self.has_ads;
                     self.stage(if ads { Stage::Ads } else { Stage::Dark });
                 }
@@ -1170,7 +1264,7 @@ impl Visit {
                 // (enough to find your seat by, if you've come in late)
                 near(&mut l.house, if self.mode == Mode::Seat { 0.05 } else { 0.24 }, 0.8, dt);
                 near(&mut l.foot, 0., 0.8, dt);
-                if self.ads_done || h.skip {
+                if self.ads_done || h.skip || rolling {
                     l.reel = Reel::None;
                     self.ads_on = false;
                     self.seen_ads = true;
@@ -1181,7 +1275,12 @@ impl Visit {
             Stage::Dark => {
                 near(&mut l.house, 0., 2., dt);
                 if st > 1.5 {
-                    if film.ready {
+                    if film.ready && self.house.on && !rolling && st < 16. {
+                        // (it starts for everybody at once: when the others have theirs)
+                        if !std::mem::replace(&mut self.asked, true) {
+                            self.out.push(Say::Want);
+                        }
+                    } else if film.ready {
                         l.reel = Reel::Film;
                         self.out.push(Say::Roll);
                         self.stage(Stage::Film);
@@ -1249,6 +1348,12 @@ impl Visit {
         let moved = h.turn.0.abs() + h.turn.1.abs() > 1e-4 || h.act || h.tap || h.click || h.eat || h.back || h.fwd != 0. || h.side != 0.;
         self.idle = if moved { 0. } else { self.idle + dt };
         (self.hop, self.cheer) = (0., false);
+        self.house.since += dt;
+        self.waving = (self.waving - dt).max(0.);
+        if h.wave && self.waving <= 0. && self.busy.is_none() && self.photo.is_none() {
+            self.waving = 1.7;
+            self.count.1 = (self.count.1 + 1) % 8;
+        }
         self.aloft = (self.aloft - dt).max(0.);
         if self.mode == Mode::Seat {
             self.magnet(dt, h);
@@ -1505,6 +1610,7 @@ impl Visit {
             eyes: self.shot != Shot::Photo,
             hold: None,
             reach,
+            wave: self.waving,
         };
 
         self.hands(dt, v);

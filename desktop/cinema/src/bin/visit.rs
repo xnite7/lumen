@@ -1,6 +1,6 @@
 //! A whole visit with nobody there: follows a list of moves, writes the pictures and the sound to files.
 //! cinema-visit FILES OUT.rgb OUT.wav W H FPS FILM STEPS.json POSTERS
-use cinema::{film::Projector, gpu, pack::Pack, run::Hall, scene::Reel, show::*, sound::Mixer, visit::*};
+use cinema::{film::Projector, gpu, pack::Pack, pals::Word, run::Hall, scene::Reel, show::*, sound::Mixer, visit::*};
 use libmpv2_sys as sys;
 use parking_lot::Mutex;
 use std::ffi::CString;
@@ -67,6 +67,7 @@ fn main() {
     let (dt, per) = (1. / fps, (44100. / fps) as usize);
     let (mut clock, mut rolled) = (0f32, false);
     let slow = std::env::var("REAL").is_ok();
+    let mut friends: std::collections::HashMap<String, Vec<f32>> = Default::default();
     let lock = std::env::var("LOCK").is_ok();
     let (mut piece, mut wall, mut last) = ((-1, 0f64), 0.5f64, std::time::Instant::now());
     for s in steps.as_array().unwrap() {
@@ -80,10 +81,35 @@ fn main() {
             }
             hall.visit.place(v[0] > 0., glam::vec3(v[1], v[2], v[3]), v[4], v[5]);
         }
+        if let Some(n) = s["snack"].as_u64() {
+            let a = Snack::ALL[n as usize];
+            hall.visit.snack = Some((a.0, a.3));
+        }
         if let (Some(i), Some(p), Some(c)) = (s["guest"].as_u64(), &hall.scene.people, &mut hall.crowd) {
             c.put(i as usize, &p.joints, &hall.scene.info);
         }
         let n = (f("t", 1.) * fps) as usize;
+        // friends: who's here, and where they get to by the end of this step
+        let mut going: Vec<(String, Vec<f32>, Vec<f32>)> = vec![];
+        for p in s["pals"].as_array().into_iter().flatten() {
+            let id = p["id"].as_str().unwrap().to_string();
+            if !friends.contains_key(&id) || p["wear"].is_object() {
+                hall.pal(Word::In { id: id.clone(), name: p["name"].as_str().unwrap_or(&id).into(), wear: p["wear"].as_object().map(|w| serde_json::to_string(w).unwrap()), photo: None });
+            }
+            if let Some(t) = p["say"].as_str() {
+                hall.pal(Word::Say(id.clone(), t.into()));
+            }
+            if let Some(to) = p["to"].as_array() {
+                let to: Vec<f32> = to.iter().map(|x| x.as_f64().unwrap() as f32).collect();
+                let from = friends.get(&id).cloned().unwrap_or(to.clone());
+                friends.insert(id.clone(), to.clone());
+                going.push((id, from, to));
+            }
+        }
+        if let Some(h) = s["house"].as_array() {
+            let v: Vec<f64> = h.iter().map(|x| x.as_f64().unwrap()).collect();
+            hall.house(House { on: true, st: [Told::Idle, Told::Show, Told::Film][v[0] as usize], since: v[1] as f32, turn: 0, with: friends.len() }, vec![]);
+        }
         let every = f("skip", 1.).max(1.) as usize;
         for i in 0..n {
             let first = i == 0;
@@ -108,6 +134,15 @@ fn main() {
                 hand.click = s["do"] == "click" && i == n / 2;
             }
             hand.jump = first && s["do"] == "jump";
+            hand.wave = first && s["do"] == "wave";
+            if i % (fps / 8.).max(1.) as usize == 0 {
+                for (id, a, b) in &going {
+                    let k = (i + 1) as f32 / n as f32;
+                    // (where they are and which way they look slide; the rest just is)
+                    let v = b.iter().enumerate().map(|(j, y)| if (1..6).contains(&j) { a[j] + (y - a[j]) * k } else { *y }).collect();
+                    hall.pal(Word::At(id.clone(), v));
+                }
+            }
             // (what won't be looked at isn't drawn)
             hall.blind = i % every != 0 && i + 1 != n;
             let said = hall.frame(dt, &hand, Some(&mix), Some(&out), false);

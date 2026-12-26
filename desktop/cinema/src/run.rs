@@ -5,7 +5,7 @@ use crate::pack::Pack;
 use crate::scene::{Reel, Scene, clamp};
 use crate::show::{Panel, Programme, Showing, Studio};
 use crate::sound::{Mixer, Speaker};
-use crate::visit::{Film, Hands, LANE, Say, Visit};
+use crate::visit::{Film, Hands, House, LANE, Say, Visit};
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -53,6 +53,10 @@ pub enum Tell {
     Dress,
     /// a picture for the shirt (square, top row first)
     Photo(u32, Vec<u8>),
+    /// news of a friend who's in the building
+    Pal(crate::pals::Word),
+    /// the showing you're at, as everyone at it has it, and the seats friends have got
+    House(House, Vec<(usize, usize)>),
     Close,
 }
 
@@ -89,6 +93,12 @@ pub enum News {
     Dressed(String),
     /// they'd like a picture of their own on the shirt: ask for one
     Photo,
+    /// where you are and what you're up to (friends would like to know)
+    Me(Vec<f32>),
+    /// the lights are going down, or went down this many seconds ago
+    Lights(f32),
+    /// ready for the film to start
+    Want,
     Closed,
 }
 
@@ -499,7 +509,7 @@ impl Hall {
                 }
                 Say::Ads(go) => {
                     if let Some(a) = &mut self.ads {
-                        if go { a.play(&turn(&self.ads_files)) } else { a.stop() }
+                        if go { a.play(&turn(&self.ads_files, self.visit.house.on.then_some(self.visit.house.turn)), self.visit.ads_from as f64) } else { a.stop() }
                     }
                 }
                 s => tell.push(s),
@@ -535,17 +545,62 @@ impl Hall {
                 }
             });
             look.guests = c.guests(&look);
+            look.held = c.held(&look);
+            let tags = c.tags(&look);
+            if !self.blind {
+                self.scene.tags.ready(&self.g, &self.studio.fonts, &tags);
+            }
+            look.tags = Arc::new(tags);
             look.pinch = c.pinch;
             if c.paper.is_some() {
                 look.ticket = c.paper;
             }
-            look.taken = c.taken.clone();
+            look.taken = c.down();
             self.visit.sat_in = c.sat();
         }
         if !self.blind {
             self.scene.draw(&self.g, &look, picture, onto, upside_down);
         }
         tell
+    }
+
+    /// a friend came in, moved, said something, left
+    pub fn pal(&mut self, w: crate::pals::Word) {
+        let (Some(c), g, fonts, pack) = (&mut self.crowd, &self.g, &self.studio.fonts, &self.pack) else { return };
+        c.hear(w, |wear, photo| {
+            let v = wear.and_then(|w| serde_json::from_str(&w).ok()).unwrap_or(serde_json::Value::Null);
+            if v.is_null() {
+                return crate::crowd::outfit(2, None);
+            }
+            let mut w = crate::doll::Wear::read(&v);
+            // (their own picture, if they've sent it)
+            if let Ok(p) = Pack::open(pack) {
+                w.decal = crate::dress::decal(g, &p, fonts, &w, photo.as_ref());
+            }
+            Arc::new(w)
+        });
+    }
+    /// the showing you've a ticket for, on everybody's clock
+    pub fn house(&mut self, h: House, seats: Vec<(usize, usize)>) {
+        self.visit.house = h;
+        if let Some(c) = &mut self.crowd {
+            use crate::show::ACROSS;
+            c.keep(seats.into_iter().map(|s| s.0 * ACROSS + ACROSS - 1 - s.1.min(ACROSS - 1)).collect());
+        }
+    }
+    /// tonight's changed: a friend's at something that wasn't on
+    pub fn programme(&mut self, mut p: Programme) {
+        // (what's already been drawn stays drawn)
+        let old: Vec<Showing> = self.show.screens.iter().flat_map(|s| s.films.clone()).collect();
+        for f in p.screens.iter_mut().flat_map(|s| &mut s.films) {
+            if f.poster.is_none() {
+                f.poster = old.iter().find(|o| o.id == f.id).and_then(|o| o.poster.clone());
+            }
+        }
+        p.now = self.show.now;
+        self.show = p;
+        self.machine();
+        self.fresh = 0.3;
     }
 
     pub fn poster(&mut self, n: usize, w: u32, h: u32, rgba: &[u8]) {
@@ -562,11 +617,12 @@ impl Hall {
 
 /// What's on before the film, in order. Of the ones that share a number (reel-3-this, reel-3-that) there's one a showing,
 /// and they take turns
-fn turn(all: &[PathBuf]) -> Vec<PathBuf> {
+fn turn(all: &[PathBuf], which: Option<usize>) -> Vec<PathBuf> {
     // (which one's first is down to luck)
     static FIRST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = *FIRST.get_or_init(|| fastrand::usize(..1000)) + N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // (with friends it's the same one for everybody)
+    let n = which.unwrap_or_else(|| *FIRST.get_or_init(|| fastrand::usize(..1000)) + N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let key = |p: &PathBuf| p.file_stem().map(|s| s.to_string_lossy().split('-').take(2).collect::<Vec<_>>().join("-")).unwrap_or_default();
     let mut o: Vec<PathBuf> = vec![];
     let mut i = 0;
@@ -643,15 +699,14 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let (mut slow, mut counted) = (0u32, 0u32);
     let (mut timed, mut frames, mut worst) = (Instant::now(), 0u32, Duration::ZERO);
     let (mut eyes, mut pad, mut dressing) = (crate::eyes::Eyes::default(), false, false);
+    let (mut since, mut told) = (0f32, Vec::<f32>::new());
     'on: loop {
         for t in orders.try_iter().collect::<Vec<_>>() {
             match t {
                 Tell::Poster(n, w, hh, b) => h.poster(n, w, hh, &b),
-                Tell::Programme(p) => {
-                    h.show = p;
-                    h.hang();
-                    h.machine();
-                }
+                Tell::Programme(p) => h.programme(p),
+                Tell::Pal(w) => h.pal(w),
+                Tell::House(a, s) => h.house(a, s),
                 Tell::Film(f) => h.film = f,
                 Tell::Hold(on) => {
                     hold = on;
@@ -705,7 +760,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             let mut l = hands.lock();
             let c = l.clone();
             // one press is one press
-            (l.turn, l.act, l.tap, l.eat, l.back, l.skip, l.click, l.rub, l.jump) = ((0., 0.), false, false, false, false, false, false, false, false);
+            (l.turn, l.act, l.tap, l.eat, l.back, l.skip, l.click, l.rub, l.jump, l.wave) = ((0., 0.), false, false, false, false, false, false, false, false, false);
             l.typed.clear();
             c
         };
@@ -722,13 +777,13 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             hand = Hands::default();
         }
         glass.begin(&h.g)?;
-        let told = h.frame(if hold { dt * 0.0001 } else { dt }, &hand, Some(&sound.mix), None, true);
+        let said = h.frame(if hold { dt * 0.0001 } else { dt }, &hand, Some(&sound.mix), None, true);
         glass.show(&h.g)?;
         if !open {
             open = true;
             say(News::Open);
         }
-        for t in told {
+        for t in said {
             match t {
                 Say::Line(s, d) => say(News::Line(s, d)),
                 Say::Ticket(n) => say(News::Ticket(n)),
@@ -737,8 +792,21 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
                 Say::Stop => say(News::Stop),
                 Say::Dressed(w) => say(News::Dressed(w)),
                 Say::Photo => say(News::Photo),
+                Say::Lights(t) => say(News::Lights(t)),
+                Say::Want => say(News::Want),
                 Say::Street => break 'on,
                 _ => {}
+            }
+        }
+        // where you are, eight times a second while there's anything to tell
+        since += took.as_secs_f32();
+        if since > 0.12 && h.dress.is_none() {
+            let me = h.visit.now(&h.scene.info).write();
+            let still = me.len() == told.len() && me.iter().zip(&told).all(|(a, b): (&f32, &f32)| (a - b).abs() < 0.004);
+            if !still || since > 4. {
+                since = 0.;
+                told = me.clone();
+                say(News::Me(me));
             }
         }
         let at_table = h.dress.is_some();
@@ -806,14 +874,14 @@ mod tests {
     #[test]
     fn trailers_take_turns() {
         let all: Vec<PathBuf> = ["reel-1.mp4", "reel-2.mp4", "reel-3-deep.mp4", "reel-3-lamp.mp4", "reel-4.mp4"].map(PathBuf::from).to_vec();
-        let (a, b, c) = (turn(&all), turn(&all), turn(&all));
+        let (a, b, c) = (turn(&all, None), turn(&all, None), turn(&all, None));
         for x in [&a, &b] {
             assert_eq!(x.len(), 4, "{x:?}");
             assert_eq!((x[0].as_path(), x[1].as_path(), x[3].as_path()), (all[0].as_path(), all[1].as_path(), all[4].as_path()));
         }
         assert_ne!(a[2], b[2]);
         assert_eq!(a, c);
-        assert_eq!(turn(&all[..1]), all[..1]);
-        assert!(turn(&[]).is_empty());
+        assert_eq!(turn(&all[..1], None), all[..1]);
+        assert!(turn(&[], None).is_empty());
     }
 }

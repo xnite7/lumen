@@ -14,6 +14,8 @@ pub struct Showing {
     pub poster: Option<Arc<Pixmap>>,
     /// when it starts, minutes past midnight
     pub at: u32,
+    /// friends who are at this one, and where they're sitting
+    pub with: Vec<(String, (usize, usize))>,
 }
 
 #[derive(Clone, Default)]
@@ -122,14 +124,12 @@ pub struct Machine {
     pub seat: Option<(usize, usize)>,
     pub over: Option<Touch>,
     pub down: Option<Touch>,
-    /// seats friends are in
-    pub taken: Vec<(usize, usize, String)>,
     pub hits: Vec<([f32; 4], Touch)>,
 }
 
 impl Default for Machine {
     fn default() -> Self {
-        Self { panel: Panel::List, half: 0, film: 0, seat: None, over: None, down: None, taken: vec![], hits: vec![] }
+        Self { panel: Panel::List, half: 0, film: 0, seat: None, over: None, down: None, hits: vec![] }
     }
 }
 
@@ -148,6 +148,19 @@ const SOFT: u32 = 0xa89c8d;
 const FAINT: u32 = 0x6b6158;
 const WARM: u32 = 0xf2b457;
 const RED: u32 = 0xe8604c;
+const FRIEND: u32 = 0x5f7fd8;
+const FRIENDS: u32 = 0x9db4f2;
+
+/// "Alia's in this one", "Alia and Mari are in this one"
+pub fn company(with: &[(String, (usize, usize))]) -> Option<String> {
+    let n: Vec<&str> = with.iter().map(|w| w.0.as_str()).collect();
+    match n[..] {
+        [] => None,
+        [a] => Some(format!("{a} is in this one")),
+        [a, b] => Some(format!("{a} and {b} are in this one")),
+        [a, ..] => Some(format!("{a} and {} more are in this one", n.len() - 1)),
+    }
+}
 
 fn tone(w: When) -> u32 {
     match w {
@@ -205,7 +218,12 @@ impl Machine {
                     for (i, l) in t.iter().enumerate() {
                         g.text("interb", 29., l, x, y + 78. + i as f32 * 33., hex(TEXT), At::Left, w);
                     }
-                    g.text("inter", 24., &format!("Screen {}, {}", scr + 1, long(f.length)), x, y + 112. + (t.len().max(1) - 1) as f32 * 33., hex(SOFT), At::Left, w);
+                    let y2 = y + 112. + (t.len().max(1) - 1) as f32 * 33.;
+                    if let Some(c) = company(&f.with) {
+                        g.text("interb", 24., &c, x, y2, hex(FRIENDS), At::Left, w);
+                    } else {
+                        g.text("inter", 24., &format!("Screen {}, {}", scr + 1, long(f.length)), x, y2, hex(SOFT), At::Left, w);
+                    }
                     self.hits.push(([x - 12., y - h - 8., w + 24., 556.], me));
                 }
                 if all.len() > 6 {
@@ -227,6 +245,9 @@ impl Machine {
                 let (s, when) = p.status(f);
                 g.text("interb", 32., &s, 244., y + 4., hex(tone(when)), At::Left, 0.);
                 g.text("inter", 28., &format!("Screen {}, {}", scr + 1, long(f.length)), 244., y + 46., hex(SOFT), At::Left, 0.);
+                if let Some(c) = company(&f.with) {
+                    g.text("interb", 28., &c, 244., y + 88., hex(FRIENDS), At::Left, 612.);
+                }
                 // the picture, and what it throws on the front rows
                 for k in 0..26 {
                     let a = 20 - (k as f32 * 0.76) as u8;
@@ -248,9 +269,9 @@ impl Machine {
                         if s > 0 {
                             g.round(x - 19., y0 + 42., 12., 12., 6., 6., hex(WARM));
                         }
-                        if let Some(t) = self.taken.iter().find(|t| (t.0, t.1) == (r, s)) {
-                            seat(&mut g, x, y, 0x5f7fd8);
-                            g.text("interb", 40., &t.2.chars().next().unwrap_or(' ').to_uppercase().to_string(), x + 58., y + 70., hex(TEXT), At::Mid, 0.);
+                        if let Some(t) = f.with.iter().find(|t| t.1 == (r, s)) {
+                            seat(&mut g, x, y, FRIEND);
+                            g.text("interb", 40., &t.0.chars().next().unwrap_or(' ').to_uppercase().to_string(), x + 58., y + 70., hex(TEXT), At::Mid, 0.);
                             continue;
                         }
                         seat(&mut g, x, y, if mine { WARM } else if self.over == Some(me) { 0x6a5f56 } else { 0x3b3430 });

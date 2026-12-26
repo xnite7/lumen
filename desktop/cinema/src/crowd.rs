@@ -1,4 +1,7 @@
 //! Who's in tonight: you, someone on the popcorn, someone on the doors, and a few in the seats (who'd like to see the film).
+use crate::held;
+use crate::pals::{Pal, Word, grown};
+use crate::tags::Tag;
 use crate::doll::{Cloth, Guest, Wear, hex};
 use crate::sack::{Act, Sack};
 use crate::scene::{Info, Look, clamp};
@@ -71,6 +74,10 @@ impl Person {
 
 pub struct Crowd {
     all: Vec<Person>,
+    /// friends who are here too
+    pub pals: Vec<Pal>,
+    /// the seats they've got tickets for
+    kept: Vec<usize>,
     rng: fastrand::Rng,
     had: bool,
     ticket: bool,
@@ -78,6 +85,9 @@ pub struct Crowd {
     /// your ticket, while it's in his hands; and what's between his fingers
     pub paper: Option<Mat4>,
     pub pinch: Option<Mat4>,
+    /// what he's holding, how it's swinging, and where it is to anybody looking at him (or him, in a mirror)
+    swing: held::Swing,
+    pub shown: Option<(Snack, Mat4, f32)>,
 }
 
 /// a few good outfits: skin, hair, two buttons, shirt, its edges, trousers, shoes
@@ -114,12 +124,12 @@ fn in_the_way(i: usize, mine: Option<usize>) -> bool {
 
 impl Crowd {
     pub fn new(joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) -> Self {
-        let mut c = Self { all: vec![], rng: fastrand::Rng::new(), had: false, ticket: false, taken: vec![], paper: None, pinch: None };
+        let mut c = Self { all: vec![], pals: vec![], kept: vec![], rng: fastrand::Rng::new(), had: false, ticket: false, taken: vec![], paper: None, pinch: None, swing: Default::default(), shown: None };
         let mut add = |job: Job, at: Vec3, yaw: f32, floor: f32, look: usize, seed: u64| {
             c.all.push(Person::new(Sack::new(joints, at, yaw, outfit(look, None), seed), job, floor, at, 3.));
         };
         // (on a box: the counter is taller than they are)
-        add(Job::Counter, vec3(0.42, 0., -10.80), 0.1, 0.44, 5, 3);
+        add(Job::Counter, vec3(0.42, 0., -10.80), 0.1, 0.22, 5, 3);
         add(Job::Doors, vec3(5.95, 0., -8.40), -1.3, 0., 6, 4);
         // you, in whatever's to hand until you've been dressed
         c.all.push(Person::new(Sack::new(joints, vec3(0., 0., -0.9), PI, Arc::new(Wear::default()), 9), Job::You, 0., Vec3::ZERO, 0.));
@@ -141,7 +151,7 @@ impl Crowd {
     /// a few people in the seats
     fn fill(&mut self, joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) {
         for k in self.all.iter().filter(|p| matches!(p.job, Job::Seat(_))).count()..2 {
-            let i = (0..20).map(|_| self.rng.usize(5..info.spots.len().max(6))).find(|i| !self.taken.contains(i) && !in_the_way(*i, mine) && !self.taken.iter().any(|t| t.abs_diff(*i) < 2));
+            let i = (0..20).map(|_| self.rng.usize(5..info.spots.len().max(6))).find(|i| !self.taken.contains(i) && !self.kept.contains(i) && !in_the_way(*i, mine) && !self.taken.iter().any(|t| t.abs_diff(*i) < 2));
             let Some(i) = i else { continue };
             let s = info.spots[i];
             self.taken.push(i);
@@ -154,7 +164,72 @@ impl Crowd {
 
     /// which places to sit are gone
     pub fn sat(&self) -> Vec<usize> {
-        self.all.iter().filter_map(|p| if let Job::Wait(n) = p.job { Some(n) } else { None }).collect()
+        let pals = self.pals.iter().filter_map(|p| p.now.filter(|n| !n.room && n.sat).and_then(|n| n.spot));
+        self.all.iter().filter_map(|p| if let Job::Wait(n) = p.job { Some(n) } else { None }).chain(pals).collect()
+    }
+
+    /// seats that are down: whoever's in the room and in one
+    pub fn down(&self) -> Vec<usize> {
+        let mut v = self.taken.clone();
+        v.extend(self.pals.iter().filter_map(|p| p.now.filter(|n| n.room && n.sat).and_then(|n| n.spot)));
+        v
+    }
+    /// friends' seats: nobody else takes those
+    pub fn keep(&mut self, seats: Vec<usize>) {
+        self.kept = seats;
+    }
+
+    /// a friend came in, moved, spoke or left
+    pub fn hear(&mut self, w: Word, wear: impl FnOnce(Option<String>, Option<(u32, Vec<u8>)>) -> Arc<Wear>) {
+        let find = |v: &mut Vec<Pal>, id: &str| v.iter().position(|p| p.id == id);
+        match w {
+            Word::In { id, name, wear: w, photo } => {
+                let w = wear(w, photo);
+                match find(&mut self.pals, &id) {
+                    Some(i) => self.pals[i].dress(name, w),
+                    None => self.pals.push(Pal::new(id, name, w)),
+                }
+            }
+            Word::Off(id) => self.pals.retain(|p| p.id != id),
+            Word::Gone(id) => {
+                if let Some(i) = find(&mut self.pals, &id) {
+                    self.pals[i].lost();
+                }
+            }
+            Word::At(id, s) => {
+                if let (Some(i), Some(n)) = (find(&mut self.pals, &id), crate::pals::Now::read(&s)) {
+                    self.pals[i].hear(n);
+                }
+            }
+            Word::Say(id, s) => {
+                if let Some(i) = find(&mut self.pals, &id) {
+                    self.pals[i].say(s);
+                }
+            }
+        }
+    }
+
+    /// their names, and what they're saying (once the film's on, only what they're saying, and only just lit)
+    pub fn tags(&self, l: &Look) -> Vec<Tag> {
+        let q = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch, 0.);
+        let dark = if l.in_room { clamp((0.40 - l.house) / 0.30, 0., 1.) } else { 0. };
+        let mut v = vec![];
+        for p in &self.pals {
+            let (Some(at), Some(n)) = (p.over(), p.now) else { continue };
+            if n.room != l.in_room {
+                continue;
+            }
+            let near = clamp((14. - at.distance(l.eye)) / 3., 0., 1.);
+            // (in the dark, a look their way brings it up)
+            let faced = clamp(((at - l.eye).normalize_or_zero().dot(q * -Vec3::Z) - 0.90) / 0.06, 0., 1.);
+            let show = near * (1. - dark + dark * faced * 0.75 * (1. - l.focus));
+            let light = if l.in_room { 0.50 - 0.40 * dark } else { 0.50 };
+            v.push(Tag { text: p.name.clone(), said: false, at, show, light });
+            if let Some((s, left)) = &p.said {
+                v.push(Tag { text: s.clone(), said: true, at: at + Vec3::Y * 0.13, show: near * clamp(left / 0.4, 0., 1.), light: light * 1.15 });
+            }
+        }
+        v
     }
 
     /// someone in this very seat (tests)
@@ -177,8 +252,12 @@ impl Crowd {
 
     /// they never take the seat you've just bought, or one right in front of it
     pub fn make_room(&mut self, mine: Option<usize>) {
-        self.all.retain(|p| !matches!(p.job, Job::Seat(i) if in_the_way(i, mine)));
-        self.taken.retain(|i| !in_the_way(*i, mine));
+        let kept = self.kept.clone();
+        self.all.retain(|p| !matches!(p.job, Job::Seat(i) if in_the_way(i, mine) || kept.contains(&i)));
+        self.taken.retain(|i| !in_the_way(*i, mine) && !kept.contains(i));
+        // (and nobody's on the bench a friend's just sat down on)
+        let on: Vec<usize> = self.pals.iter().filter_map(|p| p.now.filter(|n| !n.room && n.sat).and_then(|n| n.spot)).collect();
+        self.all.retain(|p| !matches!(p.job, Job::Wait(n) if on.contains(&n)));
     }
 
     /// You: the visit does the walking, this gives it legs. Where what you're holding is comes back
@@ -212,6 +291,11 @@ impl Crowd {
             p.s.do_(Act::Hop(1));
         }
         let mut at = None;
+        self.shown = None;
+        self.swing.step(dt, l.eye, l.yaw, l.pitch);
+        if y.hop > 0. {
+            self.swing.knock(vec3(0., -0.35, 0.), vec3(1.6, 0., 0.));
+        }
         p.s.reach = [None; 2];
         let me = Quat::from_rotation_y(p.s.yaw);
         self.pinch = None;
@@ -219,24 +303,16 @@ impl Crowd {
         let half = (l.fov.to_radians() / 2.).tan();
         let g = |a: f32, b: f32| smooth((y.munch - a) / (b - a));
         if let Some((what, full)) = y.snack.filter(|_| y.eyes) {
-            // sat down it's on his knees; on his feet it's held out in front, low and to one side, and comes round with him
-            let hug = p.s.hug();
-            let m = if y.sat && what == Snack::Corn {
-                hug
+            // sat down the tub's on his knees; anything else is held out in front, low and to one side, and swings a bit
+            let sat = y.sat && what == Snack::Corn;
+            let lag = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch * if l.pitch < 0. { 0.35 } else { 0.8 }, 0.);
+            let grip = held::out(what).2;
+            let m = if sat {
+                p.s.hug()
             } else {
-                let lag = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch * if l.pitch < 0. { 0.35 } else { 0.8 }, 0.);
                 let t = l.t * 1.3;
-                let sway = vec3(0.0022 * t.sin(), 0.0026 * (t * 1.7).sin(), 0.);
-                let (o, lean) = match what {
-                    Snack::Corn => (vec3(0.17, -0.430, -0.47), 0.14),
-                    Snack::Nachos => (vec3(0.13, -0.285, -0.43), 0.50),
-                    Snack::Sweets => (vec3(0.17, -0.335, -0.42), 0.20),
-                    Snack::HotDog => (vec3(0.18, -0.300, -0.41), 0.30),
-                    Snack::Choc => (vec3(0.18, -0.275, -0.39), 0.24),
-                    _ => (vec3(0.19, -0.370, -0.43), 0.12),
-                };
-                let o = if y.sat { o + vec3(0.02, -0.05, 0.02) } else { o };
-                let rest = Mat4::from_rotation_translation(lag * Quat::from_rotation_x(lean), l.eye + lag * (o + sway));
+                let sway = vec3(0.0022 * t.sin(), 0.0026 * (t * 1.7).sin(), 0.) + if y.sat { vec3(0.02, -0.035, 0.02) } else { Vec3::ZERO };
+                let rest = self.swing.at(what, l.eye, lag, sway);
                 if what.picked() {
                     rest
                 } else {
@@ -249,37 +325,40 @@ impl Crowd {
                     Mat4::from_rotation_translation(ra.slerp(rb, up), pa.lerp(pb, up))
                 }
             };
-            let on = |x: f32, y: f32, z: f32| m.transform_point3(vec3(x, y, z));
-            // how wide it is where you'd hold it, how high that is, and where your fingers go in
-            let (w, h, dip) = match what {
-                Snack::Corn => (0.088, 0.070, 0.215 - 0.09 * (1. - full)),
-                Snack::Nachos => (0.100, 0.022, 0.075),
-                Snack::Sweets => (0.046, 0.070, 0.150),
-                Snack::HotDog => (0.038, 0.024, 0.),
-                Snack::Choc => (0.030, 0.012, 0.),
-                _ => (0.046, 0.075, 0.),
-            };
-            let sat = y.sat && what == Snack::Corn;
-            let side = |x: f32, h: f32| if sat { on(0., h, 0.) + me * vec3(x, 0., 0.02) } else { on(x, h, 0.02) };
+            let on = |v: Vec3| m.transform_point3(v);
+            // where your fingers go in
+            let dip = match what { Snack::Corn => 0.215 - 0.09 * (1. - full), Snack::Nachos => 0.075, Snack::Sweets => 0.150, _ => 0. };
             if what.picked() {
-                let k = if sat { 1. } else { -1. };
-                p.s.reach[if sat { 0 } else { 0 }] = Some((side(-w * k, h), 1.));
-                let hold = side(w * k, h * 0.75);
-                let into = on(0., dip, 0.);
+                let (one, two) = if sat {
+                    // (hugged: a hand round each side)
+                    let side = |x: f32, h: f32| on(vec3(0., h, 0.)) + me * vec3(x, 0., 0.02);
+                    (side(-0.088, 0.070), side(0.088, 0.052))
+                } else {
+                    (on(grip), on(vec3(-grip.x - 0.010, grip.y * 0.80, grip.z)))
+                };
+                p.s.reach[0] = Some((one, 1.));
+                let into = on(vec3(0., dip, 0.));
                 let k = clamp(y.munch / 0.30, 0., 1.);
                 // up into the bottom of the picture with a few in his fingers, and in
                 let (show, mouth) = (l.eye + q * vec3(-0.045, -half * 0.27 + 0.002, -0.27), l.eye + q * vec3(-0.020, -half * 0.18 - 0.085, -0.18));
-                let to = if y.munch <= 0. { hold } else if y.munch < 0.30 { hold.lerp(into, k) + Vec3::Y * 0.05 * (k * PI).sin() } else if y.munch < 0.58 { into.lerp(show, g(0.30, 0.50)) } else if y.munch < 0.74 { show.lerp(mouth, g(0.58, 0.72)) } else { mouth.lerp(hold, g(0.74, 1.)) };
+                let to = if y.munch <= 0. { two } else if y.munch < 0.30 { two.lerp(into, k) + Vec3::Y * 0.05 * (k * PI).sin() } else if y.munch < 0.58 { into.lerp(show, g(0.30, 0.50)) } else if y.munch < 0.74 { show.lerp(mouth, g(0.58, 0.72)) } else { mouth.lerp(two, g(0.74, 1.)) };
                 p.s.reach[1] = Some((to, 1.));
             } else {
-                p.s.reach[0] = Some((on(w, h, -0.012), 1.));
+                p.s.reach[0] = Some((on(grip), 1.));
             }
+            self.shown = Some((what, (!sat).then(|| held::in_hand(what, p.s.hand(0), p.s.yaw, self.swing.tipped())).unwrap_or(m), full));
             at = Some((what, m, full));
         }
         // both hands out to a tap
         if let Some(r) = y.reach {
             p.s.reach = [Some((r[0], 1.)), Some((r[1], 1.))];
             at = None;
+        }
+        // a wave: up beside the view, side to side
+        if y.wave > 0. && y.eyes {
+            let k = (y.wave * 4.).min(1.) * ((1.7 - y.wave) * 5.).min(1.);
+            let low = l.eye + q * vec3(-0.34, -0.62, -0.34);
+            p.s.reach[1] = Some((low.lerp(l.eye + q * vec3(-0.36 + 0.055 * (y.wave * 13.).sin(), -half * 0.14, -0.52), smooth(k)), 1.));
         }
         // his ticket: taken, held up for you to see, put away. (With something in one hand it's the other one's job.)
         self.paper = None;
@@ -393,6 +472,12 @@ impl Crowd {
                 sound(f, v, p.s.at + Vec3::Y * p.floor);
             }
         }
+        if let Some(j) = self.all.first().map(|p| p.s.joints()) {
+            for p in &mut self.pals {
+                p.step(dt, &j, sound);
+            }
+            self.pals.iter_mut().filter(|p| p.now.is_some_and(|n| n.room != l.in_room)).for_each(|p| p.hold = None);
+        }
         // their seat's anybody's now
         for p in self.all.iter().filter(|p| p.mood == Mood::Going) {
             if let Job::Seat(i) = p.job {
@@ -411,18 +496,24 @@ impl Crowd {
         }
     }
 
+    /// what's in everybody's hands (yours, as a mirror sees it)
+    pub fn held(&self, l: &Look) -> Vec<(Snack, Mat4, f32, bool)> {
+        self.shown.iter().map(|(s, m, f)| (*s, if l.you.eyes { grown(l.you.at, TALLER) * *m } else { *m }, *f, l.you.eyes)).chain(self.pals.iter().filter_map(|p| p.hold.map(|(s, m, f)| (s, m, f, false)))).collect()
+    }
+
     pub fn guests(&self, l: &Look) -> Vec<Guest> {
         let mut v: Vec<Guest> = self.all.iter().filter(|p| p.job == Job::You || matches!(p.job, Job::Seat(_)) == l.in_room).map(|p| {
             let mut g = p.s.guest(p.floor);
             if p.job == Job::You && l.you.eyes {
                 // (in a mirror he's as tall as you feel: his eyes where yours are)
                 let foot = vec3(l.you.at.x, p.floor, l.you.at.z);
-                let m = Mat4::from_translation(foot) * Mat4::from_scale(Vec3::splat(1.38)) * Mat4::from_translation(-foot);
+                let m = grown(foot, TALLER);
                 g.bones = g.bones.map(|b| m * b);
                 g.seen = 2;
             }
             g
         }).collect();
+        v.extend(self.pals.iter().filter(|p| p.now.is_some_and(|n| n.room == l.in_room)).filter_map(Pal::guest));
         if let Some(p) = self.all.iter().find(|p| p.job == Job::You && l.you.eyes) {
             // you can't see your own head
             let mut g = p.s.guest(p.floor);
@@ -446,6 +537,8 @@ impl Crowd {
 }
 
 const SEAT: f32 = 0.46;
+/// how much taller you feel than they are: in a mirror you're that much bigger
+const TALLER: f32 = 1.38;
 /// the middle of the picture
 const SCREEN: Vec3 = vec3(0., 2.02, -0.50);
 

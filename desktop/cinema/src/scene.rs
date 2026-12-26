@@ -52,6 +52,10 @@ pub struct Look {
     pub pinch: Option<Mat4>,
     /// what he's got from the counter: where it is, how much of it's left
     pub snack: Option<(crate::visit::Snack, Mat4, f32)>,
+    /// and what anyone else is holding (`true`: only to be seen in a mirror)
+    pub held: Vec<(crate::visit::Snack, Mat4, f32, bool)>,
+    /// friends' names, and what they've just said
+    pub tags: std::sync::Arc<Vec<crate::tags::Tag>>,
     /// seat number and how far up it's folded (1 is up)
     pub seat: Option<(usize, f32)>,
     /// the lamp at the end of your row
@@ -72,7 +76,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, snack: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -143,6 +147,7 @@ pub struct Scene {
     ids: HashMap<&'static str, usize>,
     seats: Vec<(glow::Buffer, [f32; 3])>,
     quad: glow::VertexArray,
+    pub tags: crate::tags::Tags,
     curtain: Vec<(glow::VertexArray, i32)>,
     beam: (glow::VertexArray, i32),
     dust: (glow::VertexArray, i32),
@@ -605,7 +610,8 @@ impl Scene {
         let glow_ = gpu::prog(g, GLOW_V, GLOW_F)?;
         unsafe { gl.bind_vertex_array(None) };
         step(1.);
-        Ok(Self { progs, mats, meshes, env, probe, kiosk, paper, screens: HashMap::new(), low, black, ids, seats, quad, curtain, beam, dust, corn, snacks: pack.has("x_snacks").then(|| crate::snacks::Snacks::new(g, pack)).transpose()?, glass, silver: gpu::prog(g, SILVER_V, SILVER_F)?, water: gpu::prog(g, WATER_V, WATER_F)?, slip, glow_, info, out: None, folded: None, taken: vec![], drawn: (0, 0), people: pack.has("x_doll_mesh").then(|| crate::doll::Wardrobe::load(g, pack)).transpose()?, here: vec![], best: 2, meter })
+        let tags = crate::tags::Tags::new(g, quad)?;
+        Ok(Self { tags, progs, mats, meshes, env, probe, kiosk, paper, screens: HashMap::new(), low, black, ids, seats, quad, curtain, beam, dust, corn, snacks: pack.has("x_snacks").then(|| crate::snacks::Snacks::new(g, pack)).transpose()?, glass, silver: gpu::prog(g, SILVER_V, SILVER_F)?, water: gpu::prog(g, WATER_V, WATER_F)?, slip, glow_, info, out: None, folded: None, taken: vec![], drawn: (0, 0), people: pack.has("x_doll_mesh").then(|| crate::doll::Wardrobe::load(g, pack)).transpose()?, here: vec![], best: 2, meter })
     }
 
     pub fn resize(&mut self, g: &Gpu, w: i32, h: i32, quality: u8) {
@@ -826,30 +832,47 @@ impl Scene {
                     gl.bind_vertex_array(Some(self.slip.0));
                     gl.draw_elements(glow::TRIANGLES, self.slip.1, glow::UNSIGNED_SHORT, 0);
                 }
-                if let Some((what, m, full)) = k.snack {
-                    let at = m.transform_point3(vec3(0., 0.15, 0.));
-                    let l = if k.in_room {
-                        let l = self.seat_light(k, at);
-                        // up by your own face: the film lights its edge, and enough comes back off the seats to see what you're eating
-                        if k.you.eyes {
-                            let to = (vec3(0., 0.35, 0.) + Quat::from_rotation_y(k.yaw) * vec3(-0.25, 0.55, -1.)).normalize();
-                            let film = l.on(Quat::from_rotation_y(k.yaw) * vec3(0., 0.3, -0.95)).max(l.on(Vec3::Y));
-                            crate::doll::Light::lamps(&[(to, film * 2.4), (Vec3::Y, film * 0.8)], film * 0.55 + vec3(0.006, 0.0045, 0.003))
-                        } else {
-                            l
-                        }
-                    } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
+                let hand = |what: crate::visit::Snack, m: Mat4, full: f32, l: &crate::doll::Light| {
                     if what == crate::visit::Snack::Corn {
-                        self.corn.tub(gl, view.view, view.proj, view.eye, m, full, &l);
+                        self.corn.tub(gl, view.view, view.proj, view.eye, m, full, l);
                     } else if let Some(s) = &self.snacks {
-                        s.draw(gl, view.view, view.proj, view.eye, what, m, full, &l);
+                        s.draw(gl, view.view, view.proj, view.eye, what, m, full, l);
                     }
+                };
+                let lit = |at: Vec3| if k.in_room { self.seat_light(k, at) } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
+                for (what, m, full, _) in k.held.iter().filter(|h| !h.3 || from == 2) {
+                    let at = m.transform_point3(vec3(0., 0.10, 0.));
+                    if from == 2 || view.sees(at, 0.3) {
+                        hand(*what, *m, *full, &lit(at));
+                    }
+                }
+                // (yours, as you see it: not in a mirror)
+                if let Some((what, m, full)) = k.snack.filter(|_| from == 0) {
+                    let l = lit(m.transform_point3(vec3(0., 0.15, 0.)));
+                    // up by your own face: the film lights its edge, and enough comes back off the seats to see what you're eating
+                    let l = if k.in_room && k.you.eyes {
+                        let to = (vec3(0., 0.35, 0.) + Quat::from_rotation_y(k.yaw) * vec3(-0.25, 0.55, -1.)).normalize();
+                        let film = l.on(Quat::from_rotation_y(k.yaw) * vec3(0., 0.3, -0.95)).max(l.on(Vec3::Y));
+                        crate::doll::Light::lamps(&[(to, film * 2.4), (Vec3::Y, film * 0.8)], film * 0.55 + vec3(0.006, 0.0045, 0.003))
+                    } else {
+                        l
+                    };
+                    hand(what, m, full, &l);
                     if let Some(p) = k.pinch.filter(|_| what == crate::visit::Snack::Corn) {
                         // (no brighter than the hand they're in)
                         let l = if k.you.eyes && k.in_room { crate::doll::Light { sh: l.sh.map(|c| c * 0.62), key: l.key, lamp: l.lamp * 0.62 } } else { l };
                         self.corn.pinch(gl, view.view, view.proj, view.eye, p, &l);
                     }
                 }
+            }
+            if !k.tags.is_empty() && from == 0 {
+                gl.enable(glow::BLEND);
+                gl.depth_mask(false);
+                gl.disable(glow::CULL_FACE);
+                gl.blend_func_separate(glow::ONE, glow::ONE_MINUS_SRC_ALPHA, glow::ZERO, glow::ONE);
+                self.tags.draw(gl, view.view, view.proj, view.eye, &k.tags);
+                gl.disable(glow::BLEND);
+                gl.depth_mask(true);
             }
             gl.bind_vertex_array(None);
         }
