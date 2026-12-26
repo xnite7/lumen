@@ -18,6 +18,8 @@ pub mod macvideo;
 #[cfg(desktop)]
 pub mod subsync;
 #[cfg(desktop)]
+pub mod subads;
+#[cfg(desktop)]
 pub mod headphones;
 #[cfg(desktop)]
 pub mod atmos;

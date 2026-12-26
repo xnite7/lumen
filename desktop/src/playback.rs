@@ -459,7 +459,8 @@ fn clean_cue(t: &str) -> String {
             _ => {}
         }
     }
-    let mut text = fix_mojibake(out.trim());
+    // (not the addon's name, or a site's advert)
+    let mut text = couch::player::subads::clean(&fix_mojibake(out.trim()));
     // hide [sound descriptions]: [MUSIC], (DOOR SLAMS), and "JOHN:" speaker names
     if couch::state::get().core.settings().subtitles.hide_sdh {
         text = strip_sdh(&text);
