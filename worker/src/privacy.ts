@@ -54,6 +54,7 @@ a{color:#fff}
 <tr><td>Reviews, activities, moments you leave in films, Pick Together, watch parties</td><td>couch server, for your friends</td><td>Until you delete them, or your account</td></tr>
 <tr><td>Scenes game: scores and streak</td><td>couch server, for your friends</td><td>Until you delete your account</td></tr>
 <tr><td>What you're watching right now (with a still of it), watch-together rooms, chat and reactions</td><td>couch server, in memory</td><td>Minutes</td></tr>
+<tr><td>In The Theatre: where you're walking about, how you're dressed, what you say out loud or type, for friends who are in there with you</td><td>Passed on by couch's server, not kept</td><td>While you're in there</td></tr>
 <tr><td>A code Apple gives your phone, to send it notifications</td><td>couch server</td><td>Until you sign out</td></tr>
 <tr><td>The Apple ID email you type on the install page</td><td>couch server and Apple's TestFlight, which sends the invite</td><td>Until you ask for it to go</td></tr>
 <tr><td>Settings, downloads, sources you add</td><td>Your device</td><td>Until you delete the app</td></tr>
