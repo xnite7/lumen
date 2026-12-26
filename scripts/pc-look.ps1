@@ -56,7 +56,7 @@ foreach ($x in $parts) {
   $part++; $t0 = Get-Date
   "==== from $($x.from)"
   $env:COUCH_CINEMA_CRAWL = $x.from
-  $env:COUCH_TEST_SUBS = (Resolve-Path scripts/pc-look.srt).Path   # one line that stays, two that shouldn't show
+  $env:COUCH_TEST_SUBS = "http://127.0.0.1:18999"   # (theatre-friend.mjs has them: some with only an addon's name in, one with a line that stays)
   $page = $x.from -eq "home" -or $x.from -eq "intro" -or $x.from -eq "player" -or $x.from.StartsWith("couch:")
   # couch itself: made-up friends and lists, so the pages have something on them
   $env:COUCH_TEST_DATA = $(if ($page) { (Resolve-Path scripts/pc-look.json).Path } else { "" })

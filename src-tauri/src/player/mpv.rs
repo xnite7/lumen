@@ -519,14 +519,18 @@ impl Mpv {
         Ok(())
     }
 
-    pub fn add_subtitles(&self, subs: &[Value]) {
+    /// One of an addon's subtitles onto the list (`from`: its file, or its address)
+    pub fn add_subtitle(&self, s: &Value, from: &str) {
         let Some(mpv) = self.inner.lock().clone() else { return };
-        for s in subs {
-            let (Some(url), lang) = (s.get("url").and_then(|u| u.as_str()), s.get("lang").and_then(|l| l.as_str()).unwrap_or("und")) else { continue };
-            let title = format!("{} · {}", lang, s.get("addon").and_then(|a| a.as_str()).unwrap_or("addon"));
-            let _ = mpv.command("sub-add", &[url, "auto", &title, lang]);
+        let lang = s.get("lang").and_then(|l| l.as_str()).unwrap_or("und");
+        let title = format!("{} · {}", lang, s.get("addon").and_then(|a| a.as_str()).unwrap_or("addon"));
+        let _ = mpv.command("sub-add", &[from, "auto", &title, lang]);
+    }
+    /// The one you'd want, out of what's on the list, if none's on
+    pub fn pick_subtitle(&self) {
+        if let Some(mpv) = self.inner.lock().clone() {
+            self.autoselect_sub(&mpv);
         }
-        self.autoselect_sub(&mpv);
     }
 
     /// Pick a subtitle track by the language preference order, preferring
@@ -543,8 +547,7 @@ impl Mpv {
         }
         for lang in &s.languages {
             let matches = |t: &&&Value| {
-                let l = t["lang"].as_str().unwrap_or("").to_lowercase();
-                l == *lang || (lang.len() == 3 && l.len() == 2 && lang.starts_with(&l)) || l.starts_with(&lang[..2.min(lang.len())])
+                super::same_lang(t["lang"].as_str().unwrap_or(""), lang)
             };
             let pick = subs.iter().filter(matches).find(|t| t["external"] == false && t["forced"] == false).or_else(|| subs.iter().find(matches));
             if let Some(t) = pick {

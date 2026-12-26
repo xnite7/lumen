@@ -7,6 +7,7 @@
 import { createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +19,21 @@ const session = (id, name) => {
   const body = b64(JSON.stringify({ id, name, pro: true, crew: true, exp: Math.floor(Date.now() / 1000) + 4 * 3600 }));
   return `${body}.${createHmac("sha256", CODE).update(body).digest("base64url")}`;
 };
+// an addon's subtitles for the film: three that only hold its name (whole film long, over and over, with a note), and two real ones
+const cue = (n, a, b, s) => `${n}\r\n${a},000 --> ${b},000\r\n${s}\r\n\r\n`;
+const NAME = ">>OpenSubtitles v3+ v0.0.4";
+const mm = (i) => `00:${String(i).padStart(2, "0")}:00`;
+const SUBS = {
+  "/fake-1.srt": cue(1, "00:00:00", "03:00:00", NAME),
+  "/fake-2.srt": Array.from({ length: 50 }, (_, i) => cue(i + 1, mm(i), mm(i + 1), NAME)).join(""),
+  "/fake-3.srt": cue(1, "00:00:00", "00:30:00", NAME) + cue(2, "00:00:05", "00:00:20", "Try again later"),
+  "/arabic.srt": cue(1, "00:00:01", "00:09:00", "مرحبا"),
+  "/real.srt": cue(1, "00:00:00", "00:09:00", NAME) + cue(2, "00:00:00", "00:09:00", "This line stays.") + cue(3, "00:09:00", "00:09:05", "So does this.") + cue(4, "00:09:06", "00:09:09", "And this."),
+};
+createServer((req, res) => {
+  const s = SUBS[req.url];
+  res.writeHead(s ? 200 : 404, { "content-type": "application/x-subrip" }).end(s ?? "");
+}).listen(18999, "127.0.0.1");
 const port = 8799;
 const mf = new Miniflare({
   modules: true,

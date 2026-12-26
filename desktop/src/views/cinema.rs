@@ -316,9 +316,13 @@ impl CinemaPage {
                 News::Roll => {
                     self.rolling = true;
                     self.pin();
-                    // (the Windows test: subtitles with adverts in them, which shouldn't be on the screen)
-                    if let (true, Ok(f)) = (crate::trial::ON, std::env::var("COUCH_TEST_SUBS")) {
-                        playback::get(cx).read(cx).cmd("sub-add", json!({ "url": f }));
+                    // (the Windows test: an addon's subtitles, three with only its name in them, which shouldn't be on the list)
+                    if let (true, Ok(at)) = (crate::trial::ON, std::env::var("COUCH_TEST_SUBS")) {
+                        let player = couch::state::get().player.clone();
+                        if let Some(s) = player.session() {
+                            let l = ["fake-1", "fake-2", "arabic", "fake-3", "real"].map(|f| json!({ "url": format!("{at}/{f}.srt"), "lang": if f == "arabic" { "ara" } else { "eng" }, "addon": "OpenSubtitles v3+" }));
+                            couch::rt::spawn(async move { player.add_subtitles(l.to_vec(), s.id).await });
+                        }
                     }
                     self.company.seek_at = None;
                     self.company.rate = 1.;
