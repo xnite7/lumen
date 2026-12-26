@@ -139,6 +139,9 @@ fn main() {
         for i in 0..n {
             let first = i == 0;
             let mut hand = Hands { fwd: f("fwd", 0.), side: f("side", 0.), run: s["run"].as_bool() == Some(true), turn: (f("yaw", 0.) / n as f32, f("pitch", 0.) / n as f32), ..Default::default() };
+            if s["play"].as_bool() == Some(true) {
+                hand.side = hall.arcade.game.knack();
+            }
             hand.act = first && s["do"] == "act";
             hand.eat = first && s["do"] == "eat";
             hand.tap = first && s["do"] == "tap";
@@ -268,6 +271,10 @@ fn soak(hall: &mut Hall, pack: &std::path::Path, long: f32, seed: u64) {
         }
         hand.typed = if r.u8(0..90) == 0 { ["a", "\u{8}", "WWWWWWWWWW", "ش", "!"][r.usize(0..5)].into() } else { String::new() };
         hand.stick = (r.f32() * 2. - 1., r.f32() * 2. - 1.);
+        // (it's good at the machine, half the time)
+        if hall.visit.mode == Mode::Arcade && left > 1. {
+            hand.side = hall.arcade.game.knack();
+        }
         hand.point = (!hall.visit.looking() || hall.dress.is_some()).then(|| (r.f32() * 2. - 1., r.f32() * 2. - 1.));
         match r.u16(0..900) {
             0..=24 => hand.act = true, 25..=34 => hand.tap = true, 35..=40 => hand.eat = true, 41..=43 => hand.back = true, 44 => hand.skip = true,

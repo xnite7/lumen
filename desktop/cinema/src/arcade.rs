@@ -236,6 +236,11 @@ impl Game {
             self.crumbs.push(Crumb { p, v: vec2(a.cos() * s, a.sin() * s - 90.), t: 0., c, r: 1.6 + self.rng.f32() * 2.6 });
         }
     }
+    /// which way somebody good at it would push just now: under the lowest one worth having
+    pub fn knack(&self) -> f32 {
+        let to = self.bits.iter().filter(|b| b.v.y > 0. && b.what != What::Burnt).max_by(|a, b| a.p.y.total_cmp(&b.p.y)).map_or(W / 2., |b| b.p.x + b.v.x * 0.1);
+        ((to - self.tub) / 40.).clamp(-1., 1.)
+    }
 
     /// One step of it. `sound`: which, how loud, how fast it's played. Some(score): that's the end of a game
     pub fn step(&mut self, dt: f32, h: Option<Play>, sound: &mut dyn FnMut(Fx, f32, f32)) -> Option<u32> {
@@ -473,8 +478,11 @@ fn paint(g: &mut Page, back: &Page, s: &Game, pics: &[Pixmap; 4]) {
             let k = clamp(w.t / 0.8, 0., 1.);
             let big = w.s.starts_with('x');
             let size = if big { 110. } else if w.s.starts_with('+') { 26. } else { 30. };
-            g.text("alfa", size, &w.s, clamp(w.p.x, 40., W - 40.) + 2., w.p.y - 40. * k + 2., fade(0x180606, (1. - k * k) * 0.8), At::Mid, 0.);
-            g.text("alfa", size, &w.s, clamp(w.p.x, 40., W - 40.), w.p.y - 40. * k, fade(w.c, (1. - k * k) * if big { 0.85 } else { 1. }), At::Mid, 0.);
+            // (all of it on the screen, wherever it happened)
+            let half = g.fonts.width("alfa", size, &w.s, 0.) / 2. + 12.;
+            let x = clamp(w.p.x, half, W - half);
+            g.text("alfa", size, &w.s, x + 2., w.p.y - 40. * k + 2., fade(0x180606, (1. - k * k) * 0.8), At::Mid, 0.);
+            g.text("alfa", size, &w.s, x, w.p.y - 40. * k, fade(w.c, (1. - k * k) * if big { 0.85 } else { 1. }), At::Mid, 0.);
         }
 
         match s.state {
@@ -569,8 +577,7 @@ mod tests {
         g.step(dt, Some(Play { go: true, ..Default::default() }), &mut |_, _, _| {});
         assert_eq!(g.state, State::Ready);
         while end.is_none() && t < 90. {
-            let to = g.bits.iter().filter(|b| b.v.y > 0. && b.what != What::Burnt).max_by(|a, b| a.p.y.total_cmp(&b.p.y)).map_or(W / 2., |b| b.p.x + b.v.x * 0.1);
-            let push = if clever { ((to - g.tub) / 40.).clamp(-1., 1.) } else { 0. };
+            let push = if clever { g.knack() } else { 0. };
             end = g.step(dt, Some(Play { push, ..Default::default() }), &mut |_, _, _| {});
             assert!(g.tub > 40. && g.tub < W - 40. && g.bits.len() < 60);
             t += dt;
