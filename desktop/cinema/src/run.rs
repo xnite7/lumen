@@ -588,6 +588,7 @@ impl Hall {
             look.tags = Arc::new(tags);
             look.pinch = c.pinch;
             look.loose = c.toss.shown();
+            look.snow = c.tree.is_some() && !look.in_room;
             look.sparks = c.tree.as_ref().filter(|_| !look.in_room).map_or(vec![], |t| t.sparks(look.t, look.eye));
             if let Some(e) = c.fived.take() {
                 self.visit.fived(e);

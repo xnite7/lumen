@@ -589,7 +589,7 @@ impl Crowd {
                 }
             }
             // the film's over: a bit of clapping, some sooner than others
-            let keen = l.applause > 0. && seat && p.mood == Mood::Fine && (p.next * 7.3).fract() < 0.8;
+            let keen = l.applause > 0. && p.mood == Mood::Fine && matches!(p.job, Job::Seat(i) if i % 5 != 2);
             p.s.clap = clamp(p.s.clap + dt * if keen { 1.1 } else { -1.3 }, 0., 1.);
             p.antics(dt, me, &mut self.toss, sound);
             p.s.step(dt, p.floor);
