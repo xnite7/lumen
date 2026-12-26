@@ -397,6 +397,8 @@ pub struct Visit {
     pub around: Vec<(String, Vec3)>,
     /// where the cat is, if it's lying about; and how far down by it you are
     pub cat: Option<Vec3>,
+    /// there's a tree up
+    pub tree: bool,
     /// what you're doing with the machine by the doors, if you're at it; and whether a game's on
     pub play: Option<crate::arcade::Play>,
     pub playing: bool,
@@ -602,7 +604,7 @@ impl Visit {
     pub fn new(aspect: f32) -> Self {
         let pose = Pose { at: vec3(0., EYES, -0.55), yaw: 0., pitch: 0., fov: 64. };
         Self {
-            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, house: House::default(), ads_from: 0., asked: false, count: (0, 0), waving: 0., likes: Likes::default(), lift: (0., 0.), sag: (0., 0.), close: 0., rush: 0., doing: (Doing::Nothing, 0.), also: (0, 0), five: None, around: vec![], cat: None, play: None, playing: false, kneel: (Vec3::ZERO, 0.), lean: 0., throw: 0., handful: 0, tossed: None, st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
+            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, house: House::default(), ads_from: 0., asked: false, count: (0, 0), waving: 0., likes: Likes::default(), lift: (0., 0.), sag: (0., 0.), close: 0., rush: 0., doing: (Doing::Nothing, 0.), also: (0, 0), five: None, around: vec![], cat: None, tree: false, play: None, playing: false, kneel: (Vec3::ZERO, 0.), lean: 0., throw: 0., handful: 0, tossed: None, st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
             errand: None, leap: None, ready: 0., hop: 0., aloft: 0., cheer: false, sat: false, yaw: 0., pitch: 0., to: (0., 0.), shot: Shot::Eyes, pose, from: pose, mix: (1., 1.), tall: EYES, stride: 0., bob: 0., at: MACHINES[0], snack: None, bench: None, sat_in: vec![], photo: None, busy: None,
             off: (0., 0.), held: 0., free: false, quiet: 0., dip: None, fade: (0., 1.), idle: 0., slip: None, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., crack: 0., told: 0, seen_ads: false, again: false, out: vec![], aspect,
         }
@@ -675,7 +677,7 @@ impl Visit {
     fn blocked(&self, i: &Info, x: f32, z: f32) -> bool {
         const R: f32 = 0.20;
         if !self.look.in_room {
-            return WALLS.iter().any(|w| x > w[0] - R && x < w[1] + R && z > w[2] - R && z < w[3] + R) || (x - ROUND.0).hypot(z - ROUND.1) < ROUND.2 + R * 0.8;
+            return WALLS.iter().any(|w| x > w[0] - R && x < w[1] + R && z > w[2] - R && z < w[3] + R) || (x - ROUND.0).hypot(z - ROUND.1) < ROUND.2 + R * 0.8 || self.tree && (x - crate::xmas::AT.x).hypot(z - crate::xmas::AT.z) < crate::xmas::ROUND + R * 0.6;
         }
         let (a, y) = (x.abs(), -z);
         if x > i.wide - 0.24 || x < 0.24 - i.left || y < LIP + 0.24 {
@@ -1879,8 +1881,16 @@ impl Visit {
             reach
         };
         self.look.tap = self.busy.and_then(|(d, t)| if let (Do::Wash(n), true) = (d, t > 0.5) { Some(6.60 + 0.95 * n as f32) } else { None });
+        // (down by the cat, the rest of him's down there too: his shoulders have to be behind your eyes)
+        let down = ease(clamp(self.kneel.1, 0., 1.));
+        let body = if down > 0.001 {
+            let back = vec3(p.yaw.sin(), 0., p.yaw.cos()) * 0.10;
+            self.pos.lerp(vec3(self.kneel.0.x, self.kneel.0.y - EYES + 0.02, self.kneel.0.z) + back, down)
+        } else {
+            self.pos
+        };
         self.look.you = You {
-            at: self.pos,
+            at: body,
             vel: self.vel,
             face: Some(self.facing),
             look: see,

@@ -167,6 +167,7 @@ impl CinemaPage {
             volume: if volume > 0. { volume } else { 100. },
             quality: self.quality,
             ads: st.core.db.get::<bool>("cinema_ads").unwrap_or(true),
+            xmas: crate::season::christmas(),
             likes: likes(),
             bests: my_best().map(|n| vec![("you".into(), n, true)]).unwrap_or_default(),
             stubs: stubs(),

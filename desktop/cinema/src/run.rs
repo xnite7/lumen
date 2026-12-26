@@ -31,6 +31,8 @@ pub struct Setup {
     pub volume: f64,
     pub quality: u8,
     pub ads: bool,
+    /// it's Christmas: the tree's up
+    pub xmas: bool,
     pub likes: crate::visit::Likes,
     pub bests: Vec<crate::arcade::Best>,
     pub stubs: Vec<crate::stubs::Stub>,
@@ -586,6 +588,7 @@ impl Hall {
             look.tags = Arc::new(tags);
             look.pinch = c.pinch;
             look.loose = c.toss.shown();
+            look.sparks = c.tree.as_ref().filter(|_| !look.in_room).map_or(vec![], |t| t.sparks(look.t, look.eye));
             if let Some(e) = c.fived.take() {
                 self.visit.fived(e);
             }
@@ -606,6 +609,12 @@ impl Hall {
         tell
     }
 
+    pub fn christmas(&mut self, p: &Pack) {
+        if let (Some(c), Some(t)) = (&mut self.crowd, crate::xmas::Tree::new(p)) {
+            c.tree = Some(t);
+            self.visit.tree = true;
+        }
+    }
     pub fn bests(&mut self, b: Vec<crate::arcade::Best>) {
         self.arcade.game.bests = b;
         self.arcade.game.rank();
@@ -748,6 +757,9 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     h.wear = s.wear.as_deref().and_then(|w| serde_json::from_str(w).ok());
     h.photo = s.photo;
     h.yours(&pack);
+    if s.xmas {
+        h.christmas(&pack);
+    }
     drop(pack);
     // (looked at on a computer with no graphics card: small and rough, but nearly at walking pace.
     // "seat": straight to the screening room with a ticket for the open film)
@@ -785,6 +797,8 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let (mut hint, mut skip, mut pointer, mut seated, mut sat) = (None, false, None, None, None);
     let (mut last, mut hold, mut open) = (Instant::now(), false, false);
     let (mut slow, mut counted) = (0u32, 0u32);
+    // (a bit smaller and stretched, before anything's left out of the picture)
+    let mut shrink = 1f32;
     let (mut timed, mut frames, mut worst) = (Instant::now(), 0u32, Duration::ZERO);
     let (mut eyes, mut pad, mut dressing) = (crate::eyes::Eyes::default(), false, false);
     let (mut typing, mut stepped) = (false, false);
@@ -810,7 +824,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
                     }
                 }
                 Tell::Quality(q) => {
-                    quality = q.min(2);
+                    (quality, shrink) = (q.min(2), 1.);
                     size = (0, 0);
                 }
                 Tell::Volume(v) => {
@@ -847,7 +861,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             last = Instant::now();
             continue;
         }
-        let k = (if crawl.is_some() { 560. } else { [1500., 2000., 2800.][quality as usize] } / w as f32).min(1.);
+        let k = (if crawl.is_some() { 560. } else { [1500., 2000., 2800.][quality as usize] } / w as f32).min(1.) * shrink;
         let want = ((w as f32 * k) as i32, (hh as f32 * k) as i32);
         if want != size {
             size = want;
@@ -972,12 +986,18 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         }
         // can't keep up: draw a little less, by itself
         counted += 1;
-        slow += (took > Duration::from_millis(24)) as u32;
+        slow += (took > Duration::from_millis(19)) as u32;
         if counted > 150 {
-            if slow > 95 && quality > 0 {
-                quality -= 1;
+            if slow > 95 && crawl.is_none() && (quality > 0 || shrink > 0.65) {
+                if shrink > 0.8 {
+                    shrink *= 0.84;
+                } else if quality > 0 {
+                    (quality, shrink) = (quality - 1, 0.84);
+                } else {
+                    shrink = 0.6;
+                }
                 size = (0, 0);
-                log::info!("cinema: quality down to {quality}");
+                log::info!("cinema: quality down to {quality}, {:.0}% as sharp", shrink * 100.);
             }
             (counted, slow) = (0, 0);
         }

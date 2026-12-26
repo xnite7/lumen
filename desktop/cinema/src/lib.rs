@@ -24,3 +24,4 @@ pub mod stubs;
 pub mod tags;
 pub mod toss;
 pub mod visit;
+pub mod xmas;

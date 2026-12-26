@@ -54,6 +54,8 @@ pub struct Look {
     pub loose: Vec<(Mat4, usize)>,
     /// the film's just finished: they liked it (0 to 1)
     pub applause: f32,
+    /// little lamps: where, how big, how bright
+    pub sparks: Vec<(Vec3, f32, f32)>,
     /// what he's got from the counter: where it is, how much of it's left
     pub snack: Option<(crate::visit::Snack, Mat4, f32)>,
     /// and what anyone else is holding (`true`: only to be seen in a mirror)
@@ -80,7 +82,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, loose: vec![], applause: 0., snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, loose: vec![], applause: 0., sparks: vec![], snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -808,6 +810,13 @@ impl Scene {
                         self.glow_.set(gl, "at", &at);
                         self.glow_.set(gl, "size", &[size * (0.94 + 0.06 * k.fire)]);
                         self.glow_.set(gl, "o", &[o * k.fire]);
+                        gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                    }
+                    // the lamps on the tree
+                    for (at, size, o) in &k.sparks {
+                        self.glow_.set(gl, "at", &at.to_array());
+                        self.glow_.set(gl, "size", &[*size]);
+                        self.glow_.set(gl, "o", &[*o]);
                         gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
                     }
                 }

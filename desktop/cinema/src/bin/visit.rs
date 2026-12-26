@@ -27,6 +27,9 @@ fn main() {
     if let Ok(v) = std::env::var("WEAR") {
         hall.wear = serde_json::from_str(&v).ok();
         hall.yours(&pack);
+        if std::env::var("XMAS").is_ok() {
+            hall.christmas(&pack);
+        }
         if hall.wear.is_none() {
             hall.table(&std::path::Path::new(&a[1]).join("cinema.pack"), true).unwrap();
         }

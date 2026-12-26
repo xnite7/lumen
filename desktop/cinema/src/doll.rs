@@ -347,9 +347,10 @@ impl Wardrobe {
         let info: Value = serde_json::from_slice(&pack.get("x_doll_info")?).map_err(|e| e.to_string())?;
         // (and the cat, who's sewn the same way. An older pack hasn't got one)
         let cat = if pack.has("x_cat_info") { Some((serde_json::from_slice::<Value>(&pack.get("x_cat_info")?).map_err(|e| e.to_string())?, pack.get("x_cat_mesh")?)) } else { None };
+        let tree = if pack.has("x_tree_info") { Some((serde_json::from_slice::<Value>(&pack.get("x_tree_info")?).map_err(|e| e.to_string())?, pack.get("x_tree_mesh")?)) } else { None };
         let doll = pack.get("x_doll_mesh")?;
         let mut parts = vec![];
-        let all = [Some((&info, &doll)), cat.as_ref().map(|c| (&c.0, &c.1))];
+        let all = [Some((&info, &doll)), cat.as_ref().map(|c| (&c.0, &c.1)), tree.as_ref().map(|c| (&c.0, &c.1))];
         for (m, mesh) in all.into_iter().flatten().flat_map(|(i, b)| i["parts"].as_array().into_iter().flatten().map(move |m| (m, b))) {
             let (nv, ni, at) = (m["nv"].as_u64().unwrap_or(0) as usize, m["ni"].as_u64().unwrap_or(0) as usize, m["at"].as_u64().unwrap_or(0) as usize);
             let vao = unsafe {
@@ -511,7 +512,9 @@ impl Wardrobe {
                         let h = (w.y - d.floor).max(0.);
                         [w.x, w.z, size + h * 0.9, most / (1. + (h / size * 1.6).powi(2))]
                     };
-let f = if d.wear.picks.contains_key("cat") {
+let f = if d.wear.picks.contains_key("tree") {
+                        [spot(0, vec3(0., 0.05, 0.), 0.21, 0.85), spot(0, vec3(0., 0.30, 0.), 0.50, 0.62), spot(0, vec3(0., 0.10, 0.45), 0.30, 0.25)].concat()
+                    } else if d.wear.picks.contains_key("cat") {
                         [spot(1, vec3(0., 0.10, 0.03), 0.090, 0.62), spot(0, vec3(0., 0.10, -0.09), 0.095, 0.62), spot(2, vec3(0., 0.20, 0.20), 0.070, 0.30)].concat()
                     } else {
                         [spot(12, vec3(-0.105, 0.02, 0.03), 0.105, 0.72), spot(15, vec3(0.105, 0.02, 0.03), 0.105, 0.72), spot(0, vec3(0., 0.46, 0.), 0.26, 0.55)].concat()
@@ -538,7 +541,7 @@ let f = if d.wear.picks.contains_key("cat") {
                 p.set(gl, "tileAt", &Self::tile(i));
                 p.set(gl, "lit", &[(i < 4) as u8 as f32]);
                 p.set(gl, "cover", &[1.]);
-                p.set(gl, "flat_", &[(d.wear.empty && !d.wear.picks.contains_key("cat")) as u8 as f32]);
+                p.set(gl, "flat_", &[(d.wear.empty && !d.wear.picks.contains_key("cat") && !d.wear.picks.contains_key("tree")) as u8 as f32]);
                 // fluff thins out with distance: past a few metres nobody can see it
                 let away = d.at.distance(eye);
                 for fluffy in [false, true] {
