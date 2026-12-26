@@ -82,6 +82,8 @@ async function visit() {
   const face = (x, z) => ((s[4] = Math.atan2(-(x - s[1]), -(z - s[3]))), tell());
   while (!here && open) await sleep(200);
   tell();
+  // (you may be getting dressed first)
+  while (!you && open && !on?.list?.length) await sleep(200);
   say("you're in");
   // over to you, if you're out in the lobby
   for (let i = 0; i < 40 && open && !on?.list?.length; i++) {

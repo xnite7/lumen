@@ -1142,8 +1142,11 @@ impl CinemaPage {
         // everything on it goes by how big the card is
         let ch = (h * 0.90).min(900.).min(w * 0.80 / CARD);
         let k = ch / 900.;
-        let row = 58. * k;
-        let fits = 8;
+        // (a longer list is written a little smaller: there's how to get about under it)
+        let fits = if panel == Panel::Main { 9 } else { 8 };
+        let tight = (7.2 / items.len().clamp(1, fits) as f32).min(1.);
+        let row = 58. * k * if panel == Panel::Main { tight } else { 1. };
+        let word = 40. * k * if panel == Panel::Main { tight.powf(0.6) } else { 1. };
         let from = pick.saturating_sub(fits - 1).min(items.len().saturating_sub(fits));
         let more = items.len() > from + fits;
         let small = 1. - on.clamp(0., 1.);
@@ -1200,7 +1203,7 @@ impl CinemaPage {
                                             .relative()
                                             .max_w_full()
                                             .top(px(-3. * k * p))
-                                            .child(pen(40. * k).whitespace_nowrap().text_ellipsis().text_color(gpui::rgb(if i == pick { RED } else { INK })).child(name))
+                                            .child(pen(word).whitespace_nowrap().text_ellipsis().text_color(gpui::rgb(if i == pick { RED } else { INK })).child(name))
                                             // underlined as it's picked
                                             .when(draw > 0.02, |d| {
                                                 d.child(div().absolute().left(px(-4. * k)).bottom(px(-11. * k)).h(px(17. * k)).w(gpui::relative(draw.clamp(0., 1.) * 1.03)).child(img(art("line.png")).size_full().object_fit(ObjectFit::Fill)))
@@ -1212,7 +1215,7 @@ impl CinemaPage {
                     )
                     // how to get about, small, at the foot
                     .children((panel == Panel::Main).then(|| {
-                        let words = if self.pad { "A does things and jumps, X eats, trigger runs" } else { if self.company.people.is_empty() { "W A S D to walk, shift to run, space to jump, F for popcorn" } else { "W A S D to walk, F for popcorn, Q to wave, T to say something, hold V to talk" } };
+                        let words = if self.pad { "A does things and jumps, X eats, trigger runs" } else { if self.company.people.is_empty() { "W A S D to walk, shift to run, space to jump, F for popcorn" } else { "Q to wave, T to say something, hold V to talk" } };
                         pen(25. * k).absolute().left(px(178. * k)).right(px(170. * k)).bottom(px(150. * k)).text_color(gpui::rgb(INK)).opacity(0.72).child(words)
                     })),
             )
