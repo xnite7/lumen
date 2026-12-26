@@ -563,6 +563,27 @@ test("The Theatre: friends see each other come in, walk about and leave; nobody 
   b.close(), x.close();
 });
 
+test("The Theatre: best scores on the machine are for you and people you've both added", async () => {
+  await pals("go-kp1", "go-kp2");
+  const [a, x] = [await theatre("go-kp1"), await theatre("go-kp3")];
+  a.send({ k: "score", n: 900 });
+  assert.deepEqual((await until(() => a.last("bests"))).l.map((l) => [l.id, l.n, l.me]), [["go-kp1", 900, true]]);
+  // (somebody who comes in later sees it too, and beats it while they're both there)
+  const b = await theatre("go-kp2");
+  assert.deepEqual((await until(() => b.last("bests"))).l.map((l) => [l.id, l.n, l.me]), [["go-kp1", 900, false]]);
+  b.send({ k: "score", n: 1200.7 });
+  assert.ok(await until(() => a.last("bests").l.length === 2));
+  assert.deepEqual(a.last("bests").l.map((l) => [l.id, l.n]), [["go-kp2", 1200], ["go-kp1", 900]]);
+  // straight after another one, a million, or nothing at all: no
+  b.send({ k: "score", n: 5000 });
+  a.send({ k: "score", n: -4 });
+  x.send({ k: "score", n: "lots" });
+  await quietly();
+  assert.equal(a.last("bests").l[0].n, 1200);
+  assert.deepEqual(x.of("bests"), [], "a stranger saw a score");
+  a.close(), b.close(), x.close();
+});
+
 test("The Theatre: a friend's ticket for the same film is the same showing, on one clock", async () => {
   await pals("go-tk1", "go-tk2");
   const [a, b] = [await theatre("go-tk1"), await theatre("go-tk2")];

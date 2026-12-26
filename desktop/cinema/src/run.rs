@@ -32,6 +32,8 @@ pub struct Setup {
     pub quality: u8,
     pub ads: bool,
     pub likes: crate::visit::Likes,
+    pub bests: Vec<crate::arcade::Best>,
+    pub stubs: Vec<crate::stubs::Stub>,
     /// a ticket still good from before: the film, the seat, and whether it's under way
     pub ticket: Option<(usize, (usize, usize), bool)>,
     /// what theirs wears, as it was kept (None: never been dressed, so that comes first)
@@ -50,6 +52,10 @@ pub enum Tell {
     Hold(bool),
     Quality(u8),
     Volume(f64),
+    /// best scores on the machine by the doors: yours and your friends'
+    Bests(Vec<crate::arcade::Best>),
+    /// the stubs for the board, newest first
+    Stubs(Vec<crate::stubs::Stub>),
     /// how they like it: the mouse, how much they see, how loud the building is
     Likes(crate::visit::Likes),
     /// to the craft table
@@ -87,6 +93,12 @@ pub enum News {
     Seat(usize, usize),
     Roll,
     Stop,
+    /// at the machine by the doors or the board (Esc is a step back), or not
+    Busy(bool),
+    /// that's how many they got
+    Score(u32),
+    /// what they were looking at (how wide, how high, its colours, top row first)
+    Snap(u32, u32, Arc<Vec<u8>>),
     Seated(bool),
     /// in your seat, or up on your feet
     Sat(bool),
@@ -191,6 +203,9 @@ pub struct Hall {
     flame: (Vec<f32>, f32, f32),
     /// one picture instead of the film (tests)
     pub still: Option<Tex>,
+    /// the machine by the doors; the board, bare
+    pub arcade: crate::arcade::Arcade,
+    cork: Option<Arc<(tiny_skia::Pixmap, Vec<u8>)>>,
 }
 
 /// pictures are drawn off to the side, then handed over
@@ -214,8 +229,16 @@ impl Hall {
         let studio = Studio::new(p)?;
         let spill = Spill::new(&g)?;
         let (art, done) = channel();
-        let crowd = scene.people.as_ref().map(|p| crate::crowd::Crowd::new(&p.joints, &scene.info, None));
-        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., 0.) };
+        let crowd = scene.people.as_ref().map(|p| {
+            let mut c = crate::crowd::Crowd::new(&p.joints, &scene.info, None);
+            c.cat = p.cat.as_deref().map(crate::cat::Cat::new);
+            c
+        });
+        let arcade = crate::arcade::Arcade::new(&g, &studio.fonts);
+        let mut h = Self { crowd, g, scene, visit: Visit::new(16. / 9.), studio, show, spill, ads: None, main: None, film: Film::default(), size: (0, 0), ads_files: ads, done, art, dress: None, wear: None, photo: None, pack: PathBuf::new(), up: 1., going: None, was_in: false, outside: false, blind: false, still: None, quality: 2, busy: Default::default(), wides: vec![], adverts: vec![], opened: (Instant::now(), 0), fresh: 0., flame: (vec![], 1., 0.), arcade, cork: crate::stubs::bare(p).map(Arc::new) };
+        let t = h.arcade.tex;
+        h.scene.screens.insert("arcade".into(), t);
+        h.stubs(vec![]);
         h.opened.1 = h.show.now;
         for n in ["x_ad_deep", "x_ad_mid", "x_ad_lamp"] {
             if let Some(m) = p.has(n).then(|| p.get(n).ok()).flatten().and_then(|b| image::load_from_memory(&b).ok()) {
@@ -522,6 +545,9 @@ impl Hall {
                 s => tell.push(s),
             }
         }
+        if let Some(n) = self.machines(dt, mix) {
+            tell.push(Say::Score(n));
+        }
         if let Some(m) = mix {
             let k = &self.visit.look;
             m.lock().place(k.in_room, k.screen_on * 0.85);
@@ -567,6 +593,7 @@ impl Hall {
                 self.visit.flinch();
             }
             self.visit.around = c.around(&look);
+            self.visit.cat = c.cat.as_ref().filter(|_| !look.in_room).and_then(|c| c.still());
             if c.paper.is_some() {
                 look.ticket = c.paper;
             }
@@ -577,6 +604,47 @@ impl Hall {
             self.scene.draw(&self.g, &look, picture, onto, upside_down);
         }
         tell
+    }
+
+    pub fn bests(&mut self, b: Vec<crate::arcade::Best>) {
+        self.arcade.game.bests = b;
+        self.arcade.game.rank();
+    }
+    /// what you've seen here, on the board (off to the side: it's a lot of paper)
+    pub fn stubs(&self, all: Vec<crate::stubs::Stub>) {
+        let (Some(c), f, tx) = (self.cork.clone(), self.studio.fonts.clone(), self.art.clone()) else { return };
+        std::thread::spawn(move || {
+            let _ = tx.send(Art::Screen("stubs".into(), c.0.width(), c.0.height(), crate::stubs::board(&f, &c.0, &c.1, &all)));
+        });
+    }
+    /// the machine by the doors: somebody's at it, or it's showing off to whoever comes by
+    fn machines(&mut self, dt: f32, mix: Option<&Mutex<Mixer>>) -> Option<u32> {
+        use crate::arcade::State;
+        let at = glam::vec3(3.36, 1.2, -0.45);
+        let eye = self.visit.look.eye;
+        let d = eye.distance(at);
+        let play = self.visit.play.take();
+        if self.visit.look.in_room || d > 10. {
+            self.arcade.game.leave();
+            return None;
+        }
+        if self.visit.mode != crate::visit::Mode::Arcade {
+            self.arcade.game.leave();
+        }
+        // (heard from where it is; nobody at it, it keeps its mouth shut)
+        let (near, turned) = (if play.is_some() { 1. } else { 1. / (1. + d * d * 0.5) }, self.visit.look.yaw);
+        let pan = if play.is_some() { 0. } else { clamp((turned.cos() * (at.x - eye.x) - turned.sin() * (at.z - eye.z)) / (d + 0.6), -0.8, 0.8) };
+        let quiet = self.arcade.game.state == State::Idle && play.is_none();
+        let done = self.arcade.game.step(dt, play, &mut |f, v, p| {
+            if let Some(m) = mix.filter(|_| !quiet) {
+                m.lock().play_at(f, v * near, pan, p);
+            }
+        });
+        self.visit.playing = matches!(self.arcade.game.state, State::Ready | State::On);
+        if !self.blind {
+            self.arcade.show(&self.g, dt, d < 3.5);
+        }
+        done
     }
 
     /// a friend came in, moved, said something, left
@@ -708,6 +776,8 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let sound = Speaker::new(mixer);
     let mut loud = s.volume;
     h.visit.likes = s.likes;
+    h.bests(s.bests);
+    h.stubs(s.stubs);
     let level = |v: f64, l: &crate::visit::Likes| (v / 100.).clamp(0., 1.) as f32 * (l.sounds as f32 / 10.).powf(1.4);
     sound.mix.lock().volume = level(loud, &s.likes);
 
@@ -717,7 +787,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     let (mut slow, mut counted) = (0u32, 0u32);
     let (mut timed, mut frames, mut worst) = (Instant::now(), 0u32, Duration::ZERO);
     let (mut eyes, mut pad, mut dressing) = (crate::eyes::Eyes::default(), false, false);
-    let mut typing = false;
+    let (mut typing, mut stepped) = (false, false);
     let (mut since, mut told) = (0f32, Vec::<f32>::new());
     'on: loop {
         for t in orders.try_iter().collect::<Vec<_>>() {
@@ -754,6 +824,8 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
                     h.visit.likes = l;
                     sound.mix.lock().volume = level(loud, &l);
                 }
+                Tell::Bests(b) => h.bests(b),
+                Tell::Stubs(s) => h.stubs(s),
                 Tell::Dress => {
                     if let Err(e) = h.table(&packed, false) {
                         log::warn!("craft table: {e}");
@@ -791,7 +863,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             let c = l.clone();
             // one press is one press
             (l.turn, l.act, l.tap, l.eat, l.back, l.skip, l.click, l.rub, l.jump, l.wave) = ((0., 0.), false, false, false, false, false, false, false, false, false);
-            (l.dance, l.clap, l.toss) = (false, false, false);
+            (l.dance, l.clap, l.toss, l.snap) = (false, false, false, false);
             l.typed.clear();
             c
         };
@@ -810,6 +882,18 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         crate::sack::CLOCK.store(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), std::sync::atomic::Ordering::Relaxed);
         glass.begin(&h.g)?;
         let said = h.frame(if hold { dt * 0.0001 } else { dt }, &hand, Some(&sound.mix), None, true);
+        if hand.snap && h.dress.is_none() {
+            use glow::HasContext;
+            let mut b = vec![0u8; (size.0 * size.1 * 4) as usize];
+            unsafe {
+                h.g.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+                h.g.gl.read_pixels(0, 0, size.0, size.1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut b)));
+            }
+            b.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+            // (drawn upside down for Windows, so its first row's the top one)
+            say(News::Snap(size.0 as u32, size.1 as u32, Arc::new(b)));
+            h.visit.snapped();
+        }
         glass.show(&h.g)?;
         if !open {
             open = true;
@@ -826,6 +910,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
                 Say::Photo => say(News::Photo),
                 Say::Lights(t) => say(News::Lights(t)),
                 Say::Want => say(News::Want),
+                Say::Score(n) => say(News::Score(n)),
                 Say::Street => break 'on,
                 _ => {}
             }
@@ -863,6 +948,11 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         if pointer != Some(p) {
             pointer = Some(p);
             say(News::Pointer(p));
+        }
+        let b = matches!(h.visit.mode, crate::visit::Mode::Arcade | crate::visit::Mode::Board);
+        if b != stepped {
+            stepped = b;
+            say(News::Busy(b));
         }
         let st = h.visit.in_seat();
         if sat != Some(st) {

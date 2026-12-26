@@ -1,4 +1,5 @@
 //! Who's in tonight: you, someone on the popcorn, someone on the doors, and a few in the seats (who'd like to see the film).
+use crate::cat::Cat;
 use crate::held;
 use crate::pals::{Pal, Word, grown};
 use crate::tags::Tag;
@@ -97,6 +98,7 @@ pub struct Crowd {
     swing: held::Swing,
     pub shown: Option<(Snack, Mat4, f32)>,
     pub toss: Toss,
+    pub cat: Option<Cat>,
     /// a friend's put a hand up to you: where their eyes are
     pub fived: Option<Vec3>,
     /// some of it hit you
@@ -137,7 +139,7 @@ fn in_the_way(i: usize, mine: Option<usize>) -> bool {
 
 impl Crowd {
     pub fn new(joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) -> Self {
-        let mut c = Self { all: vec![], pals: vec![], kept: vec![], rng: fastrand::Rng::new(), had: false, was_room: false, clapped: false, ticket: false, taken: vec![], paper: None, pinch: None, swing: Default::default(), shown: None, toss: Default::default(), fived: None, ouch: false };
+        let mut c = Self { all: vec![], pals: vec![], kept: vec![], rng: fastrand::Rng::new(), had: false, was_room: false, clapped: false, ticket: false, taken: vec![], paper: None, pinch: None, swing: Default::default(), shown: None, toss: Default::default(), cat: None, fived: None, ouch: false };
         let mut add = |job: Job, at: Vec3, yaw: f32, floor: f32, look: usize, seed: u64| {
             c.all.push(Person::new(Sack::new(joints, at, yaw, outfit(look, None), seed), job, floor, at, 3.));
         };
@@ -400,6 +402,13 @@ impl Crowd {
                 let to = if t < 0.34 { rest.lerp(back, smooth(t / 0.34)) } else if t < 0.58 { back.lerp(away, smooth((t - 0.34) / 0.24)) } else { away.lerp(rest, smooth((t - 0.58) / 0.42)) };
                 p.s.reach[1] = Some((to, 1.));
             }
+            if let (Some(k), Some(c)) = (y.stroke, &mut self.cat) {
+                // down its back, and round again
+                let i = if held { 1 } else { 0 };
+                let (down, back) = (clamp(k / 0.68, 0., 1.), clamp((k - 0.68) / 0.32, 0., 1.));
+                p.s.reach[i] = Some((if back > 0. { c.back(1.).lerp(c.back(0.), smooth(back)) + Vec3::Y * 0.07 * (back * PI).sin() } else { c.back(smooth(down)) }, 1.));
+                c.stroke();
+            }
             if let Some((to, k)) = y.five {
                 let low = l.eye + q * vec3(-0.30, -0.55, -0.30);
                 p.s.reach[1] = Some((low.lerp(to, up_and_back(k)), 1.));
@@ -561,6 +570,9 @@ impl Crowd {
             self.pals.iter_mut().filter(|p| p.now.is_some_and(|n| n.room != l.in_room)).for_each(|p| p.hold = None);
         }
         self.popcorn(dt, l, info, sound);
+        if let Some(c) = self.cat.as_mut().filter(|_| !l.in_room) {
+            c.step(dt, crate::sack::CLOCK.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000., l.eye, sound);
+        }
         // their seat's anybody's now
         for p in self.all.iter().filter(|p| p.mood == Mood::Going) {
             if let Job::Seat(i) = p.job {
@@ -590,8 +602,12 @@ impl Crowd {
             }
         }
         let (mut hits, mut falls) = (vec![], 0);
+        let cat = &mut self.cat;
         self.toss.step(dt, l.in_room, info, &heads, &mut |who, from, v| hits.push((who, from, v)), &mut |at, v| {
             falls += 1;
+            if let Some(c) = cat.as_mut().filter(|_| !l.in_room) {
+                c.notice(at);
+            }
             if falls < 3 {
                 sound(Fx::Pop, 0.05 + 0.02 * v.min(3.), at);
             }
@@ -657,6 +673,7 @@ impl Crowd {
             g
         }).collect();
         v.extend(self.pals.iter().filter(|p| p.now.is_some_and(|n| n.room == l.in_room)).filter_map(Pal::guest));
+        v.extend(self.cat.iter().filter(|_| !l.in_room).map(Cat::guest));
         if let Some(p) = self.all.iter().find(|p| p.job == Job::You && l.you.eyes) {
             // you can't see your own head
             let mut g = p.s.guest(p.floor);

@@ -2001,7 +2001,7 @@ export class Crew {
     this.game.friendsOf = (id) => this.accounts.friendIds(id);
     const friends = (id: string) => this.accounts.friendIds(id);
     this.moments = new Moments(state.storage, friends, (id) => this.faceOf(id), isEmoji);
-    this.theatre = new Theatre(friends);
+    this.theatre = new Theatre(friends, state.storage, (id) => this.faceOf(id));
     this.matches = new Matches(
       state.storage,
       friends,
@@ -2135,7 +2135,7 @@ export class Crew {
       const l = ((await st.get<string[]>(`bells:${to}`)) ?? []).filter((x) => x !== id);
       await st.put(`bells:${to}`, l);
     }
-    await st.delete([`profile:${id}`, `favs:${id}`, `style:${id}`, `pfp:${id}`, `live:${id}`, `ple:${id}`, `bell:${id}`, `gu:${id}:daily`, `gu:${id}:endless`]);
+    await st.delete([`profile:${id}`, `favs:${id}`, `style:${id}`, `pfp:${id}`, `live:${id}`, `ple:${id}`, `bell:${id}`, `gu:${id}:daily`, `gu:${id}:endless`, `kp:${id}`]);
     const people = (await st.get<Record<string, Person>>("people")) ?? {};
     if (people[id]) {
       delete people[id];

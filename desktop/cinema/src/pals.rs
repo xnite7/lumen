@@ -66,7 +66,7 @@ impl Now {
             room: s[0] > 0.5, at, yaw: s[4], pitch: s[5].clamp(-1.4, 1.4), sat: s[6] > 0.5, hops: n(s[7]), waves: n(s[8]),
             snack: (s[9] >= 1.).then(|| Snack::ALL.get(s[9] as usize - 1)).flatten().map(|a| (a.0, s[10].clamp(0., 1.))),
             munch: s[11].clamp(0., 1.), spot: (s[12] >= 0.).then_some(s[12] as usize),
-            doing: match s.get(13) { Some(&1.) => Doing::Dance, Some(&2.) => Doing::Clap, _ => Doing::Nothing },
+            doing: match s.get(13) { Some(&1.) => Doing::Dance, Some(&2.) => Doing::Clap, Some(&3.) => Doing::Stroke, Some(&4.) => Doing::Play, _ => Doing::Nothing },
             fives: n(s.get(14).copied().unwrap_or(0.)), tosses: n(s.get(15).copied().unwrap_or(0.)),
         })
     }
@@ -249,6 +249,12 @@ impl Pal {
             }
             self.throw = (self.throw - dt).max(0.);
         }
+        if n.doing == Doing::Play {
+            // at the machine by the doors, both hands on it
+            let small = grown(base, self.big).inverse();
+            s.reach = [vec3(3.232, 0.925, -0.60), vec3(3.515 - 0.02 * (self.t * 5.).sin(), 0.975, -0.625)].map(|p| Some((small.transform_point3(p), 1.)));
+            self.hold = None;
+        }
         if let Some((at, k)) = &mut self.five {
             *k += dt / 0.95;
             let to = grown(base, self.big).inverse().transform_point3(*at);
@@ -273,7 +279,7 @@ impl Pal {
         let (n, s) = (self.now?, self.sack.as_ref()?);
         let m = grown(n.at, self.big);
         let mut g = s.guest(n.at.y);
-        if self.five.is_some() {
+        if self.five.is_some() || n.doing == Doing::Play {
             crate::crowd::stretch(&mut g, s);
         }
         g.bones = g.bones.map(|b| m * b);

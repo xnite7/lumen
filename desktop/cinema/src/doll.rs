@@ -250,6 +250,8 @@ pub struct Wardrobe {
     /// drawn straight on to a finished picture (the craft table), not into the room's light: how bright. 0 is the room
     pub shown: std::cell::Cell<f32>,
     pub joints: Vec<(String, i32, Vec3)>,
+    /// the cat's
+    pub cat: Option<Vec<(String, i32, Vec3)>>,
 }
 
 const SHADE: i32 = 1024;
@@ -343,9 +345,12 @@ impl Wardrobe {
     pub fn load(g: &Gpu, pack: &Pack) -> Result<Self, String> {
         let gl: &Gl = &g.gl;
         let info: Value = serde_json::from_slice(&pack.get("x_doll_info")?).map_err(|e| e.to_string())?;
-        let mesh = pack.get("x_doll_mesh")?;
+        // (and the cat, who's sewn the same way. An older pack hasn't got one)
+        let cat = if pack.has("x_cat_info") { Some((serde_json::from_slice::<Value>(&pack.get("x_cat_info")?).map_err(|e| e.to_string())?, pack.get("x_cat_mesh")?)) } else { None };
+        let doll = pack.get("x_doll_mesh")?;
         let mut parts = vec![];
-        for m in info["parts"].as_array().ok_or("no doll")? {
+        let all = [Some((&info, &doll)), cat.as_ref().map(|c| (&c.0, &c.1))];
+        for (m, mesh) in all.into_iter().flatten().flat_map(|(i, b)| i["parts"].as_array().into_iter().flatten().map(move |m| (m, b))) {
             let (nv, ni, at) = (m["nv"].as_u64().unwrap_or(0) as usize, m["ni"].as_u64().unwrap_or(0) as usize, m["at"].as_u64().unwrap_or(0) as usize);
             let vao = unsafe {
                 let v = gl.create_vertex_array()?;
@@ -393,9 +398,11 @@ impl Wardrobe {
             gl.bind_vertex_array(None);
             v
         };
-        let joints = info["bones"].as_array().ok_or("no bones")?.iter().map(|b| (b[0].as_str().unwrap_or("").to_string(), b[1].as_i64().unwrap_or(-1) as i32, Vec3::from_array([0, 1, 2].map(|k| b[2][k].as_f64().unwrap_or(0.) as f32)))).collect();
+        let named = |v: &Value| -> Vec<(String, i32, Vec3)> { v["bones"].as_array().into_iter().flatten().map(|b| (b[0].as_str().unwrap_or("").to_string(), b[1].as_i64().unwrap_or(-1) as i32, Vec3::from_array([0, 1, 2].map(|k| b[2][k].as_f64().unwrap_or(0.) as f32)))).collect() };
+        let joints = named(&info);
+        let cat = cat.as_ref().map(|c| named(&c.0));
         Ok(Self {
-            parts, cloth, logo, quad, joints,
+            parts, cloth, logo, quad, joints, cat,
             white: gpu::picture(g, &[255; 4], 1, 1, Kind::Data, false, false),
             prog: gpu::prog(g, VS, FS)?,
             cast: gpu::prog(g, VS, CAST_F)?,
@@ -504,7 +511,11 @@ impl Wardrobe {
                         let h = (w.y - d.floor).max(0.);
                         [w.x, w.z, size + h * 0.9, most / (1. + (h / size * 1.6).powi(2))]
                     };
-                    let f = [spot(12, vec3(-0.105, 0.02, 0.03), 0.105, 0.72), spot(15, vec3(0.105, 0.02, 0.03), 0.105, 0.72), spot(0, vec3(0., 0.46, 0.), 0.26, 0.55)].concat();
+let f = if d.wear.picks.contains_key("cat") {
+                        [spot(1, vec3(0., 0.10, 0.03), 0.090, 0.62), spot(0, vec3(0., 0.10, -0.09), 0.095, 0.62), spot(2, vec3(0., 0.20, 0.20), 0.070, 0.30)].concat()
+                    } else {
+                        [spot(12, vec3(-0.105, 0.02, 0.03), 0.105, 0.72), spot(15, vec3(0.105, 0.02, 0.03), 0.105, 0.72), spot(0, vec3(0., 0.46, 0.), 0.26, 0.55)].concat()
+                    };
                     p.set(gl, "feet", &f);
                     gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
                 }
@@ -527,7 +538,7 @@ impl Wardrobe {
                 p.set(gl, "tileAt", &Self::tile(i));
                 p.set(gl, "lit", &[(i < 4) as u8 as f32]);
                 p.set(gl, "cover", &[1.]);
-                p.set(gl, "flat_", &[d.wear.empty as u8 as f32]);
+                p.set(gl, "flat_", &[(d.wear.empty && !d.wear.picks.contains_key("cat")) as u8 as f32]);
                 // fluff thins out with distance: past a few metres nobody can see it
                 let away = d.at.distance(eye);
                 for fluffy in [false, true] {

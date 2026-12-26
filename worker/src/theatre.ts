@@ -21,7 +21,7 @@ import { cleanName, soften } from "./social";
 
 export type Film = { id: string; name: string; poster?: string; background?: string; runtime?: string; year?: string };
 type Seat = [number, number];
-type Visitor = { id: string; name: string; avatar?: string; ws: WebSocket; wear?: string; photo?: string; hi: boolean; s: number[]; friends: Set<string>; show?: string; heard: number; said: number; m: { at: number; n: number }; v: { at: number; n: number } };
+type Visitor = { id: string; name: string; avatar?: string; ws: WebSocket; wear?: string; photo?: string; hi: boolean; s: number[]; friends: Set<string>; show?: string; heard: number; said: number; /** when their last game ended */ played?: number; m: { at: number; n: number }; v: { at: number; n: number } };
 type Show = { id: string; film: Film; n: number; turn: number; st: "idle" | "show" | "film"; at: number; pa: boolean; pos: number; seats: Map<string, Seat>; /** whose player has the film, and who's ready for it to start (from where) */ able: Set<string>; ready: Map<string, number>; hold: number };
 type Who = { id: string; name: string; avatar?: string };
 
@@ -42,7 +42,31 @@ export class Theatre {
   shows = new Map<string, Show>();
   private beat: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private friendIds: (id: string) => Promise<string[]>) {}
+  constructor(
+    private friendIds: (id: string) => Promise<string[]>,
+    private storage: DurableObjectStorage,
+    private face: (id: string) => Promise<{ name: string } | null>,
+  ) {}
+
+  /** best scores on the machine in the lobby (Kernel Panic): yours, and those of people you've both added */
+  private async bests(v: Visitor) {
+    const ids = [v.id, ...v.friends].slice(0, 120);
+    const got = await this.storage.get<{ n: number }>(ids.map((i) => `kp:${i}`));
+    const l: { id: string; name: string; n: number; me: boolean }[] = [];
+    for (const [k, b] of got) {
+      const id = k.slice(3);
+      // (added by them isn't enough: it goes both ways)
+      if (id !== v.id && !(await this.friendIds(id)).includes(v.id)) continue;
+      l.push({ id, name: id === v.id ? v.name : ((await this.face(id))?.name ?? "someone"), n: b.n, me: id === v.id });
+    }
+    if (l.length) this.send(v, { k: "bests", l: l.sort((a, b) => b.n - a.n).slice(0, 10) });
+  }
+  private async scored(v: Visitor, n: number) {
+    const was = (await this.storage.get<{ n: number }>(`kp:${v.id}`))?.n ?? 0;
+    if (n > was) await this.storage.put(`kp:${v.id}`, { n, at: Date.now() });
+    await this.bests(v);
+    if (n > was) for (const o of this.here.values()) if (o.hi && this.know(v, o)) await this.bests(o);
+  }
 
   /** have these two added each other? */
   private know = (a: Visitor, b: Visitor) => a.id !== b.id && a.friends.has(b.id) && b.friends.has(a.id);
@@ -218,6 +242,7 @@ export class Theatre {
         const first = !v.hi;
         v.hi = true;
         for (const o of this.here.values()) if (o.hi && this.know(v, o)) first ? this.meet(v, o) : this.send(o, { k: "in", p: this.card(v) });
+        if (first) void this.bests(v).catch(() => {});
         return this.tell(v);
       }
       case "m": {
@@ -300,6 +325,13 @@ export class Theatre {
         this.leave(v);
         v.s[0] = 0;
         return this.tellAll();
+      // a game on the machine in the lobby: only their best is kept
+      case "score": {
+        const n = Math.floor(num(d.n, 0, 20_000));
+        if (!v.hi || !n || now - (v.played ?? 0) < 4000) return;
+        v.played = now;
+        return void this.scored(v, n).catch(() => {});
+      }
       case "say": {
         const t = typeof d.t === "string" ? soften(d.t.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e]/g, " ").replace(/\s+/g, " ").trim().slice(0, 90)) : "";
         if (!v.hi || !t || now - v.said < 600) return;

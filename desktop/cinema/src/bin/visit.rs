@@ -67,6 +67,7 @@ fn main() {
     let (dt, per) = (1. / fps, (44100. / fps) as usize);
     let (mut clock, mut rolled) = (0f32, false);
     let slow = std::env::var("REAL").is_ok();
+    let mut base = 0f32;
     let mut friends: std::collections::HashMap<String, Vec<f32>> = Default::default();
     let lock = std::env::var("LOCK").is_ok();
     let (mut piece, mut wall, mut last) = ((-1, 0f64), 0.5f64, std::time::Instant::now());
@@ -80,6 +81,9 @@ fn main() {
                 run(&["loadfile", &a[7], "replace"]);
             }
             hall.visit.place(v[0] > 0., glam::vec3(v[1], v[2], v[3]), v[4], v[5]);
+        }
+        if let Some(c) = s["clock"].as_f64() {
+            base = c as f32 - clock;
         }
         if let Some(n) = s["snack"].as_u64() {
             let a = Snack::ALL[n as usize];
@@ -145,7 +149,7 @@ fn main() {
             hand.clap = first && s["do"] == "clap";
             hand.toss = first && s["do"] == "toss";
             hand.close = s["close"].as_bool() == Some(true);
-            cinema::sack::CLOCK.store((clock * 1000.) as u64, std::sync::atomic::Ordering::Relaxed);
+            cinema::sack::CLOCK.store(((clock + base) * 1000.) as u64, std::sync::atomic::Ordering::Relaxed);
             if i % (fps / 8.).max(1.) as usize == 0 {
                 for (id, a, b) in &going {
                     let k = (i + 1) as f32 / n as f32;

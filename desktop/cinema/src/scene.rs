@@ -324,6 +324,10 @@ fn tuned(s: &str) -> String {
     // a brighter lamp in the projector: dark and middling parts of the picture come up, whites stay where they are
     swap("(1.-dot(d,d)*.35)", "(1.-dot(d,d)*.16)");
     swap("vec3 f=pow(clamp(raw/2.15*1.02+g*.006,0.,1.),vec3(1./2.2));", "vec3 q=clamp(raw/2.15*1.02-.0012,0.,1.);q=q*1.55/(1.+q*.55);q=mix(vec3(dot(q,vec3(.25,.65,.10))),q,1.05);vec3 f=pow(clamp(q+g*.004,0.,1.),vec3(1./2.2));");
+    // (film grain, a pinch of it: hardly any in the dark, where it only looks like a bad camera)
+    swap("c+=n*.040*(1.-l*.75);c=mix(vec3(.030,.021,.018),vec3(1.),c);", "c+=n*.036*clamp(r.y/1080.,.45,1.)*(.22+1.1*l)*(1.-l*.72);c=mix(vec3(.019,.0135,.012),vec3(1.),c);");
+    // glass shows what's round it, but a lamp in it is never as bright as the lamp
+    swap("vec4(reflectedLight.indirectSpecular*1.2,.035)", "vec4(reflectedLight.indirectSpecular*1.2/(1.+15.*max(reflectedLight.indirectSpecular.r,max(reflectedLight.indirectSpecular.g,reflectedLight.indirectSpecular.b))),.035)");
     // and while you're watching, the room round it goes quieter, the sides most
     swap("uniform float t,fade,ex;", "uniform float t,fade,ex,focus;");
     swap("if(mk>.003){", "c*=1.-focus*(.20+.28*smoothstep(.22,.50,abs(d.x)));if(mk>.003){");

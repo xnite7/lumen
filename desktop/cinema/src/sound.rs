@@ -57,10 +57,12 @@ pub enum Fx {
     Shutter,
     /// a log settling in the fire
     Crackle,
+    /// the cat's
+    Purr,
 }
 /// name in the pack, how many takes there are
-const TAKES: [(Fx, &str, usize); 42] = [
-    (Fx::Crackle, "crackle", 6),    (Fx::Pour, "pour", 0), (Fx::Slush, "slush", 0), (Fx::Lid, "lid", 0), (Fx::Sip, "sip", 3), (Fx::Crunch, "crunch", 4), (Fx::Water, "water", 0), (Fx::Dryer, "dryer", 0), (Fx::Flush, "flush", 0), (Fx::Shutter, "shutter", 0),
+const TAKES: [(Fx, &str, usize); 43] = [
+    (Fx::Purr, "purr", 0), (Fx::Crackle, "crackle", 6),    (Fx::Pour, "pour", 0), (Fx::Slush, "slush", 0), (Fx::Lid, "lid", 0), (Fx::Sip, "sip", 3), (Fx::Crunch, "crunch", 4), (Fx::Water, "water", 0), (Fx::Dryer, "dryer", 0), (Fx::Flush, "flush", 0), (Fx::Shutter, "shutter", 0),
     (Fx::Huh, "huh", 4), (Fx::Huff, "huff", 5), (Fx::Mutter, "mutter", 7), (Fx::Whimper, "whimper", 4), (Fx::Oof, "oof", 5), (Fx::Thump, "thump", 3), (Fx::Slap, "slap", 3), (Fx::Rustle, "rustle", 4),
     (Fx::Peg, "peg", 5), (Fx::Zip, "zip", 8), (Fx::Scribble, "scribble", 6), (Fx::Dice, "dice", 3), (Fx::Snip, "snip", 3),
     (Fx::Rub, "rub", 10), (Fx::Pat, "pat", 7), (Fx::Flop, "flop", 4), (Fx::Squash, "squash", 5),
@@ -150,6 +152,10 @@ impl Mixer {
         Ok(Self { clips, voices: vec![], loops: [l("lobby")?, l("theatre")?], echo: Echo::new(), wet: 0.10, volume: 1., rate: SR, rng: fastrand::Rng::new(), last: Default::default() })
     }
     pub fn play(&mut self, f: Fx, vol: f32, pan: f32) {
+        self.play_at(f, vol, pan, 1.);
+    }
+    /// higher or lower than it is (1 is as it is)
+    pub fn play_at(&mut self, f: Fx, vol: f32, pan: f32, pitch: f32) {
         let Some(c) = self.clips.get(&f) else { return };
         // never the same take twice running
         let mut i = self.rng.usize(..c.len());
@@ -163,7 +169,7 @@ impl Mixer {
         if self.voices.len() > 40 {
             self.voices.remove(0);
         }
-        self.voices.push(Voice { clip: c[i].clone(), at: 0., speed, left: vol * a.cos() * 1.414, right: vol * a.sin() * 1.414 });
+        self.voices.push(Voice { clip: c[i].clone(), at: 0., speed: speed * pitch as f64, left: vol * a.cos() * 1.414, right: vol * a.sin() * 1.414 });
     }
     /// where you are, and how loud the place is (the film quietens it)
     pub fn place(&mut self, room: bool, hush: f32) {

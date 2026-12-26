@@ -8,6 +8,7 @@ use crate::{playback, theme};
 use cinema::run::{Cinema, News, Setup, Tell, Window as Under};
 use cinema::show::{Programme, Screen, Showing};
 use cinema::pals::Word;
+use cinema::stubs::Stub;
 use cinema::visit::{Film, House, Likes, Told};
 use futures::StreamExt;
 use crate::ui::spring;
@@ -34,6 +35,8 @@ pub struct CinemaPage {
     line: Option<(String, Instant, f32)>,
     skip: bool,
     pointer: bool,
+    /// up at the machine by the doors, or the board
+    stepped: bool,
     seated: bool,
     /// in your seat (space is for the film), or on your feet (space is for jumping)
     sat: bool,
@@ -90,7 +93,7 @@ pub fn here() -> bool {
 impl CinemaPage {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         let quality = couch::state::get().core.db.get::<u8>("cinema_quality").unwrap_or(2).min(2);
-        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, seat: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false, company: Company { cost: 1.0, rate: 1., ..Default::default() }, programme: Programme::default(), from: 0., words: None }
+        Self { hall: None, step: 0., open: false, hint: None, line: None, skip: false, pointer: true, stepped: false, seated: false, sat: false, pad: false, menu: None, was: Panel::Main, pick: 0, error: None, films: vec![], film: None, seat: None, sent: None, rolling: false, screen: false, opened: Instant::now(), quality, hidden: false, note: None, dressing: false, company: Company { cost: 1.0, rate: 1., ..Default::default() }, programme: Programme::default(), from: 0., words: None }
     }
 
     /// Open up: tonight's films, then the doors.
@@ -165,6 +168,8 @@ impl CinemaPage {
             quality: self.quality,
             ads: st.core.db.get::<bool>("cinema_ads").unwrap_or(true),
             likes: likes(),
+            bests: my_best().map(|n| vec![("you".into(), n, true)]).unwrap_or_default(),
+            stubs: stubs(),
             ticket: kept.as_ref().and_then(|k| Some((self.film?, k.seat, k.pos > 0.))),
             wear: st.core.db.get::<String>("cinema_wear"),
             photo: std::fs::read(shirt()).ok().and_then(|b| squared(&b)),
@@ -301,6 +306,7 @@ impl CinemaPage {
                 News::Want => self.company.send(json!({ "k": "go", "to": "film", "pos": self.from })),
                 News::Roll => {
                     self.rolling = true;
+                    self.pin();
                     self.company.seek_at = None;
                     self.company.rate = 1.;
                     // (friends are already so far into it: straight to where they are)
@@ -327,6 +333,14 @@ impl CinemaPage {
                     (self.film, self.seat) = (None, None);
                     playback::get(cx).update(cx, |p, cx| if p.open { p.close(cx) });
                 }
+                News::Busy(on) => self.stepped = on,
+                News::Score(n) => {
+                    if my_best().is_none_or(|b| n > b) {
+                        let _ = couch::state::get().core.db.set("cinema_kernel", &n);
+                    }
+                    self.company.send(json!({ "k": "score", "n": n }));
+                }
+                News::Snap(w, h, b) => self.snap(w, h, b, cx),
                 News::Closed => self.closed(cx),
             }
         }
@@ -546,7 +560,8 @@ impl CinemaPage {
                 self.tell(Tell::Type(true));
                 cx.notify();
             }
-            "escape" if self.pointer => self.press(|h| h.back = true),
+            "escape" if self.pointer || self.stepped => self.press(|h| h.back = true),
+            "p" => self.press(|h| h.snap = true),
             "escape" => self.toggle(cx),
             "space" if self.skip => self.press(|h| h.skip = true),
             "space" if !self.sat => self.press(|h| h.jump = true),
@@ -765,9 +780,9 @@ fn likes() -> Likes {
 }
 
 /// what does what
-const KEYS: [(&str, &str); 12] = [
+const KEYS: [(&str, &str); 13] = [
     ("W A S D", "walk, shift to run"), ("space", "jump"), ("E or click", "do what's in front of you"), ("F", "eat"), ("right click", "a closer look"), ("G", "throw popcorn"),
-    ("Q", "wave"), ("C", "clap"), ("X", "dance"), ("T", "say something"), ("hold V", "talk"), ("J  L", "back or on 10 seconds"),
+    ("Q", "wave"), ("C", "clap"), ("X", "dance"), ("T", "say something"), ("hold V", "talk"), ("P", "take a photo"), ("J  L", "back or on 10 seconds"),
 ];
 const PAD: [(&str, &str); 11] = [
     ("left stick", "walk"), ("trigger", "run"), ("A", "do things, or jump"), ("X", "eat"), ("left trigger", "a closer look"), ("RB", "throw popcorn"),
@@ -1038,6 +1053,29 @@ impl CinemaPage {
             }
             "say" => self.tell(Tell::Pal(Word::Say(who, d["t"].as_str().unwrap_or("").into()))),
             "on" => self.whats_on(&d, cx),
+            // best scores on the machine by the doors, as the server has them
+            "bests" => {
+                let l: Vec<(String, u32, bool)> = d["l"].as_array().into_iter().flatten().map(|b| {
+                    let me = b["me"] == true;
+                    (if me { "you".into() } else { b["name"].as_str().unwrap_or("a friend").to_string() }, b["n"].as_u64().unwrap_or(0) as u32, me)
+                }).collect();
+                // (played on another computer, or here with no line: whichever's better)
+                let (there, here) = (l.iter().find(|b| b.2).map(|b| b.1), my_best());
+                match (there, here) {
+                    (Some(t), h) if h.is_none_or(|h| t > h) => {
+                        let _ = couch::state::get().core.db.set("cinema_kernel", &t);
+                    }
+                    (t, Some(h)) if t.is_none_or(|t| h > t) => self.company.send(json!({ "k": "score", "n": h })),
+                    _ => {}
+                }
+                let mut l = l;
+                match (l.iter_mut().find(|b| b.2), here) {
+                    (Some(b), Some(h)) => b.1 = b.1.max(h),
+                    (None, Some(h)) => l.push(("you".into(), h, true)),
+                    _ => {}
+                }
+                self.tell(Tell::Bests(l));
+            }
             _ => {}
         }
     }
@@ -1081,9 +1119,81 @@ impl CinemaPage {
         if !new.is_empty() {
             self.posters(Some(new), cx);
         }
+        if self.rolling {
+            self.pin();
+        }
         self.in_step(cx);
         cx.notify();
     }
+
+    /// this film's stub goes on the board by the doors (and who's at it with you, as they turn up)
+    fn pin(&mut self) {
+        let (Some(i), Some((r, s))) = (self.film, self.seat) else { return };
+        let Some(m) = self.films.get(i) else { return };
+        let day = chrono::Local::now().format("%a %-d %b %Y").to_string();
+        let names: Vec<String> = self.company.show.iter().flat_map(|s| &s.seats).filter(|s| !s.me).filter_map(|s| self.company.people.get(&s.f)).map(|p| p.0.clone()).collect();
+        let mut all = stubs();
+        let mut with = names;
+        // (the same film the same evening is the same stub)
+        if all.first().is_some_and(|f| f.title == m.name && f.day == day) {
+            let old = all.remove(0);
+            for n in old.with.split(" and ").flat_map(|p| p.split(", ")).filter(|n| !n.is_empty()) {
+                if !with.iter().any(|w| w == n) {
+                    with.push(n.to_string());
+                }
+            }
+        }
+        with.sort();
+        let with = match with.as_slice() {
+            [] => String::new(),
+            [a] => a.clone(),
+            [a @ .., z] => format!("{} and {z}", a.join(", ")),
+        };
+        all.insert(0, Stub { title: m.name.clone(), day, place: format!("Screen {}, {}", i / 3 + 1, cinema::show::seat_name((r, s))), with });
+        all.truncate(32);
+        let _ = couch::state::get().core.db.set("cinema_stubs", &all.iter().map(|s| (&s.title, &s.day, &s.place, &s.with)).collect::<Vec<_>>());
+        self.tell(Tell::Stubs(all));
+    }
+
+    /// what they were looking at: kept in their Pictures, and copied so it can be pasted straight to somebody
+    fn snap(&mut self, w: u32, h: u32, b: std::sync::Arc<Vec<u8>>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    use image::ImageEncoder;
+                    let mut png = vec![];
+                    image::codecs::png::PngEncoder::new_with_quality(&mut png, image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::Sub).write_image(&b, w, h, image::ExtendedColorType::Rgba8).ok()?;
+                    let dir = dirs::picture_dir()?.join("The Theatre");
+                    std::fs::create_dir_all(&dir).ok()?;
+                    let name = chrono::Local::now().format("%Y-%m-%d %H.%M.%S.png").to_string();
+                    std::fs::write(dir.join(name), &png).ok()?;
+                    Some(png)
+                })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                let line = match done {
+                    Some(png) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
+                        "saved in your Pictures, and copied"
+                    }
+                    None => "couch couldn't save that one",
+                };
+                p.note = Some((line.into(), Instant::now()));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// your best on the machine by the doors
+fn my_best() -> Option<u32> {
+    couch::state::get().core.db.get::<u32>("cinema_kernel").filter(|n| *n > 0)
+}
+/// the board by the doors, newest first
+fn stubs() -> Vec<Stub> {
+    couch::state::get().core.db.get::<Vec<(String, String, String, String)>>("cinema_stubs").unwrap_or_default().into_iter().map(|(title, day, place, with)| Stub { title, day, place, with }).collect()
 }
 
 /// a number for which of the pieces that take turns is first tonight
