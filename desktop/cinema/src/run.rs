@@ -772,6 +772,9 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         h.visit.place(true, at, std::f32::consts::PI - 0.35, 0.);
         say(News::Ticket(n));
         say(News::Seat(2, 2));
+    } else if let Some(p) = crawl.as_deref().and_then(|c| c.strip_prefix("at:")).map(|c| c.split(',').filter_map(|v| v.parse::<f32>().ok()).collect::<Vec<_>>()).filter(|p| p.len() == 3) {
+        // ("at:x,z,which way": out in the lobby, standing there)
+        h.visit.place(false, glam::vec3(p[0], 0., p[1]), p[2], -0.05);
     } else if let Some((n, seat, on)) = s.ticket {
         h.visit.resume(n, seat, on);
     } else if h.wear.is_none() {

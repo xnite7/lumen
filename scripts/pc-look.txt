@@ -17,8 +17,55 @@ key I
 wait 2
 shot typing
 key Enter
+wait 6
+shot dance
+wait 9
+shot popcorn
+wait 6
+key X
+wait 3
+shot both
+key P
+wait 6
+photos
+from at:3.36,-1.7,3.14
+wait 40
+shot machine
+key E
 wait 8
-shot friend-3
+shot up-to-it
+key Space
+wait 14
+key A 1
+key D 1.5
+shot playing
+wait 30
+shot playing-2
+key Escape
+wait 6
+turn -700 0
+wait 3
+shot turned
+from at:-3.72,-1.7,3.14
+wait 40
+key E
+wait 7
+shot stubs
+key Escape
+wait 5
+key Escape
+wait 4
+key Down
+key Down
+key Enter
+wait 4
+shot settings
+from at:-3.5,-5.55,0.75
+wait 40
+shot fire
+key E
+wait 6
+shot cat
 from seat
 wait 45
 shot seat-0

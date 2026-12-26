@@ -1433,7 +1433,7 @@ impl Visit {
                 let h = (30f32).to_radians().tan();
                 Pose::to(vec3(-4.9 + (0.505 / h).max(0.34 / (h * self.aspect)), 1.42, self.at), vec3(-4.9, 1.405, self.at), 60.)
             }
-            Shot::Arcade => Pose::to(ARCADE + ARCADE_OUT * (0.83 / (self.aspect / 1.5).clamp(0.6, 1.)) - Vec3::Y * 0.015, ARCADE - Vec3::Y * 0.02, 50.),
+            Shot::Arcade => Pose::to(ARCADE + ARCADE_OUT * (0.70 / (self.aspect / 1.5).clamp(0.6, 1.)) - Vec3::Y * 0.012, ARCADE - Vec3::Y * 0.022, 50.),
             Shot::Board => Pose::to(BOARD - Vec3::Z * (1.28 / (self.aspect / 1.7).clamp(0.5, 1.)), BOARD, 50.),
             Shot::Tray => Pose::to(vec3(-4.9 + 0.58, 1.17, self.at), vec3(-4.9, 0.74, self.at), 52.),
             Shot::Seat => {

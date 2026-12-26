@@ -27,6 +27,14 @@ fn main() {
     if let Ok(v) = std::env::var("WEAR") {
         hall.wear = serde_json::from_str(&v).ok();
         hall.yours(&pack);
+        if std::env::var("STUBS").is_ok() {
+            let s = |t: &str, d: &str, p: &str, w: &str| cinema::stubs::Stub { title: t.into(), day: d.into(), place: p.into(), with: w.into() };
+            hall.stubs(vec![
+                s("Klaus", "Sat 26 Dec 2026", "Screen 4, C3", "alia and mari"), s("The Odyssey", "Fri 25 Dec 2026", "Screen 1, B2", ""), s("Home Alone", "Thu 24 Dec 2026", "Screen 4, D4", "alia"), s("Spider-Man: Brand New Day", "Sun 20 Dec 2026", "Screen 1, C1", "mari"),
+                s("Whiplash", "Sat 19 Dec 2026", "Screen 2, C3", ""), s("The Fall", "Sat 12 Dec 2026", "Screen 3, A5", "alia, mari and lx0"),
+            ]);
+            hall.bests(vec![("alia".into(), 1840, false), ("mari".into(), 1210, false), ("you".into(), 960, true)]);
+        }
         if std::env::var("XMAS").is_ok() {
             hall.christmas(&pack);
         }

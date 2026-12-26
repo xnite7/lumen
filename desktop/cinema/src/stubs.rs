@@ -84,10 +84,14 @@ pub fn board(f: &Fonts, cork: &Pixmap, light: &[u8], all: &[Stub]) -> Vec<u8> {
     for (i, (d, s)) in o.chunks_exact_mut(4).zip(paper.px.data().chunks_exact(4)).enumerate() {
         let a = s[3] as u32;
         if a > 0 {
-            let l = light.get(i).copied().unwrap_or(150) as u32 * 14 / 10;
+            let l = light.get(i).copied().unwrap_or(150) as u32 * 11 / 10;
             for k in 0..3 {
                 d[k] = ((s[k] as u32 * l.min(300) / 255) + d[k] as u32 * (255 - a) / 255).min(255) as u8;
             }
+        }
+        // (a warm lamp, and this board makes its own light: up a bit)
+        for (v, k) in d.iter_mut().zip([1.52f32, 1.28, 1.02]) {
+            *v = (*v as f32 * k).min(255.) as u8;
         }
         d[3] = 255;
     }

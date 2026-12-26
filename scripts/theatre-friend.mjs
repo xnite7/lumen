@@ -66,7 +66,9 @@ async function visit() {
   send({ k: "hi", wear: WEAR });
   const beat = setInterval(() => open && send({ k: "ping", c: 1 }), 5000);
   // room, x y z, yaw, pitch, sat, hops, waves, snack, how much is left, munch, spot
-  const s = [0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1, 0, -1];
+  // and what they're up to (1 dancing, 2 clapping), high fives, handfuls of popcorn thrown
+  const s = [0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0];
+  send({ k: "score", n: 1840 });
   const tell = () => open && send({ k: "m", s });
   /** walks there, eight steps a second */
   const walk = async (x, z, y = s[2], speed = 1.5) => {
@@ -86,12 +88,17 @@ async function visit() {
   while (!you && open && !on?.list?.length) await sleep(200);
   say("you're in");
   // over to you, if you're out in the lobby
-  for (let i = 0; i < 40 && open && !on?.list?.length; i++) {
+  for (let i = 0; i < 60 && open && !on?.list?.length; i++) {
     if (you && !you[0]) {
       const [x, z] = [you[1] + 0.5, you[3] - 1.5];
       if (Math.hypot(x - s[1], z - s[3]) > 0.4) await walk(x, z);
       face(you[1], you[3]);
-      if (i % 4 === 0) { s[8] = (s[8] + 1) % 8; tell(); }
+      if (i % 4 === 0 && i < 8) { s[8] = (s[8] + 1) % 8; tell(); }
+      // a dance, some popcorn at you, a high five
+      if (i === 9) { s[13] = 1; tell(); }
+      if (i === 17) { s[13] = 0; tell(); }
+      if ([19, 21, 23].includes(i)) { s[15] = (s[15] + 1) % 8; tell(); }
+      if (i > 25 && i % 3 === 0) { s[14] = (s[14] + 1) % 8; tell(); }
       if (i === 2) send({ k: "say", t: "there you are! popcorn?" });
       if (i === 5) { s[9] = 1; tell(); }
       if (i === 7) { s[11] = 0.3; tell(); await sleep(400); s[11] = 0.5; tell(); await sleep(400); s[11] = 0; tell(); }
