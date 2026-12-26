@@ -30,6 +30,14 @@ pub enum Act {
     /// given up: slumped, nearly crying
     Sulk(f32),
 }
+/// beats a second, for dancing to nothing in particular
+pub const BEAT: f32 = 1.9;
+/// the time of day in thousandths of a second (set every frame): what keeps everyone who's dancing together
+pub static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn beat() -> f32 {
+    (CLOCK.load(std::sync::atomic::Ordering::Relaxed) % 3_200_000) as f32 / 1000. * BEAT
+}
+
 impl Act {
     /// how high the seat is, for the ones that need one
     pub fn seat(self) -> Option<f32> {
@@ -125,6 +133,11 @@ pub struct Sack {
     pub mutter: f32,
     /// chewing
     pub chew: f32,
+    /// dancing, clapping: how much (0 to 1)
+    pub groove: f32,
+    pub clap: f32,
+    clapped: bool,
+    clapping: bool,
     /// that hurt
     pub hurt: f32,
     rag: Option<Rag>,
@@ -354,7 +367,7 @@ impl Sack {
         let foot = |i: usize| { let p = at + q * vec3(o[12 + i * 3].x, 0., o[12 + i * 3].z); Foot { at: p, yaw, from: (p, yaw), to: (p, yaw), t: 1., toe: 0., v: Vec3::ZERO } };
         let mut me = Self {
             at, yaw, vel: Vec3::ZERO, air: 0., rise: 0., turn: 0., size: Spring { x: Vec3::ONE, v: Vec3::ZERO }, head_size: Spring { x: Vec3::ONE, v: Vec3::ZERO }, belly: Spring::default(), chest: Spring::default(), head: Spring::default(), hips: Spring::default(),
-            arms, was: arms, feet: [foot(0), foot(1)], last: [(at, Vec3::ZERO); 2], push: [Vec3::ZERO; 2], cloth: [Spring::default(); 2], act: Act::Stand, since: 0., hops: 0, crouch: 0., go: None, look: None, pace: 0.44, drive: None, face: None, reach: [None; 2], tilt: 0., pout: 0., mutter: 0., chew: 0., hurt: 0., rag: None, rise_up: None, flat: [Mat4::IDENTITY; BONES], t: rng.f32() * 9., seed: rng.f32() * 50.,
+            arms, was: arms, feet: [foot(0), foot(1)], last: [(at, Vec3::ZERO); 2], push: [Vec3::ZERO; 2], cloth: [Spring::default(); 2], act: Act::Stand, since: 0., hops: 0, crouch: 0., groove: 0., clap: 0., clapped: false, clapping: false, go: None, look: None, pace: 0.44, drive: None, face: None, reach: [None; 2], tilt: 0., pout: 0., mutter: 0., chew: 0., hurt: 0., rag: None, rise_up: None, flat: [Mat4::IDENTITY; BONES], t: rng.f32() * 9., seed: rng.f32() * 50.,
             glance: (1.5, Vec3::ZERO), lean: (0.8, 0., 0.), mood: vec3(1.05, 0.2, 0.), mouth: Spring { x: vec3(0.8, 0., 0.), v: Vec3::ZERO }, ripple: 0., rubbed: [0.; 3], lifted: 0., age: 0., rng, wear, noise: vec![], out: [Mat4::IDENTITY; BONES], rest: Rest { o, arm },
         };
         // hang for a moment before anyone sees
@@ -597,6 +610,45 @@ impl Sack {
         if self.chew > 0. {
             let c = (t * TAU * 1.9).sin();
             w.mouth = w.mouth.lerp(vec3(0.95 + 0.60 * c, 0.9 * (t * TAU * 0.95).cos(), 0.25 * c.abs()), self.chew);
+        }
+        if self.groove > 0. {
+            // side to side, down on the beat; an arm up for this one, the other for the next. (Everybody's on the same beat.)
+            let (k, p) = (ease(self.groove), beat());
+            let (b, two) = ((p * PI).sin(), (p * PI * 0.25).sin());
+            let low = 1. - b.abs();
+            w.hips += vec3(0.034 * b, -0.016 * low, 0.) * k;
+            w.belly += deg(3. * low, 9. * b, -7. * b) * k;
+            w.chest += deg(-2., -13. * b, 6. * b) * k;
+            w.head += deg(5. * low - 3., 7. * b, 9. * b) * k;
+            w.size -= 0.028 * low * k;
+            for i in 0..2 {
+                let s_ = side(i);
+                let up = 0.5 + 0.5 * b * s_;
+                // (four beats of arms in the air, four with the elbows going)
+                let high = (vec3(s_ * 0.55, 0.05 + 0.40 * up, 0.42), vec3(s_ * (0.10 + 0.25 * up), 0.55 + 0.40 * up, 0.25), 0.75);
+                let elbows = (vec3(s_ * 0.80, -0.50 + 0.18 * up, 0.12 - 0.25 * b * s_), vec3(-s_ * 0.10, 0.10 + 0.45 * up, 0.85), 0.75);
+                w.arms[i] = mix(w.arms[i], mix(elbows, high, ease(two * 1.6 + 0.5)), k);
+            }
+            w.mouth = w.mouth.lerp(vec3(1.45, 0.35 * b, 0.10 + 0.25 * low), k);
+        }
+        if self.clap > 0. {
+            let k = ease(self.clap);
+            let c = (t * TAU * 2.1 + s).cos();
+            for i in 0..2 {
+                let s_ = side(i);
+                // (both hands to the middle of his chest: apart, together)
+                let to = self.spot(2, vec3(s_ * (0.030 + 0.055 * (1. + c)), 0.60 + 0.012 * c, 0.27));
+                self.reach[i] = Some((to, k));
+            }
+            self.clapping = true;
+            w.chest += deg(-2. + 1.2 * c, 0., 0.) * k;
+            w.mouth = w.mouth.lerp(vec3(1.55, 0., 0.12), k);
+            if c < -0.6 && !self.clapped && k > 0.6 {
+                self.noise.push((Fx::Slap, 0.20 + 0.10 * k));
+            }
+            self.clapped = c < -0.6;
+        } else if std::mem::take(&mut self.clapping) {
+            self.reach = [None; 2];
         }
         w
     }

@@ -50,6 +50,10 @@ pub struct Look {
     pub ticket: Option<Mat4>,
     /// popcorn between his fingers
     pub pinch: Option<Mat4>,
+    /// popcorn that's been thrown: where each bit is, and which kernel it is
+    pub loose: Vec<(Mat4, usize)>,
+    /// the film's just finished: they liked it (0 to 1)
+    pub applause: f32,
     /// what he's got from the counter: where it is, how much of it's left
     pub snack: Option<(crate::visit::Snack, Mat4, f32)>,
     /// and what anyone else is holding (`true`: only to be seen in a mirror)
@@ -76,7 +80,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, loose: vec![], applause: 0., snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -847,6 +851,10 @@ impl Scene {
                     if from == 2 || view.sees(at, 0.3) {
                         hand(*what, *m, *full, &lit(at), view.proj);
                     }
+                }
+                if !k.loose.is_empty() && from == 0 {
+                    let seen: Vec<_> = k.loose.iter().filter(|b| view.sees(b.0.w_axis.truncate(), 0.05)).copied().collect();
+                    self.corn.loose(gl, view.view, view.proj, view.eye, &seen, &lit);
                 }
                 // (yours, as you see it: not in a mirror)
                 if let Some((what, m, full)) = k.snack.filter(|_| from == 0) {

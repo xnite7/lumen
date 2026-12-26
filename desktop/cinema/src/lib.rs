@@ -19,4 +19,5 @@ pub mod held;
 pub mod snacks;
 pub mod sound;
 pub mod tags;
+pub mod toss;
 pub mod visit;

@@ -31,6 +31,7 @@ pub struct Setup {
     pub volume: f64,
     pub quality: u8,
     pub ads: bool,
+    pub likes: crate::visit::Likes,
     /// a ticket still good from before: the film, the seat, and whether it's under way
     pub ticket: Option<(usize, (usize, usize), bool)>,
     /// what theirs wears, as it was kept (None: never been dressed, so that comes first)
@@ -49,6 +50,8 @@ pub enum Tell {
     Hold(bool),
     Quality(u8),
     Volume(f64),
+    /// how they like it: the mouse, how much they see, how loud the building is
+    Likes(crate::visit::Likes),
     /// to the craft table
     Dress,
     /// a picture for the shirt (square, top row first)
@@ -556,6 +559,14 @@ impl Hall {
             }
             look.tags = Arc::new(tags);
             look.pinch = c.pinch;
+            look.loose = c.toss.shown();
+            if let Some(e) = c.fived.take() {
+                self.visit.fived(e);
+            }
+            if c.ouch {
+                self.visit.flinch();
+            }
+            self.visit.around = c.around(&look);
             if c.paper.is_some() {
                 look.ticket = c.paper;
             }
@@ -695,7 +706,10 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
     }
     h.ads = Projector::reel(&h.g, s.volume).map_err(|e| log::warn!("ads: {e}")).ok();
     let sound = Speaker::new(mixer);
-    sound.mix.lock().volume = (s.volume / 100.).clamp(0., 1.) as f32;
+    let mut loud = s.volume;
+    h.visit.likes = s.likes;
+    let level = |v: f64, l: &crate::visit::Likes| (v / 100.).clamp(0., 1.) as f32 * (l.sounds as f32 / 10.).powf(1.4);
+    sound.mix.lock().volume = level(loud, &s.likes);
 
     let (mut quality, mut size) = (if crawl.is_some() { 0 } else { s.quality }, (0, 0));
     let (mut hint, mut skip, mut pointer, mut seated, mut sat) = (None, false, None, None, None);
@@ -730,10 +744,15 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
                     size = (0, 0);
                 }
                 Tell::Volume(v) => {
-                    sound.mix.lock().volume = (v / 100.).clamp(0., 1.) as f32;
+                    loud = v;
+                    sound.mix.lock().volume = level(loud, &h.visit.likes);
                     if let Some(a) = &h.ads {
                         a.volume(v);
                     }
+                }
+                Tell::Likes(l) => {
+                    h.visit.likes = l;
+                    sound.mix.lock().volume = level(loud, &l);
                 }
                 Tell::Dress => {
                     if let Err(e) = h.table(&packed, false) {
@@ -772,11 +791,12 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
             let c = l.clone();
             // one press is one press
             (l.turn, l.act, l.tap, l.eat, l.back, l.skip, l.click, l.rub, l.jump, l.wave) = ((0., 0.), false, false, false, false, false, false, false, false, false);
+            (l.dance, l.clap, l.toss) = (false, false, false);
             l.typed.clear();
             c
         };
         let looking = h.visit.looking() && h.dress.is_none();
-        eyes.poll(hwnd, !hold && !typing && looking, dt, &mut hand);
+        eyes.poll(hwnd, !hold && !typing && looking, dt, &h.visit.likes, h.visit.look.fov, &mut hand);
         if eyes.pad != pad {
             pad = eyes.pad;
             say(News::Pad(pad));
@@ -787,6 +807,7 @@ fn run(s: Setup, orders: Receiver<Tell>, say: &dyn Fn(News), hands: &Mutex<Hands
         if hold {
             hand = Hands::default();
         }
+        crate::sack::CLOCK.store(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), std::sync::atomic::Ordering::Relaxed);
         glass.begin(&h.g)?;
         let said = h.frame(if hold { dt * 0.0001 } else { dt }, &hand, Some(&sound.mix), None, true);
         glass.show(&h.g)?;

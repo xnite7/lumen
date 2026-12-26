@@ -5,10 +5,11 @@ use crate::tags::Tag;
 use crate::doll::{Cloth, Guest, Wear, hex};
 use crate::sack::{Act, Sack};
 use crate::scene::{Info, Look, clamp};
-use crate::visit::{self, Snack};
+use crate::toss::{Head, Toss};
+use crate::visit::{self, Doing, Snack};
 use crate::sound::Fx;
 use glam::{EulerRot, Mat4, Quat, Vec3, vec3};
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -59,11 +60,16 @@ struct Person {
     hum: f32,
     /// waiting for you to get out of the way
     wait: f32,
+    /// hit by popcorn: how much longer it bothers them, how many times now, and how far through throwing some back
+    hit: f32,
+    pelted: u8,
+    throw: f32,
+    five: Option<(Vec3, f32)>,
     gone: bool,
 }
 impl Person {
     fn new(s: Sack, job: Job, floor: f32, home: Vec3, next: f32) -> Self {
-        Self { s, job, floor, home, met: false, next, busy: 0., mood: Mood::Fine, t: 0., clear: 0., way: 1., path: Default::default(), hum: 0., wait: 0., gone: false }
+        Self { s, job, floor, home, met: false, next, busy: 0., mood: Mood::Fine, t: 0., clear: 0., way: 1., path: Default::default(), hum: 0., wait: 0., hit: 0., pelted: 0, throw: 0., five: None, gone: false }
     }
     fn feel(&mut self, m: Mood) {
         if self.mood != m {
@@ -80,6 +86,8 @@ pub struct Crowd {
     kept: Vec<usize>,
     rng: fastrand::Rng,
     had: bool,
+    was_room: bool,
+    clapped: bool,
     ticket: bool,
     pub taken: Vec<usize>,
     /// your ticket, while it's in his hands; and what's between his fingers
@@ -88,6 +96,11 @@ pub struct Crowd {
     /// what he's holding, how it's swinging, and where it is to anybody looking at him (or him, in a mirror)
     swing: held::Swing,
     pub shown: Option<(Snack, Mat4, f32)>,
+    pub toss: Toss,
+    /// a friend's put a hand up to you: where their eyes are
+    pub fived: Option<Vec3>,
+    /// some of it hit you
+    pub ouch: bool,
 }
 
 /// a few good outfits: skin, hair, two buttons, shirt, its edges, trousers, shoes
@@ -124,7 +137,7 @@ fn in_the_way(i: usize, mine: Option<usize>) -> bool {
 
 impl Crowd {
     pub fn new(joints: &[(String, i32, Vec3)], info: &Info, mine: Option<usize>) -> Self {
-        let mut c = Self { all: vec![], pals: vec![], kept: vec![], rng: fastrand::Rng::new(), had: false, ticket: false, taken: vec![], paper: None, pinch: None, swing: Default::default(), shown: None };
+        let mut c = Self { all: vec![], pals: vec![], kept: vec![], rng: fastrand::Rng::new(), had: false, was_room: false, clapped: false, ticket: false, taken: vec![], paper: None, pinch: None, swing: Default::default(), shown: None, toss: Default::default(), fived: None, ouch: false };
         let mut add = |job: Job, at: Vec3, yaw: f32, floor: f32, look: usize, seed: u64| {
             c.all.push(Person::new(Sack::new(joints, at, yaw, outfit(look, None), seed), job, floor, at, 3.));
         };
@@ -360,6 +373,39 @@ impl Crowd {
             let low = l.eye + q * vec3(-0.34, -0.62, -0.34);
             p.s.reach[1] = Some((low.lerp(l.eye + q * vec3(-0.36 + 0.055 * (y.wave * 13.).sin(), -half * 0.14, -0.52), smooth(k)), 1.));
         }
+        let held = y.snack.is_some();
+        if y.eyes {
+            let up = |i: usize| if i == 0 { 1. } else { -1. };
+            if y.doing == Doing::Dance {
+                // (arms going in the corners of your eyes)
+                let b = (crate::sack::beat() * PI).sin();
+                for i in if held { 1..2 } else { 0..2 } {
+                    p.s.reach[i] = Some((l.eye + q * vec3(up(i) * (0.33 + 0.05 * b * up(i)), -half * 0.62 + 0.13 * b * up(i), -0.46), 1.));
+                }
+            } else if y.doing == Doing::Clap && !held {
+                let c = (l.t * TAU * 2.1).cos();
+                for i in 0..2 {
+                    p.s.reach[i] = Some((l.eye + q * vec3(up(i) * (0.062 + 0.055 * (1. + c)), -half * 0.52 + 0.01 * c, -0.44), 1.));
+                }
+                if c < -0.8 && !self.clapped {
+                    sound(Fx::Slap, 0.42, y.at);
+                }
+                self.clapped = c < -0.8;
+            }
+            if y.throw > 0. {
+                // back past your ear, and away
+                let rest = p.s.reach[1].map_or(l.eye + q * vec3(-0.10, -0.40, -0.40), |r| r.0);
+                let (back, away) = (l.eye + q * vec3(-0.34, 0.02, -0.20), l.eye + q * vec3(-0.13, 0.03, -0.62));
+                let t = y.throw;
+                let to = if t < 0.34 { rest.lerp(back, smooth(t / 0.34)) } else if t < 0.58 { back.lerp(away, smooth((t - 0.34) / 0.24)) } else { away.lerp(rest, smooth((t - 0.58) / 0.42)) };
+                p.s.reach[1] = Some((to, 1.));
+            }
+            if let Some((to, k)) = y.five {
+                let low = l.eye + q * vec3(-0.30, -0.55, -0.30);
+                p.s.reach[1] = Some((low.lerp(to, up_and_back(k)), 1.));
+            }
+        }
+        p.s.groove += ((y.doing == Doing::Dance) as u8 as f32 - p.s.groove) * (1. - (-dt * 6.).exp());
         // his ticket: taken, held up for you to see, put away. (With something in one hand it's the other one's job.)
         self.paper = None;
         if let Some(h) = y.hold {
@@ -408,7 +454,25 @@ impl Crowd {
         let ticket = l.ticket.is_some() && !self.ticket;
         self.had = y.snack.is_some();
         self.ticket |= l.ticket.is_some();
+        self.ouch = false;
         let bucket = self.you(dt, l, sound);
+        if let Some(dir) = y.toss {
+            let q = Quat::from_euler(EulerRot::YXZ, l.yaw, l.pitch, 0.);
+            let from = l.eye + q * vec3(-0.13, 0.03, -0.60);
+            self.toss.throw(from, l.eye + dir * 4. - from, vec3(y.vel.x, 0., y.vel.z), 0);
+        }
+        // your hand's up: whoever you've put it up to
+        if let Some((to, k)) = y.five.filter(|f| f.1 < 0.2) {
+            let them = to * 2. - l.eye;
+            let far = |at: Vec3| vec3(at.x - them.x, 0., at.z - them.z).length();
+            let pal = self.pals.iter_mut().filter(|p| p.five.is_none()).filter_map(|p| Some((far(p.eyes()?), p))).min_by(|a, b| a.0.total_cmp(&b.0));
+            let one = self.all.iter_mut().filter(|p| p.job != Job::You && matches!(p.job, Job::Seat(_)) == l.in_room && p.five.is_none()).map(|p| (far(p.s.at), p)).min_by(|a, b| a.0.total_cmp(&b.0));
+            match (pal, one) {
+                (Some((d, p)), o) if d < 0.7 && o.as_ref().is_none_or(|o| d < o.0) => p.five = Some((to, k)),
+                (_, Some((d, p))) if d < 0.7 => p.five = Some((to, k)),
+                _ => {}
+            }
+        }
         let me = self.all.iter().find(|p| p.job == Job::You).map_or(y.at + Vec3::Y * 1.05, |p| p.s.head());
         for p in self.all.iter_mut().filter(|p| p.job != Job::You) {
             let seat = matches!(p.job, Job::Seat(_));
@@ -467,6 +531,10 @@ impl Crowd {
                     }
                 }
             }
+            // the film's over: a bit of clapping, some sooner than others
+            let keen = l.applause > 0. && seat && p.mood == Mood::Fine && (p.next * 7.3).fract() < 0.8;
+            p.s.clap = clamp(p.s.clap + dt * if keen { 1.1 } else { -1.3 }, 0., 1.);
+            p.antics(dt, me, &mut self.toss, sound);
             p.s.step(dt, p.floor);
             for (f, v) in p.s.noise.drain(..) {
                 sound(f, v, p.s.at + Vec3::Y * p.floor);
@@ -475,9 +543,24 @@ impl Crowd {
         if let Some(j) = self.all.first().map(|p| p.s.joints()) {
             for p in &mut self.pals {
                 p.step(dt, &j, sound);
+                let here = p.now.is_some_and(|n| n.room == l.in_room);
+                if let Some((from, way)) = p.tossed.take().filter(|_| here) {
+                    self.toss.throw(from, way, Vec3::ZERO, usize::MAX);
+                }
+                // theirs is up, and you're who's in front of them
+                if std::mem::take(&mut p.fived) && here && p.five.is_none() {
+                    if let Some(e) = p.eyes() {
+                        let to = l.eye - e;
+                        if to.length() < 2.0 {
+                            self.fived = Some(e);
+                            p.five = Some((vec3((e.x + l.eye.x) / 2., (e.y + l.eye.y) / 2. + 0.03, (e.z + l.eye.z) / 2.), 0.));
+                        }
+                    }
+                }
             }
             self.pals.iter_mut().filter(|p| p.now.is_some_and(|n| n.room != l.in_room)).for_each(|p| p.hold = None);
         }
+        self.popcorn(dt, l, info, sound);
         // their seat's anybody's now
         for p in self.all.iter().filter(|p| p.mood == Mood::Going) {
             if let Job::Seat(i) = p.job {
@@ -486,6 +569,63 @@ impl Crowd {
         }
         self.all.retain(|p| !p.gone);
         bucket
+    }
+
+    /// what's in the air, and who it lands on
+    fn popcorn(&mut self, dt: f32, l: &Look, info: &Info, sound: &mut dyn FnMut(Fx, f32, Vec3)) {
+        if self.was_room != l.in_room {
+            self.was_room = l.in_room;
+            self.toss.sweep();
+        }
+        if self.toss.bits.is_empty() {
+            return;
+        }
+        let mut heads = vec![Head { at: l.eye - Vec3::Y * 0.03, foot: l.you.at.y, r: 0.16, who: 0 }];
+        for (n, p) in self.all.iter().enumerate().filter(|(_, p)| p.job != Job::You && matches!(p.job, Job::Seat(_)) == l.in_room) {
+            heads.push(Head { at: p.s.head() + Vec3::Y * 0.02, foot: p.floor, r: 0.19, who: 1 + n });
+        }
+        for (n, p) in self.pals.iter().enumerate().filter(|(_, p)| p.now.is_some_and(|n| n.room == l.in_room)) {
+            if let (Some(at), Some(now)) = (p.eyes(), p.now) {
+                heads.push(Head { at, foot: now.at.y, r: 0.21, who: 1000 + n });
+            }
+        }
+        let (mut hits, mut falls) = (vec![], 0);
+        self.toss.step(dt, l.in_room, info, &heads, &mut |who, from, v| hits.push((who, from, v)), &mut |at, v| {
+            falls += 1;
+            if falls < 3 {
+                sound(Fx::Pop, 0.05 + 0.02 * v.min(3.), at);
+            }
+        });
+        for (who, from, v) in hits {
+            let push = vec3(v.x, 0., v.z).normalize_or_zero();
+            match who {
+                0 => {
+                    self.ouch = true;
+                    sound(Fx::Pat, 0.45, l.eye + push * -0.3);
+                }
+                1000.. => {
+                    if let Some(p) = self.pals.get_mut(who - 1000) {
+                        p.bump(push);
+                        sound(Fx::Pat, 0.35, p.eyes().unwrap_or(l.eye));
+                    }
+                }
+                n => {
+                    if let Some(p) = self.all.get_mut(n - 1) {
+                        p.pelt(push, from == 0, sound);
+                    }
+                }
+            }
+        }
+    }
+
+    /// who's near enough to touch, for a high five
+    pub fn around(&self, l: &Look) -> Vec<(String, Vec3)> {
+        let near = |at: Vec3| vec3(at.x - l.eye.x, 0., at.z - l.eye.z).length() < 1.5;
+        let mut v: Vec<_> = self.pals.iter().filter(|p| p.now.is_some_and(|n| n.room == l.in_room && !n.sat)).filter_map(|p| Some((p.name.clone(), p.eyes()?))).filter(|p| near(p.1)).collect();
+        if !l.in_room {
+            v.extend(self.all.iter().filter(|p| p.job == Job::Doors && p.five.is_none()).map(|p| ("him".to_string(), p.s.head())).filter(|p| near(p.1)));
+        }
+        v
     }
 
     /// back out in the lobby: whoever left has been replaced by the time you're in again
@@ -504,6 +644,9 @@ impl Crowd {
     pub fn guests(&self, l: &Look) -> Vec<Guest> {
         let mut v: Vec<Guest> = self.all.iter().filter(|p| p.job == Job::You || matches!(p.job, Job::Seat(_)) == l.in_room).map(|p| {
             let mut g = p.s.guest(p.floor);
+            if p.five.is_some() {
+                stretch(&mut g, &p.s);
+            }
             if p.job == Job::You && l.you.eyes {
                 // (in a mirror he's as tall as you feel: his eyes where yours are)
                 let foot = vec3(l.you.at.x, p.floor, l.you.at.z);
@@ -520,20 +663,30 @@ impl Crowd {
             let neck = p.s.spot(2, vec3(0., 0.80, -0.05));
             g.bones[3] = Mat4::from_scale_rotation_translation(Vec3::splat(1e-4), Quat::IDENTITY, neck);
             // (his arms are short. From in here they're as long as they need to be: yarn gives)
-            for i in 0..2 {
-                if let Some((to, w)) = p.s.reach[i] {
-                    let d = (to - p.s.hand(i)) * w;
-                    for (k, give) in [0.45, 0.8, 1.].into_iter().enumerate() {
-                        let b = &mut g.bones[4 + i * 3 + k];
-                        *b = Mat4::from_translation(d * give) * *b;
-                    }
-                }
-            }
+            stretch(&mut g, &p.s);
             g.seen = 1;
             g.near = l.you.reach.is_none() && (l.you.snack.is_some() || l.you.wave > 0. || l.you.hold.is_some());
             v.push(g);
         }
         v
+    }
+}
+
+/// a hand going up to meet another one, and down again: how far (`k`: 0 to 1, start to finish)
+pub fn up_and_back(k: f32) -> f32 {
+    if k < 0.36 { smooth(k / 0.36) } else { 1. - smooth((k - 0.46) / 0.54) }
+}
+
+/// (yarn gives: an arm that's got something to reach is as long as it needs to be)
+pub fn stretch(g: &mut Guest, s: &Sack) {
+    for i in 0..2 {
+        if let Some((to, w)) = s.reach[i] {
+            let d = (to - s.hand(i)) * w;
+            for (k, give) in [0.45, 0.8, 1.].into_iter().enumerate() {
+                let b = &mut g.bones[4 + i * 3 + k];
+                *b = Mat4::from_translation(d * give) * *b;
+            }
+        }
     }
 }
 
@@ -544,6 +697,75 @@ const TALLER: f32 = 1.38;
 const SCREEN: Vec3 = vec3(0., 2.02, -0.50);
 
 impl Person {
+    /// some of your popcorn, on the head
+    fn pelt(&mut self, push: Vec3, yours: bool, sound: &mut dyn FnMut(Fx, f32, Vec3)) {
+        let here = self.s.head();
+        self.s.nudge(push * 1.1);
+        sound(Fx::Pat, 0.35, here);
+        if !yours || !matches!(self.mood, Mood::Fine | Mood::Look) {
+            return;
+        }
+        if self.hit < 2.2 {
+            self.pelted += 1;
+            sound(if self.pelted % 3 == 1 { Fx::Huh } else { Fx::Huff }, 0.55, here);
+            // (enough's enough)
+            if self.pelted % 3 == 0 && self.throw <= 0. {
+                self.throw = 0.0001;
+            }
+        }
+        self.hit = 3.;
+        self.next = self.next.max(3.5);
+    }
+
+    /// putting up with you: a look round after popcorn, some back if you keep it up, and a hand up to yours
+    fn antics(&mut self, dt: f32, you: Vec3, toss: &mut Toss, sound: &mut dyn FnMut(Fx, f32, Vec3)) {
+        let sat = self.s.act.seat().is_some();
+        if self.hit > 0. {
+            self.hit -= dt;
+            self.s.look = Some(you);
+            if self.mood == Mood::Fine && sat && !matches!(self.s.act, Act::Huh(_)) {
+                self.s.do_(Act::Huh(SEAT));
+            }
+            if self.hit <= 0. && self.mood == Mood::Fine && sat {
+                self.s.do_(Act::Sit(SEAT));
+            }
+        }
+        let head = self.s.head();
+        let to = (you - head).normalize_or(Vec3::Z);
+        let side = vec3(to.z, 0., -to.x);
+        if self.throw > 0. {
+            let was = self.throw;
+            self.throw += dt / 1.1;
+            let t = self.throw;
+            // (a moment to think about it first)
+            let (rest, back, away) = (self.s.hand(1), head + side * 0.24 - to * 0.10 + Vec3::Y * 0.05, head + side * 0.10 + to * 0.30 + Vec3::Y * 0.05);
+            let (at, k) = if t < 0.55 { (back, smooth((t - 0.15) / 0.35)) } else if t < 0.70 { (back.lerp(away, smooth((t - 0.55) / 0.15)), 1.) } else { (away.lerp(rest, smooth((t - 0.70) / 0.30)), 1. - smooth((t - 0.75) / 0.25)) };
+            self.s.reach[1] = Some((at, k.max(0.)));
+            if was < 0.66 && t >= 0.66 {
+                let from = head + side * 0.10 + to * 0.26;
+                let far = you.distance(from);
+                toss.throw(from, (you - from).normalize_or(to) + Vec3::Y * (0.02 + 0.045 * far), Vec3::ZERO, usize::MAX);
+                sound(Fx::Rustle, 0.4, head);
+            }
+            if t >= 1. {
+                self.throw = 0.;
+                self.s.reach[1] = None;
+            }
+        }
+        if let Some((at, k)) = &mut self.five {
+            *k += dt / 0.95;
+            let (at, k) = (*at, *k);
+            self.s.look = Some(you);
+            self.s.reach[1] = Some((self.s.spot(2, vec3(0.2, 0.75, 0.1)).lerp(at, up_and_back(k)), up_and_back(k).min(1.)));
+            if k >= 1. {
+                self.five = None;
+                self.s.reach[1] = None;
+                self.s.do_(Act::Hop(1));
+                self.busy = 1.6;
+            }
+        }
+    }
+
     /// how much of the picture you're standing in front of (0 to 1), and which side of it you're more on
     fn hidden(&self, l: &Look, info: &Info) -> (f32, f32) {
         let y = &l.you;

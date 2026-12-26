@@ -5,7 +5,7 @@ use crate::held;
 use crate::sack::{Act, Sack};
 use crate::scene::clamp;
 use crate::sound::Fx;
-use crate::visit::Snack;
+use crate::visit::{Doing, Snack};
 use glam::{Mat4, Quat, Vec3, vec3};
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
@@ -40,6 +40,10 @@ pub struct Now {
     pub munch: f32,
     /// which bench, or which seat
     pub spot: Option<usize>,
+    /// (these came later: a copy from before doesn't send them)
+    pub doing: Doing,
+    pub fives: u8,
+    pub tosses: u8,
 }
 impl Now {
     pub fn write(&self) -> Vec<f32> {
@@ -48,6 +52,7 @@ impl Now {
         vec![
             self.room as u8 as f32, r(self.at.x), r(self.at.y), r(self.at.z), r((self.yaw + PI).rem_euclid(TAU) - PI), r(self.pitch), self.sat as u8 as f32,
             self.hops as f32, self.waves as f32, what, r(self.snack.map_or(0., |s| s.1)), r(self.munch), self.spot.map_or(-1., |n| n as f32),
+            self.doing as u8 as f32, self.fives as f32, self.tosses as f32,
         ]
     }
     pub fn read(s: &[f32]) -> Option<Self> {
@@ -61,6 +66,8 @@ impl Now {
             room: s[0] > 0.5, at, yaw: s[4], pitch: s[5].clamp(-1.4, 1.4), sat: s[6] > 0.5, hops: n(s[7]), waves: n(s[8]),
             snack: (s[9] >= 1.).then(|| Snack::ALL.get(s[9] as usize - 1)).flatten().map(|a| (a.0, s[10].clamp(0., 1.))),
             munch: s[11].clamp(0., 1.), spot: (s[12] >= 0.).then_some(s[12] as usize),
+            doing: match s.get(13) { Some(&1.) => Doing::Dance, Some(&2.) => Doing::Clap, _ => Doing::Nothing },
+            fives: n(s.get(14).copied().unwrap_or(0.)), tosses: n(s.get(15).copied().unwrap_or(0.)),
         })
     }
 }
@@ -86,6 +93,11 @@ pub struct Pal {
     swing: held::Swing,
     /// what they've just said, and how much longer it's up for
     pub said: Option<(String, f32)>,
+    /// a hand up to yours: where, how far through; they've just put it up; they've just thrown some popcorn (from where, which way)
+    pub five: Option<(Vec3, f32)>,
+    pub fived: bool,
+    pub tossed: Option<(Vec3, Vec3)>,
+    throw: f32,
     /// what's in their hands: where, how much of it's left
     pub hold: Option<(Snack, Mat4, f32)>,
 }
@@ -96,7 +108,7 @@ fn turn(a: f32, b: f32) -> f32 {
 
 impl Pal {
     pub fn new(id: String, name: String, wear: Arc<Wear>) -> Self {
-        Self { id, name, wear, sack: None, heard: VecDeque::new(), t: 0., now: None, vel: Vec3::ZERO, big: BIG, wave: 0., chew: 0., swing: Default::default(), said: None, hold: None }
+        Self { id, name, wear, sack: None, heard: VecDeque::new(), t: 0., now: None, vel: Vec3::ZERO, big: BIG, wave: 0., chew: 0., swing: Default::default(), said: None, five: None, fived: false, tossed: None, throw: 0., hold: None }
     }
     pub fn dress(&mut self, name: String, wear: Arc<Wear>) {
         if let Some(s) = &mut self.sack {
@@ -183,6 +195,13 @@ impl Pal {
             self.wave = 1.7;
         }
         self.wave = (self.wave - dt).max(0.);
+        self.fived |= was.is_some_and(|w| w.fives != n.fives);
+        if was.is_some_and(|w| w.tosses != n.tosses) {
+            self.throw = 0.40;
+        }
+        for (v, on) in [(&mut s.groove, n.doing == Doing::Dance), (&mut s.clap, n.doing == Doing::Clap)] {
+            *v = clamp(*v + dt * if on { 3.5 } else { -3.5 }, 0., 1.);
+        }
         self.big += ((if n.sat { 1. } else { BIG }) - self.big) * (1. - (-dt * 5.).exp());
 
         // their hands
@@ -217,6 +236,26 @@ impl Pal {
             let k = (self.wave * 4.).min(1.) * ((1.7 - self.wave) * 5.).min(1.);
             s.reach[1] = Some((head + me * vec3(0.27 + 0.075 * (self.wave * 13.).sin(), 0.12, 0.05), k));
         }
+        if self.throw > 0. {
+            // (it's news from a moment ago: straight to the end of the throw)
+            let t = 1. - self.throw / 0.40;
+            let ear = head + me * vec3(0.26, 0.05, -0.08);
+            let out = head + me * vec3(0.10, 0.05, 0.34);
+            s.reach[1] = Some((if t < 0.3 { ear } else { ear.lerp(out, clamp((t - 0.3) / 0.25, 0., 1.)) }, if t < 0.6 { 1. } else { (1. - t) / 0.4 }));
+            if t >= 0.5 && t - dt / 0.40 < 0.5 {
+                let up = grown(base, self.big);
+                let way = Quat::from_rotation_y(n.yaw) * Quat::from_rotation_x(n.pitch) * -Vec3::Z;
+                self.tossed = Some((up.transform_point3(out), way));
+            }
+            self.throw = (self.throw - dt).max(0.);
+        }
+        if let Some((at, k)) = &mut self.five {
+            *k += dt / 0.95;
+            let to = grown(base, self.big).inverse().transform_point3(*at);
+            let w = crate::crowd::up_and_back(*k);
+            s.reach[1] = Some((s.spot(2, vec3(0.2, 0.75, 0.1)).lerp(to, w), w.min(1.)));
+        }
+        self.five.take_if(|f| f.1 >= 1.);
         self.chew += ((n.munch > 0.60) as u8 as f32 - self.chew) * (1. - (-dt * 9.).exp());
         s.chew = self.chew;
         s.step(dt, floor);
@@ -234,8 +273,22 @@ impl Pal {
         let (n, s) = (self.now?, self.sack.as_ref()?);
         let m = grown(n.at, self.big);
         let mut g = s.guest(n.at.y);
+        if self.five.is_some() {
+            crate::crowd::stretch(&mut g, s);
+        }
         g.bones = g.bones.map(|b| m * b);
         Some(g)
+    }
+    /// some popcorn, on the head
+    pub fn bump(&mut self, push: Vec3) {
+        if let Some(s) = &mut self.sack {
+            s.nudge(push * 1.1);
+        }
+    }
+    /// where their eyes are, near enough
+    pub fn eyes(&self) -> Option<Vec3> {
+        let (n, s) = (self.now?, self.sack.as_ref()?);
+        Some(grown(n.at, self.big).transform_point3(s.head() + Vec3::Y * 0.02))
     }
     /// just over their head: where their name goes
     pub fn over(&self) -> Option<Vec3> {
@@ -259,7 +312,7 @@ mod tests {
 
     #[test]
     fn it_reads_back_what_was_written() {
-        let n = Now { room: true, at: vec3(1.25, 1.44, -9.5), yaw: -2.5, pitch: 0.25, sat: true, hops: 3, waves: 7, snack: Some((Snack::Choc, 0.5)), munch: 0.4, spot: Some(12) };
+        let n = Now { room: true, at: vec3(1.25, 1.44, -9.5), yaw: -2.5, pitch: 0.25, sat: true, hops: 3, waves: 7, snack: Some((Snack::Choc, 0.5)), munch: 0.4, spot: Some(12), doing: Doing::Clap, fives: 5, tosses: 2 };
         assert_eq!(Now::read(&n.write()), Some(n));
         assert_eq!(Now::read(&Now::default().write()), Some(Now::default()));
         assert_eq!(Now::read(&[1., 2.]), None);

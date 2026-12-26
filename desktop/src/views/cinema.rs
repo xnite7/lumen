@@ -8,7 +8,7 @@ use crate::{playback, theme};
 use cinema::run::{Cinema, News, Setup, Tell, Window as Under};
 use cinema::show::{Programme, Screen, Showing};
 use cinema::pals::Word;
-use cinema::visit::{Film, House, Told};
+use cinema::visit::{Film, House, Likes, Told};
 use futures::StreamExt;
 use crate::ui::spring;
 use gpui::{Context, ImageSource, IntoElement, MouseButton, ObjectFit, Resource, SharedString, Window, div, prelude::*, px};
@@ -21,6 +21,9 @@ enum Panel {
     Main,
     Subs,
     Sound,
+    /// how they like it, and what all the keys do
+    Settings,
+    Keys,
 }
 
 pub struct CinemaPage {
@@ -98,10 +101,10 @@ impl CinemaPage {
         *self = Self::new(cx);
         INSIDE.store(true, std::sync::atomic::Ordering::Relaxed);
         // (what's laid over the room, looked at without the room: a computer that can't open it)
-        if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v == "menu") {
+        if crate::trial::ON && std::env::var("COUCH_CINEMA_CRAWL").is_ok_and(|v| v.starts_with("menu")) {
             (self.open, self.pointer, self.hint, self.skip) = (true, false, Some("take a popcorn".into()), true);
             self.line = Some(("screen 2, row C, seat 3".into(), Instant::now(), 600.));
-            self.menu = Some(Panel::Main);
+            self.menu = Some(match std::env::var("COUCH_CINEMA_CRAWL").as_deref() { Ok("menu:keys") => Panel::Keys, Ok("menu:settings") => Panel::Settings, _ => Panel::Main });
             return cx.notify();
         }
         // whatever was playing in the corner stops: this is a night out
@@ -161,6 +164,7 @@ impl CinemaPage {
             volume: if volume > 0. { volume } else { 100. },
             quality: self.quality,
             ads: st.core.db.get::<bool>("cinema_ads").unwrap_or(true),
+            likes: likes(),
             ticket: kept.as_ref().and_then(|k| Some((self.film?, k.seat, k.pos > 0.))),
             wear: st.core.db.get::<String>("cinema_wear"),
             photo: std::fs::read(shirt()).ok().and_then(|b| squared(&b)),
@@ -244,6 +248,12 @@ impl CinemaPage {
                 News::Open => {
                     self.open = true;
                     self.opened = Instant::now();
+                    // (the first time: how to get about)
+                    let db = &couch::state::get().core.db;
+                    if !db.get::<bool>("cinema_been").unwrap_or(false) && !self.pad {
+                        let _ = db.set("cinema_been", &true);
+                        self.line = Some(("W A S D to walk, E to do things. Esc has the rest".into(), Instant::now(), 7.));
+                    }
                 }
                 News::Failed(e) => self.error = Some(e),
                 News::Hint(t) => self.hint = t,
@@ -474,6 +484,11 @@ impl CinemaPage {
                 "escape" => return self.toggle(cx),
                 "up" => self.pick = (self.pick + n - 1) % n.max(1),
                 "down" => self.pick = (self.pick + 1) % n.max(1),
+                "left" | "right" => {
+                    if let Some((_, Choice::Turn(d), _)) = self.items(panel, cx).into_iter().nth(self.pick) {
+                        self.turn(d, if k == "left" { -1 } else { 1 }, false);
+                    }
+                }
                 "enter" | "space" => {
                     if let Some(i) = self.items(panel, cx).into_iter().nth(self.pick) {
                         return self.choose(i.1, cx);
@@ -522,6 +537,9 @@ impl CinemaPage {
             "e" | "enter" => self.press(|h| h.act = true),
             "f" => self.press(|h| h.eat = true),
             "q" => self.press(|h| h.wave = true),
+            "g" => self.press(|h| h.toss = true),
+            "x" => self.press(|h| h.dance = true),
+            "c" => self.press(|h| h.clap = true),
             "t" if !self.company.people.is_empty() && !self.pointer => {
                 // (the T that opened it isn't the first letter)
                 self.words = Some(String::new());
@@ -566,13 +584,26 @@ impl CinemaPage {
                     v.push((if paused { "play it again, for everyone" } else { "pause it for everyone" }.into(), Choice::Pause, false));
                 }
                 v.push(("what he's wearing".into(), Choice::Dress, false));
-                v.push((format!("picture: {}", ["light", "normal", "best"][self.quality as usize]), Choice::Quality, false));
+                v.push(("settings".into(), Choice::Open(Panel::Settings), false));
+                v.push(("what the keys do".into(), Choice::Open(Panel::Keys), false));
+                v.push(("leave the cinema".into(), Choice::Leave, false));
+                v
+            }
+            Panel::Keys => vec![("back".into(), Choice::Open(Panel::Main), false)],
+            Panel::Settings => {
+                let l = likes();
+                let mut v = vec![(format!("picture: {}", ["light", "normal", "best"][self.quality as usize]), Choice::Quality, false)];
+                v.push((format!("sounds in here: {}", if l.sounds == 0 { "off".into() } else { format!("{} of 10", l.sounds) }), Choice::Turn(Dial::Sounds), false));
+                v.push((format!("mouse speed: {} of 9", l.mouse), Choice::Turn(Dial::Mouse), false));
+                v.push((format!("flip up and down: {}", if l.flip { "yes" } else { "no" }), Choice::Flip, false));
+                v.push((format!("how much you see: {}", ["less", "normal", "more"][l.wide as usize]), Choice::Turn(Dial::Wide), false));
+                v.push((format!("head bobs as you walk: {}", if l.bob { "yes" } else { "no" }), Choice::Bob, false));
                 let ads = couch::state::get().core.db.get::<bool>("cinema_ads").unwrap_or(true);
                 if has_ads() {
                     v.push((if ads { "ads before the film: on" } else { "ads before the film: off" }.into(), Choice::Ads, false));
                 }
                 v.push((if friendly() { "friends can find you: on" } else { "friends can find you: off" }.into(), Choice::Friends, false));
-                v.push(("leave the cinema".into(), Choice::Leave, false));
+                v.push(("back".into(), Choice::Open(Panel::Main), false));
                 v
             }
             Panel::Subs | Panel::Sound => {
@@ -593,8 +624,35 @@ impl CinemaPage {
         }
     }
 
+    /// up one or down one (`round`: past the top it starts again, for whoever's clicking)
+    fn turn(&mut self, d: Dial, by: i8, round: bool) {
+        let mut l = likes();
+        let (v, low, top) = match d {
+            Dial::Mouse => (&mut l.mouse, 1, 9),
+            Dial::Wide => (&mut l.wide, 0, 2),
+            Dial::Sounds => (&mut l.sounds, 0, 10),
+        };
+        let to = *v as i8 + by;
+        *v = if round && to > top { low } else { to.clamp(low, top) } as u8;
+        self.like(l);
+    }
+    fn like(&mut self, l: Likes) {
+        let _ = couch::state::get().core.db.set("cinema_likes", &vec![l.mouse, l.flip as u8, l.wide, l.bob as u8, l.sounds]);
+        self.tell(Tell::Likes(l));
+    }
+
     fn choose(&mut self, c: Choice, cx: &mut Context<Self>) {
         match c {
+            Choice::Words => {}
+            Choice::Turn(d) => self.turn(d, 1, true),
+            Choice::Flip => {
+                let l = likes();
+                self.like(Likes { flip: !l.flip, ..l });
+            }
+            Choice::Bob => {
+                let l = likes();
+                self.like(Likes { bob: !l.bob, ..l });
+            }
             Choice::Close => return self.toggle(cx),
             Choice::Open(p) => {
                 self.menu = Some(p);
@@ -679,6 +737,12 @@ enum Choice {
     Close,
     Open(Panel),
     Quality,
+    /// one of the settings that goes up and down: the mouse, how much you see, the sounds
+    Turn(Dial),
+    Flip,
+    Bob,
+    /// (nothing to press)
+    Words,
     Dress,
     Ads,
     Friends,
@@ -686,6 +750,29 @@ enum Choice {
     Track(&'static str, Option<i64>),
     Leave,
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Dial {
+    Mouse,
+    Wide,
+    Sounds,
+}
+
+/// how they like it in there
+fn likes() -> Likes {
+    let Some(v) = couch::state::get().core.db.get::<Vec<u8>>("cinema_likes").filter(|v| v.len() == 5) else { return Likes::default() };
+    Likes { mouse: v[0].clamp(1, 9), flip: v[1] == 1, wide: v[2].min(2), bob: v[3] == 1, sounds: v[4].min(10) }
+}
+
+/// what does what
+const KEYS: [(&str, &str); 12] = [
+    ("W A S D", "walk, shift to run"), ("space", "jump"), ("E or click", "do what's in front of you"), ("F", "eat"), ("right click", "a closer look"), ("G", "throw popcorn"),
+    ("Q", "wave"), ("C", "clap"), ("X", "dance"), ("T", "say something"), ("hold V", "talk"), ("J  L", "back or on 10 seconds"),
+];
+const PAD: [(&str, &str); 11] = [
+    ("left stick", "walk"), ("trigger", "run"), ("A", "do things, or jump"), ("X", "eat"), ("left trigger", "a closer look"), ("RB", "throw popcorn"),
+    ("LB", "wave"), ("up", "dance"), ("down", "clap"), ("Y", "skip the ads"), ("B", "back"),
+];
 
 /// their own picture for his shirt, kept small
 fn shirt() -> std::path::PathBuf {
@@ -1059,7 +1146,6 @@ impl Render for CinemaPage {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|p, _, _, _| p.press(|h| h.down = false)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _, _, _| p.press(|h| h.down = false)))
-            .on_mouse_down(MouseButton::Right, cx.listener(|p, _, _, _| p.press(|h| h.eat = true)))
             .children(line.map(|s| {
                 div().absolute().left_0().right_0().bottom(px(h * 0.20)).flex().justify_center().child(shadowed(s, 31.))
             }))
@@ -1132,6 +1218,8 @@ impl CinemaPage {
             Panel::Main => self.film.and_then(|i| self.films.get(i)).map_or("The Theatre".to_string(), |m| m.name.clone()),
             Panel::Subs => "subtitles".into(),
             Panel::Sound => "language".into(),
+            Panel::Settings => "settings".into(),
+            Panel::Keys => "the keys".into(),
         };
         let left = {
             let pb = playback::get(cx);
@@ -1143,10 +1231,11 @@ impl CinemaPage {
         let ch = (h * 0.90).min(900.).min(w * 0.80 / CARD);
         let k = ch / 900.;
         // (a longer list is written a little smaller: there's how to get about under it)
-        let fits = if panel == Panel::Main { 9 } else { 8 };
+        let long = matches!(panel, Panel::Main | Panel::Settings);
+        let fits = if long { 9 } else { 8 };
         let tight = (6.8 / items.len().clamp(1, fits) as f32).min(1.);
-        let row = 58. * k * if panel == Panel::Main { tight } else { 1. };
-        let word = 40. * k * if panel == Panel::Main { tight.powf(0.6) } else { 1. };
+        let row = 58. * k * if long { tight } else { 1. };
+        let word = 40. * k * if long { tight.powf(0.6) } else { 1. };
         let from = pick.saturating_sub(fits - 1).min(items.len().saturating_sub(fits));
         let more = items.len() > from + fits;
         let small = 1. - on.clamp(0., 1.);
@@ -1177,6 +1266,20 @@ impl CinemaPage {
                             .child(pen(if title.chars().count() > 22 { 52. } else { 70. } * k).text_color(gpui::rgb(INK)).line_clamp(2).child(title))
                             .child(pen(30. * k).h(px(if left.is_some() { 40. } else { 6. } * k)).mt(px(2. * k)).text_color(gpui::rgb(RED)).children(left))
                             .child(div().h(px(12. * k)))
+                            // what does what
+                            .children((panel == Panel::Keys).then(|| {
+                                let all: &[(&str, &str)] = if self.pad { &PAD } else { &KEYS };
+                                div().flex().flex_col().w_full().pb(px(10. * k)).children(
+                                    all.iter().map(|(key, what)| {
+                                        div()
+                                            .flex()
+                                            .items_baseline()
+                                            .h(px(34. * k))
+                                            .child(pen(30. * k).w(px(190. * k)).flex_none().text_color(gpui::rgb(RED)).child(key.to_string()))
+                                            .child(pen(30. * k).whitespace_nowrap().text_color(gpui::rgb(INK)).child(what.to_string()))
+                                    })
+                                )
+                            }))
                             .children(items.into_iter().enumerate().skip(from).take(fits).map(|(i, (name, c, ticked))| {
                                 let key = format!("cinema-item-{i}");
                                 let p = spring::to(&key, (i == pick) as u8 as f32, 0.20, 0.86);
@@ -1213,11 +1316,6 @@ impl CinemaPage {
                             }))
                             .children(more.then(|| pen(30. * k).text_color(gpui::rgb(INK)).child("..."))),
                     )
-                    // how to get about, small, at the foot
-                    .children((panel == Panel::Main).then(|| {
-                        let words = if self.pad { "A does things and jumps, X eats, trigger runs" } else { if self.company.people.is_empty() { "W A S D to walk, shift to run, space to jump, F for popcorn" } else { "Q to wave, T to say something, hold V to talk" } };
-                        pen(25. * k).absolute().left(px(178. * k)).right(px(170. * k)).bottom(px(150. * k)).text_color(gpui::rgb(INK)).opacity(0.72).child(words)
-                    })),
             )
     }
 }

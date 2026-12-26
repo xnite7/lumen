@@ -71,6 +71,45 @@ pub struct You {
     pub reach: Option<[Vec3; 2]>,
     /// waving: how much longer for
     pub wave: f32,
+    pub doing: Doing,
+    /// a hand up to somebody else's: where they meet, and how far through it is
+    pub five: Option<(Vec3, f32)>,
+    /// throwing some of his popcorn: how far through that is, and (the moment it leaves his hand) which way it goes
+    pub throw: f32,
+    pub toss: Option<Vec3>,
+}
+/// what he's up to besides walking about
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Doing {
+    #[default]
+    Nothing,
+    Dance,
+    Clap,
+}
+/// How somebody likes it (couch keeps these)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Likes {
+    /// how fast the mouse turns your head, 1 to 9
+    pub mouse: u8,
+    /// up is down
+    pub flip: bool,
+    /// how much you see at once: 0 less, 1, 2 more
+    pub wide: u8,
+    /// your head goes up and down as you walk
+    pub bob: bool,
+    /// the building's own sounds, 0 to 10 (the film has its own)
+    pub sounds: u8,
+}
+impl Default for Likes {
+    fn default() -> Self {
+        Self { mouse: 5, flip: false, wide: 1, bob: true, sounds: 10 }
+    }
+}
+impl Likes {
+    /// radians for each step the mouse takes
+    pub fn speed(&self) -> f32 {
+        0.0017 * 1.26f32.powi(self.mouse.clamp(1, 9) as i32 - 5)
+    }
 }
 /// Taking the ticket: a hand goes to it, he holds it up for you to see, and it goes in his pocket.
 #[derive(Clone, Copy, Debug)]
@@ -84,7 +123,7 @@ pub struct Hold {
 }
 impl Default for You {
     fn default() -> Self {
-        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, snack: None, munch: 0., eyes: true, hold: None, reach: None, wave: 0. }
+        Self { at: Vec3::ZERO, vel: Vec3::ZERO, face: None, look: None, sat: false, hop: 0., cheer: false, snack: None, munch: 0., eyes: true, hold: None, reach: None, wave: 0., doing: Doing::Nothing, five: None, throw: 0., toss: None }
     }
 }
 
@@ -116,6 +155,13 @@ pub struct Hands {
     pub typed: String,
     pub rub: bool,
     pub wave: bool,
+    pub dance: bool,
+    pub clap: bool,
+    pub toss: bool,
+    /// lean in for a better look
+    pub close: bool,
+    /// it's a controller turning your head (a mouse is followed exactly)
+    pub stick_turns: bool,
 }
 
 /// What the film is up to (the app's own player)
@@ -289,6 +335,8 @@ pub enum Do {
     Wash(usize),
     Dry(usize),
     Flush,
+    /// that friend, by where they come in `around`
+    Five(usize),
 }
 
 /// the ticket, from the printer to his pocket
@@ -315,6 +363,22 @@ pub struct Visit {
     /// how many jumps and waves so far, and how much longer this wave goes on
     count: (u8, u8),
     waving: f32,
+    pub likes: Likes,
+    /// off the ground: how high, how fast; and the give in his knees when he lands
+    lift: (f32, f32),
+    sag: (f32, f32),
+    /// leaning in for a look, and the bit wider it gets at a run (0 to 1)
+    close: f32,
+    rush: f32,
+    doing: (Doing, f32),
+    /// high fives and handfuls of popcorn so far, round and round
+    also: (u8, u8),
+    five: Option<(Vec3, f32)>,
+    /// friends near enough to touch: who, where their eyes are (the hall keeps this up to date)
+    pub around: Vec<(String, Vec3)>,
+    throw: f32,
+    handful: u8,
+    tossed: Option<Vec3>,
     st: f32,
     /// his feet
     pos: Vec3,
@@ -404,7 +468,7 @@ fn towards(a: Vec3, b: Vec3) -> (f32, f32) {
 }
 
 /// x from, x to, z from, z to
-const WALLS: [[f32; 4]; 32] = [
+pub const WALLS: [[f32; 4]; 32] = [
     // the fire, what's round it, the lamp by the sofa
     [-5.4, -4.90, -7.12, -4.88], [-3.92, -3.28, -5.20, -4.56], [-3.92, -3.28, -7.44, -6.80], [-4.72, -4.06, -8.20, -7.62], [4.86, 5.4, -3.94, -3.62],
     // the lobby: round the outside, the counter, the ice cream, the machines, the sofa, a plant
@@ -418,7 +482,9 @@ const WALLS: [[f32; 4]; 32] = [
     [5.5, 5.97, -13.2, -9.0], [9.02, 10.8, -13.2, -9.0], [5.5, 10.8, -13.5, -13.03], [6.10, 9.05, -13.1, -12.48], [5.9, 6.36, -9.72, -9.0], [8.05, 9.1, -9.06, -8.8], [5.5, 6.85, -9.06, -8.8],
 ];
 /// the round seat in the middle
-const ROUND: (f32, f32, f32) = (0., -4.9, 1.0);
+pub const ROUND: (f32, f32, f32) = (0., -4.9, 1.0);
+/// a high five, start to finish
+const FIVE: f32 = 0.95;
 /// how far out the stage comes
 const LIP: f32 = 1.86;
 
@@ -504,7 +570,7 @@ impl Visit {
     pub fn new(aspect: f32) -> Self {
         let pose = Pose { at: vec3(0., EYES, -0.55), yaw: 0., pitch: 0., fov: 64. };
         Self {
-            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, house: House::default(), ads_from: 0., asked: false, count: (0, 0), waving: 0., st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
+            look: Look { fade: 0., ..Default::default() }, mode: Mode::Doorway, stage: Stage::Idle, machine: Machine::default(), ticket: None, hint: None, fast: false, house: House::default(), ads_from: 0., asked: false, count: (0, 0), waving: 0., likes: Likes::default(), lift: (0., 0.), sag: (0., 0.), close: 0., rush: 0., doing: (Doing::Nothing, 0.), also: (0, 0), five: None, around: vec![], throw: 0., handful: 0, tossed: None, st: 0., pos: vec3(0., 0., -0.55), vel: Vec3::ZERO, face: None, facing: PI,
             errand: None, leap: None, ready: 0., hop: 0., aloft: 0., cheer: false, sat: false, yaw: 0., pitch: 0., to: (0., 0.), shot: Shot::Eyes, pose, from: pose, mix: (1., 1.), tall: EYES, stride: 0., bob: 0., at: MACHINES[0], snack: None, bench: None, sat_in: vec![], photo: None, busy: None,
             off: (0., 0.), held: 0., free: false, quiet: 0., dip: None, fade: (0., 1.), idle: 0., slip: None, munch: 0., seat: None, ads_done: false, ads_on: false, has_ads: true, press: 0., padded: None, pointed: None, rng: fastrand::Rng::new(), pop: 0., crack: 0., told: 0, seen_ads: false, again: false, out: vec![], aspect,
         }
@@ -617,6 +683,7 @@ impl Visit {
         let mut v: Vec<(Do, Vec3, f32, String)> = vec![];
         if self.look.in_room {
             v.push((Do::Lobby, vec3((i.bar + i.wide) / 2., 1.1, -i.pend), 1.7, "back to the hall".into()));
+            v.extend(self.around.iter().enumerate().map(|(n, (name, at))| (Do::Five(n), *at, 1.35, format!("high five {name}"))));
             return v;
         }
         for z in MACHINES {
@@ -646,6 +713,9 @@ impl Visit {
         }
         for (n, z) in [-10.35, -11.25].iter().enumerate() {
             v.push((Do::Dry(n), vec3(6.02, 1.12, *z), 1.1, "dry your hands".into()));
+        }
+        for (n, (name, at)) in self.around.iter().enumerate() {
+            v.push((Do::Five(n), *at, 1.35, format!("high five {name}")));
         }
         v.push((Do::Flush, vec3(9.95, 0.6, -10.97), 1.6, "flush it".into()));
         v.push((Do::Street, vec3(0., 1.25, 0.05), 1.6, "leave".into()));
@@ -695,8 +765,107 @@ impl Visit {
         }
     }
 
+    /// somebody's hand is up, for you
+    pub fn fived(&mut self, eyes: Vec3) {
+        if self.five.is_none() && self.busy.is_none() && self.photo.is_none() {
+            self.five = Some((self.between(eyes), 0.));
+        }
+    }
+    /// popcorn, in the face
+    pub fn flinch(&mut self) {
+        self.sag.1 -= 0.16;
+        self.to.1 = clamp(self.to.1 + 0.03, -1.30, 1.10);
+    }
+    /// where two hands meet
+    fn between(&self, eyes: Vec3) -> Vec3 {
+        let me = self.pose.at;
+        let to = vec3(eyes.x - me.x, 0., eyes.z - me.z).normalize_or(-Vec3::Z);
+        // (nearer you than halfway: from in here an arm's only so long)
+        let far = vec3(eyes.x - me.x, 0., eyes.z - me.z).length() * 0.5;
+        vec3(me.x, (me.y + eyes.y) / 2. + 0.03, me.z) + to * far
+    }
+
+    /// knees: up, down, and a bit of give at the bottom
+    fn springs(&mut self, dt: f32) {
+        if self.lift.0 > 0. {
+            self.lift.1 -= 9.8 * dt;
+            self.lift.0 += self.lift.1 * dt;
+            if self.lift.0 <= 0. {
+                self.sag.1 += self.lift.1 * 0.34;
+                self.lift = (0., 0.);
+            }
+        }
+        let n = (dt * 240.).ceil().clamp(1., 24.);
+        for _ in 0..n as i32 {
+            self.sag.1 += (-self.sag.0 * 190. - self.sag.1 * 17.) * dt / n;
+            self.sag.0 += self.sag.1 * dt / n;
+        }
+    }
+    /// dancing, from in here: side to side, and down on every beat
+    fn groove(&self) -> (f32, f32) {
+        if self.doing.0 != Doing::Dance {
+            return (0., 0.);
+        }
+        let k = ease(clamp(self.doing.1 / 0.4, 0., 1.));
+        let b = (crate::sack::beat() * PI).sin();
+        (b * 0.045 * k, -(1. - b.abs()) * 0.030 * k)
+    }
+    /// dancing, clapping, throwing popcorn at people
+    fn antics(&mut self, dt: f32, h: &Hands) {
+        self.doing.1 += dt;
+        let up = matches!(self.mode, Mode::Walk | Mode::Seat | Mode::Rest) && self.busy.is_none() && self.photo.is_none() && self.dip.is_none();
+        if h.dance && up && !self.sat {
+            self.doing = (if self.doing.0 == Doing::Dance { Doing::Nothing } else { Doing::Dance }, 0.);
+        }
+        if h.clap && up {
+            self.doing = (Doing::Clap, 0.);
+        }
+        if !up || self.doing.0 == Doing::Clap && self.doing.1 > 2.6 || self.doing.0 == Doing::Dance && self.sat {
+            self.doing = (Doing::Nothing, 0.);
+        }
+        if let Some((_, t)) = &mut self.five {
+            let was = *t;
+            *t += dt;
+            if was < FIVE * 0.36 && *t >= FIVE * 0.36 {
+                self.sound(Fx::Slap, 0.85, 0.);
+                self.sag.1 -= 0.10;
+            }
+            self.five.take_if(|f| f.1 > FIVE);
+        }
+        // a handful: back, and away
+        if h.toss && up && self.throw <= 0. {
+            match self.snack {
+                Some((Snack::Corn, n)) if n > 0 => self.throw = 0.0001,
+                Some((Snack::Corn, _)) => self.say("you've run out of popcorn", 2.2),
+                _ => self.say("you'd need some popcorn for that", 2.2),
+            }
+        }
+        if self.throw > 0. {
+            let was = self.throw;
+            self.throw += dt / 0.52;
+            if was < 0.55 && self.throw >= 0.55 {
+                self.tossed = Some(Quat::from_euler(EulerRot::YXZ, self.pose.yaw, self.pose.pitch, 0.) * -Vec3::Z);
+                self.also.1 = (self.also.1 + 1) % 8;
+                self.handful += 1;
+                self.sound(Fx::Rustle, 0.5, 0.05);
+                if let (3.., Some(s)) = (self.handful, &mut self.snack) {
+                    (self.handful, s.1) = (0, s.1.saturating_sub(1));
+                }
+            }
+            if self.throw >= 1. {
+                self.throw = 0.;
+            }
+        }
+    }
+
     fn act(&mut self, d: Do, i: &Info, p: &Programme) {
         match d {
+            Do::Five(n) => {
+                if let Some((_, at)) = self.around.get(n).cloned() {
+                    self.fived(at);
+                    self.also.0 = (self.also.0 + 1) % 8;
+                }
+            }
             Do::UseMachine => {
                 self.mode = Mode::Machine;
                 if self.machine.panel == Panel::Take {
@@ -955,7 +1124,7 @@ impl Visit {
         let y = &self.look.you;
         crate::pals::Now {
             room: self.look.in_room, at: self.pos, yaw: if self.shot == Shot::Eyes { self.look.yaw } else { self.facing + PI }, pitch: self.look.pitch, sat: self.sat,
-            hops: self.count.0, waves: self.count.1, snack: y.snack, munch: self.munch,
+            hops: self.count.0, waves: self.count.1, doing: self.doing.0, fives: self.also.0, tosses: self.also.1, snack: y.snack, munch: self.munch,
             spot: if self.look.in_room { self.my_seat(i).filter(|_| self.sat).map(|s| s.0) } else { self.bench.filter(|_| self.sat) },
         }
     }
@@ -1070,6 +1239,9 @@ impl Visit {
             s /= l;
         }
         let sp = if h.run { 2.65 } else { 1.50 };
+        if l > 0.3 {
+            self.doing.0 = Doing::Nothing;
+        }
         let (a, c) = self.yaw.sin_cos();
         let k = if self.aloft > 0. { 2. } else if l > 0.05 { 7. } else { 10. };
         near(&mut self.vel.x, (-a * f + c * s) * sp, k, dt);
@@ -1084,6 +1256,7 @@ impl Visit {
         if (h.jump || h.press && self.hint.is_none()) && self.aloft <= 0. {
             self.hop = 2.35;
             self.aloft = 0.50;
+            self.lift = (0.0001, 2.35);
             self.count.0 = (self.count.0 + 1) % 8;
         }
     }
@@ -1150,8 +1323,9 @@ impl Visit {
         match self.shot {
             Shot::Eyes => {
                 let v = self.vel.x.hypot(self.vel.z);
-                let going = if self.sat || self.leap.is_some() { 0. } else { clamp(v / 1.5, 0., 1.35) };
-                near(&mut self.bob, going, 7., dt);
+                let going = if self.sat || self.leap.is_some() || self.lift.0 > 0. { 0. } else { clamp(v / 1.5, 0., 1.35) };
+                near(&mut self.bob, going * if self.likes.bob { 1. } else { 0.12 }, 7., dt);
+                near(&mut self.rush, (v > 2.) as u8 as f32, 5., dt);
                 self.stride += v * dt / 0.78;
                 near(&mut self.tall, if self.sat { LOW } else { EYES }, 6., dt);
                 // a small dip on every foot, and the weight going from one to the other
@@ -1161,8 +1335,9 @@ impl Visit {
                 let (ahead, side) = (vec3(-s, 0., -c), vec3(c, 0., -s));
                 // (a head tips from the neck: look down and your eyes come out over your chest)
                 let tip = ease(clamp(-self.pitch / 1.1, 0., 1.));
-                let at = self.pos + Vec3::Y * (self.tall + dip - 0.07 * tip) + side * sway + ahead * (0.05 + 0.17 * tip);
-                Pose { at, yaw: self.yaw, pitch: self.pitch, fov: wide(64., self.aspect) }
+                let at = self.pos + Vec3::Y * (self.tall + dip - 0.07 * tip + self.lift.0 + self.sag.0 + self.groove().1) + side * sway + ahead * (0.05 + 0.17 * tip);
+                let deg = (64. + self.likes.wide.min(2) as f32 * 8. - 8. + 3.5 * self.rush) * (1. - 0.48 * ease(self.close));
+                Pose { at: at + side * self.groove().0, yaw: self.yaw, pitch: self.pitch, fov: wide(deg, self.aspect) }
             }
             Shot::Photo => {
                 let (at, way) = CUTOUTS[self.photo.map_or(0, |p| p.0)];
@@ -1350,18 +1525,24 @@ impl Visit {
         (self.hop, self.cheer) = (0., false);
         self.house.since += dt;
         self.waving = (self.waving - dt).max(0.);
+        self.look.applause = (self.stage == Stage::End && self.st > 0.8 && self.st < 9.) as u8 as f32;
         if h.wave && self.waving <= 0. && self.busy.is_none() && self.photo.is_none() {
             self.waving = 1.7;
             self.count.1 = (self.count.1 + 1) % 8;
         }
         self.aloft = (self.aloft - dt).max(0.);
+        self.springs(dt);
+        near(&mut self.close, (h.close && self.shot == Shot::Eyes) as u8 as f32, 9., dt);
+        self.antics(dt, h);
         if self.mode == Mode::Seat {
             self.magnet(dt, h);
         } else if self.looking() && self.shot == Shot::Eyes {
             self.to.0 -= h.turn.0;
             self.to.1 = clamp(self.to.1 - h.turn.1, -1.30, 1.10);
-            near(&mut self.yaw, self.to.0, 26., dt);
-            near(&mut self.pitch, self.to.1, 26., dt);
+            // (a mouse is followed to the letter; a stick gets a little smoothing)
+            let k = if h.stick_turns { 26. } else { 400. };
+            near(&mut self.yaw, self.to.0, k, dt);
+            near(&mut self.pitch, self.to.1, k, dt);
         }
         match self.mode {
             Mode::Walk => self.steps(dt, h, i),
@@ -1576,7 +1757,7 @@ impl Visit {
         self.look.yaw = p.yaw;
         self.look.pitch = p.pitch;
         // (a little lean of the head, watching)
-        self.look.roll = if self.shot == Shot::Seat { 0.010 * k * self.held } else { 0. };
+        self.look.roll = if self.shot == Shot::Seat { 0.010 * k * self.held } else if self.shot == Shot::Eyes { self.groove().0 * -0.55 } else { 0. };
         self.look.fov = p.fov;
         self.look.fade = self.fade.0;
 
@@ -1611,6 +1792,10 @@ impl Visit {
             hold: None,
             reach,
             wave: self.waving,
+            doing: self.doing.0,
+            five: self.five.map(|(p, t)| (p, t / FIVE)),
+            throw: self.throw,
+            toss: self.tossed.take(),
         };
 
         self.hands(dt, v);
@@ -1723,10 +1908,10 @@ pub const LANE: f32 = 0.75;
 pub static SCREEN: (Vec3, Vec3, Vec3, Vec3) = (vec3(-4.9025, 1.40715, 0.), vec3(1., 0., 0.), vec3(0., 0., -0.62), vec3(0., 0.9643, 0.));
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn screen_one() -> Info {
+    pub fn screen_one() -> Info {
         let (first, pitch, rise, rows, aisle) = (3.5f32, 1.46f32, 0.36f32, DEEP as i32, 2.72f32);
         let spots = (0..DEEP * ACROSS).map(|n| { let (r, c) = ((n / ACROSS) as f32, (n % ACROSS) as f32); [(c - 2.) * 1.04, first + r * pitch + 0.86, rise * (r + 1.), r, c] }).collect();
         Info { spots, sides: vec![], piv: Vec3::ZERO, up: 0., screen: [6.3, 2.68, 0.68, 0.50], booth: Vec3::ZERO, row0: first + 0.35, pitch, rise, rows, aisle, bar: 3.62, pend: 9.55, first, wide: 5.02, deep: 10.9, left: 3.62 }

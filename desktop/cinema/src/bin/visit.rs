@@ -141,6 +141,11 @@ fn main() {
             }
             hand.jump = first && s["do"] == "jump";
             hand.wave = first && s["do"] == "wave";
+            hand.dance = first && s["do"] == "dance";
+            hand.clap = first && s["do"] == "clap";
+            hand.toss = first && s["do"] == "toss";
+            hand.close = s["close"].as_bool() == Some(true);
+            cinema::sack::CLOCK.store((clock * 1000.) as u64, std::sync::atomic::Ordering::Relaxed);
             if i % (fps / 8.).max(1.) as usize == 0 {
                 for (id, a, b) in &going {
                     let k = (i + 1) as f32 / n as f32;
