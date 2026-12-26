@@ -259,11 +259,9 @@ impl CinemaPage {
                 News::Open => {
                     self.open = true;
                     self.opened = Instant::now();
-                    // (the first time: how to get about)
-                    let db = &couch::state::get().core.db;
-                    if !db.get::<bool>("cinema_been").unwrap_or(false) && !self.pad {
-                        let _ = db.set("cinema_been", &true);
-                        self.line = Some(("W A S D to walk, E to do things. Esc has the rest".into(), Instant::now(), 7.));
+                    // (nobody's dressed him yet: it opens at the table, and how to get about can wait)
+                    if couch::state::get().core.db.get::<String>("cinema_wear").is_some() {
+                        self.ropes(cx);
                     }
                 }
                 News::Failed(e) => self.error = Some(e),
@@ -283,7 +281,12 @@ impl CinemaPage {
                 News::Sat(on) => self.sat = on,
                 News::Pad(on) => self.pad = on,
                 News::Menu => self.toggle(cx),
-                News::Dressing(on) => self.dressing = on,
+                News::Dressing(on) => {
+                    self.dressing = on;
+                    if !on {
+                        self.ropes(cx);
+                    }
+                }
                 News::Dressed(w) => {
                     let _ = couch::state::get().core.db.set("cinema_wear", &w);
                 }
@@ -1069,6 +1072,14 @@ impl CinemaPage {
         }
     }
 
+    /// the first time you're standing in there: how to get about
+    fn ropes(&mut self, cx: &mut Context<Self>) {
+        let db = &couch::state::get().core.db;
+        if !db.get::<bool>("cinema_been").unwrap_or(false) && !self.pad {
+            let _ = db.set("cinema_been", &true);
+            self.line("W A S D to walk, E to do things. Esc has the rest".into(), 7., cx);
+        }
+    }
     fn line(&mut self, s: String, d: f32, cx: &mut Context<Self>) {
         self.line = Some((s, Instant::now(), d));
         cx.spawn(async move |this, cx| {
