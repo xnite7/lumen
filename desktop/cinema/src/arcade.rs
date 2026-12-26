@@ -302,10 +302,15 @@ impl Game {
             }
         }
         // the lid rattles
-        self.lid.1 += (-self.lid.0 * 420. - self.lid.1 * 9.) * dt;
-        self.lid.0 = clamp(self.lid.0 + self.lid.1 * dt, -16., 0.);
-        self.give.1 += (-self.give.0 * 520. - self.give.1 * 15.) * dt;
-        self.give.0 += self.give.1 * dt;
+        // (springs, in small steps: on a slow computer a big one makes them wilder, not calmer)
+        let n = (dt / 0.012).ceil().max(1.);
+        let d = dt / n;
+        for _ in 0..n as i32 {
+            self.lid.1 += (-self.lid.0 * 420. - self.lid.1 * 9.) * d;
+            self.lid.0 = clamp(self.lid.0 + self.lid.1 * d, -16., 0.);
+            self.give.1 += (-self.give.0 * 520. - self.give.1 * 15.) * d;
+            self.give.0 += self.give.1 * d;
+        }
 
         // what's in the air
         let (half, top, mut got) = (self.half(), FLOOR - 74., vec![]);
@@ -540,6 +545,19 @@ fn list(g: &mut Page, bests: &[Best], y: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// however slow the computer, nothing on it gets out of hand
+    #[test]
+    fn slow_computers_too() {
+        for dt in [0.004, 0.03, 0.05, 0.12, 0.25] {
+            let mut g = Game { rng: fastrand::Rng::with_seed(5), t: 1., ..Default::default() };
+            g.step(dt, Some(Play { go: true, ..Default::default() }), &mut |_, _, _| {});
+            for i in 0..(70. / dt) as i32 {
+                g.step(dt, Some(Play { push: (i as f32 * dt * 0.9).sin().signum(), go: i % 200 == 0, ..Default::default() }), &mut |_, _, _| {});
+                assert!(g.give.0.abs() < 60. && g.lid.0.abs() < 40., "at {dt}: {:?} {:?}", g.give, g.lid);
+            }
+        }
+    }
 
     /// played by somebody who goes to wherever the lowest good one is: it ends when it should, and they've scored
     fn play(seed: u64, clever: bool) -> (f32, u32, u32) {

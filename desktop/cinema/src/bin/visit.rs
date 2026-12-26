@@ -204,9 +204,12 @@ fn main() {
             hall.film.ended = rolled && hall.main.as_ref().is_some_and(|m| m.over());
             let mut b = vec![0f32; per * 2];
             mix.lock().render(&mut b);
-            wav.extend(b);
+            // (what's skipped right over isn't in the film of it)
+            if every < 999 {
+                wav.extend(b);
+            }
             clock += dt;
-            if i % every == 0 {
+            if i % every == 0 && every < 999 {
                 let px = out.read(&hall.g.gl);
                 for r in px.chunks_exact(w as usize * 4).rev() {
                     let l: Vec<u8> = r.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
@@ -242,11 +245,16 @@ fn soak(hall: &mut Hall, pack: &std::path::Path, long: f32, seed: u64) {
     let (mut t, mut hand, mut left) = (0f32, Hands::default(), 0f32);
     let mut pals: Vec<(String, Vec<f32>, Vec<f32>)> = vec![];
     let mut house = 0;
-    let (mut busy, mut most) = (0f32, 0f32);
+    let (mut busy, mut most, mut pace) = (0f32, 0f32, (0.0166f32, 0f32));
     let mut did: std::collections::BTreeMap<String, u32> = Default::default();
     hall.blind = true;
     while t < long {
-        let dt = match r.u8(0..20) { 0 => 0.05, 1 => 0.001, 2 => 0.12, _ => 0.0166 + r.f32() * 0.017 };
+        // (a quick computer, an ordinary one, a slow one, for a while each; and a hitch now and then)
+        pace.1 -= 0.016;
+        if pace.1 < 0. {
+            pace = ([0.004, 0.0166, 0.0166, 0.033, 0.05, 0.12][r.usize(0..6)], 1. + r.f32() * 12.);
+        }
+        let dt = match r.u8(0..20) { 0 => 0.05, 1 => 0.001, 2 => 0.12, _ => pace.0 * (0.8 + 0.4 * r.f32()) };
         (hand.act, hand.tap, hand.eat, hand.back, hand.skip, hand.click, hand.jump, hand.wave) = (false, false, false, false, false, false, false, false);
         (hand.dance, hand.clap, hand.toss, hand.press, hand.dpad, hand.rub, hand.snap) = (false, false, false, false, (0, 0), false, false);
         left -= dt;
