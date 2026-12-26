@@ -106,6 +106,12 @@ fn main() {
                 going.push((id, from, to));
             }
         }
+        // friends at one of tonight's films: which one, who, and where they sit
+        if let Some(w) = s["with"].as_array() {
+            let (n, mut p) = (w[0].as_u64().unwrap() as usize, hall.show.clone());
+            p.screens[n / 3].films[n % 3].with = w[1..].iter().map(|x| (x[0].as_str().unwrap().to_string(), (x[1].as_u64().unwrap() as usize, x[2].as_u64().unwrap() as usize))).collect();
+            hall.programme(p);
+        }
         if let Some(h) = s["house"].as_array() {
             let v: Vec<f64> = h.iter().map(|x| x.as_f64().unwrap()).collect();
             hall.house(House { on: true, st: [Told::Idle, Told::Show, Told::Film][v[0] as usize], since: v[1] as f32, turn: 0, with: friends.len() }, vec![]);

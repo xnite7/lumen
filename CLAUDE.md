@@ -56,6 +56,7 @@ sign-in moves into their account.
 | Filler guide for long anime | `views/filler.rs` / `Services/Fillers.swift` / `src/fillers.ts` (`/fillers`), made by `scripts/fillers.py` from SkipTheFiller's open list (CC BY 4.0: keep the credit on screen) |
 | A scene after the credits | `views/after.rs` / `extras.stay` / TMDB's keywords in `src/extras.ts` |
 | A second language of subtitles | `playback.rs` `sub2` / `pickSecond` in the player / nothing |
+| The Theatre with friends in it | `desktop/src/theatre.rs`, `views/cinema.rs` (`impl CinemaPage` "Friends"), `cinema/src/pals.rs` + `tags.rs` / not there / `src/theatre.ts` (`/v1/theatre`, `/v1/theatre/ws`) |
 | Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
 
 **Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
@@ -97,6 +98,14 @@ The game's own words (prompts, its menu) are handwriting (Gochi Hand) on cardboa
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
 What's on before the film (`reel-*.mp4`) is on the `cinema-files` branch, which is public. The drink ad has lx0's face in it and he's fine with that
 (Sultan, 26 December); anyone else's face needs their own yes first, and nothing of lx0 beyond that ad. The app takes every one of them, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
+**Friends in there:** one WebSocket each to the server, which passes on where people are (8 times a second, only while a friend's there to see it),
+what they say (T), their waves (Q) and voices (hold V), and only between people who've added each other. A friend at a film: it's on your programme
+in the same screen, their name on it, their seat taken. A film they're at with somebody you haven't added isn't told to you; you'd get a showing of your own.
+A showing goes by the server's clock (`show`: when the lights went down, `film`: when its first second was), nobody hosts it: it starts when somebody's
+ready and everyone in the room has it (or after 10 s), players are nudged into step (`theatre::fix`), a pause is for everyone. Alone, your player is the clock.
+Not sharing what you watch (or gatekeeper mode), or "friends can find you: off" in its menu: you're in there by yourself.
+`scripts/theatre-friend.mjs` is a pretend friend on a real server of its own; `pc-look.ps1` starts it for the Windows test (`COUCH_THEATRE_URL`, test copy only).
+What he holds is on a spring in his hand (`held.rs`): the hand and the thing always move together.
 Walk out of a film and it goes on without you (heard through the wall); leave The Theatre and the ticket's good for half a day, from
 where you were (`Kept` in `views/cinema.rs`). A click does what's in front of him or eats popcorn, never puts it back or gets him up.
 

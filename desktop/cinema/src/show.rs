@@ -149,8 +149,17 @@ const FAINT: u32 = 0x6b6158;
 const WARM: u32 = 0xf2b457;
 const RED: u32 = 0xe8604c;
 const FRIEND: u32 = 0x5f7fd8;
-const FRIENDS: u32 = 0x9db4f2;
+const FRIENDS: u32 = 0xc3d0ff;
 
+/// "With Alia", "With Alia and Mari": there's not much room under a poster
+fn with(w: &[(String, (usize, usize))]) -> Option<String> {
+    match w {
+        [] => None,
+        [a] => Some(format!("With {}", a.0)),
+        [a, b] => Some(format!("With {} and {}", a.0, b.0)),
+        [a, ..] => Some(format!("With {} and {} more", a.0, w.len() - 1)),
+    }
+}
 /// "Alia's in this one", "Alia and Mari are in this one"
 pub fn company(with: &[(String, (usize, usize))]) -> Option<String> {
     let n: Vec<&str> = with.iter().map(|w| w.0.as_str()).collect();
@@ -219,8 +228,8 @@ impl Machine {
                         g.text("interb", 29., l, x, y + 78. + i as f32 * 33., hex(TEXT), At::Left, w);
                     }
                     let y2 = y + 112. + (t.len().max(1) - 1) as f32 * 33.;
-                    if let Some(c) = company(&f.with) {
-                        g.text("interb", 24., &c, x, y2, hex(FRIENDS), At::Left, w);
+                    if let Some(c) = with(&f.with) {
+                        g.text("interb", 28., &c, x, y2, hex(FRIENDS), At::Left, w);
                     } else {
                         g.text("inter", 24., &format!("Screen {}, {}", scr + 1, long(f.length)), x, y2, hex(SOFT), At::Left, w);
                     }

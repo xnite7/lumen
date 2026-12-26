@@ -1144,7 +1144,7 @@ impl CinemaPage {
         let k = ch / 900.;
         // (a longer list is written a little smaller: there's how to get about under it)
         let fits = if panel == Panel::Main { 9 } else { 8 };
-        let tight = (7.2 / items.len().clamp(1, fits) as f32).min(1.);
+        let tight = (6.8 / items.len().clamp(1, fits) as f32).min(1.);
         let row = 58. * k * if panel == Panel::Main { tight } else { 1. };
         let word = 40. * k * if panel == Panel::Main { tight.powf(0.6) } else { 1. };
         let from = pick.saturating_sub(fits - 1).min(items.len().saturating_sub(fits));
