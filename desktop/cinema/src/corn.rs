@@ -390,6 +390,23 @@ impl Corn {
         }
     }
 
+    /// thrown about: one at a time, wherever they've got to
+    pub fn loose(&self, gl: &Gl, view: Mat4, proj: Mat4, eye: Vec3, bits: &[(Mat4, usize)], light: impl Fn(Vec3) -> Light) {
+        unsafe { gl.enable(glow::CULL_FACE) };
+        for (m, n) in bits {
+            self.lit(gl, &self.prog, view, proj, eye, *m, &light(m.w_axis.truncate()));
+            let h = &self.few[n % self.few.len()];
+            unsafe {
+                gl.bind_vertex_array(Some(h.vao));
+                gl.draw_elements_instanced(glow::TRIANGLES, h.count, glow::UNSIGNED_SHORT, 0, 1);
+            }
+        }
+        unsafe {
+            gl.disable(glow::CULL_FACE);
+            gl.bind_vertex_array(None);
+        }
+    }
+
     /// yours. `full`: 1 is heaped, 0 is a few at the bottom
     pub fn tub(&self, gl: &Gl, view: Mat4, proj: Mat4, eye: Vec3, at: Mat4, full: f32, l: &Light) {
         self.lit(gl, &self.tub, view, proj, eye, at, l);

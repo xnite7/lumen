@@ -18,6 +18,8 @@ pub mod macvideo;
 #[cfg(desktop)]
 pub mod subsync;
 #[cfg(desktop)]
+pub mod subads;
+#[cfg(desktop)]
 pub mod headphones;
 #[cfg(desktop)]
 pub mod atmos;
@@ -69,6 +71,13 @@ pub struct OpenResult {
     pub start_pct: Option<f64>,
     /// Web mode: request headers the stream needs (proxyHeaders).
     pub headers: Option<serde_json::Map<String, Value>>,
+}
+
+/// Is this subtitle (`l`: "en", "eng", "en-US") in the language that's wanted ("eng")?
+#[cfg(desktop)]
+fn same_lang(l: &str, want: &str) -> bool {
+    let l = l.to_lowercase();
+    l == want || (want.len() == 3 && l.len() == 2 && want.starts_with(&l)) || l.starts_with(want.get(..2).unwrap_or(want))
 }
 
 pub struct Player {
@@ -139,6 +148,57 @@ impl Player {
         Ok(None)
     }
 
+    /// What the addons found, onto the list: each one's fetched and read first, since some have nothing in them but the
+    /// addon's own name. Your languages come first, and the one to put on is picked as soon as they're in.
+    #[cfg(desktop)]
+    pub async fn add_subtitles(self: &Arc<Self>, mut subs: Vec<Value>, session: u64) {
+        use futures::StreamExt;
+        let want = self.core.settings().subtitles.languages;
+        let rank = |s: &Value| {
+            let l = s["lang"].as_str().unwrap_or("");
+            want.iter().position(|w| same_lang(l, w)).unwrap_or(want.len())
+        };
+        subs.retain(|s| s["url"].as_str().is_some_and(|u| !u.is_empty()));
+        subs.sort_by_key(|s| rank(s));
+        // (the last film's)
+        let dir = self.core.cache_dir.join("addon-subtitles");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let client = self.core.http.client();
+        let mut all = futures::stream::iter(subs.into_iter().enumerate().map(|(i, s)| {
+            let (client, dir) = (client.clone(), dir.clone());
+            async move {
+                let url = s["url"].as_str().unwrap_or("").to_string();
+                let from = subads::look(&client, &url, &dir, i).await;
+                (s, from)
+            }
+        }))
+        .buffered(6);
+        let (mut at, mut empty, mut kept) = (0, 0, vec![]);
+        while let Some((s, from)) = all.next().await {
+            // (another film's on by now)
+            if self.session.lock().as_ref().map(|s| s.id) != Some(session) {
+                return;
+            }
+            if rank(&s) > at {
+                at = rank(&s);
+                self.backend.pick_subtitle();
+            }
+            let Some(from) = from else {
+                empty += 1;
+                continue;
+            };
+            let (this, one) = (self.clone(), s.clone());
+            let _ = crate::rt::spawn_blocking(move || this.backend.add_subtitle(&one, &from)).await;
+            kept.push(s);
+        }
+        self.backend.pick_subtitle();
+        if empty > 0 {
+            log::info!("subtitles: {} on the list, {empty} left out (nothing in them)", kept.len());
+        }
+        self.core.emit("player://subtitles", kept);
+    }
+
     pub async fn open(self: &Arc<Self>, req: PlayRequest) -> AppResult<OpenResult> {
         // a YouTube stream: on the desktop couch's own player opens the page
         // itself (mpv hands it to yt-dlp); elsewhere the page's player does
@@ -183,6 +243,7 @@ impl Player {
             // Subtitles from addons arrive a beat later and are added as
             // external tracks; mpv picks them up without a reload.
             let this = self.clone();
+            let mine = session.id;
             let kind = req.meta.get("type").and_then(|t| t.as_str()).unwrap_or("movie").to_string();
             let vid = req.video_id.clone();
             let filename = req.stream.pointer("/behaviorHints/filename").and_then(|f| f.as_str()).map(|s| s.to_string());
@@ -197,8 +258,7 @@ impl Player {
                 }
                 let addons = crate::state::addons();
                 let subs = addons.subtitles(&kind, &vid, &extra).await;
-                this.backend.add_subtitles(&subs);
-                this.core.emit("player://subtitles", subs);
+                this.add_subtitles(subs, mine).await;
             });
             session::spawn_tracker(self.clone());
             // the seek-bar still-maker opens the film too, a few seconds in

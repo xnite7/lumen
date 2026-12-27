@@ -28,6 +28,27 @@ pub struct Projector {
     canvas: Option<Canvas>,
     /// has drawn a picture since it was (re)started
     pub drawn: bool,
+    /// how far into the first of them to go, as soon as it's open
+    seek: Option<f64>,
+}
+
+/// Which of these to start with, and how far into it, to be so many seconds into them all
+fn into(long: &[f64], mut from: f64) -> (usize, f64) {
+    for (i, l) in long.iter().enumerate() {
+        if from < *l || i + 1 == long.len() {
+            return (i, from.min((l - 0.1).max(0.)));
+        }
+        from -= l;
+    }
+    (0, 0.)
+}
+/// how long a video is: it says so in its own `mvhd` box
+fn length(f: &std::path::Path) -> f64 {
+    let Ok(b) = std::fs::read(f) else { return 0. };
+    let Some(i) = b.windows(4).position(|w| w == b"mvhd") else { return 0. };
+    let n = |o: usize| b.get(i + o..i + o + 4).map_or(0, |x| u32::from_be_bytes(x.try_into().unwrap()));
+    let (scale, long) = if b.get(i + 4) == Some(&1) { (n(24), n(32)) } else { (n(16), n(20)) };
+    long as f64 / scale.max(1) as f64
 }
 
 fn prop(m: *mut sys::mpv_handle, n: &str) -> Option<f64> {
@@ -58,7 +79,7 @@ impl Projector {
         }
         let new = Box::new(AtomicBool::new(false));
         unsafe { sys::mpv_render_context_set_update_callback(ctx, Some(fresh), &*new as *const AtomicBool as *mut c_void) };
-        Ok(Self { mpv, ctx, own, new, _egl: egl, canvas: None, drawn: false })
+        Ok(Self { mpv, ctx, own, new, _egl: egl, canvas: None, drawn: false, seek: None })
     }
 
     /// A little player of the cinema's own, for what comes before the film.
@@ -79,8 +100,12 @@ impl Projector {
         Self::attach(g, m, true).inspect_err(|_| unsafe { sys::mpv_terminate_destroy(m) })
     }
 
-    pub fn play(&mut self, files: &[std::path::PathBuf]) {
+    /// one after another, starting `from` seconds in
+    pub fn play(&mut self, files: &[std::path::PathBuf], from: f64) {
         self.drawn = false;
+        let (skip, from) = into(&files.iter().map(|f| length(f)).collect::<Vec<_>>(), from);
+        self.seek = (from > 0.4).then_some(from);
+        let files = &files[skip.min(files.len().saturating_sub(1))..];
         for (i, f) in files.iter().enumerate() {
             self.command(&["loadfile", &f.to_string_lossy(), if i == 0 { "replace" } else { "append" }]);
         }
@@ -131,6 +156,10 @@ impl Projector {
     pub fn turn(&mut self, g: &Gpu, wide: i32, aspect: f32) -> bool {
         if !self.new.swap(false, Ordering::AcqRel) && self.canvas.is_some() {
             return false;
+        }
+        if let Some(s) = self.seek.filter(|_| self.get("duration").is_some_and(|d| d > 0.)) {
+            self.seek = None;
+            self.command(&["seek", &format!("{s:.2}"), "absolute+exact"]);
         }
         let flags = unsafe { sys::mpv_render_context_update(self.ctx) };
         let fresh = flags & sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME as u64 != 0;
@@ -256,5 +285,23 @@ impl Spill {
             *l = vec3(p(s.x), p(s.y), p(s.z));
         }
         clean(gl);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn come_in_late_and_its_already_going() {
+        let l = [15.6, 28.9, 15., 2.7];
+        assert_eq!(into(&l, 0.), (0, 0.));
+        assert_eq!(into(&l, 10.), (0, 10.));
+        let (i, t) = into(&l, 20.);
+        assert!(i == 1 && (t - 4.4).abs() < 1e-6);
+        // (past the end: the last moment of the last one)
+        let (i, t) = into(&l, 500.);
+        assert!(i == 3 && t < 2.7);
+        assert_eq!(into(&[], 3.), (0, 0.));
     }
 }

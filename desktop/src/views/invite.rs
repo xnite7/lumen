@@ -27,6 +27,8 @@ pub struct Invite {
     calm: Option<(Instant, Instant, u32)>,
 }
 
+/// the picture of The Theatre's lobby: how wide for how high
+const LOBBY: f32 = 900. / 465.;
 fn art(name: &str) -> ImageSource {
     ImageSource::Resource(Resource::Embedded(SharedString::from(format!("party/{name}"))))
 }
@@ -57,6 +59,12 @@ impl Invite {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let parties = parties::get(cx);
         cx.observe(&parties, |v, p, cx| {
+            // (whoever was asking you to The Theatre has gone home, or you're in there already: put it away)
+            if let Some((s, _)) = &v.showing {
+                if s["theatre"] == true && v.leaving.is_none() && !p.read(cx).invites.iter().any(|x| x["id"] == s["id"]) {
+                    v.leave(Leave::Later, cx);
+                }
+            }
             if v.showing.is_none() {
                 if let Some(first) = p.read(cx).invites.first().cloned() {
                     v.showing = Some((first, None));
@@ -242,7 +250,13 @@ impl Render for Invite {
         let t = &p["title"];
         let title = t["name"].as_str().unwrap_or("").to_uppercase();
         let poster = t["poster"].as_str().map(|u| sized(u, "w342"));
-        let time = when(p["at"].as_f64().unwrap_or(0.));
+        // (somebody's in The Theatre and there's a seat next to them: it's now, or not at all)
+        let now = p["theatre"] == true;
+        let time = match (now, poster.is_some()) {
+            (true, true) => "NOW, AT THE THEATRE".to_string(),
+            (true, false) => "THEY’RE IN THERE NOW".to_string(),
+            _ => when(p["at"].as_f64().unwrap_or(0.)),
+        };
         let pid = p["id"].as_str().unwrap_or("").to_string();
         let me_id = self.parties.read(cx).me.clone();
         let seat = format!("SEAT {}{}", (b'A' + (hash(&pid) % 13) as u8) as char, hash(&format!("{pid}{me_id}")) % 18 + 1);
@@ -293,7 +307,7 @@ impl Render for Invite {
             );
             if ink > 0. {
                 ticket = ticket
-                    .child(div().absolute().left(sp(46.)).top(sp(42.)).w(sp(144.)).h(sp(216.)).overflow_hidden().rounded(sp(2.)).opacity(ink).children(poster.map(|u| img(u).size_full().object_fit(ObjectFit::Cover))))
+                    .child(div().absolute().left(sp(46.)).top(sp(42.)).w(sp(144.)).h(sp(216.)).overflow_hidden().rounded(sp(2.)).opacity(ink).children(now.then(|| img(ImageSource::Resource(Resource::Embedded("cinema/lobby.jpg".into()))).absolute().top_0().left(sp(-180.)).h(sp(216.)).w(sp(216. * LOBBY)).object_fit(ObjectFit::Fill))).children(poster.map(|u| img(u).relative().size_full().object_fit(ObjectFit::Cover))))
                     .child(
                         div()
                             .absolute()

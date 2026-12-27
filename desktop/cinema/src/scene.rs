@@ -50,8 +50,20 @@ pub struct Look {
     pub ticket: Option<Mat4>,
     /// popcorn between his fingers
     pub pinch: Option<Mat4>,
+    /// popcorn that's been thrown: where each bit is, and which kernel it is
+    pub loose: Vec<(Mat4, usize)>,
+    /// the film's just finished: they liked it (0 to 1)
+    pub applause: f32,
+    /// little lamps: where, how big, how bright
+    pub sparks: Vec<(Vec3, f32, f32)>,
+    /// what's coming down in the street: nothing, snow, rain
+    pub sky: u8,
     /// what he's got from the counter: where it is, how much of it's left
     pub snack: Option<(crate::visit::Snack, Mat4, f32)>,
+    /// and what anyone else is holding (`true`: only to be seen in a mirror)
+    pub held: Vec<(crate::visit::Snack, Mat4, f32, bool)>,
+    /// friends' names, and what they've just said
+    pub tags: std::sync::Arc<Vec<crate::tags::Tag>>,
     /// seat number and how far up it's folded (1 is up)
     pub seat: Option<(usize, f32)>,
     /// the lamp at the end of your row
@@ -66,13 +78,15 @@ pub struct Look {
     pub you: crate::visit::You,
     /// how much the film has hold of you (0 to 1): the rest of the room steps back
     pub focus: f32,
+    /// how far the black cloth round the picture is open, from the middle: across, and up (a half is all of it)
+    pub mask: (f32, f32),
 }
 
 impl Default for Look {
     fn default() -> Self {
         Self {
             t: 0., eye: vec3(0., 1.63, -1.), yaw: 0., pitch: 0., roll: 0., fov: 62., in_room: false, house: 1., foot: 1., curtain: 0., spill: [Vec3::ZERO; 3], screen_on: 0., beam: 0., reel: Reel::None,
-            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., ticket: None, pinch: None, snack: None, seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
+            amb: Vec3::ONE, exposure: 1., fade: 1., fire: 0., tap: None, flash: 0., mask: (0.5, 0.5), ticket: None, pinch: None, loose: vec![], applause: 0., sparks: vec![], sky: 0, snack: None, held: vec![], tags: Default::default(), seat: None, lamp: None, booth: None, taken: vec![], guests: vec![], you: Default::default(), focus: 0.,
         }
     }
 }
@@ -143,6 +157,7 @@ pub struct Scene {
     ids: HashMap<&'static str, usize>,
     seats: Vec<(glow::Buffer, [f32; 3])>,
     quad: glow::VertexArray,
+    pub tags: crate::tags::Tags,
     curtain: Vec<(glow::VertexArray, i32)>,
     beam: (glow::VertexArray, i32),
     dust: (glow::VertexArray, i32),
@@ -154,6 +169,7 @@ pub struct Scene {
     water: Prog,
     slip: (glow::VertexArray, i32),
     glow_: Prog,
+    snow_: (Prog, glow::VertexArray),
     pub info: Info,
     out: Option<Out>,
     folded: Option<(usize, f32)>,
@@ -315,6 +331,13 @@ fn tuned(s: &str) -> String {
     // a brighter lamp in the projector: dark and middling parts of the picture come up, whites stay where they are
     swap("(1.-dot(d,d)*.35)", "(1.-dot(d,d)*.16)");
     swap("vec3 f=pow(clamp(raw/2.15*1.02+g*.006,0.,1.),vec3(1./2.2));", "vec3 q=clamp(raw/2.15*1.02-.0012,0.,1.);q=q*1.55/(1.+q*.55);q=mix(vec3(dot(q,vec3(.25,.65,.10))),q,1.05);vec3 f=pow(clamp(q+g*.004,0.,1.),vec3(1./2.2));");
+    // (film grain, a pinch of it: hardly any in the dark, where it only looks like a bad camera)
+    swap("c+=n*.040*(1.-l*.75);c=mix(vec3(.030,.021,.018),vec3(1.),c);", "c+=n*.036*clamp(r.y/1080.,.45,1.)*(.22+1.1*l)*(1.-l*.72);c=mix(vec3(.019,.0135,.012),vec3(1.),c);");
+    // glass shows what's round it, but a lamp in it is never as bright as the lamp
+    swap("vec4(reflectedLight.indirectSpecular*1.2,.035)", "vec4(reflectedLight.indirectSpecular*1.2/(1.+15.*max(reflectedLight.indirectSpecular.r,max(reflectedLight.indirectSpecular.g,reflectedLight.indirectSpecular.b))),.035)");
+    // black cloth comes in to frame a film that isn't as wide as the screen (or as tall)
+    swap("uniform float on,uH,uB;void main(){","uniform float on,uH,uB;uniform vec2 mask;void main(){");
+    swap("*on*2.15*(1.-dot(d,d)*.16)+vec3(.9,.72,.5)*(.10*uH+.02*uB)*(1.-.88*on)+on*vec3(.0035,.0036,.004),1.-on);", "*on*2.15*(1.-dot(d,d)*.16)+vec3(.9,.72,.5)*(.10*uH+.02*uB)*(1.-.88*on)+on*vec3(.0035,.0036,.004),1.-on);vec2 o_=abs(d)-mask;vec2 k_=smoothstep(vec2(0.),fwidth(d)*1.2+.0004,o_);float m_=max(k_.x,k_.y);if(m_>0.){float f_=.5+.5*sin(v.x*420.+sin(v.y*7.)*.8);float r_=max(o_.x,o_.y);vec3 b_=vec3(.95,.78,.60)*(.0016+.0050*uH+.0012*uB)*(.55+.75*f_*f_)+vec3(.0010,.0010,.0011)*on*smoothstep(.03,.0,r_);pc_fragColor=mix(pc_fragColor,vec4(b_,1.),m_);}");
     // and while you're watching, the room round it goes quieter, the sides most
     swap("uniform float t,fade,ex;", "uniform float t,fade,ex,focus;");
     swap("if(mk>.003){", "c*=1.-focus*(.20+.28*smoothstep(.22,.50,abs(d.x)));if(mk>.003){");
@@ -324,6 +347,10 @@ fn tuned(s: &str) -> String {
 const GLOW_V: &str = "#version 300 es\nprecision highp float;in vec3 position;in vec2 uv;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 at;uniform float size;out vec2 v;void main(){v=uv*2.-1.;vec4 p=viewMatrix*vec4(at,1.);p.xy+=position.xy*.5*size;gl_Position=projectionMatrix*p;}";
 const GLOW_F: &str = "#version 300 es\nprecision highp float;in vec2 v;uniform float o;out vec4 c;void main(){float r=length(v);float a=mix(.55,.16,smoothstep(0.,.07,r));a=mix(a,.045,smoothstep(.07,.22,r));a=mix(a,.010,smoothstep(.22,.55,r));a*=1.-smoothstep(.55,1.,r);vec3 k=mix(vec3(1.,.52,.16),vec3(1.,.36,.07),smoothstep(0.,.5,r));c=vec4(k*a*o,0.);}";
 
+/// snow, out in the street: each flake falls in its own time and drifts about (or rain: streaks, straight down)
+const SNOW_V: &str = "#version 300 es\nprecision highp float;layout(location=0)in vec4 d;uniform mat4 viewMatrix,projectionMatrix;uniform float t,tall,rain;out float a;void main(){if(rain>.5){float f=fract(d.y+t*(1.35+.5*d.w));vec3 p=vec3((d.x-.5)*12.+(f-.5)*.35,3.9-f*4.,.32+d.z*4.6);vec4 q=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*q;float s=(.16+.10*d.w)*tall/max(-q.z,.3);gl_PointSize=clamp(s,4.,90.);a=(.35+.65*fract(d.w*3.1))*smoothstep(0.,.05,f);return;}float f=fract(d.y+t*(.035+.040*d.w));vec3 p=vec3((d.x-.5)*12.+sin(t*(.5+d.w)+d.x*40.)*.16+sin(t*.23+d.z*9.)*.25,3.9-f*4.0,.32+d.z*4.6);vec4 q=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*q;float s=(.016+.024*fract(d.w*7.3))*tall/max(-q.z,.3);gl_PointSize=clamp(s,1.4,26.);a=min(1.,s/1.4)*smoothstep(0.,.05,f)*(.45+.55*fract(d.w*3.1));}";
+const SNOW_F: &str = "#version 300 es\nprecision highp float;in float a;uniform float rain;out vec4 c;void main(){if(rain>.5){vec2 q=gl_PointCoord*2.-1.;float l=1.-smoothstep(.0,.055,abs(q.x-q.y*.05));l*=1.-q.y*q.y;l*=a*.22;c=vec4(vec3(.52,.60,.74)*l,l*.5);return;}float r=length(gl_PointCoord*2.-1.);float k=(1.-smoothstep(.35,1.,r))*a;c=vec4(vec3(.52,.58,.72)*k,k*.8);}";
+
 /// a mirror on a wall: what was seen from the other side of it, laid back over it
 const SILVER_V: &str = "#version 300 es\nprecision highp float;layout(location=0)in vec3 position;uniform mat4 viewMatrix,projectionMatrix;void main(){gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}";
 const SILVER_F: &str = "#version 300 es\nprecision highp float;uniform sampler2D map;uniform vec2 res;out vec4 c;void main(){vec2 u=gl_FragCoord.xy/res;c=vec4(texture(map,vec2(1.-u.x,u.y)).rgb*vec3(.90,.93,.91),1.);}";
@@ -331,6 +358,7 @@ const SILVER_F: &str = "#version 300 es\nprecision highp float;uniform sampler2D
 const WATER_V: &str = "#version 300 es\nprecision highp float;layout(location=0)in vec3 position;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 at;uniform float tall;out vec2 v;void main(){v=position.xy;vec3 side=normalize(vec3(viewMatrix[0][0],0.,viewMatrix[2][0]));vec3 p=at+side*position.x*.011+vec3(0.,(position.y*.5-.5)*tall,0.);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}";
 const WATER_F: &str = "#version 300 es\nprecision highp float;in vec2 v;uniform float t;out vec4 c;void main(){float w=.62+.16*sin(v.y*9.+t*31.)+.10*sin(v.y*23.-t*47.);float e=smoothstep(w,w-.35,abs(v.x));float s=smoothstep(.30,.0,abs(v.x+.25*sin(v.y*6.+t*19.)));float a=e*(.16+.34*s);c=vec4(vec3(.86,.96,.95)*a*1.15,a);}";
 /// where that mirror is
+const FLAKES: usize = 700;
 const MIRROR: f32 = -13.018;
 /// the restrooms are a room of their own: nothing of them shows from the lobby
 const REST: u8 = 3;
@@ -603,9 +631,17 @@ impl Scene {
             u.vao(gl, None)
         };
         let glow_ = gpu::prog(g, GLOW_V, GLOW_F)?;
+        let snow_ = (gpu::prog(g, SNOW_V, SNOW_F)?, {
+            let mut r = fastrand::Rng::with_seed(24);
+            let v: Vec<f32> = (0..FLAKES * 4).map(|_| r.f32()).collect();
+            let mut b = Builder::new();
+            b.floats(0, 4, &v);
+            b.vao(gl, None)
+        });
         unsafe { gl.bind_vertex_array(None) };
         step(1.);
-        Ok(Self { progs, mats, meshes, env, probe, kiosk, paper, screens: HashMap::new(), low, black, ids, seats, quad, curtain, beam, dust, corn, snacks: pack.has("x_snacks").then(|| crate::snacks::Snacks::new(g, pack)).transpose()?, glass, silver: gpu::prog(g, SILVER_V, SILVER_F)?, water: gpu::prog(g, WATER_V, WATER_F)?, slip, glow_, info, out: None, folded: None, taken: vec![], drawn: (0, 0), people: pack.has("x_doll_mesh").then(|| crate::doll::Wardrobe::load(g, pack)).transpose()?, here: vec![], best: 2, meter })
+        let tags = crate::tags::Tags::new(g, quad)?;
+        Ok(Self { tags, progs, mats, meshes, env, probe, kiosk, paper, screens: HashMap::new(), low, black, ids, seats, quad, curtain, beam, dust, corn, snacks: pack.has("x_snacks").then(|| crate::snacks::Snacks::new(g, pack)).transpose()?, glass, silver: gpu::prog(g, SILVER_V, SILVER_F)?, water: gpu::prog(g, WATER_V, WATER_F)?, slip, glow_, snow_, info, out: None, folded: None, taken: vec![], drawn: (0, 0), people: pack.has("x_doll_mesh").then(|| crate::doll::Wardrobe::load(g, pack)).transpose()?, here: vec![], best: 2, meter })
     }
 
     pub fn resize(&mut self, g: &Gpu, w: i32, h: i32, quality: u8) {
@@ -668,6 +704,7 @@ impl Scene {
         for (n, v) in ["uS0", "uS1", "uS2"].iter().zip(k.spill) {
             p.set(gl, n, &v.to_array());
         }
+        p.set(gl, "mask", &[k.mask.0, k.mask.1]);
         p.set(gl, "uAmb", &k.amb.to_array());
         p.set(gl, "uRes", &[res.0, res.1]);
         p.tex(gl, "uMir", Some(mirror.unwrap_or(self.black).id));
@@ -796,6 +833,25 @@ impl Scene {
                         self.glow_.set(gl, "o", &[o * k.fire]);
                         gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
                     }
+                    // the lamps on the tree
+                    for (at, size, o) in &k.sparks {
+                        self.glow_.set(gl, "at", &at.to_array());
+                        self.glow_.set(gl, "size", &[*size]);
+                        self.glow_.set(gl, "o", &[*o]);
+                        gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                    }
+                }
+                if k.sky > 0 && from == 0 && view.sees(vec3(0., 1.5, 1.8), 3.0) {
+                    gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+                    let (p, vao) = &self.snow_;
+                    p.on(gl);
+                    p.set(gl, "viewMatrix", &view.view.to_cols_array());
+                    p.set(gl, "projectionMatrix", &view.proj.to_cols_array());
+                    p.set(gl, "t", &[k.t]);
+                    p.set(gl, "rain", &[(k.sky == 2) as u8 as f32]);
+                    p.set(gl, "tall", &[res.1 * view.proj.y_axis.y * 0.5]);
+                    gl.bind_vertex_array(Some(*vao));
+                    gl.draw_arrays(glow::POINTS, 0, FLAKES as i32);
                 }
                 if let Some(x) = k.tap {
                     let p = &self.water;
@@ -826,30 +882,58 @@ impl Scene {
                     gl.bind_vertex_array(Some(self.slip.0));
                     gl.draw_elements(glow::TRIANGLES, self.slip.1, glow::UNSIGNED_SHORT, 0);
                 }
-                if let Some((what, m, full)) = k.snack {
-                    let at = m.transform_point3(vec3(0., 0.15, 0.));
-                    let l = if k.in_room {
-                        let l = self.seat_light(k, at);
-                        // up by your own face: the film lights its edge, and enough comes back off the seats to see what you're eating
-                        if k.you.eyes {
-                            let to = (vec3(0., 0.35, 0.) + Quat::from_rotation_y(k.yaw) * vec3(-0.25, 0.55, -1.)).normalize();
-                            let film = l.on(Quat::from_rotation_y(k.yaw) * vec3(0., 0.3, -0.95)).max(l.on(Vec3::Y));
-                            crate::doll::Light::lamps(&[(to, film * 2.4), (Vec3::Y, film * 0.8)], film * 0.55 + vec3(0.006, 0.0045, 0.003))
-                        } else {
-                            l
-                        }
-                    } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
+                let hand = |what: crate::visit::Snack, m: Mat4, full: f32, l: &crate::doll::Light, proj: Mat4| {
                     if what == crate::visit::Snack::Corn {
-                        self.corn.tub(gl, view.view, view.proj, view.eye, m, full, &l);
+                        self.corn.tub(gl, view.view, proj, view.eye, m, full, l);
                     } else if let Some(s) = &self.snacks {
-                        s.draw(gl, view.view, view.proj, view.eye, what, m, full, &l);
+                        s.draw(gl, view.view, proj, view.eye, what, m, full, l);
                     }
+                };
+                // (as near as the hand that's got hold of it: see doll.rs)
+                let mine = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::new(0., 0., 0.12, 0.), Vec4::new(0., 0., -0.88, 1.)) * view.proj;
+                let lit = |at: Vec3| if k.in_room { self.seat_light(k, at) } else { self.people.as_ref().map_or(crate::doll::Light::lamps(&[(Vec3::Y, Vec3::ONE)], Vec3::splat(0.5)), |p| p.meter.at(at)) };
+                for (what, m, full, _) in k.held.iter().filter(|h| !h.3 || from == 2) {
+                    let at = m.transform_point3(vec3(0., 0.10, 0.));
+                    if from == 2 || view.sees(at, 0.3) {
+                        hand(*what, *m, *full, &lit(at), view.proj);
+                    }
+                }
+                if !k.loose.is_empty() && from == 0 {
+                    let seen: Vec<_> = k.loose.iter().filter(|b| view.sees(b.0.w_axis.truncate(), 0.05)).copied().collect();
+                    self.corn.loose(gl, view.view, view.proj, view.eye, &seen, &lit);
+                }
+                // (yours, as you see it: not in a mirror)
+                if let (None, Some(p), 0) = (&k.snack, k.pinch, from) {
+                    // (a few, out of somebody else's tub)
+                    let l = lit(p.w_axis.truncate());
+                    self.corn.pinch(gl, view.view, mine, view.eye, p, &l);
+                }
+                if let Some((what, m, full)) = k.snack.filter(|_| from == 0) {
+                    let l = lit(m.transform_point3(vec3(0., 0.15, 0.)));
+                    // up by your own face: the film lights its edge, and enough comes back off the seats to see what you're eating
+                    let l = if k.in_room && k.you.eyes {
+                        let to = (vec3(0., 0.35, 0.) + Quat::from_rotation_y(k.yaw) * vec3(-0.25, 0.55, -1.)).normalize();
+                        let film = l.on(Quat::from_rotation_y(k.yaw) * vec3(0., 0.3, -0.95)).max(l.on(Vec3::Y));
+                        crate::doll::Light::lamps(&[(to, film * 2.4), (Vec3::Y, film * 0.8)], film * 0.55 + vec3(0.006, 0.0045, 0.003))
+                    } else {
+                        l
+                    };
+                    hand(what, m, full, &l, if k.you.reach.is_none() { mine } else { view.proj });
                     if let Some(p) = k.pinch.filter(|_| what == crate::visit::Snack::Corn) {
                         // (no brighter than the hand they're in)
                         let l = if k.you.eyes && k.in_room { crate::doll::Light { sh: l.sh.map(|c| c * 0.62), key: l.key, lamp: l.lamp * 0.62 } } else { l };
-                        self.corn.pinch(gl, view.view, view.proj, view.eye, p, &l);
+                        self.corn.pinch(gl, view.view, mine, view.eye, p, &l);
                     }
                 }
+            }
+            if !k.tags.is_empty() && from == 0 {
+                gl.enable(glow::BLEND);
+                gl.depth_mask(false);
+                gl.disable(glow::CULL_FACE);
+                gl.blend_func_separate(glow::ONE, glow::ONE_MINUS_SRC_ALPHA, glow::ZERO, glow::ONE);
+                self.tags.draw(gl, view.view, view.proj, view.eye, &k.tags);
+                gl.disable(glow::BLEND);
+                gl.depth_mask(true);
             }
             gl.bind_vertex_array(None);
         }

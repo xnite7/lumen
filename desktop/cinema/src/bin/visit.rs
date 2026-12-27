@@ -1,6 +1,6 @@
 //! A whole visit with nobody there: follows a list of moves, writes the pictures and the sound to files.
 //! cinema-visit FILES OUT.rgb OUT.wav W H FPS FILM STEPS.json POSTERS
-use cinema::{film::Projector, gpu, pack::Pack, run::Hall, scene::Reel, show::*, sound::Mixer, visit::*};
+use cinema::{film::Projector, gpu, pack::Pack, pals::Word, run::Hall, scene::Reel, show::*, sound::Mixer, visit::*};
 use libmpv2_sys as sys;
 use parking_lot::Mutex;
 use std::ffi::CString;
@@ -27,6 +27,21 @@ fn main() {
     if let Ok(v) = std::env::var("WEAR") {
         hall.wear = serde_json::from_str(&v).ok();
         hall.yours(&pack);
+        if std::env::var("STUBS").is_ok() {
+            let s = |t: &str, d: &str, p: &str, w: &str| cinema::stubs::Stub { title: t.into(), day: d.into(), place: p.into(), with: w.into() };
+            hall.stubs(vec![
+                s("Klaus", "Sat 26 Dec 2026", "Screen 4, C3", "alia and mari"), s("The Odyssey", "Fri 25 Dec 2026", "Screen 1, B2", ""), s("Home Alone", "Thu 24 Dec 2026", "Screen 4, D4", "alia"), s("Spider-Man: Brand New Day", "Sun 20 Dec 2026", "Screen 1, C1", "mari"),
+                s("Whiplash", "Sat 19 Dec 2026", "Screen 2, C3", ""), s("The Fall", "Sat 12 Dec 2026", "Screen 3, A5", "alia, mari and lx0"),
+            ]);
+            hall.bests(vec![("alia".into(), 1840, false), ("mari".into(), 1210, false), ("you".into(), 960, true)]);
+        }
+        hall.weather = std::env::var("SKY").ok().and_then(|v| v.parse().ok());
+        if std::env::var("EMPTY").is_ok() {
+            hall.crowd = None;
+        }
+        if std::env::var("XMAS").is_ok() {
+            hall.christmas(&pack);
+        }
         if hall.wear.is_none() {
             hall.table(&std::path::Path::new(&a[1]).join("cinema.pack"), true).unwrap();
         }
@@ -60,6 +75,9 @@ fn main() {
         let m = image::open(f).unwrap().flipv().into_rgba8();
         hall.still = Some(gpu::picture(&hall.g, m.as_raw(), m.width(), m.height(), gpu::Kind::Data, false, true));
     }
+    if let Some(n) = std::env::var("SOAK").ok().and_then(|n| n.parse::<f32>().ok()) {
+        return soak(&mut hall, &std::path::Path::new(&a[1]).join("cinema.pack"), n * 60., std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1));
+    }
     let out = gpu::Canvas::new(&hall.g, w, h, glow::RGBA8, 0, false);
     let steps: serde_json::Value = serde_json::from_slice(&std::fs::read(&a[8]).unwrap()).unwrap();
     let mut pics = std::io::BufWriter::new(std::fs::File::create(&a[2]).unwrap());
@@ -67,6 +85,8 @@ fn main() {
     let (dt, per) = (1. / fps, (44100. / fps) as usize);
     let (mut clock, mut rolled) = (0f32, false);
     let slow = std::env::var("REAL").is_ok();
+    let mut base = 0f32;
+    let mut friends: std::collections::HashMap<String, Vec<f32>> = Default::default();
     let lock = std::env::var("LOCK").is_ok();
     let (mut piece, mut wall, mut last) = ((-1, 0f64), 0.5f64, std::time::Instant::now());
     for s in steps.as_array().unwrap() {
@@ -80,14 +100,51 @@ fn main() {
             }
             hall.visit.place(v[0] > 0., glam::vec3(v[1], v[2], v[3]), v[4], v[5]);
         }
+        if let Some(c) = s["clock"].as_f64() {
+            base = c as f32 - clock;
+        }
+        if let Some(n) = s["snack"].as_u64() {
+            let a = Snack::ALL[n as usize];
+            hall.visit.snack = Some((a.0, a.3));
+        }
         if let (Some(i), Some(p), Some(c)) = (s["guest"].as_u64(), &hall.scene.people, &mut hall.crowd) {
             c.put(i as usize, &p.joints, &hall.scene.info);
         }
         let n = (f("t", 1.) * fps) as usize;
+        // friends: who's here, and where they get to by the end of this step
+        let mut going: Vec<(String, Vec<f32>, Vec<f32>)> = vec![];
+        for p in s["pals"].as_array().into_iter().flatten() {
+            let id = p["id"].as_str().unwrap().to_string();
+            if !friends.contains_key(&id) || p["wear"].is_object() {
+                hall.pal(Word::In { id: id.clone(), name: p["name"].as_str().unwrap_or(&id).into(), wear: p["wear"].as_object().map(|w| serde_json::to_string(w).unwrap()), photo: None });
+            }
+            if let Some(t) = p["say"].as_str() {
+                hall.pal(Word::Say(id.clone(), t.into()));
+            }
+            if let Some(to) = p["to"].as_array() {
+                let to: Vec<f32> = to.iter().map(|x| x.as_f64().unwrap() as f32).collect();
+                let from = friends.get(&id).cloned().unwrap_or(to.clone());
+                friends.insert(id.clone(), to.clone());
+                going.push((id, from, to));
+            }
+        }
+        // friends at one of tonight's films: which one, who, and where they sit
+        if let Some(w) = s["with"].as_array() {
+            let (n, mut p) = (w[0].as_u64().unwrap() as usize, hall.show.clone());
+            p.screens[n / 3].films[n % 3].with = w[1..].iter().map(|x| (x[0].as_str().unwrap().to_string(), (x[1].as_u64().unwrap() as usize, x[2].as_u64().unwrap() as usize))).collect();
+            hall.programme(p);
+        }
+        if let Some(h) = s["house"].as_array() {
+            let v: Vec<f64> = h.iter().map(|x| x.as_f64().unwrap()).collect();
+            hall.house(House { on: true, st: [Told::Idle, Told::Show, Told::Film][v[0] as usize], since: v[1] as f32, turn: 0, with: friends.len() }, vec![]);
+        }
         let every = f("skip", 1.).max(1.) as usize;
         for i in 0..n {
             let first = i == 0;
             let mut hand = Hands { fwd: f("fwd", 0.), side: f("side", 0.), run: s["run"].as_bool() == Some(true), turn: (f("yaw", 0.) / n as f32, f("pitch", 0.) / n as f32), ..Default::default() };
+            if s["play"].as_bool() == Some(true) {
+                hand.side = hall.arcade.game.knack();
+            }
             hand.act = first && s["do"] == "act";
             hand.eat = first && s["do"] == "eat";
             hand.tap = first && s["do"] == "tap";
@@ -108,6 +165,20 @@ fn main() {
                 hand.click = s["do"] == "click" && i == n / 2;
             }
             hand.jump = first && s["do"] == "jump";
+            hand.wave = first && s["do"] == "wave";
+            hand.dance = first && s["do"] == "dance";
+            hand.clap = first && s["do"] == "clap";
+            hand.toss = first && s["do"] == "toss";
+            hand.close = s["close"].as_bool() == Some(true);
+            cinema::sack::CLOCK.store(((clock + base) * 1000.) as u64, std::sync::atomic::Ordering::Relaxed);
+            if i % (fps / 8.).max(1.) as usize == 0 {
+                for (id, a, b) in &going {
+                    let k = (i + 1) as f32 / n as f32;
+                    // (where they are and which way they look slide; the rest just is)
+                    let v = b.iter().enumerate().map(|(j, y)| if (1..6).contains(&j) { a[j] + (y - a[j]) * k } else { *y }).collect();
+                    hall.pal(Word::At(id.clone(), v));
+                }
+            }
             // (what won't be looked at isn't drawn)
             hall.blind = i % every != 0 && i + 1 != n;
             let said = hall.frame(dt, &hand, Some(&mix), Some(&out), false);
@@ -135,12 +206,16 @@ fn main() {
             }
             last = std::time::Instant::now();
             hall.film.ready = hall.main.as_ref().and_then(|m| m.get("duration")).unwrap_or(0.) > 0.;
+            hall.film.shape = hall.main.as_ref().and_then(|m| m.get("video-params/aspect")).unwrap_or(0.) as f32;
             hall.film.ended = rolled && hall.main.as_ref().is_some_and(|m| m.over());
             let mut b = vec![0f32; per * 2];
             mix.lock().render(&mut b);
-            wav.extend(b);
+            // (what's skipped right over isn't in the film of it)
+            if every < 999 {
+                wav.extend(b);
+            }
             clock += dt;
-            if i % every == 0 {
+            if i % every == 0 && every < 999 {
                 let px = out.read(&hall.g.gl);
                 for r in px.chunks_exact(w as usize * 4).rev() {
                     let l: Vec<u8> = r.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
@@ -168,4 +243,96 @@ fn main() {
     for s in wav { o.extend(((s * 32767.) as i16).to_le_bytes()); }
     std::fs::write(&a[3], o).unwrap();
     unsafe { sys::mpv_terminate_destroy(m) };
+}
+
+/// Somebody who presses everything, with friends who do too: minutes of it, nothing drawn, to see what falls over
+fn soak(hall: &mut Hall, pack: &std::path::Path, long: f32, seed: u64) {
+    let mut r = fastrand::Rng::with_seed(seed);
+    let (mut t, mut hand, mut left) = (0f32, Hands::default(), 0f32);
+    let mut pals: Vec<(String, Vec<f32>, Vec<f32>)> = vec![];
+    let mut house = 0;
+    let (mut busy, mut most, mut pace) = (0f32, 0f32, (0.0166f32, 0f32));
+    let mut did: std::collections::BTreeMap<String, u32> = Default::default();
+    hall.blind = true;
+    while t < long {
+        // (a quick computer, an ordinary one, a slow one, for a while each; and a hitch now and then)
+        pace.1 -= 0.016;
+        if pace.1 < 0. {
+            pace = ([0.004, 0.0166, 0.0166, 0.033, 0.05, 0.12][r.usize(0..6)], 1. + r.f32() * 12.);
+        }
+        let dt = match r.u8(0..20) { 0 => 0.05, 1 => 0.001, 2 => 0.12, _ => pace.0 * (0.8 + 0.4 * r.f32()) };
+        (hand.act, hand.tap, hand.eat, hand.back, hand.skip, hand.click, hand.jump, hand.wave) = (false, false, false, false, false, false, false, false);
+        (hand.dance, hand.clap, hand.toss, hand.press, hand.dpad, hand.rub, hand.snap) = (false, false, false, false, (0, 0), false, false);
+        left -= dt;
+        if left < 0. {
+            left = r.f32() * r.f32() * 5.;
+            (hand.fwd, hand.side, hand.run) = (r.i8(-1..=1) as f32, r.i8(-1..=1) as f32, r.bool());
+            if r.u8(0..3) > 0 { (hand.fwd, hand.side) = (1., 0.); }
+            hand.turn = ((r.f32() - 0.5) * 0.12, (r.f32() - 0.5) * 0.02);
+            if r.u8(0..4) == 0 { hand.turn = (0., 0.); }
+            (hand.close, hand.down) = (r.u8(0..6) == 0, r.bool());
+        }
+        hand.typed = if r.u8(0..90) == 0 { ["a", "\u{8}", "WWWWWWWWWW", "ش", "!"][r.usize(0..5)].into() } else { String::new() };
+        hand.stick = (r.f32() * 2. - 1., r.f32() * 2. - 1.);
+        // (it's good at the machine, half the time)
+        if hall.visit.mode == Mode::Arcade && left > 1. {
+            hand.side = hall.arcade.game.knack();
+        }
+        hand.point = (!hall.visit.looking() || hall.dress.is_some()).then(|| (r.f32() * 2. - 1., r.f32() * 2. - 1.));
+        match r.u16(0..900) {
+            0..=24 => hand.act = true, 25..=34 => hand.tap = true, 35..=40 => hand.eat = true, 41..=43 => hand.back = true, 44 => hand.skip = true,
+            45..=80 => hand.click = true, 81..=84 => hand.jump = true, 85..=88 => hand.wave = true, 89..=91 => hand.dance = true, 92..=94 => hand.clap = true,
+            95..=104 => hand.toss = true, 105..=108 => hand.press = true, 109..=114 => hand.dpad = (r.i32(-1..=1), r.i32(-1..=1)),
+            // friends come and go, and are all over the place
+            115 if pals.len() < 6 => {
+                let id = format!("p{}", r.u8(0..12));
+                if !pals.iter().any(|p| p.0 == id) {
+                    hall.pal(Word::In { id: id.clone(), name: ["alia", "", "a name that goes on and on and on", "م"][r.usize(0..4)].into(), wear: None, photo: None });
+                    pals.push((id, vec![0.; 16], vec![0.; 16]));
+                }
+            }
+            116 if !pals.is_empty() && r.bool() => { let p = pals.remove(r.usize(0..pals.len())); hall.pal(if r.bool() { Word::Off(p.0) } else { Word::Gone(p.0) }); }
+            117 if !pals.is_empty() => hall.pal(Word::Say(pals[r.usize(0..pals.len())].0.clone(), "x".repeat(r.usize(0..160)))),
+            118 => { house = r.usize(0..4); }
+            119 if r.u8(0..6) == 0 => { hall.visit.give(r.usize(0..12), (r.usize(0..4), r.usize(0..5))); }
+            120 if r.u8(0..8) == 0 => { hall.film.ended = !hall.film.ended; }
+            121 => { hall.film.ready = r.u8(0..5) > 0; hall.film.paused = r.u8(0..5) == 0; }
+            122 if r.u8(0..10) == 0 => { let l = &mut hall.visit.likes; (l.mouse, l.flip, l.wide, l.bob) = (r.u8(1..10), r.bool(), r.u8(0..3), r.bool()); }
+            123 if r.u8(0..12) == 0 && hall.dress.is_none() => hall.table(pack, true).unwrap(),
+            124 if r.u8(0..40) == 0 => hall.resize(r.i32(8..900), r.i32(8..700), r.u8(0..3)),
+            _ => {}
+        }
+        for (id, from, to) in &mut pals {
+            if r.u8(0..70) == 0 {
+                *from = to.clone();
+                let you = hall.visit.look.eye;
+                *to = vec![r.bool() as u8 as f32, you.x + r.f32() * 6. - 3., [0., 0., 0.4, 1.2][r.usize(0..4)], you.z + r.f32() * 6. - 3., r.f32() * 6.3 - 3.1, r.f32() - 0.5, (r.u8(0..5) == 0) as u8 as f32,
+                    r.u8(0..8) as f32, r.u8(0..8) as f32, r.i8(-1..12) as f32, r.f32(), r.f32(), r.i8(-1..12) as f32, r.u8(0..7) as f32, r.u8(0..8) as f32, r.u8(0..8) as f32];
+                // (and once in a while something that makes no sense at all)
+                if r.u8(0..30) == 0 { let i = r.usize(0..16); to[i] = [1e30, -1e30, -5., 1e9, 300.][r.usize(0..5)]; }
+                if r.u8(0..60) == 0 { to.truncate(r.usize(0..16)); }
+            }
+            if r.u8(0..8) == 0 {
+                hall.pal(Word::At(id.clone(), to.clone()));
+            }
+        }
+        if house > 0 && r.u8(0..60) == 0 {
+            hall.house(House { on: true, st: [Told::Idle, Told::Show, Told::Film][house - 1], since: r.f32() * 90., turn: r.usize(0..5), with: pals.len() }, vec![(r.usize(0..4), r.usize(0..5))]);
+        }
+        cinema::sack::CLOCK.store((t * 1000.) as u64 + 1_798_265_511_000, std::sync::atomic::Ordering::Relaxed);
+        for s in hall.frame(dt, &hand, None, None, false) {
+            let k = format!("{s:?}");
+            *did.entry(k.split(['(', ' ']).next().unwrap().to_string()).or_default() += 1;
+            if matches!(s, Say::Street) { hall.visit.place(false, glam::vec3(0., 0., -2.), 0., 0.); }
+        }
+        *did.entry(if hall.dress.is_some() { "~table".into() } else { format!("~{:?}", hall.visit.mode) }).or_default() += 1;
+        // (being taken somewhere always ends)
+        busy = if matches!(hall.visit.mode, Mode::Moving | Mode::Doorway) && hall.dress.is_none() { busy + dt } else { 0. };
+        most = most.max(busy);
+        assert!(busy < 40., "stuck going somewhere at {:?}, {}, hint {:?}", hall.visit.look.eye, hall.visit.look.in_room, hall.visit.hint);
+        let e = hall.visit.look.eye;
+        assert!(e.is_finite() && e.length() < 80. && hall.visit.look.yaw.is_finite(), "lost at {e:?}, {:?}, after {t}", hall.visit.mode);
+        t += dt;
+    }
+    println!("seed {seed}: {:.0} minutes, taken somewhere for {most:.1} s at most. {did:?}", t / 60.);
 }

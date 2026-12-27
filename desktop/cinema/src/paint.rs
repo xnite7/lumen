@@ -128,6 +128,17 @@ impl Page {
             self.px.fill_path(&p, &Self::ink(c), FillRule::Winding, self.t, None);
         }
     }
+    /// any shape, corner to corner
+    pub fn blob(&mut self, pts: &[(f32, f32)], c: Color) {
+        let mut b = PathBuilder::new();
+        for (i, p) in pts.iter().enumerate() {
+            if i == 0 { b.move_to(p.0, p.1) } else { b.line_to(p.0, p.1) }
+        }
+        b.close();
+        if let Some(p) = b.finish() {
+            self.px.fill_path(&p, &Self::ink(c), FillRule::Winding, self.t, None);
+        }
+    }
     pub fn frame(&mut self, x: f32, y: f32, w: f32, h: f32, line: f32, c: Color) {
         if let Some(r) = Rect::from_xywh(x, y, w, h) {
             self.px.stroke_path(&PathBuilder::from_rect(r), &Self::ink(c), &Stroke { width: line, ..Default::default() }, self.t, None);
@@ -228,6 +239,21 @@ impl Page {
         if let Some(q) = b.finish() {
             self.px.fill_path(&q, &p, FillRule::Winding, self.t, None);
         }
+    }
+    pub fn oval(&mut self, x: f32, y: f32, rx: f32, ry: f32, c: Color) {
+        if let Some(p) = Rect::from_xywh(x - rx, y - ry, rx * 2., ry * 2.).and_then(PathBuilder::from_oval) {
+            self.px.fill_path(&p, &Self::ink(c), FillRule::Winding, self.t, None);
+        }
+    }
+    /// a little picture, its middle here, this big and turned this much
+    pub fn sprite(&mut self, im: &Pixmap, x: f32, y: f32, k: f32, turn: f32, alpha: f32) {
+        let (w, h) = (im.width() as f32, im.height() as f32);
+        let t = self.t.pre_concat(Transform::from_translate(-w / 2., -h / 2.).post_scale(k, k).post_concat(Transform::from_rotate(turn.to_degrees())).post_translate(x, y));
+        self.px.draw_pixmap(0, 0, im.as_ref(), &PixmapPaint { opacity: alpha.clamp(0., 1.), quality: FilterQuality::Bilinear, ..Default::default() }, t, None);
+    }
+    /// everything as it is on another page of the same size
+    pub fn copy(&mut self, from: &Page) {
+        self.px.data_mut().copy_from_slice(from.px.data());
     }
     /// for the graphics card: bottom row first
     pub fn pixels(&self) -> Vec<u8> {

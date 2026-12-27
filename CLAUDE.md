@@ -25,6 +25,7 @@ the branch rules below.
 | `mac` | Updates everyone's Mac app |
 | `testflight` | Sends an iPhone build to TestFlight |
 | `ios-native` | iPhone compile check only (uses paid Mac minutes) |
+| `ios-look` | Opens the iPhone app on a simulator and keeps pictures on the run's page (`ios-look.yml` says which pages: change it for yours). Sends it to nobody |
 | `pc-test` | Makes a test copy for Windows, as a download on the run's page. Sends it to nobody |
 | `mac-test` | Builds and opens the Mac app on GitHub's Mac, keeps pictures on the run's page. Sends it to nobody |
 | `gift` | Draws the Christmas intro (`scripts/gift`) on GitHub's computers, as downloads on the run's page. Sends it to nobody |
@@ -56,6 +57,11 @@ sign-in moves into their account.
 | Filler guide for long anime | `views/filler.rs` / `Services/Fillers.swift` / `src/fillers.ts` (`/fillers`), made by `scripts/fillers.py` from SkipTheFiller's open list (CC BY 4.0: keep the credit on screen) |
 | A scene after the credits | `views/after.rs` / `extras.stay` / TMDB's keywords in `src/extras.ts` |
 | A second language of subtitles | `playback.rs` `sub2` / `pickSecond` in the player / nothing |
+| The Theatre with friends in it | `desktop/src/theatre.rs`, `views/cinema.rs` (`impl CinemaPage` "Friends"), `cinema/src/pals.rs` + `tags.rs` / `TheatreCard` says who's in there, that's all / `src/theatre.ts` (`/v1/theatre`, `/v1/theatre/ws`, `/v1/theatre/ask`) |
+| Addon names and adverts in subtitles, left out | `src-tauri/src/player/subads.rs` / `Player/SubtitleAds.swift`, the same list / nothing. Read its notes before adding a rule: the wrong kind stops the film on Windows |
+| Subtitles from your source, next to the film's own (fetched and read first: the ones with nothing in them stay off the list) | `add_subtitles` in `src-tauri/src/player/mod.rs`, `worth_it` in `subads.rs` / `Services/AddonSubs.swift`, `findSubs` in the player / nothing |
+| Clearer voices | `voices` in `src-tauri/src/player/headphones.rs` / `voices` in `CouchMPVPlayer.swift` (its engine has fewer filters: `pan`, `equalizer`, `volume`, no limiter) / nothing |
+| A source's "not ready" clip isn't the film: the next copy instead | `is_a_card` in `playback.rs` / `card` in `CouchMPVPlayer.swift`, the same rule / nothing |
 | Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
 
 **Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
@@ -87,16 +93,35 @@ branch), `libEGL.dll` and `libGLESv2.dll` (ANGLE; `pc-test.yml` shows where from
 `scene` the building, `visit` walking about (out of his own eyes from the door on; in your seat the film holds the view; what you
 can do is what you're looking at, `things()`), `show` the programme and every screen that shows it (the ticket machines, the big one in the
 lobby, the poster frames, the signs over the doors), `crowd` everyone in there, you too, `doll` and `sack` the stuffed people and how
-they move, `corn` the popcorn and `snacks` the rest of the counter, `dress` the craft table, `run` the thread it lives on.
+they move, `corn` the popcorn and `snacks` the rest of the counter, `toss` popcorn that's been thrown, `held` what's in his hand, `cat` the cat,
+`arcade` Kernel Panic (the machine by the doors), `stubs` the board of ticket stubs, `xmas` the felt tree, `dress` the craft table, `run` the thread it lives on.
 The building: a lobby with a fire, a hall with four screens, restrooms (a mirror you can see yourself in), and the screen room: small, five
 armchairs across and four rows (`show::ACROSS`, `DEEP`), in at floor level with a wall on your right, round the end of it by the screen, up the
 stairs on either side. Dim and cosy everywhere, before the film too: lamps with pleated shades, never bright ceilings. It should look like an
 old theatre and work like a new one: wood, velvet and brass, but every screen, sign, till and ticket machine is modern (Inter, dark, no chalk or letterboard).
+**What there is to do** besides a film: Q wave, C clap, X dance, G throw popcorn (people throw it back), E high five, P a photo (Pictures\The Theatre, and copied),
+F eat (with none of your own, in your seat: your hand's in the popcorn of whoever's next to you), T say, V talk, stroke the cat (where it is goes by the clock,
+`sack::CLOCK`, so everyone sees it in the same place; so do the beat they dance to and the weather), Kernel Panic (a minute; best scores on the server as `kp:<id>`, seen by
+friends only), the board by the doors (`cinema_stubs`), and asking a friend along: from the menu, `POST /v1/theatre/ask`, they get it in `/v1/inbox` as `theatre`, the
+golden ticket lands on their screen (`parties.rs` `come`) and "I'm In" walks them in. Outside it snows while the tree's up (`season::christmas()`), otherwise it rains
+about one night in three. Black cloth frames a film that isn't the screen's shape (`Look.mask`).
+**Before changing how things move, let the robot at it**: `SOAK=30 SEED=1 cinema-visit F out.rgb out.wav 320 180 30 none.mp4 none.json posters` (`soak` in `bin/visit.rs`; F has
+`cinema.pack`) presses everything for half an hour of its time in under a minute, with friends who do too. It's there because popcorn hitting the tree once froze the
+game. A frame that falls over is skipped and written to crash.log, never the end of a film.
 Numbers in `visit.rs` (`WALLS`, `BENCHES`, `DOORS`...) are the building's: change one with the other. Its tests walk to every seat.
 The game's own words (prompts, its menu) are handwriting (Gochi Hand) on cardboard and paper scraps, never the app's own menus.
 `cinema-shot`, `cinema-visit` and `cinema-dress` draw it to files with no window (Linux too).
 What's on before the film (`reel-*.mp4`) is on the `cinema-files` branch, which is public. The drink ad has lx0's face in it and he's fine with that
-(Sultan, 26 December); anyone else's face needs their own yes first, and nothing of lx0 beyond that ad. The app takes every one of them, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
+(Sultan, 26 December); anyone else's face needs their own yes first, and nothing of lx0 beyond that ad. No made-up voice reads out the rules or "Enjoy the movie": they're words on
+the screen (Sultan, 26 December). The app takes every one of them, in order; `reel-3-this` and `reel-3-that` share a number, so there's one a showing and they take turns.
+**Friends in there:** one WebSocket each to the server, which passes on where people are (8 times a second, only while a friend's there to see it),
+what they say (T), their waves (Q) and voices (hold V), and only between people who've added each other. A friend at a film: it's on your programme
+in the same screen, their name on it, their seat taken. A film they're at with somebody you haven't added isn't told to you; you'd get a showing of your own.
+A showing goes by the server's clock (`show`: when the lights went down, `film`: when its first second was), nobody hosts it: it starts when somebody's
+ready and everyone in the room has it (or after 10 s), players are nudged into step (`theatre::fix`), a pause is for everyone. Alone, your player is the clock.
+Not sharing what you watch (or gatekeeper mode), or "friends can find you: off" in its menu: you're in there by yourself.
+`scripts/theatre-friend.mjs` is a pretend friend on a real server of its own; `pc-look.ps1` starts it for the Windows test (`COUCH_THEATRE_URL`, test copy only).
+What he holds is on a spring in his hand (`held.rs`): the hand and the thing always move together.
 Walk out of a film and it goes on without you (heard through the wall); leave The Theatre and the ticket's good for half a day, from
 where you were (`Kept` in `views/cinema.rs`). A click does what's in front of him or eats popcorn, never puts it back or gets him up.
 

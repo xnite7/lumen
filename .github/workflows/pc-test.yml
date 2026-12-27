@@ -72,6 +72,9 @@ jobs:
         with:
           name: midnite-couch-test
           path: midnite couch test/
+      - name: A friend for The Theatre
+        shell: bash
+        run: cd worker && npm ci --no-audit --no-fund && node build-test.mjs
       - name: Open it and look
         shell: pwsh
         run: ./scripts/pc-look.ps1 "midnite couch test"
@@ -96,6 +99,9 @@ jobs:
         run: |
           $id = gh api "repos/${{ github.repository }}/actions/artifacts?name=midnite-couch-test&per_page=100" --jq "[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id"
           gh run download $id -R "${{ github.repository }}" -n midnite-couch-test -D "midnite couch test"
+      - name: A friend for The Theatre
+        shell: bash
+        run: cd worker && npm ci --no-audit --no-fund && node build-test.mjs
       - name: Open it and look
         shell: pwsh
         run: ./scripts/pc-look.ps1 "midnite couch test"
