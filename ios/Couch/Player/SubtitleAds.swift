@@ -15,4 +15,32 @@ enum SubtitleAds {
         // adverts
         #"advertise your product or brand|become (a )?vip member|remove all ads|rate this subtitle|choose the best subtitles|subtitles for any video|movies and series for free|watch any video online with|https?://"#,
     ]
+
+    private static let read = rules.compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+    private static func isOne(_ line: String) -> Bool {
+        let all = NSRange(line.startIndex..., in: line)
+        return read.contains { $0.firstMatch(in: line, range: all) != nil }
+    }
+
+    /// What's left of what's on screen, without them
+    static func clean(_ text: String) -> String {
+        var out: [String] = []
+        var name = false
+        for l in text.components(separatedBy: "\n") {
+            let was = name
+            name = false
+            let t = l.trimmingCharacters(in: .whitespaces)
+            if isOne(t) {
+                // ("Subtitles by", and whoever it was on the next line)
+                var end = Substring(t.lowercased())
+                while let c = end.last, !c.isLetter, !c.isNumber { end.removeLast() }
+                name = end.hasSuffix(" by")
+                // ("Downloaded from", and the site on this one)
+                if let p = out.last?.trimmingCharacters(in: .whitespaces).lowercased(), [" from", " at", " by", ":"].contains(where: { p.hasSuffix($0) }) { out.removeLast() }
+            } else if !was {
+                out.append(l)
+            }
+        }
+        return out.joined(separator: "\n")
+    }
 }

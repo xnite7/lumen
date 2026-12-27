@@ -274,7 +274,7 @@ final class CouchMPVPlayer: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(loadNew(_:)), name: Note.load, object: nil)
         NotificationCenter.default.addObserver(forName: .init("couch.player.nomore"), object: nil, queue: .main) { [weak self] _ in
-            self?.fail("This one won't play right now. Hold Play on its page to pick another version.")
+            self?.noneLeft()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(addSubNote(_:)), name: Note.addSub, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(control(_:)), name: Note.control, object: nil)
@@ -560,6 +560,7 @@ final class CouchMPVPlayer: UIViewController {
         mpv_observe_property(ctx, 4, "paused-for-cache", MPV_FORMAT_FLAG)
         mpv_observe_property(ctx, 5, "eof-reached", MPV_FORMAT_FLAG)
         mpv_observe_property(ctx, 6, "core-idle", MPV_FORMAT_FLAG)
+        mpv_observe_property(ctx, 7, "audio-params/channels", MPV_FORMAT_STRING)
         mpv_set_wakeup_callback(ctx, { raw in
             guard let raw = raw else { return }
             let me = Unmanaged<CouchMPVPlayer>.fromOpaque(raw).takeUnretainedValue()
@@ -661,6 +662,7 @@ final class CouchMPVPlayer: UIViewController {
                         self.fixAudioLanguage()
                         self.checkSound()
                         self.applySecond()
+                        self.findSubs()
                         // ready to float from the start, so leaving the app just works
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.pipReadyIfWanted() }
                     }
@@ -674,6 +676,8 @@ final class CouchMPVPlayer: UIViewController {
     }
 
     private func property(_ name: String, _ d: Double?, _ f: Bool?) {
+        // (a source's "not ready" video, on its way out: nothing about it counts)
+        if isCard, name == "time-pos" || name == "eof-reached" { return }
         switch name {
         case "time-pos":
             pos = d ?? pos
@@ -698,9 +702,12 @@ final class CouchMPVPlayer: UIViewController {
             report(force: false)
         case "duration":
             duration = d ?? duration
+            if let d, notTheFilm(d) { return }
             momentMarks.duration = duration
             updateTimes()
             updateNowPlaying()
+        case "audio-params/channels":
+            applyVoices()
         case "pause":
             paused = f ?? paused
             pipSync()
@@ -746,18 +753,165 @@ final class CouchMPVPlayer: UIViewController {
         if force { updateNowPlaying() }
     }
 
+    // MARK: a source's own little video, where the film should be
+
+    /// Some sources answer with a short clip ("not ready yet", "try again later") instead of the film: with a
+    /// spot to carry on from it's over at once, and the next episode comes on, and the one after that.
+    private var isCard = false
+    /// `long`: how long the title says it is, in seconds (0: nobody knows). The computer's rule is the same (`is_a_card`).
+    static func card(_ length: Double, for long: Double) -> Bool {
+        guard length > 0 else { return false }
+        if long >= 20 * 60 { return length < 240 }
+        return long > 0 ? length < 90 && length < long * 0.3 : length < 90
+    }
+    private func notTheFilm(_ length: Double) -> Bool {
+        guard !isCard, let long = config["long"] as? Double, (config["url"] as? String)?.hasPrefix("http") == true, Self.card(length, for: long) else { return isCard }
+        isCard = true
+        hadVideo = false
+        subsRun += 1
+        pos = 0
+        duration = 0
+        command(["stop"])
+        versionFailed("not ready", say: "That one isn't ready, trying another…", card: true)
+        return true
+    }
+
+    #if DEBUG
+    func checkTracks() -> String {
+        subItems(tracks()).map { "\($0.title)\($0.on ? " (on)" : "")" }.joined(separator: ", ") + "; voices: \(voicesFor.isEmpty ? "off" : voicesFor); filters: \(getString("af") ?? "")"
+    }
+    #endif
+
+    // MARK: clearer voices
+
+    private var voicesFor = ""
+    /// In a 5.1 or 7.1 mix people talk from the middle speaker: that one comes up and the rest step back. In stereo,
+    /// what's the same on both sides (nearly always the voices) comes up over what isn't. Measured: about 6.7 dB more
+    /// voice over the rest in surround, 2.3 in stereo. (The computer's stereo one needs filters this engine hasn't got.)
+    static func voices(_ layout: String) -> String {
+        let speakers = ["5.0": "FL FR FC BL BR", "5.0(side)": "FL FR FC SL SR", "5.1": "FL FR FC LFE BL BR", "5.1(side)": "FL FR FC LFE SL SR",
+                        "6.1": "FL FR FC LFE BC SL SR", "7.0": "FL FR FC BL BR SL SR", "7.1": "FL FR FC LFE BL BR SL SR"]
+        guard let s = speakers[layout] else {
+            return "aformat=channel_layouts=stereo,pan=stereo|FL=0.65*FL+0.35*FR|FR=0.35*FL+0.65*FR,equalizer=f=60:t=o:w=1.2:g=-5"
+        }
+        let each = s.split(separator: " ").map { "\($0)=\($0 == "FC" ? "1.1" : "0.48")*\($0)" }.joined(separator: "|")
+        // (aformat: another track with other speakers is turned into these, instead of there being no sound)
+        return "aformat=channel_layouts=\(layout),pan=\(layout)|\(each)"
+    }
+    private func applyVoices(again: Bool = false) {
+        let layout = getString("audio-params/channels") ?? ""
+        let want = Prefs.voices && !layout.isEmpty ? layout : ""
+        guard again || want != voicesFor else { return }
+        if !voicesFor.isEmpty { command(["af", "remove", "@voice"]) }
+        voicesFor = want
+        guard !want.isEmpty, want != "mono" else { return }
+        command(["af", "add", "@voice:lavfi=[\(Self.voices(want))]"])
+    }
+
+    // MARK: subtitles from your sources
+
+    /// (its name in the player's own list: with none, that would be the file's)
+    private static let sourced = "from your source"
+    private var subsRun = 0
+    /// in languages you didn't ask for: fetched when you open the list
+    private var subsLeft: [AddonSubs.Sub] = []
+    /// you've chosen in this film ("Off" stays chosen for the next episode too)
+    private var subPicked = false
+    private var subOff = false
+
+    private func findSubs() {
+        subsRun += 1
+        subsLeft = []
+        panels.looking = false
+        let run = subsRun
+        let id = config["shareId"] as? String ?? "", kind = config["shareType"] as? String ?? "movie"
+        guard !id.isEmpty, !isCard, !NetPath.offline else { return }
+        let file = config["filename"] as? String, size = config["size"] as? Int64
+        let want = subWants
+        Task { [weak self] in
+            let all = await AddonSubs.list(kind: kind, id: id, filename: file, size: size)
+            guard let self, self.subsRun == run, !all.isEmpty else { return }
+            // your languages now (a few of each), the others once you go looking for them
+            var first: [AddonSubs.Sub] = [], count: [String: Int] = [:]
+            for s in all {
+                let n = count[s.lang, default: 0]
+                count[s.lang] = n + 1
+                if want.contains(s.lang) { if n < 5 { first.append(s) } } else if n < 2, self.subsLeft.count < 60 { self.subsLeft.append(s) }
+            }
+            for l in want { await self.addFound(first.filter { $0.lang == l }, run: run) }
+            if self.panels.open == .tracks { self.restOfSubs() }
+        }
+    }
+    private var subWants: [String] {
+        var out: [String] = []
+        for l in config["subLangs"] as? [String] ?? [] where !out.contains(Dubs.code(l)) { out.append(Dubs.code(l)) }
+        return out
+    }
+    private func addFound(_ subs: [AddonSubs.Sub], run: Int) async {
+        guard !subs.isEmpty else { return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("source-subs", isDirectory: true)
+        let files = await AddonSubs.fetch(subs, into: dir)
+        // (closed, or on to something else, while they came)
+        if subsRun == run, mpv != nil, !closing {
+            for f in files { command(["sub-add", f.path, "auto", Self.sourced, f.lang]) }
+            pickSub()
+            if panels.open == .tracks { panels.subs = subItems(tracks()) }
+        }
+        // (the player has read them by now)
+        for f in files { try? FileManager.default.removeItem(atPath: f.path) }
+    }
+    /// The one you'd want of what's on the list, if there's none on yet (or only one in a language you didn't ask for).
+    private func pickSub() {
+        guard !subPicked, !subOff, peek == nil else { return }
+        let subs = tracks().filter { $0.type == "sub" && !$0.second }
+        let want = subWants
+        if let on = subs.first(where: \.selected), on.lang.isEmpty || want.contains(Dubs.code(on.lang)) { return }
+        for w in want {
+            guard let t = subs.first(where: { Dubs.code($0.lang) == w }) else { continue }
+            command(["set", "sid", String(t.id)])
+            applySecond()
+            return
+        }
+    }
+    private func restOfSubs() {
+        guard !subsLeft.isEmpty else { return }
+        let left = subsLeft.sorted { Self.language($0.lang) < Self.language($1.lang) }, run = subsRun
+        subsLeft = []
+        panels.looking = true
+        Task { [weak self] in
+            await self?.addFound(left, run: run)
+            if self?.subsRun == run { self?.panels.looking = false }
+        }
+    }
+    /// The panel's list: several that would read the same are numbered ("English 1", "English 2").
+    private func subItems(_ all: [Track]) -> [PlayerPanels.Item] {
+        let subs = all.filter { $0.type == "sub" }
+        let many = Dictionary(grouping: subs, by: \.title).mapValues(\.count)
+        var seen: [String: Int] = [:]
+        return subs.map { t in
+            seen[t.title, default: 0] += 1
+            let title = many[t.title] ?? 1 > 1 ? "\(t.title) \(seen[t.title] ?? 1)" : t.title
+            return .init(id: t.id, title: title, on: t.selected && !t.second && !subsHidden, second: t.second)
+        }
+    }
+
     /// This version won't play: couch quietly tries the next best one (a few times), and only says so if none do.
     private var fallbackWait: DispatchWorkItem?
-    private func versionFailed(_ why: String) {
-        errorLabel.text = "That version wouldn't play, trying another…"
+    private func versionFailed(_ why: String, say: String = "That version wouldn't play, trying another…", card: Bool = false) {
+        errorLabel.text = say
         errorLabel.isHidden = false
         buffering = true
         updateSpinner()
-        NotificationCenter.default.post(name: .init("couch.player.streamfailed"), object: nil, userInfo: ["why": why])
+        NotificationCenter.default.post(name: .init("couch.player.streamfailed"), object: nil, userInfo: ["why": why, "card": card])
         fallbackWait?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.fail("This one won't play right now. Hold Play on its page to pick another version.") }
+        let w = DispatchWorkItem { [weak self] in self?.noneLeft() }
         fallbackWait = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: w)
+    }
+
+    private func noneLeft() {
+        fail(isCard ? "None of the places couch looks had this one ready to play. Try again in a bit."
+                    : "This one won't play right now. Hold Play on its page to pick another version.")
     }
 
     private func fail(_ message: String) {
@@ -1384,6 +1538,8 @@ final class CouchMPVPlayer: UIViewController {
         finaleShown = false
         stayTold = false
         peek = nil
+        isCard = false
+        subPicked = false
         command(["set", "secondary-sid", "no"])
         openMoments()
         hideNextUp()
@@ -1748,6 +1904,8 @@ final class CouchMPVPlayer: UIViewController {
             panels.pickSub = { [weak self] id in
                 guard let self else { return }
                 self.peek = nil
+                self.subPicked = true
+                self.subOff = id == nil
                 // (off in Settings hides them: choosing one here is asking to see it)
                 if self.subsHidden, id != nil {
                     self.subsHidden = false
@@ -1762,6 +1920,10 @@ final class CouchMPVPlayer: UIViewController {
                 self?.command(["add", "secondary-sub-delay", String(by)])
             }
             panels.addSubFile = { [weak self] in self?.pickSubFile() }
+            panels.setVoices = { [weak self] on in
+                Prefs.voices = on
+                self?.applyVoices(again: true)
+            }
             panels.another = { [weak self] in
                 self?.panels.close()
                 NotificationCenter.default.post(name: .init("couch.player.another"), object: nil)
@@ -1836,6 +1998,7 @@ final class CouchMPVPlayer: UIViewController {
         }
         let name = url.deletingPathExtension().lastPathComponent
         subsHidden = false
+        subPicked = true
         command(["set", "sub-visibility", "yes"])
         command(["sub-add", to.path, "select", String(name.prefix(40))])
         haptic(.light)
@@ -1853,7 +2016,7 @@ final class CouchMPVPlayer: UIViewController {
         // (the panel's list, with the new one on)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self else { return }
-            self.panels.subs = self.tracks().filter { $0.type == "sub" }.map { .init(id: $0.id, title: $0.title, on: $0.selected) }
+            self.panels.subs = self.subItems(self.tracks())
         }
     }
     private let subPicker = SubPicker()
@@ -1862,6 +2025,7 @@ final class CouchMPVPlayer: UIViewController {
         guard let path = n.userInfo?["path"] as? String else { return }
         let name = (n.userInfo?["name"] as? String) ?? "Subtitles"
         subsHidden = false
+        subPicked = true
         command(["set", "sub-visibility", "yes"])
         command(["sub-add", path, "select", String(name.prefix(40))])
         note("Subtitles on")
@@ -1870,7 +2034,9 @@ final class CouchMPVPlayer: UIViewController {
     @objc private func tracksTapped() {
         let all = tracks()
         panels.audio = all.filter { $0.type == "audio" }.map { .init(id: $0.id, title: $0.title, on: $0.selected) }
-        panels.subs = all.filter { $0.type == "sub" }.map { .init(id: $0.id, title: $0.title, on: $0.selected && !$0.second && !subsHidden, second: $0.second) }
+        panels.subs = subItems(all)
+        panels.voices = Prefs.voices
+        restOfSubs()
         haptic(.light)
         openPanel(.tracks)
     }
@@ -2086,7 +2252,8 @@ final class CouchMPVPlayer: UIViewController {
             let type = getString("track-list/\(i)/type") ?? ""
             let id = getInt("track-list/\(i)/id")
             let lang = getString("track-list/\(i)/lang") ?? ""
-            let title = getString("track-list/\(i)/title") ?? ""
+            var title = getString("track-list/\(i)/title") ?? ""
+            if title == Self.sourced { title = "" }
             let codec = getString("track-list/\(i)/codec") ?? ""
             let sel = getString("track-list/\(i)/selected") == "yes"
             // (mpv calls both subtitles selected: the second one is 1)

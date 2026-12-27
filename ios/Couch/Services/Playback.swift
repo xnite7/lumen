@@ -40,9 +40,12 @@ final class Playback {
     private var tried: Set<String> = []
     /// couch picked this copy (you didn't choose it from the list), so couch may change it too
     private var chosen = false
+    /// where it was asked to start (a shared moment): another copy starts there too
+    private var askedFrom: Double?
 
     func play(_ m: MetaDetail, episode e: Episode? = nil, stream picked: Stream? = nil, from: Double? = nil, asked: Bool = false) async {
         tried = []
+        askedFrom = from
         chosen = picked == nil
         // something's on on another of your devices: starting here stops it there. Ask first.
         if !asked, !isOpen, !NetPath.offline { await Devices.shared.fresh() }
@@ -151,6 +154,14 @@ final class Playback {
         ]
         if let ep { c["episodeLabel"] = ep.code }
         c["chosen"] = chosen
+        // which file it is (the subtitles made for it), and how long the title says it is
+        c["filename"] = s.behaviorHints?.filename
+        c["size"] = s.behaviorHints?.videoSize
+        c["long"] = m.seconds
+        #if DEBUG
+        // (the check runs' own short clip stands in for a film, except when it's this that's being checked)
+        if s.url?.hasSuffix("pc-look.mp4") == true, !ProcessInfo.processInfo.arguments.contains("-card") { c["long"] = nil }
+        #endif
         if resume, let p = Library.shared.resume(m.id), p.videoId == (ep?.id ?? m.id), !p.finished {
             if p.position > 30 {
                 c["startAt"] = p.position
@@ -305,10 +316,11 @@ final class Playback {
                                            episodeTitle: self.episode?.label, start: a, end: b, made: .now))
         }
         // the version playing won't load: the next best one, up to three times, then say so
-        on("couch.player.streamfailed") { [weak self] _ in
+        on("couch.player.streamfailed") { [weak self] u in
             guard let self, let m = self.meta else { return }
             if let s = self.stream { self.tried.insert(s.id) }
-            guard self.tried.count <= 3 else {
+            // (a source's "not ready" clip says so at once, so there's time for a few more)
+            guard self.tried.count <= (u["card"] as? Bool == true ? 6 : 3) else {
                 NotificationCenter.default.post(name: .init("couch.player.nomore"), object: nil)
                 return
             }
@@ -318,8 +330,11 @@ final class Playback {
                     NotificationCenter.default.post(name: .init("couch.player.nomore"), object: nil)
                     return
                 }
+                guard self.isOpen, self.meta?.id == m.id, self.episode?.id == e?.id else { return }
                 self.stream = s
-                self.present(self.config(m, e, s, resume: true))
+                var c = self.config(m, e, s, resume: self.askedFrom == nil)
+                if let from = self.askedFrom { c["startAt"] = from }
+                self.present(c)
             }
         }
         // it opened, and all its sound is in a language you didn't ask for: a dub that didn't say so
@@ -377,6 +392,7 @@ final class Playback {
         episode = e
         stream = s
         tried = []
+        askedFrom = nil
         chosen = true
         present(config(m, e, s, resume: true))
         if let was, was.id != e.id, Library.shared.isWatched(was.id) { Downloads.shared.finished(m, was) }

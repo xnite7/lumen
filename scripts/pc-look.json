@@ -1,4 +1,17 @@
 {
+ "/v1/theatre": {
+  "people": [
+   {
+    "id": "11",
+    "name": "Noor",
+    "film": "Your Name."
+   },
+   {
+    "id": "12",
+    "name": "Kai"
+   }
+  ]
+ },
  "/v1/activity": {
   "feed": [
    {

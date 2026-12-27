@@ -20,6 +20,7 @@ struct LibraryView: View {
                 let fw = friends.watching.filter { f in !crew.watching.contains { $0.id == f.id } }
                 if !fw.isEmpty { WatchingNowRow(members: fw, title: "Friends watching now") }
                 if !crew.watching.isEmpty { WatchingNowRow(members: crew.watching) }
+                if !crew.theatre.isEmpty { TheatreCard(people: crew.theatre) }
                 if !crew.parties.isEmpty { PartiesSection(parties: crew.parties) }
                 // your crew: everyone with the couchers' role (when you have it too) and your friends, as one
                 let mine: [CrewPerson] = people + friends.friends.filter { f in !people.contains { $0.id == f.id } }.map { CrewPerson(id: $0.id, name: $0.name, avatar: $0.avatar) }
@@ -115,6 +116,7 @@ struct LibraryView: View {
             if people.isEmpty { people = crew.peopleBefore() }
             await crew.refresh()
             await friends.refresh()
+            await crew.refreshTheatre()
             if account.crew, let p = await crew.people() { withAnimation(.snappy) { people = p } }
             // (what showed last time is on screen already: this only changes what's changed, in place)
             let s = await crew.said(), pp = await crew.past()
@@ -135,6 +137,7 @@ struct LibraryView: View {
         .refreshable {
             await crew.refresh(force: true)
             await friends.refresh(force: true)
+            await crew.refreshTheatre()
             if account.crew, let p = await crew.people() { people = p }
             said = await crew.said()
             past = await crew.past()

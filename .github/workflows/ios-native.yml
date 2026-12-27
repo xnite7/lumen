@@ -179,6 +179,21 @@ jobs:
             soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && echo "COUCH-NOTE: still open" || echo "COUCH-NOTE: it CLOSED"
             git log -1 --pretty=%B | grep -q "\[plays\]" || exit 0
           fi
+          # what came over from the computer: subtitles from a source, clearer voices, a "not ready" clip skipped,
+          # who's in The Theatre ([pc] in the commit message)
+          if git log -1 --pretty=%B | grep -q "\[pc\]"; then
+            at "The Theatre, on My couch"
+            go -demo -pretend -open couch://tab/library; sleep 30; shot my-couch
+            at "subtitles from a source"
+            go -demo -pretend -playCheck -tracks -pref.voices YES; sleep 26; shot subs-on; sleep 14; shot subs-list; sleep 6
+            at "a source's not ready clip"
+            go -demo -playCheck -card; sleep 20; shot card-1; sleep 22; shot card-2; sleep 6
+            soon 90 xcrun simctl spawn "$DEV" log show --last 4m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep -E "COUCH-DRILL|COUCH-MPV" | sed -E 's#https?://[^ ]*##g' | cut -c1-260 > pc.log
+            grep "COUCH-DRILL" pc.log | tail -40; grep "COUCH-MPV" pc.log | grep -iE "error|voice|Track|sub-add|warn" | grep -v "ffmpeg/demuxer" | head -40
+            soon 20 xcrun simctl spawn "$DEV" launchctl list | grep -q com.midnite.couch && at "still open" || at "it CLOSED"
+            for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "COUCH-CRASH $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -30; done
+            git log -1 --pretty=%B | grep -q "\[plays\]" || exit 0
+          fi
           # one film left to play, and what mpv says about it ([plays] in the commit message)
           if git log -1 --pretty=%B | grep -q "\[plays\]"; then
             boom() { for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -1); do echo "COUCH-CRASH $1 $f"; grep -oE '"(reason|type|signal|asiBacktraces|symbol)" ?: ?"[^"]{1,200}' "$f" | head -40; rm -f "$f"; done; }

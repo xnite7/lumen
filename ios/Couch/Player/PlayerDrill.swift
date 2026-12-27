@@ -69,6 +69,44 @@ extension Playback {
         say("play check over")
     }
 
+    /// `-tracks`: the short one, with subtitles as a source would give them (one of them has nothing in it), and the panel open
+    func tracksCheck() async {
+        func say(_ t: String) { NSLog("COUCH-DRILL %@", t) }
+        struct R: Decodable { let streams: [Stream] }
+        guard let film = try? await Cinemeta.shared.meta(.movie, "tt1254207"),
+              let s = try? JSONDecoder().decode(R.self, from: Data(#"{"streams":[{"name":"test","title":"test","url":"https://raw.githubusercontent.com/xnite7/lumen/next/scripts/pc-look.mp4"}]}"#.utf8)).streams.first
+        else { say("no film page"); return }
+        await play(film, stream: s, from: 0, asked: true)
+        for _ in 0..<200 {
+            try? await Task.sleep(for: .milliseconds(100))
+            if let p = CouchMPVPlayer.current, p.moment.pos > 1.2 { break }
+        }
+        _ = CouchMPVPlayer.current?.perform(NSSelectorFromString("togglePause"))
+        try? await Task.sleep(for: .seconds(14))
+        say("on the list: \(CouchMPVPlayer.current?.checkTracks() ?? "no player")")
+        _ = CouchMPVPlayer.current?.perform(NSSelectorFromString("tracksTapped"))
+        try? await Task.sleep(for: .seconds(8))
+        say("with the panel open: \(CouchMPVPlayer.current?.checkTracks() ?? "no player")")
+    }
+
+    /// `-card`: a source's "not ready" clip where a film should be (six seconds of a ten minute one), then the demo's real one
+    func cardCheck() async {
+        func say(_ t: String) { NSLog("COUCH-DRILL %@", t) }
+        struct R: Decodable { let streams: [Stream] }
+        guard let film = try? await Cinemeta.shared.meta(.movie, "tt1254207"),
+              let s = try? JSONDecoder().decode(R.self, from: Data(#"{"streams":[{"name":"test","title":"test","url":"https://raw.githubusercontent.com/xnite7/lumen/next/scripts/pc-look.mp4"}]}"#.utf8)).streams.first
+        else { say("no film page"); return }
+        if !Sources.shared.any { _ = try? await Sources.shared.add("https://midnite.club/demo") }
+        say("the title says \(Int(film.seconds)) s")
+        await play(film, stream: s, from: 120, asked: true)
+        for _ in 0..<16 {
+            try? await Task.sleep(for: .seconds(2))
+            let m = CouchMPVPlayer.current?.moment
+            say(String(format: "at %.1f of %.0f, %@", m?.pos ?? -1, m?.duration ?? -1, stream?.url?.hasSuffix("pc-look.mp4") == true ? "the clip" : "another one"))
+        }
+        say("card check over")
+    }
+
     /// `-moments`: the short one, stopped while what friends left is up, then the panel you leave one from
     func momentsCheck() async {
         func say(_ t: String) { NSLog("COUCH-DRILL %@", t) }

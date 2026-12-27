@@ -11,6 +11,11 @@ enum Prefs {
     /// preferred audio / subtitle language (ISO 639-2, "" = the phone's languages)
     static var audio: String { d.string(forKey: "pref.audio") ?? "" }
     static var subs: String { d.string(forKey: "pref.subs") ?? "" }
+    /// clearer voices: what people say comes forward
+    static var voices: Bool {
+        get { d.bool(forKey: "pref.voices") }
+        set { d.set(newValue, forKey: "pref.voices") }
+    }
     static var subsOn: Bool { d.object(forKey: "pref.subsOn") as? Bool ?? true }
     /// scene previews behind the artwork (Pro)
     static var previews: Bool { d.object(forKey: "pref.previews") as? Bool ?? true }
