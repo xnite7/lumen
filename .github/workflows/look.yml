@@ -1,0 +1,29 @@
+name: iPhone app, looked at on a lighter Mac
+on: { push: { branches: [ios-logic] } }
+jobs:
+  look:
+    permissions: { actions: read, contents: read }
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: simapp, run-id: 52053236352, github-token: '${{ github.token }}' }
+      - run: |
+          set +e
+          at() { echo "NOTE $(date +%H:%M:%S) $* (load $(sysctl -n vm.loadavg | cut -d' ' -f2))"; }
+          soon() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          tar xzf app.tgz; mkdir -p pics
+          xcrun simctl list devices available | grep -E "^--|iPhone" | tail -30
+          DEV=$(xcrun simctl list devices available | grep -E "iPhone 1[67]" | grep -v -i "plus\|max\|e (" | tail -1 | grep -oE "[0-9A-F-]{36}")
+          at boot; soon 60 xcrun simctl boot "$DEV"; soon 400 xcrun simctl bootstatus "$DEV" -b | tail -2
+          at install; soon 500 xcrun simctl install "$DEV" Couch.app; at "installed: $(soon 60 xcrun simctl get_app_container "$DEV" com.midnite.couch >/dev/null 2>&1 && echo yes || echo no)"
+          go() { soon 30 xcrun simctl terminate "$DEV" com.midnite.couch >/dev/null 2>&1; for n in 1 2 3; do soon 150 xcrun simctl launch "$DEV" com.midnite.couch "$@" >/dev/null 2>e.txt && return; at "didn't open ($n) $(head -c 200 e.txt)"; sleep 5; done; }
+          shot() { soon 60 xcrun simctl io "$DEV" screenshot "pics/$1.png" >/dev/null 2>&1; sips -Z 1300 -s format jpeg -s formatOptions 70 "pics/$1.png" --out "pics/$1.jpg" >/dev/null 2>&1; rm -f "pics/$1.png"; at "shot $1"; }
+          go -demo -pretend -open couch://tab/library; sleep 25
+          go -demo -pretend -playCheck -tracks -pref.voices YES; for n in 1 2 3 4 5 6 7 8 9; do sleep 6; shot subs-$n; done
+          go -demo -pretend -open couch://tab/settings; sleep 10; shot settings
+          soon 90 xcrun simctl spawn "$DEV" log show --last 6m --predicate 'process == "Couch"' --style compact 2>/dev/null | grep "COUCH-DRILL" | cut -c1-500 | tail -20
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/Couch*.ips 2>/dev/null | head -2); do echo "CRASH $f"; head -c 1500 "$f"; done; at over
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pics, path: pics }
