@@ -56,8 +56,11 @@ sign-in moves into their account.
 | Filler guide for long anime | `views/filler.rs` / `Services/Fillers.swift` / `src/fillers.ts` (`/fillers`), made by `scripts/fillers.py` from SkipTheFiller's open list (CC BY 4.0: keep the credit on screen) |
 | A scene after the credits | `views/after.rs` / `extras.stay` / TMDB's keywords in `src/extras.ts` |
 | A second language of subtitles | `playback.rs` `sub2` / `pickSecond` in the player / nothing |
-| The Theatre with friends in it | `desktop/src/theatre.rs`, `views/cinema.rs` (`impl CinemaPage` "Friends"), `cinema/src/pals.rs` + `tags.rs` / not there / `src/theatre.ts` (`/v1/theatre`, `/v1/theatre/ws`, `/v1/theatre/ask`) |
+| The Theatre with friends in it | `desktop/src/theatre.rs`, `views/cinema.rs` (`impl CinemaPage` "Friends"), `cinema/src/pals.rs` + `tags.rs` / `TheatreCard` says who's in there, that's all / `src/theatre.ts` (`/v1/theatre`, `/v1/theatre/ws`, `/v1/theatre/ask`) |
 | Addon names and adverts in subtitles, left out | `src-tauri/src/player/subads.rs` / `Player/SubtitleAds.swift`, the same list / nothing. Read its notes before adding a rule: the wrong kind stops the film on Windows |
+| Subtitles from your source, next to the film's own (fetched and read first: the ones with nothing in them stay off the list) | `add_subtitles` in `src-tauri/src/player/mod.rs`, `worth_it` in `subads.rs` / `Services/AddonSubs.swift`, `findSubs` in the player / nothing |
+| Clearer voices | `voices` in `src-tauri/src/player/headphones.rs` / `voices` in `CouchMPVPlayer.swift` (its engine has fewer filters: `pan`, `equalizer`, `volume`, no limiter) / nothing |
+| A source's "not ready" clip isn't the film: the next copy instead | `is_a_card` in `playback.rs` / `card` in `CouchMPVPlayer.swift`, the same rule / nothing |
 | Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
 
 **Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep

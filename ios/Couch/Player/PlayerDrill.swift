@@ -76,6 +76,7 @@ extension Playback {
         guard let film = try? await Cinemeta.shared.meta(.movie, "tt1254207"),
               let s = try? JSONDecoder().decode(R.self, from: Data(#"{"streams":[{"name":"test","title":"test","url":"https://raw.githubusercontent.com/xnite7/lumen/next/scripts/pc-look.mp4"}]}"#.utf8)).streams.first
         else { say("no film page"); return }
+        if !Sources.shared.any { _ = try? await Sources.shared.add("https://midnite.club/demo") }
         await play(film, stream: s, from: 0, asked: true)
         for _ in 0..<200 {
             try? await Task.sleep(for: .milliseconds(100))
@@ -114,6 +115,7 @@ extension Playback {
         guard let film = try? await Cinemeta.shared.meta(.movie, "tt1254207"),
               let s = try? JSONDecoder().decode(R.self, from: Data(#"{"streams":[{"name":"test","title":"test","url":"https://raw.githubusercontent.com/xnite7/lumen/next/scripts/pc-look.mp4"}]}"#.utf8)).streams.first
         else { say("no film page"); return }
+        if !Sources.shared.any { _ = try? await Sources.shared.add("https://midnite.club/demo") }
         await play(film, stream: s, from: 0, asked: true)
         for _ in 0..<200 {
             try? await Task.sleep(for: .milliseconds(100))
