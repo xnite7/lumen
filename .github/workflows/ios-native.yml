@@ -12,6 +12,7 @@ name: Build couch (iPhone / iPad, native)
 # Sometimes GitHub has no free Mac: the run ends after 15 minutes with nothing run
 # ("not acquired by Runner"). Nothing's wrong with the code; it needs another push that
 # touches ios/ or this file.
+# (asked again: 27 December 14:17, no Mac was free)
 
 on:
   push:
