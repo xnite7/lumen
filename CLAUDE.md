@@ -25,6 +25,7 @@ the branch rules below.
 | `mac` | Updates everyone's Mac app |
 | `testflight` | Sends an iPhone build to TestFlight |
 | `ios-native` | iPhone compile check only (uses paid Mac minutes) |
+| `ios-look` | Opens the iPhone app on a simulator and keeps pictures on the run's page (`ios-look.yml` says which pages: change it for yours). Sends it to nobody |
 | `pc-test` | Makes a test copy for Windows, as a download on the run's page. Sends it to nobody |
 | `mac-test` | Builds and opens the Mac app on GitHub's Mac, keeps pictures on the run's page. Sends it to nobody |
 | `gift` | Draws the Christmas intro (`scripts/gift`) on GitHub's computers, as downloads on the run's page. Sends it to nobody |
