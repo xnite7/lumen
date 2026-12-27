@@ -483,7 +483,7 @@ struct RootView: View {
                 Task { @MainActor in
                     if a.contains("-drill") { await Downloads.shared.drill() }
                     if a.contains("-playerDrill") { await Playback.shared.drill() }
-                    if a.contains("-playCheck") { if a.contains("-moments") { await Playback.shared.momentsCheck() } else { await Playback.shared.playCheck() } }
+                    if a.contains("-playCheck") { if a.contains("-moments") { await Playback.shared.momentsCheck() } else if a.contains("-tracks") { await Playback.shared.tracksCheck() } else if a.contains("-card") { await Playback.shared.cardCheck() } else { await Playback.shared.playCheck() } }
                 }
             }
             #endif

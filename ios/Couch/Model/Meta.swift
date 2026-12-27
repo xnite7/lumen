@@ -90,6 +90,15 @@ struct MetaDetail: Codable, Hashable, Identifiable {
     var backdropURL: URL? { preview.backdropURL }
     var logoURL: URL? { preview.logoURL }
 
+    /// How long it says it is ("148 min", "2h 28min", "1h"), in seconds. 0: it doesn't say.
+    var seconds: Double {
+        guard let r = runtime?.lowercased() else { return 0 }
+        let n = r.split { !$0.isNumber }.compactMap { Double($0) }
+        guard let first = n.first else { return 0 }
+        guard r.contains("h") else { return first * 60 }
+        return first * 3600 + (n.count > 1 ? n[1] * 60 : 0)
+    }
+
     /// Seasons in order, specials (season 0) last.
     var seasons: [Int] {
         let s = Set((videos ?? []).compactMap(\.season))
@@ -265,6 +274,15 @@ struct Manifest: Codable, Hashable {
             }
         }
         var name: String { switch self { case .name(let s): s; case .full(let n, _, _): n } }
+    }
+
+    /// Does it give this ("subtitles") for this title?
+    func gives(_ what: String, _ kind: String, _ id: String) -> Bool {
+        (resources ?? []).contains { r in
+            guard r.name == what else { return false }
+            guard case .full(_, let of, let starts) = r else { return types?.contains(kind) ?? true }
+            return (of ?? types ?? [kind]).contains(kind) && (starts.map { l in l.isEmpty || l.contains { id.hasPrefix($0) } } ?? true)
+        }
     }
 
     var givesStreams: Bool { (resources ?? []).contains { $0.name == "stream" } }

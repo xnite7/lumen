@@ -21,6 +21,11 @@ final class PlayerPanels {
     // audio & subtitles
     var audio: [Item] = []
     var subs: [Item] = []
+    /// more subtitles are on their way
+    var looking = false
+    /// clearer voices
+    var voices = false
+    var setVoices: (Bool) -> Void = { _ in }
     // speed
     var speed: Double = 1
     static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -149,11 +154,25 @@ private struct TracksPanel: View {
                             for i in model.audio.indices { model.audio[i].on = model.audio[i].id == t.id }
                         }
                     }
+                    // what people say comes forward, over the music and the noise
+                    Button { model.voices.toggle(); model.setVoices(model.voices) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "waveform").font(.system(size: 16, weight: .semibold)).frame(width: 24)
+                            Text("Clearer voices").font(.system(size: 17)).lineLimit(1).minimumScaleFactor(0.75)
+                            Spacer(minLength: 0)
+                            Text(model.voices ? "On" : "Off").font(.system(size: 15, weight: .semibold)).foregroundStyle(model.voices ? .white : .white.opacity(0.5))
+                        }
+                        .foregroundStyle(.white.opacity(model.voices ? 1 : 0.7))
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(model.voices ? .isSelected : [])
                     // nothing here you can follow, or it just looks bad: there's nearly always another one
                     Button { model.another() } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 16, weight: .semibold)).frame(width: 24)
-                            Text("Try another copy").font(.system(size: 17)).lineLimit(1)
+                            Text("Try another copy").font(.system(size: 17)).lineLimit(1).minimumScaleFactor(0.75)
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(.white.opacity(0.7))
@@ -173,6 +192,14 @@ private struct TracksPanel: View {
                             model.pickSub(t.id)
                             for i in model.subs.indices { model.subs[i].on = model.subs[i].id == t.id }
                         }
+                    }
+                    if model.looking {
+                        HStack(spacing: 12) {
+                            ProgressView().controlSize(.small).tint(.white).frame(width: 24)
+                            Text("Looking for more…").font(.system(size: 17)).lineLimit(1)
+                        }
+                        .foregroundStyle(.white.opacity(0.5))
+                        .frame(height: 44)
                     }
                     // your own file: .srt, .vtt, .ass, from Files (iCloud Drive, Downloads, AirDrop)
                     Button { model.addSubFile() } label: {

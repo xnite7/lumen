@@ -111,6 +111,12 @@ shot paused
 key Space
 wait 6
 shot film-2
+key Escape
+wait 4
+key Down
+key Enter
+wait 4
+shot subtitles
 from couch:me
 wait 25
 shot me

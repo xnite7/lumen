@@ -25,6 +25,14 @@ struct CrewMember: Identifiable, Hashable {
     }
 }
 
+/// A friend who's in The Theatre, couch's cinema on a computer (and the film they're at, when they'd tell you)
+struct TheatreGoer: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var avatar: String?
+    var film: String?
+}
+
 struct WatchParty: Identifiable, Hashable {
     var id: String
     var host: String
@@ -42,6 +50,8 @@ struct WatchParty: Identifiable, Hashable {
 final class Crew {
     static let shared = Crew()
     private(set) var watching: [CrewMember] = []
+    /// friends who are in The Theatre right now
+    private(set) var theatre: [TheatreGoer] = []
     private(set) var parties: [WatchParty] = []
     /// who has couch Pro, of the people you've added: for the star by their name
     private(set) var couchers: Set<String> = []
@@ -183,6 +193,17 @@ final class Crew {
             if was != parties { Library.shared.refreshWidgets() }
             // (and the next one you're in counts down on the Lock Screen)
             PartyCountdown.sync(parties)
+        }
+    }
+
+    func refreshTheatre() async {
+        guard Account.shared.isPerson || Pretend.on, let v = await request("GET", "/v1/theatre", anyone: true), let rows = v["people"] as? [[String: Any]] else {
+            theatre = []
+            return
+        }
+        theatre = rows.compactMap { r in
+            guard let id = r["id"] as? String else { return nil }
+            return TheatreGoer(id: id, name: r["name"] as? String ?? "someone", avatar: r["avatar"] as? String, film: (r["film"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 

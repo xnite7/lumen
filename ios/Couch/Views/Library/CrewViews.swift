@@ -71,6 +71,39 @@ struct JoinButton: View {
     }
 }
 
+/// Who's in The Theatre: it's a place in couch on a computer, so from here you can see that they're there.
+struct TheatreCard: View {
+    let people: [TheatreGoer]
+
+    private var who: String {
+        let first = people.first?.name ?? ""
+        switch people.count {
+        case 1: return "\(first) is in The Theatre"
+        case 2: return "\(first) and \(people[1].name) are in The Theatre"
+        default: return "\(first) and \(people.count - 1) more are in The Theatre"
+        }
+    }
+    private var line: String {
+        let film = people.compactMap(\.film).first
+        return (film.map { "\($0) is on. " } ?? "") + "Walk in from couch on your PC."
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: -10) { ForEach(people.prefix(3)) { SmallFace(name: $0.name, avatar: $0.avatar, side: 36) } }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(who).font(.headline).lineLimit(2)
+                Text(line).font(.footnote).foregroundStyle(Theme.dim).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, Theme.pad)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct PartiesSection: View {
     let parties: [WatchParty]
     @State private var busy: String?

@@ -316,9 +316,13 @@ impl CinemaPage {
                 News::Roll => {
                     self.rolling = true;
                     self.pin();
-                    // (the Windows test: subtitles with adverts in them, which shouldn't be on the screen)
-                    if let (true, Ok(f)) = (crate::trial::ON, std::env::var("COUCH_TEST_SUBS")) {
-                        playback::get(cx).read(cx).cmd("sub-add", json!({ "url": f }));
+                    // (the Windows test: an addon's subtitles, three with only its name in them, which shouldn't be on the list)
+                    if let (true, Ok(at)) = (crate::trial::ON, std::env::var("COUCH_TEST_SUBS")) {
+                        let player = couch::state::get().player.clone();
+                        if let Some(s) = player.session() {
+                            let l = ["fake-1", "fake-2", "arabic", "fake-3", "real"].map(|f| json!({ "url": format!("{at}/{f}.srt"), "lang": if f == "arabic" { "ara" } else { "eng" }, "addon": "OpenSubtitles v3+" }));
+                            couch::rt::spawn(async move { player.add_subtitles(l.to_vec(), s.id).await });
+                        }
                     }
                     self.company.seek_at = None;
                     self.company.rate = 1.;
@@ -657,8 +661,9 @@ impl CinemaPage {
                 if panel == Panel::Subs {
                     v.push(("none".into(), Choice::Track("sub", None), !any));
                 }
-                for t in tracks.iter().filter(|t| track(t, kind)).take(24) {
-                    let name = [t["lang"].as_str(), t["title"].as_str()].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+                // (the same names the player gives them: "English 1", "English 2", "Arabic")
+                let these: Vec<Value> = tracks.iter().filter(|t| track(t, kind)).take(24).cloned().collect();
+                for (t, name) in super::player::named(&these) {
                     v.push((if name.is_empty() { format!("track {}", t["id"]) } else { name }, Choice::Track(if panel == Panel::Subs { "sub" } else { "audio" }, t["id"].as_i64()), t["selected"] == true));
                 }
                 v

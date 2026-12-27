@@ -22,6 +22,7 @@ struct SettingsView: View {
     @AppStorage("pref.autoplayNext") private var autoplayNext = true
     @AppStorage("pref.skip") private var skip = 10
     @AppStorage("pref.audio") private var audio = ""
+    @AppStorage("pref.voices") private var voices = false
     @AppStorage("pref.subs") private var subs = ""
     @AppStorage("pref.subsOn") private var subsOn = true
     @AppStorage("pref.previews") private var previews = true
@@ -163,10 +164,15 @@ struct SettingsView: View {
             }
     }
     @ViewBuilder private var subsPage: some View {
-            Section("Audio") {
+            Section {
                 Picker("Language", selection: $audio) {
                     ForEach(Prefs.languages, id: \.0) { Text($0.1).tag($0.0) }
                 }
+                Toggle("Clearer voices", isOn: $voices)
+            } header: {
+                Text("Audio")
+            } footer: {
+                Text("Clearer voices brings what people say forward, over the music and the noise. It's in the player too, under Audio.")
             }
             Section {
                 Toggle("Show subtitles", isOn: $subsOn)
