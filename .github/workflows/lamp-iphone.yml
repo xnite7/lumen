@@ -1,0 +1,95 @@
+name: lamp for iPhone
+
+# midnite lamp for iPhone (https://github.com/lx0gt/lamp, folder phone/) to TestFlight, with the Apple key kept in this
+# repo. Runs only on the branch lamp-iphone. Nothing of couch is built or changed by it.
+#   any push:                               builds it, unsigned, and keeps that for a week
+#   a push with [send] in the message:      signs the last one built and sends it to TestFlight
+# Two halves on purpose: lamp's own code never runs where the Apple key is.
+# The app has to exist in App Store Connect first: com.midnite.lamp, with MusicKit and ShazamKit switched on.
+on:
+  push:
+    branches: [lamp-iphone]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lamp-iphone
+
+env:
+  LAMP: phone # the branch of lx0gt/lamp
+
+jobs:
+  build:
+    if: ${{ !contains(github.event.head_commit.message, '[send]') }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: lx0gt/lamp, ref: "${{ env.LAMP }}", persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios" }
+      - run: ./phone/engine.sh phone
+      - name: Archive, unsigned
+        working-directory: phone
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v -i -E 'beta|candidate|_rc' | sort -V | tail -1)"; xcodebuild -version | head -1
+          which xcodegen || brew install xcodegen
+          xcodegen generate
+          xcrun --sdk iphoneos metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain | tail -1
+          xcodebuild -project Lamp.xcodeproj -scheme Lamp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath lamp.xcarchive ARCHS=arm64 MARKETING_VERSION=1.0.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive > archive.log 2>&1 \
+            || { grep -E "error: |ld: " archive.log | sort -u | cut -c1-300 | head -40; exit 1; }
+          git log -1 --format='lamp %h %s'
+          /usr/libexec/PlistBuddy -c Print lamp.xcarchive/Info.plist
+          tar czf ../lamp.tgz lamp.xcarchive
+      - uses: actions/upload-artifact@v4
+        with: { name: lamp-archive, path: lamp.tgz, retention-days: 7 }
+
+  send:
+    if: ${{ contains(github.event.head_commit.message, '[send]') }}
+    runs-on: xcode-27
+    timeout-minutes: 40
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: .github/lamp }
+      - name: The last one built
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=lamp-archive&per_page=1" --jq '.artifacts[]|select(.expired|not)|.workflow_run.id')
+          gh run download "$ID" -R "$GITHUB_REPOSITORY" -n lamp-archive
+          tar xzf lamp.tgz
+          /usr/libexec/PlistBuddy -c Print lamp.xcarchive/Info.plist
+      - name: Is the app there?
+        env:
+          KID: ${{ secrets.ASC_KEY_ID }}
+          ISS: ${{ secrets.ASC_ISSUER_ID }}
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: swift .github/lamp/app.swift
+      - name: Sign it and send it
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KID: ${{ secrets.ASC_KEY_ID }}
+          ISS: ${{ secrets.ASC_ISSUER_ID }}
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v -i -E 'beta|candidate|_rc' | sort -V | tail -1)"
+          KEY="$RUNNER_TEMP/AuthKey_$KID.p8"; printf '%s' "$P8" > "$KEY"; trap 'rm -f "$KEY"' EXIT
+          cat > e.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string><key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM</string><key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          for try in 1 2 3; do
+            if xcodebuild -exportArchive -archivePath lamp.xcarchive -exportOptionsPlist e.plist -exportPath "out$try" -allowProvisioningUpdates \
+              -authenticationKeyPath "$KEY" -authenticationKeyID "$KID" -authenticationKeyIssuerID "$ISS" > export.log 2>&1; then echo "sent to TestFlight"; exit 0; fi
+            echo "try $try:"; grep -i "error" export.log | sort -u | head -8 | cut -c1-400; sleep 30
+          done
+          exit 1
