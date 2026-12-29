@@ -3,7 +3,9 @@ name: lamp for iPhone
 # midnite lamp for iPhone (https://github.com/lx0gt/lamp, folder phone/) to TestFlight, with the Apple key kept in this
 # repo. Runs only on the branch lamp-iphone. Nothing of couch is built or changed by it.
 #   any push:                               builds it, unsigned, and keeps that for a week
-#   a push with [send] in the message:      signs the last one built and sends it to TestFlight
+#   a push with [send] in the message:      builds it, then signs it and sends it to TestFlight
+#   a push with [send last]:                signs and sends the last one built
+# No free Mac at GitHub ends a run after 15 minutes ("not acquired by Runner"): push again.
 # Two halves on purpose: lamp's own code never runs where the Apple key is.
 # The app has to exist in App Store Connect first: com.midnite.lamp, with MusicKit and ShazamKit switched on.
 on:
@@ -21,7 +23,7 @@ env:
 
 jobs:
   build:
-    if: ${{ !contains(github.event.head_commit.message, '[send]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[send last]') }}
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -49,7 +51,8 @@ jobs:
         with: { name: lamp-archive, path: lamp.tgz, retention-days: 7 }
 
   send:
-    if: ${{ contains(github.event.head_commit.message, '[send]') }}
+    needs: build
+    if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[send]') && needs.build.result == 'success' || contains(github.event.head_commit.message, '[send last]')) }}
     runs-on: xcode-27
     timeout-minutes: 40
     permissions: { contents: read, actions: read }
