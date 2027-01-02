@@ -15,6 +15,7 @@ pub struct Settings {
     pub streams: Streams,
     pub network: Network,
     pub integrations: Integrations,
+    pub lights: Lights,
     pub hue: Hue,
     pub tobii: Tobii,
     pub home: Home,
@@ -76,6 +77,7 @@ impl Default for Settings {
             streams: Streams::default(),
             network: Network::default(),
             integrations: Integrations::default(),
+            lights: Lights::default(),
             hue: Hue::default(),
             tobii: Tobii::default(),
             home: Home::default(),
@@ -411,6 +413,30 @@ impl Default for Integrations {
     }
 }
 
+/// The room follows the film: everything that glows, one switch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Lights {
+    pub enabled: bool,
+    /// whose gear joins in, when it's there
+    pub steelseries: bool,
+    pub razer: bool,
+    pub corsair: bool,
+    /// "calm" | "film" | "vivid"
+    pub feel: String,
+    /// 0..100
+    pub brightness: f32,
+    /// lamp light when it's paused, and as the credits roll
+    pub on_pause: bool,
+    pub on_credits: bool,
+}
+
+impl Default for Lights {
+    fn default() -> Self {
+        Self { enabled: false, steelseries: true, razer: true, corsair: true, feel: "film".into(), brightness: 80.0, on_pause: true, on_credits: true }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Hue {
@@ -424,11 +450,6 @@ pub struct Hue {
     /// "off" | "dim" | "ambilight"
     pub playback_mode: String,
     pub dim_brightness: f32,
-    pub sync_brightness: f32,
-    pub sync_saturation: f32,
-    /// 0 = instant, 1 = very smooth.
-    pub sync_smoothing: f32,
-    pub sync_fps: u32,
     /// Restore the lights' previous scene when playback stops.
     pub restore_after: bool,
     /// Tint the room from the artwork of whatever you're browsing.
@@ -446,10 +467,6 @@ impl Default for Hue {
             room_id: String::new(),
             playback_mode: "ambilight".into(),
             dim_brightness: 8.0,
-            sync_brightness: 70.0,
-            sync_saturation: 1.25,
-            sync_smoothing: 0.55,
-            sync_fps: 25,
             restore_after: true,
             artwork_mood: false,
             mood_brightness: 35.0,

@@ -2,6 +2,7 @@
 # on the run's page. (Real updates go out from the gpui branch: gpui.yml.)
 #
 # [look] in the commit's message: skip the build, open the last one on a Windows computer and take pictures.
+# [lights]: only the lights' own tests (src-tauri/lights), on Windows.
 name: Test copy for PC
 
 on:
@@ -13,8 +14,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lights:
+    if: ${{ contains(github.event.head_commit.message, '[lights]') }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --features hue --no-fail-fast -- --nocapture
+        working-directory: src-tauri/lights
+
   build:
-    if: ${{ !contains(github.event.head_commit.message, '[look]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[look]') && !contains(github.event.head_commit.message, '[lights]') }}
     runs-on: windows-latest
     permissions:
       contents: read
@@ -63,6 +74,7 @@ jobs:
           Copy-Item src-tauri/mpv/libmpv-2.dll $d
           Copy-Item desktop/assets/fonts/Figtree-*.ttf "$d/fonts"
           Copy-Item src-tauri/src/player/assets/SADIE-NOTICE.txt, src-tauri/src/player/assets/SADIE-LICENSE.txt $d
+          ./scripts/fetch-icue.ps1 $d
           Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll "$d/cinema"
           Copy-Item cinema-files/reel-*.mp4 "$d/cinema"
           Copy-Item electron/LICENSES.chromium.html "$d/cinema/ANGLE and Chromium licences.html"

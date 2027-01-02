@@ -2184,6 +2184,11 @@ fn route_of(spec: &str) -> Option<Route> {
         ["couch"] => Some(Route::Couch),
         ["friends"] => Some(Route::Friends),
         ["settings"] => Some(Route::Settings),
+        // (straight to one of its pages: couch:settings:lights)
+        ["settings", page] => {
+            *views::settings::OPEN_AT.lock() = Some(page.to_string());
+            Some(Route::Settings)
+        }
         ["shows"] => Some(Route::Shows),
         ["home"] => Some(Route::Home),
         ["movies"] => Some(Route::Movies),
@@ -2648,6 +2653,13 @@ fn main() {
             .expect("window");
         let _ = window;
         cx.activate(true);
+        // closed in the middle of a film: the keyboard, the mouse and the lamps get their own colours back first
+        cx.on_app_quit(|_| {
+            let lights = couch::state::lights();
+            couch::rt::block_on(async move { lights.leave().await });
+            async {}
+        })
+        .detach();
 
         // the engine's events: open links, toasts for alerts
         cx.spawn(async move |cx| {

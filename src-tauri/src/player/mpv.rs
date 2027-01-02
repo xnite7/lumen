@@ -741,6 +741,25 @@ impl Mpv {
         let _ = self.thumb(pos);
     }
 
+    pub fn paused(&self) -> bool {
+        self.state.lock().paused
+    }
+    pub fn part(&self) -> Option<couch_lights::picture::Part> {
+        use couch_lights::picture::Part;
+        let mpv = self.inner.lock().clone()?;
+        // (in The Theatre the film hangs in a room that's all on screen)
+        if mpv.get_property::<String>("current-vo").is_ok_and(|v| v == "libmpv") {
+            return Some(Part::ALL);
+        }
+        let n = |k: &str| mpv.get_property::<f64>(&format!("osd-dimensions/{k}")).unwrap_or(0.) as f32;
+        let (w, h) = (n("w"), n("h"));
+        if w < 2. || h < 2. {
+            return None;
+        }
+        let of = |v: f32, all: f32| (v / all).clamp(0., 0.45);
+        Some(Part { l: of(n("ml"), w), t: of(n("mt"), h), r: 1. - of(n("mr"), w), b: 1. - of(n("mb"), h) })
+    }
+
     pub fn state(&self) -> Value {
         self.state.lock().json()
     }

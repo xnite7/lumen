@@ -1,6 +1,8 @@
 node_modules
 dist
 src-tauri/target
+src-tauri/lights/target
+src-tauri/lights/Cargo.lock
 src-tauri/gen/schemas
 src-tauri/gen/apple
 src-tauri/gen/android

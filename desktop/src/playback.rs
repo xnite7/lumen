@@ -236,6 +236,8 @@ pub fn init(cx: &mut App) {
                             p.cmd("pause", json!({ "value": true }));
                         }
                     }
+                    // (the room's lights come up for the credits)
+                    couch::lights::credits(p.segment_at(pos).is_some_and(|s| s.0 == "credits"));
                     if let Some((kind, end)) = p.segment_at(pos) {
                         let set = couch::state::get().core.settings();
                         // intros: never in films, never the first episode of a season

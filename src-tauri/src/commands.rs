@@ -49,6 +49,8 @@ pub fn settings_set(s: S<'_>, mut settings: Settings) -> AppResult<()> {
         } else if !on && was {
             s.tobii.stop();
         }
+        let (room, was) = (s.lights.clone(), prev.clone());
+        crate::rt::spawn(async move { room.changed(&was).await });
     }
     Ok(())
 }
@@ -1146,10 +1148,28 @@ pub async fn hue_identify(s: S<'_>) -> AppResult<()> {
     s.hue.identify().await
 }
 
+/// A short show on everything that's here. false: a film has them.
 #[cfg_attr(feature = "tauri-app", tauri::command)]
-pub async fn hue_test(s: S<'_>, on: bool) -> AppResult<()> {
-    s.hue.on_playback(on).await;
-    Ok(())
+pub async fn lights_try(s: S<'_>) -> AppResult<bool> {
+    #[cfg(desktop)]
+    return Ok(s.lights.try_it().await);
+    #[cfg(not(desktop))]
+    {
+        let _ = s;
+        Ok(false)
+    }
+}
+
+/// Whose lights are here
+#[cfg_attr(feature = "tauri-app", tauri::command)]
+pub async fn lights_status(s: S<'_>) -> AppResult<Value> {
+    #[cfg(desktop)]
+    return Ok(s.lights.status().await);
+    #[cfg(not(desktop))]
+    {
+        let _ = s;
+        Ok(Value::Null)
+    }
 }
 
 #[cfg_attr(feature = "tauri-app", tauri::command)]

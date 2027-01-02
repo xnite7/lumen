@@ -18,6 +18,8 @@ pub mod hue;
 pub mod images;
 pub mod integrations;
 pub mod library;
+#[cfg(desktop)]
+pub mod lights;
 pub mod migrate;
 pub mod updates;
 pub mod player;

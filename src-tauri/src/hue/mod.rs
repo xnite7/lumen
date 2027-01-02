@@ -1,29 +1,9 @@
-//! Philips Hue.
-//!
-//! Three things, all optional:
-//! - **Dim**: lights fade down when playback starts, back up when you pause
-//!   or stop (the room's previous state is restored, not guessed).
-//! - **Ambilight**: live colour sync from the actual picture through the
-//!   Entertainment API (DTLS stream to the bridge, ~25 fps), sampling the
-//!   video region with a cheap GPU-side downscale.
-//! - **Artwork mood**: while browsing, the room takes on the palette of the
-//!   title you're looking at -- slow, soft transitions.
+//! Philips Hue: finding the bridge, its rooms and areas, and its two ways of joining in with a film (`crate::lights`
+//! says when):
+//! - **Follow**: every lamp wears its part of the picture, through the Entertainment API (fast)
+//! - **Dim**: the room goes down to one warm lamp when a film starts, up a little when you pause
+//! Either way the room's put back exactly as it was. And while browsing, the room can take on a title's colours.
 
-#[cfg(desktop)]
-mod entertainment;
-/// Screen-synced lights need the desktop screen sampler; phones get dimming
-/// and artwork moods only.
-#[cfg(mobile)]
-mod entertainment {
-    use crate::{core::CoreRef, error::{AppError, AppResult}};
-    pub struct StreamHandle;
-    impl StreamHandle {
-        pub fn stop(&self) {}
-    }
-    pub async fn start(_: CoreRef, _: String, _: String, _: String, _: String, _: Vec<(u8, f32, f32)>) -> AppResult<StreamHandle> {
-        Err(AppError::msg("Screen sync is only available on PC"))
-    }
-}
 #[cfg(desktop)]
 pub(crate) mod sampler;
 
@@ -42,7 +22,6 @@ pub struct Hue {
     lan: reqwest::Client,
     saved_state: Mutex<Option<Vec<(String, Value)>>>,
     playing: AtomicBool,
-    stream: Mutex<Option<entertainment::StreamHandle>>,
 }
 
 impl Hue {
@@ -52,7 +31,7 @@ impl Hue {
             .timeout(Duration::from_secs(6))
             .build()
             .expect("lan client");
-        Arc::new(Self { core, lan, saved_state: Mutex::new(None), playing: AtomicBool::new(false), stream: Mutex::new(None) })
+        Arc::new(Self { core, lan, saved_state: Mutex::new(None), playing: AtomicBool::new(false) })
     }
 
     fn ip(&self) -> AppResult<String> {
@@ -70,7 +49,7 @@ impl Hue {
     pub fn enabled(&self) -> bool {
         let st = self.core.settings.read();
         let h = &st.hue;
-        st.general.experimental && h.enabled && !h.bridge_ip.is_empty() && self.core.db.secret("hue_username").is_some()
+        (st.lights.enabled || (cfg!(feature = "trial") && std::env::var_os("COUCH_TEST_LIGHTS").is_some())) && h.enabled && !h.bridge_ip.is_empty() && self.core.db.secret("hue_username").is_some()
     }
 
     // ------------------------------------------------------------- setup
@@ -134,8 +113,12 @@ impl Hue {
 
     async fn v2_put(&self, path: &str, body: Value) -> AppResult<()> {
         let (ip, key) = (self.ip()?, self.key()?);
-        self.lan.put(format!("https://{ip}/clip/v2/resource/{path}")).header("hue-application-key", key).json(&body).send().await?;
-        Ok(())
+        let r = self.lan.put(format!("https://{ip}/clip/v2/resource/{path}")).header("hue-application-key", key).json(&body).send().await?;
+        if r.status().is_success() {
+            return Ok(());
+        }
+        let v: Value = r.json().await.unwrap_or_default();
+        Err(AppError::msg(v.pointer("/errors/0/description").and_then(|d| d.as_str()).unwrap_or("the bridge said no").to_string()))
     }
 
     /// Rooms/zones (for dimming + moods) and entertainment areas (for sync).
@@ -195,12 +178,7 @@ impl Hue {
                 let id = l["id"].as_str().unwrap_or("");
                 devices.iter().any(|d| d == owner || d == id)
             })
-            .map(|l| {
-                (
-                    l["id"].as_str().unwrap_or("").to_string(),
-                    json!({ "on": l["on"], "dimming": l["dimming"], "color": l.get("color").map(|c| json!({ "xy": c["xy"] })), "color_temperature": l.get("color_temperature").and_then(|c| c.get("mirek").filter(|m| !m.is_null())).map(|m| json!({ "mirek": m })) }),
-                )
-            })
+            .map(state_of)
             .collect())
     }
 
@@ -228,48 +206,22 @@ impl Hue {
 
     // ---------------------------------------------------------- behaviour
 
-    pub async fn on_playback(&self, playing: bool) {
-        if !self.enabled() {
-            return;
-        }
-        let prev = self.playing.swap(playing, Ordering::SeqCst);
-        if prev == playing {
-            return;
-        }
-        let h = self.core.settings.read().hue.clone();
-        match (h.playback_mode.as_str(), playing) {
-            // couch mode: the room fades to a dim, warm lamp over ~3 s
-            ("dim", true) => {
-                self.save_room().await;
-                self.lamp(h.dim_brightness, 3000).await;
-            }
-            ("ambilight", true) => {
-                self.save_room().await;
-                if let Err(e) = self.start_sync().await {
-                    log::warn!("hue sync: {e}");
-                    self.core.emit("toast", json!({ "kind": "warn", "text": format!("Hue sync: {e}") }));
-                }
-            }
-            (_, false) => {
-                self.stop_sync().await;
-                if h.restore_after {
-                    self.restore_room().await;
-                }
-            }
-            _ => {}
-        }
+    /// The room goes down to a dim, warm lamp; paused, it comes up enough to find your drink.
+    pub async fn dim(&self, paused: bool) {
+        self.playing.store(true, Ordering::SeqCst);
+        self.save_room().await;
+        let d = self.core.settings.read().hue.dim_brightness;
+        let b = if paused { (d * 2.5 + 12.0).min(60.0) } else { d };
+        self.lamp(b, if paused { 1500 } else { 3000 }).await;
     }
 
-    /// Couch mode while a session is open: pausing brings the lamp up a
-    /// little so you can find your drink; playing sinks it back down.
-    pub async fn on_pause(&self, paused: bool) {
-        if !self.enabled() || !self.playing.load(Ordering::SeqCst) {
-            return;
-        }
-        let h = self.core.settings.read().hue.clone();
-        if h.playback_mode == "dim" {
-            let b = if paused { (h.dim_brightness * 2.5 + 12.0).min(60.0) } else { h.dim_brightness };
-            self.lamp(b, if paused { 1500 } else { 2200 }).await;
+    /// As it was before the film
+    pub async fn back(&self) {
+        self.playing.store(false, Ordering::SeqCst);
+        if self.core.settings.read().hue.restore_after {
+            self.restore_room().await;
+        } else {
+            *self.saved_state.lock() = None;
         }
     }
 
@@ -287,43 +239,70 @@ impl Hue {
         }
     }
 
-    async fn start_sync(&self) -> AppResult<()> {
-        let area = self.core.settings.read().hue.area_id.clone();
-        if area.is_empty() {
-            return Err(AppError::msg("Pick an entertainment area in Settings → Hue"));
-        }
-        self.stop_sync().await;
-        let ip = self.ip()?;
-        let user = self.key()?;
-        let psk = self.core.db.secret("hue_clientkey").ok_or_else(|| AppError::msg("Re-pair the bridge to enable sync"))?;
-        // Channel positions decide which part of the picture each light shows.
-        let areas = self.v2_get("entertainment_configuration").await?;
-        let cfg = areas.as_array().into_iter().flatten().find(|a| a["id"] == area.as_str()).cloned().ok_or_else(|| AppError::msg("Entertainment area not found"))?;
-        let channels: Vec<(u8, f32, f32)> = cfg["channels"]
+    /// Every lamp of the entertainment area wears its part of the picture, until the film's over.
+    #[cfg(desktop)]
+    pub async fn follow(&self, watch: couch_lights::Watch) -> AppResult<()> {
+        use couch_lights::hue::{stream, Bridge, Lamp};
+        use couch_lights::show::Spot;
+        let areas = self.v2_get("entertainment_configuration").await.map_err(|_| AppError::msg("the bridge isn't answering"))?;
+        let areas = areas.as_array().cloned().unwrap_or_default();
+        let want = self.core.settings.read().hue.area_id.clone();
+        // the one that was picked, or the first
+        let area = areas.iter().find(|a| a["id"] == want.as_str()).or(areas.first()).cloned().ok_or_else(|| AppError::msg("make an entertainment area in the Hue app first, so couch knows where your lamps are"))?;
+        let id = area["id"].as_str().unwrap_or("").to_string();
+        let lamps: Vec<Lamp> = area["channels"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|c| {
-                (
-                    c["channel_id"].as_u64().unwrap_or(0) as u8,
-                    c.pointer("/position/x").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
-                    c.pointer("/position/z").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
-                )
+                let n = |k: &str| c.pointer(&format!("/position/{k}")).and_then(|v| v.as_f64()).unwrap_or(0.) as f32;
+                Lamp { channel: c["channel_id"].as_u64().unwrap_or(0) as u8, spot: Spot::room(n("x"), n("y"), n("z")) }
             })
             .collect();
-        self.v2_put(&format!("entertainment_configuration/{area}"), json!({ "action": "start" })).await?;
-        let handle = entertainment::start(self.core.clone(), ip, user, psk, area, channels).await?;
-        *self.stream.lock() = Some(handle);
-        Ok(())
+        let key = self.core.db.secret("hue_clientkey").filter(|k| !k.is_empty()).ok_or_else(|| AppError::msg("pair the bridge again to follow the picture"))?;
+        let b = Bridge { ip: self.ip()?, port: 2100, user: self.key()?, key, area: id.clone() };
+        self.playing.store(true, Ordering::SeqCst);
+        self.save_area(&area).await;
+        let (mut out, mut tries) = (Ok(()), 0);
+        while watch.look().is_some() {
+            let asked = self.v2_put(&format!("entertainment_configuration/{id}"), json!({ "action": "start" })).await;
+            let r = match asked {
+                Ok(()) => stream(&b, &lamps, &watch).await,
+                Err(e) => Err(e.to_string()),
+            };
+            match r {
+                Ok(()) => break,
+                // (the bridge restarted, the Wi-Fi blinked, another app has the lamps: again in a moment)
+                Err(e) => {
+                    log::warn!("lights: hue: {e}");
+                    tries += 1;
+                    if tries > 6 {
+                        out = Err(AppError::msg(e));
+                        break;
+                    }
+                    for _ in 0..8 {
+                        if watch.look().is_some() {
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
+                    }
+                }
+            }
+        }
+        let _ = self.v2_put(&format!("entertainment_configuration/{id}"), json!({ "action": "stop" })).await;
+        self.back().await;
+        out
     }
 
-    async fn stop_sync(&self) {
-        let h = self.stream.lock().take();
-        if let Some(h) = h {
-            h.stop();
-            let area = self.core.settings.read().hue.area_id.clone();
-            let _ = self.v2_put(&format!("entertainment_configuration/{area}"), json!({ "action": "stop" })).await;
+    /// The area's own lamps as they are now, so they can be put back (they needn't be in the picked room)
+    #[cfg(desktop)]
+    async fn save_area(&self, area: &Value) {
+        if self.saved_state.lock().is_some() {
+            return;
         }
+        let ids: Vec<String> = area["light_services"].as_array().into_iter().flatten().filter_map(|l| l["rid"].as_str().map(|s| s.to_string())).collect();
+        let Ok(all) = self.v2_get("light").await else { return };
+        let was: Vec<(String, Value)> = all.as_array().into_iter().flatten().filter(|l| ids.iter().any(|i| l["id"] == i.as_str())).map(state_of).collect();
+        *self.saved_state.lock() = Some(was);
     }
 
     /// Slow, soft room tint from the artwork palette (browsing only).
@@ -350,6 +329,25 @@ impl Hue {
         }
         Ok(())
     }
+}
+
+/// A lamp as it is, as what you'd tell the bridge to make it so again. White light goes back as white light: its
+/// colour's only said when it has no temperature, and a strip keeps its run of colours.
+fn state_of(l: &Value) -> (String, Value) {
+    let mut st = json!({ "on": l["on"] });
+    if let Some(b) = l.pointer("/dimming/brightness") {
+        st["dimming"] = json!({ "brightness": b });
+    }
+    let warm = l.pointer("/color_temperature/mirek").filter(|m| !m.is_null());
+    let run = l.pointer("/gradient/points").filter(|p| p.as_array().is_some_and(|p| p.len() > 1));
+    if let Some(m) = warm {
+        st["color_temperature"] = json!({ "mirek": m });
+    } else if let Some(p) = run {
+        st["gradient"] = json!({ "points": p });
+    } else if let Some(xy) = l.pointer("/color/xy") {
+        st["color"] = json!({ "xy": xy });
+    }
+    (l["id"].as_str().unwrap_or("").to_string(), st)
 }
 
 /// sRGB -> CIE xy (Hue's colour space), gamma-corrected.

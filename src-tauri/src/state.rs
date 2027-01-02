@@ -14,6 +14,8 @@ pub struct AppState {
     pub player: Arc<Player>,
     pub hue: Arc<Hue>,
     #[cfg(desktop)]
+    pub lights: Arc<crate::lights::Room>,
+    #[cfg(desktop)]
     pub tobii: Arc<crate::tobii::Tobii>,
 }
 
@@ -37,6 +39,11 @@ pub fn addons() -> Arc<Addons> {
 
 pub fn player() -> Arc<Player> {
     get().player.clone()
+}
+
+#[cfg(desktop)]
+pub fn lights() -> Arc<crate::lights::Room> {
+    get().lights.clone()
 }
 
 pub fn hue() -> Arc<Hue> {

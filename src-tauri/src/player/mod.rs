@@ -477,6 +477,18 @@ impl Player {
         }
     }
 
+    /// paused by someone (waiting for the next bit of the film isn't)
+    #[cfg(desktop)]
+    pub fn paused(&self) -> bool {
+        self.backend.paused()
+    }
+    /// The film's own part of the window: no black bars around it. None: nothing's on.
+    #[cfg(desktop)]
+    pub fn part(&self) -> Option<couch_lights::picture::Part> {
+        self.session.lock().as_ref()?;
+        self.backend.part()
+    }
+
     pub fn state(&self) -> Value {
         #[cfg(desktop)]
         {

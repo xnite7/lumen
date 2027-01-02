@@ -1645,6 +1645,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cc",
+ "couch-lights",
  "dirs",
  "discord-rich-presence",
  "env_logger",
@@ -1673,8 +1674,6 @@ dependencies = [
  "truehd",
  "url",
  "urlencoding",
- "webrtc-dtls",
- "webrtc-util",
  "windows 0.61.3",
  "zip",
 ]
@@ -1712,6 +1711,22 @@ dependencies = [
  "unicode-bidi",
  "unicode-segmentation",
  "urlencoding",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "couch-lights"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "log",
+ "parking_lot",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "ureq",
+ "webrtc-dtls",
+ "webrtc-util",
  "windows 0.61.3",
 ]
 
@@ -8216,6 +8231,20 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
+name = "ureq"
+version = "2.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "once_cell",
+ "serde",
+ "serde_json",
+ "url",
+]
 
 [[package]]
 name = "url"
