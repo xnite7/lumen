@@ -9,6 +9,42 @@ use couch_lights::{
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
+/// The same with a bridge made of the same parts as our end (it's there for Windows, where OpenSSL's own little server is moody)
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bridge_of_our_own() {
+    use webrtc_dtls::{cipher_suite::CipherSuiteId, config::Config, conn::DTLSConn};
+    use webrtc_util::Conn;
+    let key = "0123456789abcdef0123456789abcdef";
+    let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = sock.local_addr().unwrap().port();
+    let bridge = tokio::spawn(async move {
+        let (_, from) = sock.peek_from(&mut [0u8; 2048]).await.unwrap();
+        sock.connect(from).await.unwrap();
+        let k: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let c = Config { psk: Some(std::sync::Arc::new(move |_: &[u8]| Ok(k.clone()))), psk_identity_hint: Some(vec![]), cipher_suites: vec![CipherSuiteId::Tls_Psk_With_Aes_128_Gcm_Sha256], ..Default::default() };
+        let line = DTLSConn::new(std::sync::Arc::new(sock), c, false, None).await.unwrap();
+        let (mut n, mut b) = (0, vec![0u8; 2048]);
+        while let Ok(Ok(len)) = tokio::time::timeout(Duration::from_secs(1), line.recv(&mut b)).await {
+            if len == 0 {
+                break;
+            }
+            assert!(b.starts_with(b"HueStream") && len == 52 + 7);
+            n += 1;
+        }
+        n
+    });
+    let lights = Lights::start(|| (Mood::Film, Seen::Picture(Picture { px: vec![[0.7, 0.02, 0.02]; W * H] })), Options::default(), &[], None);
+    let watch = lights.watch();
+    let b = Bridge { ip: "127.0.0.1".into(), port, user: "me".into(), key: key.into(), area: "1a8d99cc-967b-44f2-9202-43f976c0fa6b".into() };
+    let t = tokio::spawn(async move { stream(&b, &[Lamp { channel: 0, spot: Spot::room(0., 1., 0.) }], &watch).await });
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    lights.stop();
+    assert!(tokio::time::timeout(Duration::from_secs(3), t).await.expect("it ends with the film").unwrap().is_ok());
+    let n = tokio::time::timeout(Duration::from_secs(3), bridge).await.unwrap().unwrap();
+    println!("{n} messages in three seconds");
+    assert!(n > 60, "{n}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bridge() {
     let key = "0123456789abcdef0123456789abcdef";
