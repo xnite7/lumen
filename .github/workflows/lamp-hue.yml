@@ -20,10 +20,16 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ID: ${{ secrets.HUE_CLIENT_ID }}
           SECRET: ${{ secrets.HUE_CLIENT_SECRET }}
+          AS_VARIABLE: ${{ vars.HUE_CLIENT_ID != '' || vars.HUE_CLIENT_SECRET != '' }}
         run: |
           node test.mjs
           npx --yes wrangler@4 deploy
           if [ -n "$ID" ] && [ -n "$SECRET" ]; then
             printf '%s' "$ID" | npx --yes wrangler@4 secret put HUE_CLIENT_ID
             printf '%s' "$SECRET" | npx --yes wrangler@4 secret put HUE_CLIENT_SECRET
-          else echo "::warning::the Hue secrets aren't there yet: signing in stays off"; fi
+          else
+            [ -n "$ID" ] && echo "HUE_CLIENT_ID: here" || echo "HUE_CLIENT_ID: not among this repository's secrets"
+            [ -n "$SECRET" ] && echo "HUE_CLIENT_SECRET: here" || echo "HUE_CLIENT_SECRET: not among this repository's secrets"
+            [ "$AS_VARIABLE" = true ] && echo "one of them is under Variables instead of Secrets"
+            echo "::warning::the Hue secrets aren't there yet: signing in stays off"
+          fi
