@@ -70,6 +70,7 @@ pub async fn stream(b: &Bridge, lamps: &[Lamp], watch: &Watch) -> Result<(), Str
         cipher_suites: vec![CipherSuiteId::Tls_Psk_With_Aes_128_Gcm_Sha256],
         // (there's no certificate in this: both sides know the key)
         insecure_skip_verify: true,
+        server_name: "hue".into(),
         ..Default::default()
     };
     let conn = tokio::time::timeout(Duration::from_secs(6), DTLSConn::new(Arc::new(sock), config, true, None))

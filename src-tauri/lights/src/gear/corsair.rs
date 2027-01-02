@@ -61,7 +61,8 @@ struct Thing {
 static KIT: std::sync::OnceLock<Library> = std::sync::OnceLock::new();
 fn kit_at(p: &PathBuf) -> Option<&'static Library> {
     if KIT.get().is_none() {
-        let lib = unsafe { Library::new(p) }.ok()?;
+        let lib = unsafe { Library::new(p) }.map_err(|e| log::warn!("lights: Corsair's library won't open: {e}")).ok()?;
+        log::info!("lights: Corsair's library is open");
         let _ = KIT.set(lib);
     }
     KIT.get()
@@ -120,7 +121,7 @@ impl Corsair {
             let t = Instant::now();
             while STATE.load(Ordering::SeqCst) != 6 {
                 // 3: nobody answered (iCUE isn't running), 4: it said no (turned off in iCUE's settings)
-                if t.elapsed() > Duration::from_secs(3) || STATE.load(Ordering::SeqCst) == 4 {
+                if t.elapsed() > Duration::from_secs(3) || matches!(STATE.load(Ordering::SeqCst), 3 | 4) {
                     me.close();
                     return None;
                 }

@@ -110,7 +110,8 @@ impl Gear for SteelSeries {
             // (a no is still somebody there)
             here |= !matches!(sent, Err(ureq::Error::Transport(_)));
         }
-        self.last = now;
+        // (not heard: the same again, next time)
+        self.last = if here { now } else { vec![] };
         self.at = Instant::now();
         here
     }

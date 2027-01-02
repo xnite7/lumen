@@ -111,6 +111,26 @@ fn steelseries() {
     let h = heard.lock().unwrap();
     let f = &h.iter().rev().find(|x| x.2["event"] == "FILM" && x.1 == "/game_event").unwrap().2["data"]["frame"];
     assert!(f["bitmap"].as_array().unwrap().len() == 132 && f["z12-12"]["red"].is_i64() && f["z1-1"]["blue"].is_i64());
+    drop(h);
+
+    // one that's busy for a moment in the middle: it's waited for, not dropped
+    let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (at, heard) = pretend(move |_, path, _| {
+        if path == "/game_event" && (20..23).contains(&n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
+            wait(0.9);
+        }
+        (200, json!({}))
+    });
+    std::env::set_var("COUCH_GAMESENSE", &at);
+    let t = std::time::Instant::now();
+    let moving = move || (Mood::Film, Seen::Picture(Picture { px: vec![[0.3 + 0.3 * (t.elapsed().as_secs_f32() * 2.).sin(), 0.1, 0.1]; W * H] }));
+    let l = Lights::start(moving, Options::default(), &[Maker::SteelSeries], None);
+    wait(5.);
+    assert!(l.found()[0].on);
+    l.stop();
+    let h = heard.lock().unwrap();
+    assert_eq!(h.iter().filter(|x| x.1 == "/game_metadata").count(), 1, "it was dropped and found again");
+    assert!(h.iter().filter(|x| x.1 == "/game_event").count() > 45);
 }
 
 #[test]

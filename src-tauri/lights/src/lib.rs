@@ -136,10 +136,15 @@ impl Watch {
     }
 }
 
+/// A program that doesn't answer is given this long before it counts as closed
+const PATIENCE: Duration = Duration::from_secs(3);
+
 /// One maker's gear, on its own thread: a slow one never holds up the rest, it just gets the newest look when it's ready.
 fn wear(m: Maker, s: Arc<Shared>, kit: Option<PathBuf>) {
     let mut gear: Option<Box<dyn gear::Gear>> = None;
     let mut tried: Option<Instant> = None;
+    // since when it hasn't answered
+    let mut quiet: Option<Instant> = None;
     let mut n = 0;
     let say = |on: bool, what: Vec<String>| {
         if let Some(f) = s.found.lock().iter_mut().find(|f| f.maker == m) {
@@ -168,7 +173,13 @@ fn wear(m: Maker, s: Arc<Shared>, kit: Option<PathBuf>) {
             }
         }
         if let Some(g) = &mut gear {
-            if !g.send(&look) {
+            if g.send(&look) {
+                quiet = None;
+            } else if quiet.get_or_insert_with(Instant::now).elapsed() < PATIENCE {
+                // (busy, most likely: dropping it would leave the lights stuck till it's found again)
+                std::thread::sleep(Duration::from_millis(120));
+            } else {
+                quiet = None;
                 log::info!("lights: {} left", m.name());
                 g.release();
                 gear = None;

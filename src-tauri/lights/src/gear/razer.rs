@@ -86,8 +86,13 @@ impl Gear for Razer {
             let param = if p.rows == 1 { json!(now) } else { json!(now.chunks(now.len() / p.rows).collect::<Vec<_>>()) };
             let sent = self.agent.put(&format!("{}/{}", self.uri, p.name)).send_json(json!({ "effect": p.effect, "param": param }));
             asked = true;
-            here |= !matches!(sent, Err(ureq::Error::Transport(_)));
-            p.last = now;
+            let heard = !matches!(sent, Err(ureq::Error::Transport(_)));
+            here |= heard;
+            p.last = if heard { now } else { vec![] };
+            if !heard {
+                // (the rest would only wait just as long)
+                break;
+            }
         }
         here || !asked
     }

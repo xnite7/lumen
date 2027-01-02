@@ -67,7 +67,9 @@ try {
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "k.pem", "-out", "c.pem", "-days", "2", "-subj", "/CN=ecb5fafffe000000"], { cwd: d, stdio: "ignore" });
   let line = null;
   const open = () => {
-    line = spawn("openssl", ["s_server", "-dtls1_2", "-quiet", "-nocert", "-psk", KEY, "-psk_hint", "", "-cipher", "PSK-AES128-GCM-SHA256", "-accept", "2100"], { stdio: ["pipe", "pipe", "ignore"] });
+    line = spawn("openssl", ["s_server", "-dtls1_2", "-quiet", "-nocert", "-psk", KEY, "-psk_hint", "", "-cipher", "PSK-AES128-GCM-SHA256", "-accept", "127.0.0.1:2100"], { stdio: ["pipe", "pipe", "pipe"] });
+    line.on("error", (e) => say(`hue: openssl: ${e.message}`));
+    line.stderr.on("data", (b) => say(`hue: openssl: ${b.toString().trim().split("\n")[0]}`));
     line.stdout.on("data", (b) => {
       for (let i = 0; i + 80 <= b.length; i += 80) {
         const n = (k) => b.readUInt16BE(i + 53 + k) / 65535;
