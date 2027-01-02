@@ -2,6 +2,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+/* (C's own getenv there only knows what was set before the program started) */
+static const char *env(const char *k) { static char b[1024]; return GetEnvironmentVariableA(k, b, sizeof b) ? b : 0; }
+#else
+#define env getenv
+#endif
 typedef struct { int type; char id[128], serial[128], model[128]; int ledCount, channelCount; } Device;
 typedef struct { unsigned id; double cx, cy; } Place;
 typedef struct { unsigned id; unsigned char r, g, b, a; } Colour;
@@ -11,10 +18,10 @@ static void *ctx;
 static int sets, priority;
 static void state(int s) { Changed c = {s, {4, 0, 84, 4, 0, 84, 5, 20, 0}}; if (said) said(ctx, &c); }
 int CorsairConnect(void (*f)(void *, const Changed *), void *c) {
-  if (getenv("ICUE_NO")) { said = f; ctx = c; state(4); return 0; }
+  if (env("ICUE_NO")) { said = f; ctx = c; state(4); return 0; }
   said = f; ctx = c; state(2); state(6); return 0;
 }
-int CorsairDisconnect(void) { FILE *f = fopen(getenv("ICUE_OUT"), "a"); fprintf(f, "bye %d %d\n", sets, priority); fclose(f); said = 0; return 0; }
+int CorsairDisconnect(void) { FILE *f = fopen(env("ICUE_OUT"), "a"); fprintf(f, "bye %d %d\n", sets, priority); fclose(f); said = 0; return 0; }
 int CorsairSetLayerPriority(unsigned p) { priority = p; return 0; }
 int CorsairGetDevices(const int *mask, int max, Device *d, int *n) {
   if (*mask != -1 || max < 3) return 4;
@@ -30,7 +37,7 @@ int CorsairGetLedPositions(const char *id, int max, Place *p, int *n) {
 }
 int CorsairSetLedColors(const char *id, int n, const Colour *c) {
   sets++;
-  FILE *f = fopen(getenv("ICUE_OUT"), "a"); fprintf(f, "%s", id);
+  FILE *f = fopen(env("ICUE_OUT"), "a"); fprintf(f, "%s", id);
   for (int i = 0; i < n; i++) fprintf(f, " %u:%d,%d,%d,%d", c[i].id, c[i].r, c[i].g, c[i].b, c[i].a);
   fprintf(f, "\n"); fclose(f); return 0;
 }

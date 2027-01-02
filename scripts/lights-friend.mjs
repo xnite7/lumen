@@ -52,6 +52,7 @@ createServer(async (req, res) => {
   res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(a));
 }).listen(18997, "127.0.0.1");
 
+// (on Windows OpenSSL's server doesn't answer, so there only the ordinary way in works: see tests/hue.rs for the fast one)
 // Philips Hue: the ordinary way in (https, its own certificate), and the fast one (openssl has the same lock)
 const KEY = "00112233445566778899aabbccddeeff", AREA = "1a8d99cc-967b-44f2-9202-43f976c0fa6b";
 const lamps = [[-0.9, 1, 0], [0.9, 1, 0], [0, 0.5, 1], [0, -1, 0]];

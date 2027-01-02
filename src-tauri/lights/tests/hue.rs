@@ -9,7 +9,7 @@ use couch_lights::{
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
-/// The same with a bridge made of the same parts as our end (it's there for Windows, where OpenSSL's own little server is moody)
+/// The same with a bridge made of the same parts as our end (for Windows, where OpenSSL's own server doesn't answer)
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bridge_of_our_own() {
     use webrtc_dtls::{cipher_suite::CipherSuiteId, config::Config, conn::DTLSConn};
@@ -46,6 +46,7 @@ async fn a_bridge_of_our_own() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(windows, ignore = "OpenSSL's server doesn't answer there, with anybody")]
 async fn a_bridge() {
     let key = "0123456789abcdef0123456789abcdef";
     let port = 21000 + (std::process::id() % 2000) as u16;
