@@ -1,0 +1,29 @@
+name: Hue sign-in for lamp
+# A little worker of its own at midnite.club/lamp/hue. Couch's server isn't touched. Secrets: HUE_CLIENT_ID and
+# HUE_CLIENT_SECRET (developers.meethue.com), and the CLOUDFLARE_API_TOKEN that's already here.
+on:
+  push:
+    branches: [lamp-hue]
+    paths: ["lamp-hue/**", ".github/workflows/lamp-hue.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - working-directory: lamp-hue
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ID: ${{ secrets.HUE_CLIENT_ID }}
+          SECRET: ${{ secrets.HUE_CLIENT_SECRET }}
+        run: |
+          node test.mjs
+          npx --yes wrangler@4 deploy
+          if [ -n "$ID" ] && [ -n "$SECRET" ]; then
+            printf '%s' "$ID" | npx --yes wrangler@4 secret put HUE_CLIENT_ID
+            printf '%s' "$SECRET" | npx --yes wrangler@4 secret put HUE_CLIENT_SECRET
+          else echo "::warning::the Hue secrets aren't there yet: signing in stays off"; fi

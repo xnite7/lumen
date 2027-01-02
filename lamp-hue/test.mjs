@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import worker from "./worker.js";
+const env = { HUE_CLIENT_ID: "id", HUE_CLIENT_SECRET: "secret" };
+const get = (p, e = env, cookie = "") => worker.fetch(new Request("https://midnite.club" + p, { headers: cookie ? { cookie } : {} }), e);
+assert.deepEqual(await (await get("/lamp/hue/ready", {})).json(), { ready: false });
+assert.deepEqual(await (await get("/lamp/hue/ready")).json(), { ready: true });
+assert.equal((await get("/lamp/hue", {})).status, 503);
+const r = await get("/lamp/hue"), to = new URL(r.headers.get("location")), cookie = r.headers.get("set-cookie").split(";")[0];
+assert.equal(r.status, 302); assert.equal(to.origin + to.pathname, "https://api.meethue.com/v2/oauth2/authorize"); assert.equal(to.searchParams.get("client_id"), "id");
+const state = to.searchParams.get("state"), asked = [];
+let bridge = true;
+globalThis.fetch = async (u, o) => {
+  asked.push([o.method, u, o.headers.authorization, String(o.body)]);
+  if (u.endsWith("/token")) return String(o.body).includes("code=good") ? Response.json({ access_token: "T" }) : new Response("{}", { status: 400 });
+  return bridge ? Response.json([{ success: { "/config/linkbutton": true } }]) : Response.json({ fault: {} }, { status: 502 });
+};
+assert.equal((await get(`/lamp/hue/done?code=good&state=${state}`)).status, 400, "another browser");
+assert.equal((await get(`/lamp/hue/done?code=good&state=x`, env, cookie)).status, 400);
+assert.equal((await get(`/lamp/hue/done?state=${state}&error=access_denied`, env, cookie)).status, 400);
+assert.equal(asked.length, 0);
+const ok = await get(`/lamp/hue/done?code=good&state=${state}`, env, cookie);
+assert.equal(ok.status, 200); assert.match(await ok.text(), /back to lamp/);
+assert.deepEqual(asked.map((a) => a.slice(0, 3)), [["POST", "https://api.meethue.com/v2/oauth2/token", "Basic " + btoa("id:secret")], ["PUT", "https://api.meethue.com/route/api/0/config", "Bearer T"]]);
+assert.equal(asked[1][3], '{"linkbutton":true}');
+assert.equal((await get(`/lamp/hue/done?code=bad&state=${state}`, env, cookie)).status, 400);
+bridge = false;
+assert.match(await (await get(`/lamp/hue/done?code=good&state=${state}`, env, cookie)).text(), /can't reach your bridge/);
+console.log("ok");

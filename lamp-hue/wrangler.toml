@@ -1,0 +1,7 @@
+# Signing in with Hue for midnite lamp. Its own little worker: couch's isn't touched. Deployed by
+# .github/workflows/lamp-hue.yml. Secrets: HUE_CLIENT_ID and HUE_CLIENT_SECRET, from developers.meethue.com.
+name = "midnite-lamp-hue"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = false
+routes = [{ pattern = "midnite.club/lamp/hue*", zone_name = "midnite.club" }]
