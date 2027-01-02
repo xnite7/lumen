@@ -92,6 +92,8 @@ jobs:
           # headphone surround's room responses (SADIE II): their notice goes along
           Copy-Item src-tauri/src/player/assets/SADIE-NOTICE.txt dist/
           Copy-Item src-tauri/src/player/assets/SADIE-LICENSE.txt dist/
+          # Corsair's lights follow the film through Corsair's own library
+          ./scripts/fetch-icue.ps1 dist
           # trailers (YouTube) play through yt-dlp
           Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile dist/yt-dlp.exe
           # The Theatre, and what's on before the film (reel-*.mp4)

@@ -451,9 +451,11 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
         "hue_identify" => {
             out(commands::hue_identify(st).await.map_err(|e| e.to_string())?)
         }
-        "hue_test" => {
-            let on: bool = arg(&a, "on")?;
-            out(commands::hue_test(st, on).await.map_err(|e| e.to_string())?)
+        "lights_try" => {
+            out(commands::lights_try(st).await.map_err(|e| e.to_string())?)
+        }
+        "lights_status" => {
+            out(commands::lights_status(st).await.map_err(|e| e.to_string())?)
         }
         "hue_mood" => {
             let url: String = arg(&a, "url")?;

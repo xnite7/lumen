@@ -80,7 +80,8 @@ impl Session {
         }
         crate::discord::update(core, crate::discord::Msg::Clear);
         crate::crew::stopped(core);
-        crate::state::hue().on_playback(false).await;
+        #[cfg(desktop)]
+        crate::state::lights().on_playback(false).await;
     }
 }
 
@@ -90,7 +91,8 @@ pub fn spawn_tracker(player: Arc<Player>) {
         let mut last_save = Instant::now();
         let mut was_paused: Option<bool> = None;
         let mut hushed = false;
-        let mut was_hue: Option<bool> = None;
+        #[cfg(desktop)]
+        let mut was_lit: Option<bool> = None;
         // Discord: (paused, projected end in ms) last sent
         let mut sent: Option<(bool, i64)> = None;
         loop {
@@ -186,13 +188,14 @@ pub fn spawn_tracker(player: Arc<Player>) {
             }
             // couch mode: lights go down when playback starts, come up a
             // little on pause, and are restored when the session ends
-            if was_hue != Some(s.paused) {
-                let hue = crate::state::hue();
-                if was_hue.is_none() {
-                    hue.on_playback(true).await;
+            #[cfg(desktop)]
+            if was_lit != Some(s.paused) {
+                let room = crate::state::lights();
+                if was_lit.is_none() {
+                    room.on_playback(true).await;
                 }
-                hue.on_pause(s.paused).await;
-                was_hue = Some(s.paused);
+                room.on_pause(s.paused).await;
+                was_lit = Some(s.paused);
             }
 
             if last_save.elapsed() >= Duration::from_secs(5) && !s.paused {

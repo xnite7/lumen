@@ -1,0 +1,38 @@
+[package]
+name = "couch-lights"
+version = "0.1.0"
+edition = "2021"
+description = "couch's lights: what a film's picture looks like, worked out once and worn by whatever glows in the room"
+
+[dependencies]
+serde_json = "1"
+parking_lot = "0.12"
+log = "0.4"
+# (the two makers' own local doors are plain http on this PC)
+ureq = { version = "2", default-features = false, features = ["json"] }
+libloading = "0.8"
+tokio = { version = "1", features = ["net", "time", "rt"], optional = true }
+webrtc-dtls = { version = "0.12", optional = true }
+webrtc-util = { version = "0.11", default-features = false, features = ["conn"], optional = true }
+# (only to say which of its two engines to use: couch has both in it, and webrtc-dtls falls over when nobody's said)
+rustls = { version = "0.23", default-features = false, features = ["ring"], optional = true }
+
+[features]
+# Philips Hue's fast stream (left out where only the rest is being checked)
+hue = ["dep:tokio", "dep:webrtc-dtls", "dep:webrtc-util", "dep:rustls"]
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "time", "rt-multi-thread", "macros", "process", "io-util"] }
+# both engines, as in couch (see above)
+rustls = { version = "0.23", default-features = false, features = ["ring", "aws-lc-rs"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_UI_WindowsAndMessaging",
+] }

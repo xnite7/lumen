@@ -63,6 +63,7 @@ jobs:
           Copy-Item src-tauri/mpv/libmpv-2.dll $d
           Copy-Item desktop/assets/fonts/Figtree-*.ttf "$d/fonts"
           Copy-Item src-tauri/src/player/assets/SADIE-NOTICE.txt, src-tauri/src/player/assets/SADIE-LICENSE.txt $d
+          ./scripts/fetch-icue.ps1 $d
           Copy-Item cinema-files/cinema.pack, electron/libEGL.dll, electron/libGLESv2.dll "$d/cinema"
           Copy-Item cinema-files/reel-*.mp4 "$d/cinema"
           Copy-Item electron/LICENSES.chromium.html "$d/cinema/ANGLE and Chromium licences.html"

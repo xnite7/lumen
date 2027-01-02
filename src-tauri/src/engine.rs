@@ -55,6 +55,8 @@ pub fn boot(host: Arc<dyn Host>, data_dir: PathBuf, cache_dir: PathBuf) -> anyho
     let player = player::Player::new(core.clone(), torrents);
     let hue = hue::Hue::new(core.clone());
     #[cfg(desktop)]
+    let lights = lights::Room::new(core.clone(), hue.clone(), player.clone());
+    #[cfg(desktop)]
     let tobii = tobii::Tobii::new(core.clone());
     #[cfg(desktop)]
     if settings.tobii.enabled && settings.general.experimental {
@@ -66,6 +68,8 @@ pub fn boot(host: Arc<dyn Host>, data_dir: PathBuf, cache_dir: PathBuf) -> anyho
         addons: addons.clone(),
         player,
         hue,
+        #[cfg(desktop)]
+        lights,
         #[cfg(desktop)]
         tobii,
     };

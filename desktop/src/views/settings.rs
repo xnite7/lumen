@@ -29,11 +29,14 @@ const TABS: [(Tab, &str, &str, &str); 10] = [
     (Tab::Couch, "couch", "couch", "Home, and what your friends see"),
     (Tab::Alerts, "alerts", "bell", "what couch tells you about"),
     (Tab::Simkl, "Simkl", "checkCircle", "keep what you've watched, everywhere"),
-    (Tab::Lights, "lights", "bulb", "Philips Hue: the room dims or follows the picture"),
+    (Tab::Lights, "lights", "bulb", "your keyboard, mouse and lamps follow the film"),
     (Tab::Network, "network", "globe", "getting past blocks"),
     (Tab::Storage, "storage", "storage", "what couch keeps on this PC"),
     (Tab::About, "about", "info", "this couch, your account"),
 ];
+
+/// which page to open at, when something asked for one
+pub static OPEN_AT: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 
 /// One plain row: a switch, or a choice of a few values. Paths are into the
 /// settings as JSON ("streams.sort").
@@ -106,7 +109,7 @@ fn keywords(tab: Tab) -> &'static str {
         Tab::Simkl => "simkl connect account watch history watchlist sync ratings",
         Tab::Couch => "friends see what i'm watching private gatekeeper my list page share",
         Tab::Alerts => "alerts notifications friend requests watch parties friends watching guess the scene scores bell",
-        Tab::Lights => "philips hue lights bridge room ambilight dim couch mode",
+        Tab::Lights => "philips hue lights bridge room ambilight dim couch mode rgb keyboard mouse steelseries razer chroma corsair icue sync",
         Tab::Storage => "storage cache clear space",
         Tab::About => "about version update text smooth sharp sign out account delete remove uninstall intro sound profile picture avatar pfp photo google apple connect account",
         _ => "",
@@ -152,6 +155,9 @@ pub struct Settings {
     bridges: Vec<Value>,
     hue: Value,
     hue_busy: bool,
+    /// whose lights are here: { sees, on, makers: [{ name, app, here, what }] }
+    gear: Value,
+    /// "Try it" is on
     testing: bool,
     cache: Value,
     scroll: ScrollHandle,
@@ -226,7 +232,7 @@ impl Settings {
             }
         })
         .detach();
-        let me = Self {
+        let mut me = Self {
             tab: Tab::Playing,
             find,
             secrets: Value::Null,
@@ -235,6 +241,7 @@ impl Settings {
             bridges: vec![],
             hue: Value::Null,
             hue_busy: false,
+            gear: Value::Null,
             testing: false,
             cache: Value::Null,
             scroll: ScrollHandle::new(),
@@ -283,6 +290,9 @@ impl Settings {
         })
         .detach();
         Self::load(cx);
+        if let Some((tab, ..)) = OPEN_AT.lock().take().and_then(|p| TABS.iter().find(|t| t.1.eq_ignore_ascii_case(&p))) {
+            me.go(*tab, cx);
+        }
         me
     }
     fn load(cx: &mut Context<Self>) {
@@ -305,6 +315,10 @@ impl Settings {
             });
             if paired {
                 let hue = api::call::<Value>("hue_overview", json!({})).await.unwrap_or_default();
+                // (with none picked yet, the first area's as good as any, and now it shows)
+                if let (Some(a), true) = (hue["areas"][0]["id"].as_str(), couch::state::get().core.settings().hue.area_id.is_empty()) {
+                    set("hue.areaId", json!(a));
+                }
                 let _ = this.update(cx, |s, cx| {
                     s.hue = hue;
                     cx.notify();
@@ -323,6 +337,9 @@ impl Settings {
         self.confirm_out = false;
         self.find.update(cx, |i, cx| i.set_text("", cx));
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        if tab == Tab::Lights {
+            self.look_for_gear(cx);
+        }
         cx.notify();
     }
     fn discover(&mut self, cx: &mut Context<Self>) {
@@ -776,13 +793,93 @@ impl Settings {
         out
     }
 
+    /// Who's here. Asked as the page opens, and again every few seconds while it's open.
+    fn look_for_gear(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let g = api::call::<Value>("lights_status", json!({})).await.unwrap_or_default();
+            let open = this.update(cx, |s, cx| {
+                if s.gear != g {
+                    s.gear = g;
+                    cx.notify();
+                }
+                s.tab == Tab::Lights
+            });
+            if !open.unwrap_or(false) {
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+            if !this.update(cx, |s, _| s.tab == Tab::Lights).unwrap_or(false) {
+                break;
+            }
+        })
+        .detach();
+    }
+
     fn lights(&self, cur: &Value, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on = get(cur, "lights.enabled").as_bool() == Some(true);
+        let sees = self.gear["sees"].as_bool().unwrap_or(cfg!(target_os = "windows"));
+        let mut out: Vec<AnyElement> = vec![];
+        let sub = if sees { "each light takes its colour from its own side of the picture" } else { "the room goes down when a film starts" };
+        let mut top = vec![self.switch_row("li-on".into(), 0, "lights follow the film", sub, "lights.enabled", cur, cx)];
+        if on && sees {
+            let c = |v: &str, t: &str| (json!(v), t.to_string());
+            top.push(self.choice_row("li-feel".into(), 1, "feel", "lights.feel", vec![c("calm", "calm"), c("film", "film"), c("vivid", "vivid")], cur, cx));
+            top.push(self.choice_row("li-bri".into(), 2, "brightness", "lights.brightness", vec![(json!(35.0), "low".to_string()), (json!(60.0), "medium".to_string()), (json!(80.0), "bright".to_string()), (json!(100.0), "full".to_string())], cur, cx));
+            top.push(self.switch_row("li-pause".into(), 3, "lamp light when you pause", "", "lights.onPause", cur, cx));
+            top.push(self.switch_row("li-credits".into(), 4, "come up slowly for the credits", "like a cinema", "lights.onCredits", cur, cx));
+            let testing = self.testing;
+            top.push(
+                line(5)
+                    .child(label("try it", "a sunset, the sea, a fire and a city, on everything that's here"))
+                    .child(small_btn("li-try".into(), if testing { "on now" } else { "try" }, false).on_click(cx.listener(move |s, _, _, cx| {
+                        if s.testing {
+                            return;
+                        }
+                        s.testing = true;
+                        cx.notify();
+                        cx.spawn(async move |this, cx| {
+                            let went = api::call::<bool>("lights_try", json!({})).await.unwrap_or(false);
+                            if !went {
+                                let _ = this.update(cx, |_, cx| Nav::toast("a film has them right now".into(), cx));
+                            } else {
+                                cx.background_executor().timer(std::time::Duration::from_secs(16)).await;
+                            }
+                            let _ = this.update(cx, |s, cx| {
+                                s.testing = false;
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    })))
+                    .into_any_element(),
+            );
+        }
+        out.push(group(top).into_any_element());
+        if !on {
+            return out;
+        }
+        if sees {
+            let mut pc = vec![];
+            for (name, app, path) in [("SteelSeries", "SteelSeries GG", "lights.steelseries"), ("Razer", "Razer Synapse", "lights.razer"), ("Corsair", "iCUE", "lights.corsair")] {
+                let m = self.gear["makers"].as_array().into_iter().flatten().find(|m| m["name"] == name);
+                let what = m.map(|m| m["what"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                let sub = match m {
+                    None => "looking…".to_string(),
+                    Some(m) if m["here"] != true => format!("nothing found. It needs {app} open"),
+                    Some(_) if what.is_empty() => format!("ready, through {app}"),
+                    Some(_) => what,
+                };
+                pc.push(self.switch_row(format!("li-{name}"), 0, name, &sub, path, cur, cx));
+            }
+            out.push(caption("on this PC").into_any_element());
+            out.push(group(pc).into_any_element());
+        }
         let paired = self.secrets["hue_username"].as_bool() == Some(true);
         let mut hue: Vec<AnyElement> = vec![];
         if !paired {
             hue.push(
                 line(0)
-                    .child(label("Find your bridge", "Press the round button on the bridge, then pick it here within 30 seconds"))
+                    .child(label("find your bridge", "press the round button on it, then pick it here within 30 seconds"))
                     .child(small_btn("hue-find".into(), if self.hue_busy { "searching…" } else { "search" }, false).on_click(cx.listener(|s, _, _, cx| s.discover(cx))))
                     .into_any_element(),
             );
@@ -797,50 +894,34 @@ impl Settings {
             }
             hue.push(line(1).child(bits::field(&self.hue_ip, None, 42.).flex_1()).into_any_element());
         } else {
-            hue.push(self.switch_row("hue-on".into(), 0, "use Hue", "", "hue.enabled", &cur, cx));
-            hue.push(self.choice_row("hue-mode".into(), 1, "during playback", "hue.playbackMode", vec![(json!("off"), "nothing".to_string()), (json!("dim"), "couch mode".to_string()), (json!("ambilight"), "match the picture".to_string())], &cur, cx));
-            let groups: Vec<(Value, String)> = self.hue["groups"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|g| (g["id"].clone(), g["name"].as_str().unwrap_or("room").to_string()))
-                .collect();
-            if !groups.is_empty() {
-                hue.push(self.choice_row("hue-room".into(), 2, "room", "hue.roomId", groups, &cur, cx));
-            }
-            let mode = get(&cur, "hue.playbackMode").as_str().unwrap_or("off").to_string();
-            if mode == "ambilight" {
-                let areas: Vec<(Value, String)> = self.hue["areas"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|a| (a["id"].clone(), format!("{} ({} lights)", a["name"].as_str().unwrap_or("area"), a["channels"].as_u64().unwrap_or(0))))
-                    .collect();
-                if !areas.is_empty() {
-                    hue.push(self.choice_row("hue-area".into(), 3, "entertainment area", "hue.areaId", areas, &cur, cx));
+            hue.push(self.switch_row("hue-on".into(), 0, "use your Hue lights", "", "hue.enabled", cur, cx));
+            if get(cur, "hue.enabled").as_bool() == Some(true) {
+                let mut ways = vec![(json!("dim"), "dim the room".to_string())];
+                if sees {
+                    ways.insert(0, (json!("ambilight"), "follow the picture".to_string()));
                 }
-                hue.push(self.choice_row("hue-bri".into(), 4, "brightness", "hue.syncBrightness", vec![(json!(40.0), "40%".to_string()), (json!(60.0), "60%".to_string()), (json!(80.0), "80%".to_string()), (json!(100.0), "100%".to_string())], &cur, cx));
-                let testing = self.testing;
-                hue.push(
-                    line(5)
-                        .child(label("Test", "The lights follow a few colours"))
-                        .child(small_btn("hue-test".into(), if testing { "stop" } else { "start sync" }, testing).on_click(cx.listener(move |s, _, _, cx| {
-                            s.testing = !s.testing;
-                            let on = s.testing;
-                            cx.spawn(async move |_, _| {
-                                let _ = api::call::<Value>("hue_test", json!({ "on": on })).await;
-                            })
-                            .detach();
-                            cx.notify();
-                        })))
-                        .into_any_element(),
-                );
-            } else if mode == "dim" {
-                hue.push(self.choice_row("hue-dim".into(), 4, "dim to", "hue.dimBrightness", vec![(json!(0.0), "off".to_string()), (json!(10.0), "10%".to_string()), (json!(25.0), "25%".to_string()), (json!(40.0), "40%".to_string())], &cur, cx));
+                hue.push(self.choice_row("hue-mode".into(), 1, "during a film", "hue.playbackMode", ways, cur, cx));
+                let list = |k: &str| self.hue[k].as_array().cloned().unwrap_or_default();
+                if sees && get(cur, "hue.playbackMode") == "ambilight" {
+                    let areas: Vec<(Value, String)> = list("areas").iter().map(|a| (a["id"].clone(), a["name"].as_str().unwrap_or("area").to_string())).collect();
+                    if areas.is_empty() && self.hue["areas"].is_array() {
+                        hue.push(line(2).child(label("no entertainment area yet", "make one in the Hue app (Settings, Entertainment areas): it's where you say which lamp stands where")).into_any_element());
+                    } else if !areas.is_empty() {
+                        hue.push(self.choice_row("hue-area".into(), 2, "entertainment area", "hue.areaId", areas, cur, cx));
+                    }
+                } else {
+                    let rooms: Vec<(Value, String)> = list("groups").iter().map(|g| (g["id"].clone(), g["name"].as_str().unwrap_or("room").to_string())).collect();
+                    if !rooms.is_empty() {
+                        hue.push(self.choice_row("hue-room".into(), 2, "room", "hue.roomId", rooms, cur, cx));
+                    }
+                    hue.push(self.choice_row("hue-dim".into(), 3, "dim to", "hue.dimBrightness", vec![(json!(0.0), "off".to_string()), (json!(10.0), "10%".to_string()), (json!(25.0), "25%".to_string()), (json!(40.0), "40%".to_string())], cur, cx));
+                }
+                hue.push(self.switch_row("hue-restore".into(), 4, "put them back afterwards", "just as they were before the film", "hue.restoreAfter", cur, cx));
             }
-            hue.push(self.switch_row("hue-restore".into(), 6, "restore lights afterwards", "", "hue.restoreAfter", &cur, cx));
         }
-        vec![group(hue).into_any_element()]
+        out.push(caption("Philips Hue").into_any_element());
+        out.push(group(hue).into_any_element());
+        out
     }
 
     fn storage(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

@@ -1,5 +1,6 @@
 # Opens the test copy on this Windows computer, does what scripts/pc-look.txt says and saves pictures to looks/.
-# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | hold X1 Y1 X2 Y2, then let (a drag, stopped before it lets go) | look DX DY (pixels) | wheel X Y NOTCHES (- is down)   (X, Y: 0 to 1 across the window)
+# "lights" on the first line: pretend SteelSeries, Razer and Hue (scripts/lights-friend.mjs); what they were told is in looks/lights.txt.
+# Lines: wait SECONDS | shot NAME | key K [SECONDS] | move X Y | click X Y | drag X1 Y1 X2 Y2 | hold X1 Y1 X2 Y2, then let (a drag, stopped before it lets go) | look DX DY (pixels) | wheel X Y NOTCHES (- is down) | type TEXT   (X, Y: 0 to 1 across the window)
 param([string]$dir)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -44,12 +45,17 @@ if (Test-Path worker/.test/index.js) {
   for ($i = 0; $i -lt 60 -and -not (Test-Path theatre-url.txt); $i++) { Start-Sleep 1 }
   if (Test-Path theatre-url.txt) { $env:COUCH_THEATRE_URL = (Get-Content theatre-url.txt -Raw).Trim(); "a friend's waiting in The Theatre" } else { "no friend today" }
 }
+$lamps = $null
+if ((Get-Content scripts/pc-look.txt -TotalCount 1).Trim() -eq "lights") {
+  $lamps = Start-Process node -ArgumentList "scripts/lights-friend.mjs", "`"$(Join-Path $out 'lights.txt')`"" -PassThru -NoNewWindow
+  $env:COUCH_TEST_LIGHTS = "1"; $env:COUCH_GAMESENSE = "127.0.0.1:18998"; $env:COUCH_CHROMA = "http://127.0.0.1:18997/razer/chromasdk"
+}
 $n = 0; $part = 0
 # each "from" opens it afresh: from door (the way in), from seat (the screening room, ticket in hand), from home (couch itself), from intro (with the way it opens), from couch:me and the like (one page), from player (a pretend one), from couch:play:movie:tt1254207 (the demo's film, really playing)
 $parts = [System.Collections.ArrayList]@()
 foreach ($l in Get-Content scripts/pc-look.txt) {
   $a = $l.Trim() -split "\s+"
-  if (-not $a[0] -or $a[0].StartsWith("#")) { continue }
+  if (-not $a[0] -or $a[0].StartsWith("#") -or $a[0] -eq "lights") { continue }
   if ($a[0] -eq "from") { [void]$parts.Add(@{ from = $a[1]; steps = [System.Collections.ArrayList]@() }) } else { [void]$parts[-1].steps.Add($a) }
 }
 foreach ($x in $parts) {
@@ -72,6 +78,7 @@ foreach ($x in $parts) {
       "shot"  { $n++; Shot ("{0:00} {1}" -f $n, $a[1]) }
       "key"   { $k = [byte][int][System.Windows.Forms.Keys]($a[1]); $s = [byte][U]::MapVirtualKey($k, 0)
                 [U]::keybd_event($k, $s, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds ([int](1000 * [double]($a[2] ?? 0.15))); [U]::keybd_event($k, $s, 2, [UIntPtr]::Zero) }
+      "type"  { [System.Windows.Forms.SendKeys]::SendWait($a[1]) }
       "move"  { Go $a[1] $a[2] }
       "wheel" { Go $a[1] $a[2]; Start-Sleep -Milliseconds 500
                 1..[Math]::Abs([int]$a[3]) | ForEach-Object { [U]::mouse_event(0x0800, 0, 0, $(if ([int]$a[3] -lt 0) { [uint32]4294967176 } else { [uint32]120 }), [UIntPtr]::Zero); Start-Sleep -Milliseconds 250 } }
@@ -97,5 +104,6 @@ foreach ($x in $parts) {
     if (Test-Path $q) { "---- $f"; Get-Content $q -Tail 80; Move-Item $q (Join-Path $out "$part $f") -Force }
   }
 }
+if ($lamps) { Stop-Process -Id $lamps.Id -ErrorAction SilentlyContinue; "---- lights.txt"; Get-Content (Join-Path $out "lights.txt") -Tail 250 }
 if ($friend) { Stop-Process -Id $friend.Id -ErrorAction SilentlyContinue }
 Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000 } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object Message

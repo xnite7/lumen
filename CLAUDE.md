@@ -62,6 +62,7 @@ sign-in moves into their account.
 | Subtitles from your source, next to the film's own (fetched and read first: the ones with nothing in them stay off the list) | `add_subtitles` in `src-tauri/src/player/mod.rs`, `worth_it` in `subads.rs` / `Services/AddonSubs.swift`, `findSubs` in the player / nothing |
 | Clearer voices | `voices` in `src-tauri/src/player/headphones.rs` / `voices` in `CouchMPVPlayer.swift` (its engine has fewer filters: `pan`, `equalizer`, `volume`, no limiter) / nothing |
 | A source's "not ready" clip isn't the film: the next copy instead | `is_a_card` in `playback.rs` / `card` in `CouchMPVPlayer.swift`, the same rule / nothing |
+| Lights follow the film (SteelSeries, Razer, Corsair, Philips Hue) | `src-tauri/lights` (a crate of its own: the picture, what the room should look like, one file for each maker), `src-tauri/src/lights.rs` (when), `src-tauri/src/hue`, Settings → Lights / not there / nothing |
 | Sharper picture, the player in numbers (N) and its keys (?) | `player/sharp.glsl`, `views/numbers.rs` / not there |
 
 **Christmas** (15 December to 2 January, by the person's own clock; `desktop/src/season.rs` and `ios/Couch/Services/Season.swift`, keep
@@ -70,6 +71,15 @@ wears a Santa hat. The gift is a film drawn by `scripts/gift` (Blender: `scene.p
 sizes, `sound.py` the sound (a real box, lid and paper from `foley/`, then Jingle Bells' first three notes on real sleigh bells and a vwoom as it flies: his words, no made-up chimes), `pack.py` makes the files the apps carry, `hang.py` the hanging one). Sultan doesn't want couch's mark in 3D or with a black outline. The iPhone's icon changes by itself (iOS says so in a note); on a computer the window's does, and what's on the desktop
 only with a build made in those days (`scripts/dress.sh`), so **after 2 January it needs a roll out to go back**. `COUCH_SEASON=christmas` or `none` tries it
 in the test copy, `COUCH_CINEMA_CRAWL=intro` shows the start.
+
+**Lights** (off until it's switched on in Settings): thirty times a second the film's own part of the window is shrunk on the graphics card
+(Desktop Duplication; GDI where there's none), made into 16 x 9 patches, and every light takes the patch it sits nearest to (`Spot`). Cuts are
+instant, drifts are slow, dark stays dark, strobes are held down (photosensitive people: keep it), a pause is lamp light, the credits come up slowly.
+If another window covers the film, the lights leave it alone. Each maker is on its own thread, so a slow one never holds up a film. At the end, and when
+couch is closed in the middle, everything gets its own colours back (`Room::leave`). Corsair needs their library beside `couch.exe`
+(`scripts/fetch-icue.ps1`). Windows only so far: on a Mac there's no reading the picture yet, so Hue can only dim.
+To try it with none of them: `node scripts/lights-friend.mjs told.txt` is a pretend SteelSeries, Razer and Hue bridge (its top says how), and
+`cargo run --example room` in the crate turns a film's frames into what every light would show. `lights` as the first line of `scripts/pc-look.txt` does it on GitHub's Windows.
 
 **Pictures on the computer** go through `ui::img` (never `gpui::img`): it keeps 240 MB of them and lets the
 longest unseen go. Anything from the web that's shown small goes through `net::fit` first (four hundred channel
